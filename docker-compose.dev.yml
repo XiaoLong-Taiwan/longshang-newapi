@@ -19,7 +19,7 @@ services:
     build:
       context: .
       dockerfile: Dockerfile.dev
-    image: new-api-dev:local
+    image: longshang-newapi-dev:local
     container_name: new-api-dev
     restart: unless-stopped
     ports:

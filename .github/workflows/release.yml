@@ -5,29 +5,42 @@ permissions:
 on:
   workflow_dispatch:
     inputs:
-      name:
-        description: 'reason'
+      version:
+        description: 'Fork version for an untagged build (e.g. v1.0.0-rc.52.1); GitHub Releases are not created'
         required: false
+        type: string
   push:
     tags:
-      - '*'
-      - '!*-alpha*'
+      # Publish only personal tags. Historical upstream v0.* tags also used four components.
+      - 'v[0-9]+.[0-9]+.[0-9]+.[0-9]+'
+      - 'v[0-9]+.[0-9]+.[0-9]+-beta.[0-9]+.[0-9]+'
+      - 'v[0-9]+.[0-9]+.[0-9]+-rc.[0-9]+.[0-9]+'
+      - 'v[0-9]+.[0-9]+.[0-9]+-patch.[0-9]+.[0-9]+'
+      - '!v0.*'
 
 jobs:
   linux:
     name: Linux Release
     runs-on: ubuntu-latest
+    defaults:
+      run:
+        shell: bash
     steps:
       - name: Checkout
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
-        with:
-          fetch-depth: 0
       - name: Determine Version
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
         run: |
-          if [[ "$GITHUB_REF" == refs/tags/* ]]; then
+          if [[ $GITHUB_REF == refs/tags/* ]]; then
             VERSION=${GITHUB_REF#refs/tags/}
           else
-            VERSION=$(git describe --tags --match 'v[0-9]*')
+            VERSION=${INPUT_VERSION:-$(<VERSION)}
+            VERSION=${VERSION%$'\r'}
+          fi
+          if [[ ! $VERSION =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-(alpha|beta|rc|patch)\.[0-9]+)?\.[0-9]+$ ]]; then
+            echo '::error::Expected a fork version such as v1.0.0-rc.52.1'
+            exit 1
           fi
           echo "VERSION=$VERSION" >> "$GITHUB_ENV"
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
@@ -35,11 +48,11 @@ jobs:
           bun-version: '1.4.4'
       - name: Build Frontend
         env:
-          CI: ""
+          CI: ''
         run: |
           cd web
           bun install --frozen-lockfile
-          DISABLE_ESLINT_PLUGIN='true' VITE_REACT_APP_VERSION=$VERSION bun run build
+          DISABLE_ESLINT_PLUGIN='true' VITE_REACT_APP_VERSION="$VERSION" bun run build
           cd ..
       - name: Set up Go
         uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
@@ -56,14 +69,16 @@ jobs:
           CC=aarch64-linux-gnu-gcc CGO_ENABLED=1 GOOS=linux GOARCH=arm64 go build -pgo="$(go list -m -f '{{.Dir}}' github.com/MoeForge/moejs)/default.pgo" -ldflags "-s -w -X 'github.com/QuantumNous/new-api/common.Version=$VERSION' -extldflags '-static'" -o new-api-arm64-$VERSION
       - name: Generate checksums
         run: sha256sum new-api-* > checksums-linux.txt
-
       - name: Release
         uses: softprops/action-gh-release@718ea10b132b3b2eba29c1007bb80653f286566b # v3.0.1
-        if: startsWith(github.ref, 'refs/tags/')
+        if: startsWith(github.ref, 'refs/tags/') && !contains(github.ref_name, '-alpha.')
         with:
+          prerelease: ${{ contains(github.ref_name, '-') }}
           files: |
             new-api-*
             checksums-linux.txt
+            LICENSE
+            NOTICE
             THIRD-PARTY-LICENSES.md
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -71,17 +86,25 @@ jobs:
   macos:
     name: macOS Release
     runs-on: macos-latest
+    defaults:
+      run:
+        shell: bash
     steps:
       - name: Checkout
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
-        with:
-          fetch-depth: 0
       - name: Determine Version
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
         run: |
-          if [[ "$GITHUB_REF" == refs/tags/* ]]; then
+          if [[ $GITHUB_REF == refs/tags/* ]]; then
             VERSION=${GITHUB_REF#refs/tags/}
           else
-            VERSION=$(git describe --tags --match 'v[0-9]*')
+            VERSION=${INPUT_VERSION:-$(<VERSION)}
+            VERSION=${VERSION%$'\r'}
+          fi
+          if [[ ! $VERSION =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-(alpha|beta|rc|patch)\.[0-9]+)?\.[0-9]+$ ]]; then
+            echo '::error::Expected a fork version such as v1.0.0-rc.52.1'
+            exit 1
           fi
           echo "VERSION=$VERSION" >> "$GITHUB_ENV"
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
@@ -89,12 +112,12 @@ jobs:
           bun-version: '1.4.4'
       - name: Build Frontend
         env:
-          CI: ""
-          NODE_OPTIONS: "--max-old-space-size=4096"
+          CI: ''
+          NODE_OPTIONS: '--max-old-space-size=4096'
         run: |
           cd web
           bun install --frozen-lockfile
-          DISABLE_ESLINT_PLUGIN='true' VITE_REACT_APP_VERSION=$VERSION bun run build
+          DISABLE_ESLINT_PLUGIN='true' VITE_REACT_APP_VERSION="$VERSION" bun run build
           cd ..
       - name: Set up Go
         uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
@@ -106,14 +129,17 @@ jobs:
           go build -pgo="$(go list -m -f '{{.Dir}}' github.com/MoeForge/moejs)/default.pgo" -ldflags "-X 'github.com/QuantumNous/new-api/common.Version=$VERSION'" -o new-api-macos-$VERSION
       - name: Generate checksums
         run: shasum -a 256 new-api-macos-* > checksums-macos.txt
-
       - name: Release
         uses: softprops/action-gh-release@718ea10b132b3b2eba29c1007bb80653f286566b # v3.0.1
-        if: startsWith(github.ref, 'refs/tags/')
+        if: startsWith(github.ref, 'refs/tags/') && !contains(github.ref_name, '-alpha.')
         with:
+          prerelease: ${{ contains(github.ref_name, '-') }}
           files: |
             new-api-macos-*
             checksums-macos.txt
+            LICENSE
+            NOTICE
+            THIRD-PARTY-LICENSES.md
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
@@ -126,14 +152,19 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
-        with:
-          fetch-depth: 0
       - name: Determine Version
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
         run: |
-          if [[ "$GITHUB_REF" == refs/tags/* ]]; then
+          if [[ $GITHUB_REF == refs/tags/* ]]; then
             VERSION=${GITHUB_REF#refs/tags/}
           else
-            VERSION=$(git describe --tags --match 'v[0-9]*')
+            VERSION=${INPUT_VERSION:-$(<VERSION)}
+            VERSION=${VERSION%$'\r'}
+          fi
+          if [[ ! $VERSION =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-(alpha|beta|rc|patch)\.[0-9]+)?\.[0-9]+$ ]]; then
+            echo '::error::Expected a fork version such as v1.0.0-rc.52.1'
+            exit 1
           fi
           echo "VERSION=$VERSION" >> "$GITHUB_ENV"
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
@@ -141,11 +172,11 @@ jobs:
           bun-version: '1.4.4'
       - name: Build Frontend
         env:
-          CI: ""
+          CI: ''
         run: |
           cd web
           bun install --frozen-lockfile
-          DISABLE_ESLINT_PLUGIN='true' VITE_REACT_APP_VERSION=$VERSION bun run build
+          DISABLE_ESLINT_PLUGIN='true' VITE_REACT_APP_VERSION="$VERSION" bun run build
           cd ..
       - name: Set up Go
         uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
@@ -157,13 +188,16 @@ jobs:
           go build -pgo="$(go list -m -f '{{.Dir}}' github.com/MoeForge/moejs)/default.pgo" -ldflags "-s -w -X 'github.com/QuantumNous/new-api/common.Version=$VERSION'" -o new-api-$VERSION.exe
       - name: Generate checksums
         run: sha256sum new-api-*.exe > checksums-windows.txt
-
       - name: Release
         uses: softprops/action-gh-release@718ea10b132b3b2eba29c1007bb80653f286566b # v3.0.1
-        if: startsWith(github.ref, 'refs/tags/')
+        if: startsWith(github.ref, 'refs/tags/') && !contains(github.ref_name, '-alpha.')
         with:
+          prerelease: ${{ contains(github.ref_name, '-') }}
           files: |
             new-api-*.exe
             checksums-windows.txt
+            LICENSE
+            NOTICE
+            THIRD-PARTY-LICENSES.md
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

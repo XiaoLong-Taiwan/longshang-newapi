@@ -16,8 +16,9 @@ body:
       label: 提交前必读
       description: GitHub 的 markdown 说明提交后不会进入 issue。本节会写入正文，请勿删除或清空。
       value: |
-        - 文档：https://docs.newapi.ai/
-        - 使用问题先看或先问：https://deepwiki.com/QuantumNous/new-api
+        - 本表单用于向 LongShang New API 个人分支提出功能建议。
+        - 上游官方文档：https://docs.newapi.ai/
+        - 上游项目导读：https://deepwiki.com/QuantumNous/new-api
         - 开启透传请勿反馈问题；透传会直接发送内容，不会经过 new-api 的逻辑处理。
         - 请以简练语言陈述事实与证据。Issue 正文及后续评论均不得直接粘贴未经人工过滤的大段 AI 文本。
         - 不接受 Coding Plan、逆向渠道、第三方封装接口，以及将 Codex 接口反代为通用 API 后产生的兼容性问题；Codex API 自身特有的协议或行为也不应被当作标准 OpenAI API 行为，相关问题请先向渠道或接口提供方确认。
@@ -39,7 +40,7 @@ body:
     attributes:
       label: 提交确认
       options:
-        - label: "**非重复 issue:** 我已搜索现有 [Issues](https://github.com/QuantumNous/new-api/issues?q=is%3Aissue)，确认目前没有类似 issue。"
+        - label: "**非重复 issue:** 我已搜索现有 [Issues](https://github.com/XiaoLong-Taiwan/longshang-newapi/issues?q=is%3Aissue)，确认目前没有类似 issue。"
           required: true
         - label: "**提交前必读:** 我已完整阅读上方“提交前必读”，并已查看文档 https://docs.newapi.ai/、项目 README 且向 AI 提问，确认这不是使用、配置或接入类问题，且现有版本无法满足需求。"
           required: true

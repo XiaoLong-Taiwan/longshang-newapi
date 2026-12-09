@@ -1,7 +1,7 @@
 {
-  "name": "new-api-electron",
-  "version": "1.0.0",
-  "description": "New API - AI Model Gateway Desktop Application",
+  "name": "longshang-newapi-electron",
+  "version": "1.0.0-rc.52.1",
+  "description": "LONGSHANG-NEWAPI - AI Model Gateway Desktop Application",
   "main": "main.js",
   "scripts": {
     "start-app": "electron .",
@@ -18,10 +18,10 @@
     "openai",
     "claude"
   ],
-  "author": "QuantumNous",
+  "author": "XiaoLong-Taiwan",
   "repository": {
     "type": "git",
-    "url": "https://github.com/QuantumNous/new-api"
+    "url": "https://github.com/XiaoLong-Taiwan/LONGSHANG-NEWAPI"
   },
   "devDependencies": {
     "cross-env": "^7.0.3",
@@ -29,8 +29,8 @@
     "electron-builder": "^26.15.3"
   },
   "build": {
-    "appId": "com.newapi.desktop",
-    "productName": "New-API-App",
+    "appId": "com.xiaolongtaiwan.longshangnewapi",
+    "productName": "LONGSHANG-NEWAPI",
     "publish": null,
     "directories": {
       "output": "dist"

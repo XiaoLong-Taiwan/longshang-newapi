@@ -2,9 +2,11 @@
 
 ![new-api](/web/public/logo.png)
 
-# New API
+# LongShang New API
 
 **An AI gateway for models, applications, and agents**
+
+[LongShang New API](https://github.com/XiaoLong-Taiwan/longshang-newapi) is a personal fork authored and maintained by [XiaoLong-Taiwan](https://github.com/XiaoLong-Taiwan). The original upstream is [QuantumNous/New API](https://github.com/QuantumNous/new-api). Fork changes dated 2026-12-09 include repository, deployment, and issue-reporting updates.
 
 <p align="center">
   <a href="./README.zh_CN.md">简体中文</a> |
@@ -15,14 +17,14 @@
 </p>
 
 <p align="center">
-  <a href="https://raw.githubusercontent.com/Calcium-Ion/new-api/main/LICENSE">
-    <img src="https://img.shields.io/github/license/Calcium-Ion/new-api?color=brightgreen" alt="license">
-  </a><!--
-  --><a href="https://github.com/Calcium-Ion/new-api/releases/latest">
-    <img src="https://img.shields.io/github/v/release/Calcium-Ion/new-api?color=brightgreen&include_prereleases" alt="release">
-  </a><!--
-  --><a href="https://hub.docker.com/r/CalciumIon/new-api">
-    <img src="https://img.shields.io/badge/docker-dockerHub-blue" alt="docker">
+  <a href="./LICENSE">
+    <img src="https://img.shields.io/badge/license-AGPLv3-brightgreen" alt="license">
+  </a>
+  <a href="https://github.com/XiaoLong-Taiwan/longshang-newapi/releases">
+    <img src="https://img.shields.io/github/v/release/XiaoLong-Taiwan/longshang-newapi?color=brightgreen&include_prereleases" alt="release">
+  </a>
+  <a href="https://github.com/users/XiaoLong-Taiwan/packages/container/package/longshang-newapi">
+    <img src="https://img.shields.io/badge/docker-ghcr.io-blue" alt="docker">
   </a>
   <a href="https://atomgit.com/QuantumNous/new-api" target="_blank">
     <img alt="AtomGit G-Star" src="https://atomgit.com/QuantumNous/new-api/star/badge.svg"/>
@@ -48,6 +50,7 @@
   <a href="#capabilities">Capabilities</a> •
   <a href="#quick-start">Quick start</a> •
   <a href="#deployment">Deployment</a> •
+  <a href="#upstream-sync">Sync and release</a> •
   <a href="#development">Development</a> •
   <a href="#documentation">Documentation</a>
 </p>
@@ -89,7 +92,7 @@ Accounts, channels, plugin installation states, usage, prices, and costs shown b
 
 ---
 
-## 🤝 Trusted Partners
+## 🤝 Upstream project partners
 
 <p align="center">
   <em>No particular order</em>
@@ -124,7 +127,7 @@ Accounts, channels, plugin installation states, usage, prices, and costs shown b
 </p>
 
 <p align="center">
-  <strong>Thanks to <a href="https://www.jetbrains.com/?from=new-api">JetBrains</a> for providing free open-source development license for this project</strong>
+  <strong>Thanks to <a href="https://www.jetbrains.com/?from=new-api">JetBrains</a> for providing a free open-source development license to the upstream project</strong>
 </p>
 
 ---
@@ -164,6 +167,8 @@ This README describes the current source tree. Check the release notes for the v
 
 ### Try locally with Docker
 
+Run the commands after the fork's `latest` tag is published to GHCR. Public images can be pulled anonymously. For a private package, first run `docker login ghcr.io` with a GitHub account that can read the package and a personal access token (classic) with `read:packages`.
+
 This starts a single instance with SQLite and binds it to localhost:
 
 ```bash
@@ -172,7 +177,7 @@ docker run --name new-api -d --restart unless-stopped \
   -p 127.0.0.1:3000:3000 \
   -e TZ=Asia/Shanghai \
   -v "$(pwd)/data:/data" \
-  calciumion/new-api:latest
+  ghcr.io/xiaolong-taiwan/longshang-newapi:latest
 ```
 
 Open [http://localhost:3000](http://localhost:3000) and complete the setup wizard to create the administrator account. The `data` directory persists the SQLite database across container replacements.
@@ -206,11 +211,11 @@ curl --fail-with-body http://localhost:3000/v1/responses \
 
 ### Docker Compose
 
-The repository's [Compose configuration](./docker-compose.yml) starts **New API + PostgreSQL + Redis** by default. It also contains examples for MySQL and a separate ClickHouse log database.
+The fork's [Compose configuration](./docker-compose.yml) starts **New API + PostgreSQL + Redis** by default. It also contains examples for MySQL and a separate ClickHouse log database. The same [GHCR pull requirements](#quick-start) apply.
 
 ```bash
-git clone https://github.com/QuantumNous/new-api.git
-cd new-api
+git clone https://github.com/XiaoLong-Taiwan/longshang-newapi.git
+cd longshang-newapi
 ```
 
 Before starting, edit `docker-compose.yml`: replace the database and Redis example passwords in both the services and connection strings, and set a persistent random `SESSION_SECRET` (generate one with `openssl rand -hex 32`). For an HTTPS console, configure `SESSION_COOKIE_SECURE=true` and `SESSION_COOKIE_TRUSTED_URL` with its exact public HTTPS origin.
@@ -244,7 +249,30 @@ See the [environment example](./.env.example), [environment reference](https://d
 
 For production, put the console behind HTTPS and configure your reverse proxy for streaming and WebSocket upgrades. Persist and back up the database and mounted data. Multi-node deployments must share the main database and authentication secrets; separate Redis instances or in-memory rate limiters count limits independently per node. The session guide describes propagation behavior for each topology.
 
-Pin an image version from [Releases](https://github.com/QuantumNous/new-api/releases), review its upgrade notes, and back up before upgrading. The `latest` tag follows published builds and can change; migrations and compatibility must be assessed for your existing installation.
+Pin an image version from [Releases](https://github.com/XiaoLong-Taiwan/longshang-newapi/releases), review its upgrade notes, and back up before upgrading. The `latest` tag follows published builds and can change; migrations and compatibility must be assessed for your existing installation.
+
+<a id="upstream-sync"></a>
+
+### Sync with upstream and publish
+
+In a clone of the personal fork, `origin` should point to `https://github.com/XiaoLong-Taiwan/longshang-newapi.git`. Add `upstream` once, then fetch upstream branches and tags and merge `upstream/main` into the fork's `main`.
+
+```bash
+git remote add upstream https://github.com/QuantumNous/new-api.git
+git switch main
+git fetch upstream --tags
+git merge upstream/main
+```
+
+The first planned fork release is `v1.0.0-rc.52.1`, based on upstream `v1.0.0-rc.52`. Append a numeric suffix (`.1`, `.2`, and so on) to the upstream tag. Update the root [VERSION](./VERSION) to match the planned tag and commit that change before tagging the release commit. Push `main` and the specific fork tag to `origin`.
+
+```bash
+git push --no-follow-tags origin main
+git tag -a v1.0.0-rc.52.1 -m "LongShang New API v1.0.0-rc.52.1"
+git push --no-follow-tags origin refs/tags/v1.0.0-rc.52.1
+```
+
+Keep fetched upstream tags local. Push only the fork's own tags by name.
 
 <a id="development"></a>
 
@@ -290,10 +318,10 @@ Read [AGENTS.md](./AGENTS.md) before contributing. Run checks appropriate to you
 
 | Resource | Link |
 | --- | --- |
-| Official documentation | [Guides](https://docs.newapi.ai/en/docs) · [Installation](https://docs.newapi.ai/en/docs/installation) · [API reference](https://docs.newapi.ai/en/docs/api) |
-| Project exploration | [DeepWiki](https://deepwiki.com/QuantumNous/new-api) |
-| Questions and discussion | [FAQ](https://docs.newapi.ai/en/docs/support/faq) · [Community](https://docs.newapi.ai/en/docs/support/community-interaction) |
-| Bugs and feature requests | [GitHub Issues](https://github.com/QuantumNous/new-api/issues) |
+| Official upstream documentation | [Guides](https://docs.newapi.ai/en/docs) · [Installation](https://docs.newapi.ai/en/docs/installation) · [API reference](https://docs.newapi.ai/en/docs/api) |
+| Upstream project guide | [DeepWiki](https://deepwiki.com/QuantumNous/new-api) |
+| Upstream questions and discussion | [FAQ](https://docs.newapi.ai/en/docs/support/faq) · [Community](https://docs.newapi.ai/en/docs/support/community-interaction) |
+| Bugs and feature requests for the fork | [GitHub Issues](https://github.com/XiaoLong-Taiwan/longshang-newapi/issues) |
 | Security reports | Follow the [security policy](./.github/SECURITY.md) for private reporting |
 
 For bug reports, include the version, deployment method, reproduction steps, and redacted logs. Documentation, translations, provider integrations, and focused regression tests are all welcome contributions.
@@ -332,13 +360,13 @@ link to the original project: <https://github.com/QuantumNous/new-api>.
 
 This is an open-source project developed based on [One API](https://github.com/songquanpeng/one-api) (MIT License).
 
-If your organization's policies do not permit the use of AGPLv3-licensed software, or if you wish to avoid the open-source obligations of AGPLv3, please contact us at: [support@quantumnous.com](mailto:support@quantumnous.com)
+For licensing inquiries about the original project, contact the upstream team at [support@quantumnous.com](mailto:support@quantumnous.com).
 
 See [NOTICE](./NOTICE) and [third-party licenses](./THIRD-PARTY-LICENSES.md) for attribution and dependency notices.
 
 ---
 
-## 🌟 Star History
+## 🌟 Upstream star history
 
 <div align="center">
 
@@ -354,8 +382,8 @@ See [NOTICE](./NOTICE) and [third-party licenses](./THIRD-PARTY-LICENSES.md) for
 
 If this project is helpful to you, welcome to give us a ⭐️ Star！
 
-**[Official Documentation](https://docs.newapi.ai/en/docs)** • **[Issue Feedback](https://github.com/Calcium-Ion/new-api/issues)** • **[Latest Release](https://github.com/Calcium-Ion/new-api/releases)**
+**[Official upstream documentation](https://docs.newapi.ai/en/docs)** • **[Fork issues](https://github.com/XiaoLong-Taiwan/longshang-newapi/issues)** • **[Fork releases](https://github.com/XiaoLong-Taiwan/longshang-newapi/releases)**
 
-<sub>Built with ❤️ by QuantumNous</sub>
+<sub>Fork maintained by XiaoLong-Taiwan. Original New API by QuantumNous and contributors.</sub>
 
 </div>

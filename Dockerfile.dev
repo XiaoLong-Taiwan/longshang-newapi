@@ -29,6 +29,9 @@ RUN go build -ldflags "-s -w -X 'github.com/QuantumNous/new-api/common.Version=$
 
 FROM debian:bookworm-slim
 
+LABEL org.opencontainers.image.source="https://github.com/XiaoLong-Taiwan/LONGSHANG-NEWAPI" \
+      org.opencontainers.image.authors="XiaoLong-Taiwan"
+
 RUN apt-get update \
     && apt-get install -y --no-install-recommends ca-certificates tzdata wget \
     && rm -rf /var/lib/apt/lists/* \

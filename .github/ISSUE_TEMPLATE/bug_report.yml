@@ -16,8 +16,9 @@ body:
       label: 提交前必读
       description: GitHub 的 markdown 说明提交后不会进入 issue。本节会写入正文，请勿删除或清空。
       value: |
-        - 文档：https://docs.newapi.ai/
-        - 使用问题先看或先问：https://deepwiki.com/QuantumNous/new-api
+        - 本表单用于反馈 LongShang New API 个人分支的问题。安全漏洞请依[本分支安全政策](https://github.com/XiaoLong-Taiwan/longshang-newapi/security/policy)私下报告。
+        - 上游官方文档：https://docs.newapi.ai/
+        - 上游项目导读：https://deepwiki.com/QuantumNous/new-api
         - 开启透传请勿反馈问题；透传会直接发送内容，不会经过 new-api 的逻辑处理。
         - 请以简练语言陈述事实与证据。Issue 正文及后续评论均不得直接粘贴未经人工过滤的大段 AI 文本。
         - 转发类问题必须先确认问题发生在 new-api 这一层：请使用等价的脱敏请求分别直连上游和经过 new-api，对比响应状态、错误体与服务端日志。未经对比、仅展示上游报错的反馈不接受 issue。
@@ -31,11 +32,11 @@ body:
     id: deployment-source
     attributes:
       label: 部署来源
-      description: 请选择发生问题的 newapi 实例来源；第三方服务或未经本仓库原版复现的 fork 不属于本项目支持范围。
+      description: 请选择发生问题的 LongShang New API 实例来源。
       options:
-        - 本仓库 Release / 官方镜像（自行部署）
-        - 本仓库 main 分支源码（自行构建）
-        - 修改过的 fork（须先在本仓库原版复现）
+        - 本分支的 GitHub Release 或 GHCR 镜像（自行部署）
+        - 本分支的 main 源码（自行构建）
+        - 在本分支基础上自行修改（请先在本分支发布的版本复现）
         - 第三方托管站、中转站或 API 服务（请联系其运营方）
     validations:
       required: true
@@ -53,7 +54,7 @@ body:
     attributes:
       label: 提交确认
       options:
-        - label: "**非重复 issue:** 我已搜索现有 [Issues](https://github.com/QuantumNous/new-api/issues?q=is%3Aissue)，确认目前没有类似 issue。"
+        - label: "**非重复 issue:** 我已搜索现有 [Issues](https://github.com/XiaoLong-Taiwan/longshang-newapi/issues?q=is%3Aissue)，确认目前没有类似 issue。"
           required: true
         - label: "**提交前必读:** 我已完整阅读上方“提交前必读”，并已查看文档 https://docs.newapi.ai/、项目 README 且向 AI 提问，确认这不是使用、配置或接入类问题。"
           required: true

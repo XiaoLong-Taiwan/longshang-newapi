@@ -2,9 +2,11 @@
 
 ![new-api](/web/public/logo.png)
 
-# New API
+# LongShang New API
 
 **Une passerelle IA pour les modèles, les applications et les agents**
+
+[LongShang New API](https://github.com/XiaoLong-Taiwan/longshang-newapi) est un fork personnel créé et maintenu par [XiaoLong-Taiwan](https://github.com/XiaoLong-Taiwan). Le projet d’origine est [QuantumNous/New API](https://github.com/QuantumNous/new-api). Les modifications du 2026-12-09 concernent le dépôt, le déploiement et le signalement des problèmes.
 
 <p align="center">
   <a href="./README.zh_CN.md">简体中文</a> |
@@ -15,14 +17,14 @@
 </p>
 
 <p align="center">
-  <a href="https://raw.githubusercontent.com/Calcium-Ion/new-api/main/LICENSE">
-    <img src="https://img.shields.io/github/license/Calcium-Ion/new-api?color=brightgreen" alt="licence">
-  </a><!--
-  --><a href="https://github.com/Calcium-Ion/new-api/releases/latest">
-    <img src="https://img.shields.io/github/v/release/Calcium-Ion/new-api?color=brightgreen&include_prereleases" alt="version">
-  </a><!--
-  --><a href="https://hub.docker.com/r/CalciumIon/new-api">
-    <img src="https://img.shields.io/badge/docker-dockerHub-blue" alt="docker">
+  <a href="./LICENSE">
+    <img src="https://img.shields.io/badge/license-AGPLv3-brightgreen" alt="licence">
+  </a>
+  <a href="https://github.com/XiaoLong-Taiwan/longshang-newapi/releases">
+    <img src="https://img.shields.io/github/v/release/XiaoLong-Taiwan/longshang-newapi?color=brightgreen&include_prereleases" alt="version">
+  </a>
+  <a href="https://github.com/users/XiaoLong-Taiwan/packages/container/package/longshang-newapi">
+    <img src="https://img.shields.io/badge/docker-ghcr.io-blue" alt="docker">
   </a>
   <a href="https://atomgit.com/QuantumNous/new-api" target="_blank">
     <img alt="AtomGit G-Star" src="https://atomgit.com/QuantumNous/new-api/star/badge.svg"/>
@@ -74,7 +76,7 @@ Utilisez-la pour partager des accès autorisés au sein d'une équipe, changer d
 
 ---
 
-## 🤝 Partenaires de confiance
+## 🤝 Partenaires du projet d’origine
 
 <p align="center">
   <em>Sans ordre particulier</em>
@@ -109,7 +111,7 @@ Utilisez-la pour partager des accès autorisés au sein d'une équipe, changer d
 </p>
 
 <p align="center">
-  <strong>Merci à <a href="https://www.jetbrains.com/?from=new-api">JetBrains</a> pour avoir fourni une licence de développement open-source gratuite pour ce projet</strong>
+  <strong>Merci à <a href="https://www.jetbrains.com/?from=new-api">JetBrains</a> pour avoir fourni une licence de développement open source gratuite au projet d’origine</strong>
 </p>
 
 ---
@@ -149,6 +151,8 @@ Ce README décrit le code source actuel. Consultez les notes de la version que v
 
 ### Essai local avec Docker
 
+Exécutez ces commandes après la publication du tag `latest` du fork sur GHCR. Si le paquet est privé, suivez les [instructions de connexion](./README.md#quick-start) avant de déployer.
+
 Cette commande démarre une instance SQLite accessible uniquement depuis la machine locale :
 
 ```bash
@@ -157,7 +161,7 @@ docker run --name new-api -d --restart unless-stopped \
   -p 127.0.0.1:3000:3000 \
   -e TZ=Asia/Shanghai \
   -v "$(pwd)/data:/data" \
-  calciumion/new-api:latest
+  ghcr.io/xiaolong-taiwan/longshang-newapi:latest
 ```
 
 Ouvrez [http://localhost:3000](http://localhost:3000) et suivez l'assistant pour créer le compte administrateur. Le répertoire `data` conserve la base SQLite lors du remplacement du conteneur.
@@ -194,8 +198,8 @@ curl --fail-with-body http://localhost:3000/v1/responses \
 La [configuration Compose](./docker-compose.yml) du dépôt démarre **New API + PostgreSQL + Redis** par défaut. Elle contient aussi des exemples pour MySQL et une base de journaux ClickHouse distincte.
 
 ```bash
-git clone https://github.com/QuantumNous/new-api.git
-cd new-api
+git clone https://github.com/XiaoLong-Taiwan/longshang-newapi.git
+cd longshang-newapi
 ```
 
 Avant de démarrer, modifiez `docker-compose.yml` : remplacez les mots de passe d'exemple de la base et de Redis dans les services et les chaînes de connexion, puis définissez un `SESSION_SECRET` aléatoire et persistant (générable avec `openssl rand -hex 32`). Pour une console HTTPS, définissez `SESSION_COOKIE_SECURE=true` et renseignez son origine HTTPS publique exacte dans `SESSION_COOKIE_TRUSTED_URL`.
@@ -229,7 +233,9 @@ Consultez l'[exemple d'environnement](./.env.example), la [référence des varia
 
 En production, utilisez HTTPS et configurez le proxy inverse pour le streaming et WebSocket. Conservez et sauvegardez les bases et les données montées. Tous les nœuds doivent partager la base principale et les secrets d'authentification ; des Redis distincts ou des limiteurs en mémoire comptent les limites séparément par nœud. Le guide des sessions détaille la propagation selon la topologie.
 
-Choisissez une version précise d'image dans les [versions publiées](https://github.com/QuantumNous/new-api/releases), lisez ses notes et sauvegardez avant toute mise à niveau. Le tag `latest` évolue avec les publications ; évaluez les migrations et la compatibilité de votre installation.
+Choisissez une version précise d'image dans les [versions publiées](https://github.com/XiaoLong-Taiwan/longshang-newapi/releases), lisez ses notes et sauvegardez avant toute mise à niveau. Le tag `latest` évolue avec les publications ; évaluez les migrations et la compatibilité de votre installation.
+
+Pour la synchronisation avec le projet d’origine et le versionnage du fork, consultez le [guide de publication](./README.md#upstream-sync).
 
 <a id="development"></a>
 
@@ -275,10 +281,10 @@ Lisez [AGENTS.md](./AGENTS.md) avant de contribuer. Exécutez les vérifications
 
 | Ressource | Lien |
 | --- | --- |
-| Documentation officielle | [Guides](https://docs.newapi.ai/en/docs) · [Installation](https://docs.newapi.ai/en/docs/installation) · [Référence API](https://docs.newapi.ai/en/docs/api) |
-| Exploration du projet | [DeepWiki](https://deepwiki.com/QuantumNous/new-api) |
-| Questions et échanges | [FAQ](https://docs.newapi.ai/en/docs/support/faq) · [Communauté](https://docs.newapi.ai/en/docs/support/community-interaction) |
-| Bugs et propositions | [GitHub Issues](https://github.com/QuantumNous/new-api/issues) |
+| Documentation officielle du projet d’origine | [Guides](https://docs.newapi.ai/en/docs) · [Installation](https://docs.newapi.ai/en/docs/installation) · [Référence API](https://docs.newapi.ai/en/docs/api) |
+| Présentation du projet d’origine | [DeepWiki](https://deepwiki.com/QuantumNous/new-api) |
+| Questions et échanges du projet d’origine | [FAQ](https://docs.newapi.ai/en/docs/support/faq) · [Communauté](https://docs.newapi.ai/en/docs/support/community-interaction) |
+| Bugs et propositions pour le fork | [GitHub Issues](https://github.com/XiaoLong-Taiwan/longshang-newapi/issues) |
 | Vulnérabilités | Signalement privé selon la [politique de sécurité](./.github/SECURITY.md) |
 
 Pour signaler un bug, indiquez la version, le déploiement, les étapes de reproduction et des journaux expurgés des données sensibles. Les contributions à la documentation, aux traductions, aux intégrations et aux tests de régression ciblés sont les bienvenues.
@@ -311,13 +317,13 @@ Des [conditions supplémentaires](./NOTICE) s'appliquent au titre de la section 
 
 Il s'agit d'un projet open-source développé sur la base de [One API](https://github.com/songquanpeng/one-api) (licence MIT).
 
-Si les politiques de votre organisation ne permettent pas l'utilisation de logiciels sous licence AGPLv3, ou si vous souhaitez éviter les obligations open-source de l'AGPLv3, veuillez nous contacter à : [support@quantumnous.com](mailto:support@quantumnous.com)
+Pour toute question sur la licence du projet d’origine, contactez son équipe à l’adresse [support@quantumnous.com](mailto:support@quantumnous.com).
 
 Consultez [NOTICE](./NOTICE) et les [licences tierces](./THIRD-PARTY-LICENSES.md) pour les attributions et les dépendances.
 
 ---
 
-## 🌟 Historique des étoiles
+## 🌟 Historique des étoiles du projet d’origine
 
 <div align="center">
 
@@ -333,8 +339,8 @@ Consultez [NOTICE](./NOTICE) et les [licences tierces](./THIRD-PARTY-LICENSES.md
 
 Si ce projet vous est utile, bienvenue à nous donner une ⭐️ Étoile！
 
-**[Documentation officielle](https://docs.newapi.ai/en/docs)** • **[Commentaires sur les problèmes](https://github.com/Calcium-Ion/new-api/issues)** • **[Dernière version](https://github.com/Calcium-Ion/new-api/releases)**
+**[Documentation officielle du projet d’origine](https://docs.newapi.ai/en/docs)** • **[Signalements pour le fork](https://github.com/XiaoLong-Taiwan/longshang-newapi/issues)** • **[Versions du fork](https://github.com/XiaoLong-Taiwan/longshang-newapi/releases)**
 
-<sub>Construit avec ❤️ par QuantumNous</sub>
+<sub>Fork maintenu par XiaoLong-Taiwan. New API a été créé par QuantumNous et ses contributeurs.</sub>
 
 </div>

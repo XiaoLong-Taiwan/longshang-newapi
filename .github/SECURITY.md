@@ -1,25 +1,10 @@
 # Security Policy
 
-> [!IMPORTANT]
-> **Bulk Reporting Policy:** If you need to submit multiple vulnerability reports in bulk, **you must contact us first** ([support@quantumnous.com](mailto:support@quantumnous.com)) to coordinate the submission process. Uncoordinated bulk submissions have caused significant disruption to our team, and we will take the following actions:
->
-> 1. **All uncoordinated bulk reports will be closed without review.**
-> 2. **Repeated offenders may be blocked** from further submissions.
->
-> We welcome thorough security research, but please reach out before submitting multiple reports.
+This policy covers [LongShang New API](https://github.com/XiaoLong-Taiwan/longshang-newapi), the personal fork maintained by XiaoLong-Taiwan. For vulnerabilities in the original New API project, follow the [QuantumNous upstream security policy](https://github.com/QuantumNous/new-api/security/policy).
 
 ## Supported Versions
 
-We provide security updates for the following versions:
-
-
-| Version | Supported          |
-| ------- | ------------------ |
-| Latest  | :white_check_mark: |
-| Older   | :x:                |
-
-
-We strongly recommend that users always use the latest version for the best security and features.
+Once the fork has published a release, security updates target its most recent published version. Check the [fork’s releases](https://github.com/XiaoLong-Taiwan/longshang-newapi/releases) for availability.
 
 ## Frequently Reported Behaviors That Are Expected
 
@@ -45,12 +30,7 @@ We take security vulnerability reports very seriously. If you discover a securit
 
 **Do NOT** report security vulnerabilities in public GitHub Issues.
 
-To report a security issue, please use the GitHub Security Advisories tab to "[Open a draft security advisory](https://github.com/QuantumNous/new-api/security/advisories/new)". This is the preferred method as it provides a built-in private communication channel.
-
-Alternatively, you can report via email:
-
-- **Email:** [support@quantumnous.com](mailto:support@quantumnous.com)
-- **Subject:** `[SECURITY] Security Vulnerability Report`
+Use [GitHub private vulnerability reporting for this fork](https://github.com/XiaoLong-Taiwan/longshang-newapi/security/advisories/new) when it is enabled. If GitHub does not offer the private reporting form, use a private contact method listed by [XiaoLong-Taiwan](https://github.com/XiaoLong-Taiwan), if available.
 
 ### What to Include
 
@@ -66,8 +46,8 @@ To help us understand and resolve the issue more quickly, please include the fol
 
 ## Response Process
 
-1. **Acknowledgment:** We will acknowledge receipt of your report within **48 hours**.
-2. **Initial Assessment:** We will complete an initial assessment and communicate with you within **7 days**.
+1. **Acknowledgment:** The fork maintainer will acknowledge the report.
+2. **Initial Assessment:** The maintainer will assess the report and follow up privately.
 3. **Fix Development:** Based on the severity of the vulnerability, we will prioritize developing a fix.
 4. **Security Advisory:** After the fix is released, we will publish a security advisory (if applicable).
 5. **Credit:** If you wish, we will credit your contribution in the security advisory.

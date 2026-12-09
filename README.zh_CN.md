@@ -2,9 +2,11 @@
 
 ![new-api](/web/public/logo.png)
 
-# New API
+# LongShang New API
 
 **连接模型、应用与 Agent 的 AI 网关**
+
+[LongShang New API](https://github.com/XiaoLong-Taiwan/longshang-newapi) 是由 [XiaoLong-Taiwan](https://github.com/XiaoLong-Taiwan) 开发和维护的个人分支，原始上游为 [QuantumNous/New API](https://github.com/QuantumNous/new-api)。本分支于 2026-12-09 更新仓库、部署及问题反馈入口。
 
 <p align="center">
   <strong>简体中文</strong> |
@@ -15,14 +17,14 @@
 </p>
 
 <p align="center">
-  <a href="https://raw.githubusercontent.com/Calcium-Ion/new-api/main/LICENSE">
-    <img src="https://img.shields.io/github/license/Calcium-Ion/new-api?color=brightgreen" alt="license">
-  </a><!--
-  --><a href="https://github.com/Calcium-Ion/new-api/releases/latest">
-    <img src="https://img.shields.io/github/v/release/Calcium-Ion/new-api?color=brightgreen&include_prereleases" alt="release">
-  </a><!--
-  --><a href="https://hub.docker.com/r/CalciumIon/new-api">
-    <img src="https://img.shields.io/badge/docker-dockerHub-blue" alt="docker">
+  <a href="./LICENSE">
+    <img src="https://img.shields.io/badge/license-AGPLv3-brightgreen" alt="license">
+  </a>
+  <a href="https://github.com/XiaoLong-Taiwan/longshang-newapi/releases">
+    <img src="https://img.shields.io/github/v/release/XiaoLong-Taiwan/longshang-newapi?color=brightgreen&include_prereleases" alt="release">
+  </a>
+  <a href="https://github.com/users/XiaoLong-Taiwan/packages/container/package/longshang-newapi">
+    <img src="https://img.shields.io/badge/docker-ghcr.io-blue" alt="docker">
   </a>
   <a href="https://atomgit.com/QuantumNous/new-api" target="_blank">
     <img alt="AtomGit G-Star" src="https://atomgit.com/QuantumNous/new-api/star/badge.svg"/>
@@ -89,7 +91,7 @@ New API 是面向应用、Agent 和团队的自托管 AI 网关。将不同厂�
 
 ---
 
-## 🤝 我们信任的合作伙伴
+## 🤝 上游项目合作伙伴
 
 <p align="center">
   <em>排名不分先后</em>
@@ -124,7 +126,7 @@ New API 是面向应用、Agent 和团队的自托管 AI 网关。将不同厂�
 </p>
 
 <p align="center">
-  <strong>感谢 <a href="https://www.jetbrains.com/?from=new-api">JetBrains</a> 为本项目提供免费的开源开发许可证</strong>
+  <strong>感谢 <a href="https://www.jetbrains.com/?from=new-api">JetBrains</a> 为上游项目提供免费的开源开发许可证</strong>
 </p>
 
 ---
@@ -164,6 +166,8 @@ New API 是面向应用、Agent 和团队的自托管 AI 网关。将不同厂�
 
 ### 使用 Docker 本地体验
 
+请在本分支的 `latest` 标签发布到 GHCR 后再部署。若镜像为私有，请先按[登录说明](./README.zh_TW.md#quick-start)登录 GHCR。
+
 以下命令使用 SQLite 启动单实例，仅监听本机端口：
 
 ```bash
@@ -172,7 +176,7 @@ docker run --name new-api -d --restart unless-stopped \
   -p 127.0.0.1:3000:3000 \
   -e TZ=Asia/Shanghai \
   -v "$(pwd)/data:/data" \
-  calciumion/new-api:latest
+  ghcr.io/xiaolong-taiwan/longshang-newapi:latest
 ```
 
 打开 [http://localhost:3000](http://localhost:3000)，按初始化向导创建管理员账号。SQLite 数据库存放在挂载的 `data` 目录中，更换容器后仍会保留。
@@ -209,8 +213,8 @@ curl --fail-with-body http://localhost:3000/v1/responses \
 仓库的 [Compose 配置](./docker-compose.yml) 默认启动 **New API + PostgreSQL + Redis**，并提供 MySQL 和独立 ClickHouse 日志库的配置示例。
 
 ```bash
-git clone https://github.com/QuantumNous/new-api.git
-cd new-api
+git clone https://github.com/XiaoLong-Taiwan/longshang-newapi.git
+cd longshang-newapi
 ```
 
 启动前编辑 `docker-compose.yml`：同时替换数据库、Redis 服务及对应连接串中的示例密码，并设置固定的随机 `SESSION_SECRET`（可用 `openssl rand -hex 32` 生成）。通过 HTTPS 访问控制台时，设置 `SESSION_COOKIE_SECURE=true`，并在 `SESSION_COOKIE_TRUSTED_URL` 中填写控制台对外的精确 HTTPS Origin。
@@ -244,7 +248,9 @@ docker compose logs -f new-api
 
 正式部署时使用 HTTPS，并配置反向代理支持流式响应与 WebSocket 升级。持久化并备份数据库和挂载数据。多节点必须共用主数据库和鉴权密钥；独立 Redis 或内存限流器会按节点分别计数。不同拓扑下的会话传播行为见鉴权文档。
 
-从[发布页](https://github.com/QuantumNous/new-api/releases)选择明确的镜像版本，阅读升级说明并先备份再升级。`latest` 会随发布构建变化；已有实例应按实际版本评估迁移与兼容性。
+从[发布页](https://github.com/XiaoLong-Taiwan/longshang-newapi/releases)选择明确的镜像版本，阅读升级说明并先备份再升级。`latest` 会随发布构建变化；已有实例应按实际版本评估迁移与兼容性。
+
+同步上游、版本命名及发布步骤见[同步上游与发布版本](./README.zh_TW.md#upstream-sync)。
 
 <a id="development"></a>
 
@@ -290,10 +296,10 @@ bun run dev -- --port 5173
 
 | 资源 | 入口 |
 | --- | --- |
-| 官方文档 | [使用指南](https://docs.newapi.ai/zh/docs) · [安装部署](https://docs.newapi.ai/zh/docs/installation) · [API 参考](https://docs.newapi.ai/zh/docs/api) |
-| 项目导读 | [DeepWiki](https://deepwiki.com/QuantumNous/new-api) |
-| 使用问题与交流 | [常见问题](https://docs.newapi.ai/zh/docs/support/faq) · [社区渠道](https://docs.newapi.ai/zh/docs/support/community-interaction) |
-| 缺陷与功能建议 | [GitHub Issues](https://github.com/QuantumNous/new-api/issues) |
+| 上游官方文档 | [使用指南](https://docs.newapi.ai/zh/docs) · [安装部署](https://docs.newapi.ai/zh/docs/installation) · [API 参考](https://docs.newapi.ai/zh/docs/api) |
+| 上游项目导读 | [DeepWiki](https://deepwiki.com/QuantumNous/new-api) |
+| 上游常见问题与社区 | [常见问题](https://docs.newapi.ai/zh/docs/support/faq) · [社区渠道](https://docs.newapi.ai/zh/docs/support/community-interaction) |
+| 本分支的缺陷与功能建议 | [GitHub Issues](https://github.com/XiaoLong-Taiwan/longshang-newapi/issues) |
 | 安全漏洞 | 按[安全政策](./.github/SECURITY.md)进行私下报告 |
 
 反馈问题时请附上版本、部署方式、复现步骤及脱敏日志。欢迎贡献文档、翻译、渠道适配和有针对性的回归测试。
@@ -326,13 +332,13 @@ bun run dev -- --port 5173
 
 本项目为开源项目，在 [One API](https://github.com/songquanpeng/one-api)（MIT 许可证）的基础上进行二次开发。
 
-如果您所在的组织政策不允许使用 AGPLv3 许可的软件，或您希望规避 AGPLv3 的开源义务，请发送邮件至：[support@quantumnous.com](mailto:support@quantumnous.com)
+原项目的授权问题请联系上游团队 [support@quantumnous.com](mailto:support@quantumnous.com)。
 
 署名及依赖声明见 [NOTICE](./NOTICE) 和[第三方许可证](./THIRD-PARTY-LICENSES.md)。
 
 ---
 
-## 🌟 Star History
+## 🌟 上游项目 Star 历史
 
 <div align="center">
 
@@ -348,8 +354,8 @@ bun run dev -- --port 5173
 
 如果这个项目对你有帮助，欢迎给我们一个 ⭐️ Star！
 
-**[官方文档](https://docs.newapi.ai/zh/docs)** • **[问题反馈](https://github.com/Calcium-Ion/new-api/issues)** • **[最新发布](https://github.com/Calcium-Ion/new-api/releases)**
+**[上游官方文档](https://docs.newapi.ai/zh/docs)** • **[本分支问题反馈](https://github.com/XiaoLong-Taiwan/longshang-newapi/issues)** • **[本分支发布版本](https://github.com/XiaoLong-Taiwan/longshang-newapi/releases)**
 
-<sub>Built with ❤️ by QuantumNous</sub>
+<sub>个人分支由 XiaoLong-Taiwan 维护。原始 New API 由 QuantumNous 与贡献者开发。</sub>
 
 </div>

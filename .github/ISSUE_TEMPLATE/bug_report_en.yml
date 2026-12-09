@@ -16,8 +16,9 @@ body:
       label: Read This First
       description: GitHub markdown instructions are not included in the submitted issue. This section is written into the issue body. Do not delete or clear it.
       value: |
-        - Docs: https://docs.newapi.ai/
-        - Usage questions first: https://deepwiki.com/QuantumNous/new-api
+        - Use this form to report bugs in the LongShang New API fork. Report security vulnerabilities privately under the [fork's security policy](https://github.com/XiaoLong-Taiwan/longshang-newapi/security/policy).
+        - Official upstream docs: https://docs.newapi.ai/
+        - Upstream project guide: https://deepwiki.com/QuantumNous/new-api
         - Do not report issues when pass-through is enabled; pass-through sends content as-is and does not go through new-api processing logic.
         - State facts and evidence concisely. Do not paste unfiltered AI-generated text in the issue body or in later comments.
         - Relay reports must first establish that the issue occurs in the new-api layer. Use equivalent redacted requests to compare the direct upstream result with the result through new-api, including response status, error body, and server logs. Reports that skip this comparison or only show an upstream error are not accepted.
@@ -31,11 +32,11 @@ body:
     id: deployment-source
     attributes:
       label: Deployment source
-      description: Select the source of the newapi instance where the issue occurs. Third-party services and forks not reproduced against the unmodified repository are outside this project's support scope.
+      description: Select the source of the LongShang New API instance where the issue occurs.
       options:
-        - Repository release / official image (self-hosted)
-        - Repository main branch source (self-built)
-        - Modified fork (must first be reproduced against the unmodified repository)
+        - This fork's GitHub release or GHCR image (self-hosted)
+        - This fork's main branch source (self-built)
+        - Local changes to this fork (first reproduce on a version published by this fork)
         - Third-party hosting site, relay, or API service (contact its operator)
     validations:
       required: true
@@ -53,7 +54,7 @@ body:
     attributes:
       label: Submission Checks
       options:
-        - label: "**Non-duplicate issue:** I have searched existing [Issues](https://github.com/QuantumNous/new-api/issues?q=is%3Aissue) and confirmed there are no similar issues."
+        - label: "**Non-duplicate issue:** I have searched existing [Issues](https://github.com/XiaoLong-Taiwan/longshang-newapi/issues?q=is%3Aissue) and confirmed there are no similar issues."
           required: true
         - label: "**Read this first:** I have fully read the section above, reviewed the docs at https://docs.newapi.ai/ and the project README, and asked AI first, confirming this is not a usage, configuration, or integration question."
           required: true

@@ -22,10 +22,16 @@ var (
 	LogDir       = flag.String("log-dir", "./logs", "specify the log directory")
 )
 
+const (
+	forkSourceURL  = "https://github.com/XiaoLong-Taiwan/longshang-newapi"
+	forkMaintainer = "XiaoLong-Taiwan"
+)
+
 func printHelp() {
-	fmt.Println("NewAPI(Based OneAPI) " + Version + " - The next-generation LLM gateway and AI asset management system supports multiple languages.")
+	fmt.Println("LongShang New API " + Version + " - A personal fork of New API.")
+	fmt.Println("Maintainer: " + forkMaintainer + " - " + forkSourceURL)
+	fmt.Println("Upstream Project: New API by QuantumNous - https://github.com/QuantumNous/new-api")
 	fmt.Println("Original Project: OneAPI by JustSong - https://github.com/songquanpeng/one-api")
-	fmt.Println("Maintainer: QuantumNous - https://github.com/QuantumNous/new-api")
 	fmt.Println("Usage: newapi [--port <port>] [--log-dir <log directory>] [--version] [--help]")
 }
 
@@ -144,6 +150,7 @@ func InitEnv() {
 	SearchRateLimitNum = GetEnvOrDefault("SEARCH_RATE_LIMIT", 10)
 	SearchRateLimitDuration = int64(GetEnvOrDefault("SEARCH_RATE_LIMIT_DURATION", 60))
 	initConstantEnv()
+	SysLog("LongShang New API fork maintained by " + forkMaintainer + " - " + forkSourceURL)
 }
 
 func initUserSessionSettings() {
