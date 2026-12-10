@@ -44,9 +44,11 @@ jobs:
           SHORT_SHA=$(git rev-parse --short=12 HEAD)
           VERSION="$TAG_PREFIX-$(date -u +'%Y%m%d')-$SHORT_SHA"
 
-          echo "sha=$SHA" >> "$GITHUB_OUTPUT"
-          echo "tag_prefix=$TAG_PREFIX" >> "$GITHUB_OUTPUT"
-          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          {
+            echo "sha=$SHA"
+            echo "tag_prefix=$TAG_PREFIX"
+            echo "version=$VERSION"
+          } >> "$GITHUB_OUTPUT"
           echo "Prepared Docker tags for $BRANCH_NAME at $SHORT_SHA"
 
   build_single_arch:
@@ -94,7 +96,7 @@ jobs:
         with:
           images: ${{ env.IMAGE_NAME }}
           labels: |
-            org.opencontainers.image.source=https://github.com/XiaoLong-Taiwan/LONGSHANG-NEWAPI
+            org.opencontainers.image.source=https://github.com/xiaolong-taiwan/longshang-newapi
             org.opencontainers.image.authors=XiaoLong-Taiwan
             org.opencontainers.image.vendor=XiaoLong-Taiwan
             org.opencontainers.image.revision=${{ needs.prepare.outputs.sha }}

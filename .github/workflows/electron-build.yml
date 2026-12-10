@@ -12,7 +12,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: 'Fork version for an untagged build (e.g. v1.0.0-rc.52.1)'
+        description: 'Fork version for an untagged build (e.g. v1.0.0-rc.52.1). Dispatch on a non-alpha tag to publish to GitHub Releases.'
         required: false
         type: string
 
