@@ -18,6 +18,10 @@ import (
 
 // DecideRelayRetry is the single retry decision for relay attempts. The reason
 // is recorded in the request policy decision events of the log details.
+func IsFirstStreamOutputTimeout(err *types.NewAPIError) bool {
+	return err != nil && err.GetErrorCode() == types.ErrorCodeChannelResponseTimeExceeded && err.StatusCode == http.StatusGatewayTimeout
+}
+
 func DecideRelayRetry(c *gin.Context, err *types.NewAPIError, retryTimes int) PolicyDecision {
 	if err == nil {
 		return PolicyDecision{Action: "stop", Reason: "request_completed", Source: "system"}
@@ -38,6 +42,12 @@ func DecideRelayRetry(c *gin.Context, err *types.NewAPIError, retryTimes int) Po
 	}
 	if types.IsSkipRetryError(err) {
 		return PolicyDecision{Action: "stop", Reason: "non_retryable_error", Source: "system"}
+	}
+	if firstOutputTimeout {
+		if c.Request != nil && c.Request.Context().Err() != nil {
+			return PolicyDecision{Action: "stop", Reason: "client_canceled", Source: "client"}
+		}
+		return PolicyDecision{Action: "retry", Reason: "first_output_timeout_next_channel", Source: "system"}
 	}
 	if retryTimes <= 0 {
 		return PolicyDecision{Action: "stop", Reason: "attempt_budget_exhausted", Source: "global"}
@@ -97,6 +107,10 @@ func RecordRelayErrorLog(c *gin.Context, channelId int, err *types.NewAPIError, 
 	other.SetPublic("error_code", err.GetErrorCode())
 	other.SetPublic("status_code", err.StatusCode)
 	AppendRelayLogAdminInfo(c, relayInfo, other)
+	appendStreamStatus(relayInfo, other)
+	if relayInfo != nil && relayInfo.IsStream && relayInfo.HasSendResponse() {
+		other.SetPublic("frt", float64(relayInfo.FirstResponseTime.UnixMilli()-relayInfo.StartTime.UnixMilli()))
+	}
 	appendRequestPluginRecord(relayInfo, other)
 	AppendResponseModelLogInfo(relayInfo, other)
 	AppendTaskPluginContextAuditInfo(c, other)

@@ -604,6 +604,9 @@ func sendRequest(c *gin.Context, req *http.Request, info *common.RelayInfo, outp
 	if resp == nil {
 		return nil, errors.New("resp is nil")
 	}
+	if outputTimeout > 0 && resp.StatusCode == http.StatusOK {
+		helper.StopStreamKeepAlive(c)
+	}
 	if common2.DebugEnabled {
 		policy := service.NormalizeHTTPTransportPolicy(info.ChannelSetting)
 		logger.LogDebug(c, "http transport negotiated: host=%s protocol=%s shards=%d policy=%s negotiated=%s",

@@ -71,8 +71,15 @@ func AppendRelayLogAdminInfo(ctx *gin.Context, relayInfo *relaycommon.RelayInfo,
 	if ctx == nil || other == nil {
 		return
 	}
-	other.SetAdmin("use_channel", ctx.GetStringSlice("use_channel"))
+	usedChannels := ctx.GetStringSlice("use_channel")
+	other.SetAdmin("use_channel", usedChannels)
+	if len(usedChannels) > 1 {
+		other.SetAdmin("channel_switched", true)
+	}
 	if relayInfo != nil {
+		if relayInfo.IsStream && !relayInfo.HasSendResponse() {
+			other.SetAdmin("first_token_missing", true)
+		}
 		if billingModel := relayInfo.GetBillingModelName(); billingModel != "" && billingModel != relayInfo.OriginModelName {
 			other.SetAdmin("billing_model", billingModel)
 		}
