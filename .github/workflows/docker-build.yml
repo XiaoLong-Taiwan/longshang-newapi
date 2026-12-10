@@ -78,7 +78,7 @@ jobs:
         with:
           images: ${{ env.IMAGE_NAME }}
           labels: |
-            org.opencontainers.image.source=https://github.com/XiaoLong-Taiwan/LONGSHANG-NEWAPI
+            org.opencontainers.image.source=https://github.com/xiaolong-taiwan/longshang-newapi
             org.opencontainers.image.authors=XiaoLong-Taiwan
             org.opencontainers.image.vendor=XiaoLong-Taiwan
             org.opencontainers.image.version=${{ env.TAG }}
