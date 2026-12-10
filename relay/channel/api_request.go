@@ -536,6 +536,19 @@ func keepUpstreamRedirectResponse(_ *http.Request, _ []*http.Request) error {
 }
 
 func doRequest(c *gin.Context, req *http.Request, info *common.RelayInfo) (*http.Response, error) {
+	var outputTimeout time.Duration
+	if waitsForFirstStreamOutput(info) {
+		outputTimeout = firstStreamOutputTimeout
+	}
+	return sendRequest(c, req, info, outputTimeout)
+}
+
+// DoRequestWithStreamConversion 讓 provider plugin 依自身協定解讀上游事件，再回傳給客戶端。
+func DoRequestWithStreamConversion(c *gin.Context, req *http.Request, info *common.RelayInfo) (*http.Response, error) {
+	return sendRequest(c, req, info, 0)
+}
+
+func sendRequest(c *gin.Context, req *http.Request, info *common.RelayInfo, outputTimeout time.Duration) (*http.Response, error) {
 	client, err := service.GetHttpClientWithProxySettings(info.ChannelSetting.Proxy, info.ChannelSetting)
 	if err != nil {
 		return nil, fmt.Errorf("new proxy http client failed: %w", err)
@@ -555,9 +568,8 @@ func doRequest(c *gin.Context, req *http.Request, info *common.RelayInfo) (*http
 			policy.String())
 	}
 
-	if info.IsStream {
+	if info.IsStream && outputTimeout == 0 {
 		helper.SetEventStreamHeaders(c)
-		// 处理流式请求的 ping 保活
 		generalSettings := operation_setting.GetGeneralSetting()
 		if generalSettings.PingIntervalEnabled && !info.DisablePing {
 			pingInterval := time.Duration(generalSettings.PingIntervalSeconds) * time.Second
@@ -567,8 +579,18 @@ func doRequest(c *gin.Context, req *http.Request, info *common.RelayInfo) (*http
 	}
 
 	common2.SetContextKey(c, appconstant.ContextKeyUpstreamRequestOrigin, req.URL.Scheme+"://"+req.URL.Host)
-	resp, err := relayClient.Do(req)
+	var resp *http.Response
+	if outputTimeout > 0 {
+		// 首字檢查完成前，延後送出下游標頭和心跳，保留重試空間。
+		resp, err = requestWithFirstStreamOutput(c.Request.Context(), &relayClient, req, outputTimeout, info.ChannelType == appconstant.ChannelTypeZhipu)
+	} else {
+		resp, err = relayClient.Do(req)
+	}
 	if err != nil {
+		var relayErr *types.NewAPIError
+		if errors.As(err, &relayErr) {
+			return nil, relayErr
+		}
 		// A url.Error quotes the request URL, whose query may carry a
 		// credential: log its operation, the host and the cause only.
 		reason := err.Error()

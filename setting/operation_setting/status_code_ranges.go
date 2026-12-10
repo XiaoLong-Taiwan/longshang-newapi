@@ -16,22 +16,16 @@ type StatusCodeRange struct {
 
 var AutomaticDisableStatusCodeRanges = []StatusCodeRange{{Start: 401, End: 401}}
 
-// Default behavior matches legacy hardcoded retry rules in controller/relay.go shouldRetry:
-// retry for 1xx, 3xx, 4xx(except 400/408), 5xx(except 504/524), and no retry for 2xx.
+// Default behavior retries 1xx, 3xx, 4xx(except 400/408), and all 5xx statuses.
 var AutomaticRetryStatusCodeRanges = []StatusCodeRange{
 	{Start: 100, End: 199},
 	{Start: 300, End: 399},
 	{Start: 401, End: 407},
 	{Start: 409, End: 499},
-	{Start: 500, End: 503},
-	{Start: 505, End: 523},
-	{Start: 525, End: 599},
+	{Start: 500, End: 599},
 }
 
-var alwaysSkipRetryStatusCodes = map[int]struct{}{
-	504: {},
-	524: {},
-}
+var alwaysSkipRetryStatusCodes = map[int]struct{}{}
 
 var alwaysSkipRetryCodes = map[types.ErrorCode]struct{}{
 	types.ErrorCodeBadResponseBody: {},
@@ -63,8 +57,34 @@ func AutomaticRetryStatusCodesFromString(s string) error {
 	if err != nil {
 		return err
 	}
+	legacyDefaults, _ := ParseHTTPStatusCodeRanges("100-199,300-399,401-407,409-499,500-503,505-523,525-599")
+	if statusCodeRangesEqual(ranges, legacyDefaults) {
+		ranges = append([]StatusCodeRange(nil), defaultAutomaticRetryStatusCodeRanges()...)
+	}
 	AutomaticRetryStatusCodeRanges = ranges
 	return nil
+}
+
+func defaultAutomaticRetryStatusCodeRanges() []StatusCodeRange {
+	return []StatusCodeRange{
+		{Start: 100, End: 199},
+		{Start: 300, End: 399},
+		{Start: 401, End: 407},
+		{Start: 409, End: 499},
+		{Start: 500, End: 599},
+	}
+}
+
+func statusCodeRangesEqual(left, right []StatusCodeRange) bool {
+	if len(left) != len(right) {
+		return false
+	}
+	for i := range left {
+		if left[i] != right[i] {
+			return false
+		}
+	}
+	return true
 }
 
 func IsAlwaysSkipRetryStatusCode(code int) bool {

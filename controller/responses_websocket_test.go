@@ -995,6 +995,68 @@ func TestResponsesStreamOutcomesPreserveAccounting(t *testing.T) {
 	}
 }
 
+func TestResponsesHTTPRetriesGatewayTimeoutStatusesAndReplaysRequest(t *testing.T) {
+	for _, status := range []int{http.StatusBadGateway, http.StatusGatewayTimeout, 524} {
+		t.Run(fmt.Sprint(status), func(t *testing.T) {
+			fixture := newResponsesWSBillingTest(t, `tier("request", fixed(0.002))`, func(*websocket.Conn, *http.Request) {})
+			oldRetries := common.RetryTimes
+			common.RetryTimes = 1
+			t.Cleanup(func() { common.RetryTimes = oldRetries })
+			var attempts atomic.Int64
+			const requestBody = `{"model":"ws-billing","input":"replayed payload"}`
+			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				body, err := io.ReadAll(r.Body)
+				if !assert.NoError(t, err) {
+					return
+				}
+				var received struct {
+					Model string `json:"model"`
+					Input string `json:"input"`
+				}
+				if !assert.NoError(t, common.Unmarshal(body, &received)) {
+					return
+				}
+				assert.Equal(t, "replayed payload", received.Input)
+				if attempts.Add(1) == 1 {
+					assert.Equal(t, "gpt-4o", received.Model)
+					assert.NotEqual(t, "Bearer fallback-key", r.Header.Get("Authorization"))
+					w.WriteHeader(status)
+					_, _ = fmt.Fprintf(w, `{"error":{"type":"server_error","code":"server_error","message":"retry me"}}`)
+					return
+				}
+				_, _ = fmt.Fprint(w, `{"id":"completed","status":"completed","usage":{"input_tokens":1000,"output_tokens":1,"total_tokens":1001}}`)
+			}))
+			t.Cleanup(upstream.Close)
+			require.NoError(t, model.DB.Model(fixture.channel).Update("base_url", upstream.URL).Error)
+			priority := int64(1)
+			fallback := &model.Channel{Name: "responses-http-retry-fallback", Key: "fallback-key", Status: common.ChannelStatusEnabled, Type: constant.ChannelTypeOpenAI, Group: "default", Models: "ws-billing", BaseURL: &upstream.URL}
+			fallback.Priority = &priority
+			require.NoError(t, fallback.Insert())
+			t.Cleanup(func() {
+				require.NoError(t, fallback.Delete())
+			})
+			request, err := http.NewRequest(http.MethodPost, fixture.gatewayURL+"/v1/responses", strings.NewReader(requestBody))
+			require.NoError(t, err)
+			request.Header.Set("Authorization", "Bearer sk-"+fixture.token.Key)
+			request.Header.Set("Content-Type", "application/json")
+			response, err := http.DefaultClient.Do(request)
+			require.NoError(t, err)
+			_, err = io.Copy(io.Discard, response.Body)
+			require.NoError(t, err)
+			require.NoError(t, response.Body.Close())
+			select {
+			case <-fixture.httpDone:
+			case <-time.After(3 * time.Second):
+				t.Fatal("HTTP request did not finish")
+			}
+			fixture.closeAndWait(t)
+			assert.Equal(t, http.StatusOK, response.StatusCode)
+			assert.Equal(t, int64(2), attempts.Load())
+			assertResponsesWSAccounting(t, fixture, []int{1000})
+		})
+	}
+}
+
 func TestResponsesHTTPHealthCountsFinalResult(t *testing.T) {
 	for _, tc := range []struct {
 		name, code            string

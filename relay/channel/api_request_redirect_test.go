@@ -2,15 +2,21 @@ package channel
 
 import (
 	"bytes"
+	"context"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
+	"github.com/QuantumNous/new-api/relay/constant"
+	"github.com/QuantumNous/new-api/relaykit/types"
 	"github.com/QuantumNous/new-api/service"
+	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -85,4 +91,234 @@ func TestDoRequestReturnsUpstreamRedirectWithoutFollowing(t *testing.T) {
 	}
 
 	assert.Equal(t, originalRedirectPolicy, reflect.ValueOf(sharedClient.CheckRedirect).Pointer(), "the cached client must not be mutated")
+}
+
+func TestFirstStreamOutputTimeoutLeavesDownstreamAndNextAttemptUsable(t *testing.T) {
+	service.InitHttpClient()
+	settings := operation_setting.GetGeneralSetting()
+	oldSettings := *settings
+	t.Cleanup(func() { *settings = oldSettings })
+	settings.PingIntervalEnabled = true
+	settings.PingIntervalSeconds = 1
+	const successfulStream = ": upstream heartbeat\r\n\r\ndata: {\"choices\":[{\"delta\":{\"role\":\"assistant\"}}]}\r\n\r\ndata: {\"choices\":[{\"delta\":{\"content\":\"hello\"}}]}\n\ndata: [DONE]\n\n"
+	success := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream; charset=utf-8")
+		_, _ = io.WriteString(w, successfulStream)
+	}))
+	defer success.Close()
+
+	for _, tc := range []struct{ name, prefix string }{
+		{name: "waiting for headers"},
+		{name: "metadata and heartbeat", prefix: ": keepalive\n\ndata: {\"choices\":[{\"delta\":{\"role\":\"assistant\"}}]}\n\ndata: {\"choices\":[],\"usage\":{\"total_tokens\":17}}\n\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			upstreamCanceled := make(chan struct{})
+			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				defer close(upstreamCanceled)
+				if tc.prefix == "" {
+					<-r.Context().Done()
+					return
+				}
+				w.Header().Set("Content-Type", "text/event-stream")
+				_, _ = io.WriteString(w, tc.prefix)
+				w.(http.Flusher).Flush()
+				ticker := time.NewTicker(50 * time.Millisecond)
+				defer ticker.Stop()
+				for {
+					select {
+					case <-r.Context().Done():
+						return
+					case <-ticker.C:
+						_, _ = io.WriteString(w, ": keepalive\n\n")
+						w.(http.Flusher).Flush()
+					}
+				}
+			}))
+			defer upstream.Close()
+
+			recorder := httptest.NewRecorder()
+			c, _ := gin.CreateTestContext(recorder)
+			c.Request = httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
+			info := &relaycommon.RelayInfo{IsStream: true, RelayMode: constant.RelayModeChatCompletions, ChannelMeta: &relaycommon.ChannelMeta{}}
+			req, err := http.NewRequest(http.MethodPost, upstream.URL, nil)
+			require.NoError(t, err)
+			timeout := 200 * time.Millisecond
+			if tc.prefix != "" {
+				timeout = 1200 * time.Millisecond // allow the configured downstream heartbeat to fire if enabled
+			}
+			resp, err := sendRequest(c, req, info, timeout)
+			require.Nil(t, resp)
+			require.Error(t, err)
+			relayErr := types.NewOpenAIError(err, types.ErrorCodeDoRequestFailed, http.StatusInternalServerError)
+			require.Equal(t, http.StatusGatewayTimeout, relayErr.StatusCode)
+			assert.Equal(t, types.ErrorCodeChannelResponseTimeExceeded, relayErr.GetErrorCode())
+			assert.Equal(t, "retry", service.DecideRelayRetry(c, relayErr, 1).Action)
+			assert.False(t, c.Writer.Written())
+			assert.Empty(t, recorder.Body.String())
+			assert.Empty(t, recorder.Header().Get("Content-Type"))
+			assert.NoError(t, c.Request.Context().Err())
+			select {
+			case <-upstreamCanceled:
+			case <-time.After(2 * time.Second):
+				t.Fatal("upstream request was not canceled")
+			}
+
+			req, err = http.NewRequest(http.MethodPost, success.URL, nil)
+			require.NoError(t, err)
+			resp, err = doRequest(c, req, info)
+			require.NoError(t, err)
+			defer resp.Body.Close()
+			body, err := io.ReadAll(resp.Body)
+			require.NoError(t, err)
+			assert.Equal(t, successfulStream, string(body))
+		})
+	}
+}
+
+func TestFirstStreamOutputClientCancellationDoesNotRetry(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = io.WriteString(w, ": waiting\n\n")
+		w.(http.Flusher).Flush()
+		cancel()
+		<-r.Context().Done()
+	}))
+	defer upstream.Close()
+	req, err := http.NewRequest(http.MethodPost, upstream.URL, nil)
+	require.NoError(t, err)
+	resp, err := requestWithFirstStreamOutput(ctx, upstream.Client(), req, time.Minute, false)
+	require.Nil(t, resp)
+	require.ErrorIs(t, err, context.Canceled)
+	assert.True(t, types.IsSkipRetryError(types.NewOpenAIError(err, types.ErrorCodeDoRequestFailed, http.StatusInternalServerError)))
+}
+
+func TestFirstStreamOutputBodyCloseCancelsUpstream(t *testing.T) {
+	upstreamCanceled := make(chan struct{})
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		defer close(upstreamCanceled)
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = io.WriteString(w, "data: {\"choices\":[{\"delta\":{\"content\":\"hello\"}}]}\n\n")
+		w.(http.Flusher).Flush()
+		<-r.Context().Done()
+	}))
+	defer upstream.Close()
+	req, err := http.NewRequest(http.MethodPost, upstream.URL, nil)
+	require.NoError(t, err)
+	resp, err := requestWithFirstStreamOutput(req.Context(), upstream.Client(), req, time.Second, false)
+	require.NoError(t, err)
+	require.NoError(t, resp.Body.Close())
+	select {
+	case <-upstreamCanceled:
+	case <-time.After(time.Second):
+		t.Fatal("closing the replayable response body did not cancel the upstream")
+	}
+}
+
+func TestFirstStreamOutputPreservesResponseAfterGate(t *testing.T) {
+	for _, tc := range []struct {
+		name, mediaType, prefix string
+		status                  int
+	}{
+		{name: "valid output", mediaType: "text/event-stream", status: 200, prefix: "data: {\"choices\":[{\"delta\":{\"content\":\"hello\"}}]}\n\n"},
+		{name: "valid terminal without output", mediaType: "text/event-stream", status: 200, prefix: "data: [DONE]\n\n"},
+		{name: "JSON bypasses gate", mediaType: "application/json", status: 200, prefix: `{"message":"hello"}`},
+		{name: "502 uses status policy", mediaType: "text/event-stream", status: 502},
+		{name: "504 uses status policy", mediaType: "text/event-stream", status: 504},
+		{name: "524 uses status policy", mediaType: "text/event-stream", status: 524},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			release := make(chan struct{})
+			const tail = "more upstream data"
+			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", tc.mediaType)
+				w.WriteHeader(tc.status)
+				_, _ = io.WriteString(w, tc.prefix)
+				w.(http.Flusher).Flush()
+				select {
+				case <-release:
+					_, _ = io.WriteString(w, tail)
+				case <-r.Context().Done():
+				}
+			}))
+			defer upstream.Close()
+			req, err := http.NewRequest(http.MethodPost, upstream.URL, nil)
+			require.NoError(t, err)
+			const timeout = 400 * time.Millisecond
+			resp, err := requestWithFirstStreamOutput(req.Context(), upstream.Client(), req, timeout, false)
+			require.NoError(t, err)
+			defer resp.Body.Close()
+			assert.Equal(t, tc.status, resp.StatusCode)
+			// Send the tail after the deadline to exercise cancellation after release.
+			timer := time.AfterFunc(timeout, func() { close(release) })
+			defer timer.Stop()
+			body, err := io.ReadAll(resp.Body)
+			require.NoError(t, err)
+			assert.Equal(t, tc.prefix+tail, string(body))
+		})
+	}
+}
+
+func TestFirstStreamOutputPrefixIsBounded(t *testing.T) {
+	upstreamCanceled := make(chan struct{})
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		defer close(upstreamCanceled)
+		w.Header().Set("Content-Type", "text/event-stream")
+		chunk := []byte(":" + strings.Repeat(" ", (32<<10)-2) + "\n")
+		for range 1 + maxFirstStreamMetadata/len(chunk) {
+			if _, err := w.Write(chunk); err != nil {
+				return
+			}
+			w.(http.Flusher).Flush()
+		}
+		<-r.Context().Done()
+	}))
+	defer upstream.Close()
+	req, err := http.NewRequest(http.MethodPost, upstream.URL, nil)
+	require.NoError(t, err)
+	resp, err := requestWithFirstStreamOutput(req.Context(), upstream.Client(), req, time.Second, false)
+	require.Nil(t, resp)
+	require.Error(t, err)
+	assert.Equal(t, http.StatusBadGateway, types.NewOpenAIError(err, types.ErrorCodeDoRequestFailed, http.StatusInternalServerError).StatusCode)
+	select {
+	case <-upstreamCanceled:
+	case <-time.After(time.Second):
+		t.Fatal("oversized prefix did not cancel the upstream")
+	}
+}
+
+func TestFirstStreamOutputProtocolFrames(t *testing.T) {
+	for _, tc := range []struct {
+		name, event, data string
+		ready             bool
+	}{
+		{name: "OpenAI role", data: `{"choices":[{"delta":{"role":"assistant","content":""}}]}`},
+		{name: "OpenAI usage", data: `{"choices":[],"usage":{"total_tokens":42}}`},
+		{name: "OpenAI text", data: `{"choices":[{"text":" "}]}`, ready: true},
+		{name: "OpenAI reasoning", data: `{"choices":[{"delta":{"reasoning_content":"step"}}]}`, ready: true},
+		{name: "OpenAI tool call", data: `{"choices":[{"delta":{"tool_calls":[{"function":{"name":"search"}}]}}]}`, ready: true},
+		{name: "OpenAI final choice", data: `{"choices":[{"delta":{},"finish_reason":"stop"}]}`, ready: true},
+		{name: "Claude ping", data: `{"type":"ping"}`},
+		{name: "Claude message start", data: `{"type":"message_start","message":{"role":"assistant","usage":{"input_tokens":10}}}`},
+		{name: "Claude empty text block", data: `{"type":"content_block_start","content_block":{"type":"text","text":""}}`},
+		{name: "Claude empty block stop", data: `{"type":"content_block_stop"}`},
+		{name: "empty SSE event", event: "message"},
+		{name: "Claude tool block", data: `{"type":"content_block_start","content_block":{"type":"tool_use","name":"search","input":{}}}`, ready: true},
+		{name: "Claude zero output terminal", event: "message_stop", data: `{}`, ready: true},
+		{name: "Responses created", data: `{"type":"response.created","response":{"output":[]}}`},
+		{name: "Responses in progress", data: `{"type":"response.in_progress","response":{"output":[]}}`},
+		{name: "Responses reasoning placeholder", data: `{"type":"response.output_item.added","item":{"type":"reasoning","summary":[]}}`},
+		{name: "Responses reasoning", data: `{"type":"response.reasoning_summary_text.delta","delta":"step"}`, ready: true},
+		{name: "Responses media", data: `{"type":"response.image_generation_call.partial_image","partial_image_b64":"AA=="}`, ready: true},
+		{name: "Responses failure", data: `{"type":"response.failed","response":{"error":{"message":"busy"}}}`, ready: true},
+		{name: "Gemini usage", data: `{"usageMetadata":{"totalTokenCount":42},"candidates":[{"content":{"role":"model","parts":[]}}]}`},
+		{name: "Gemini media", data: `{"candidates":[{"content":{"parts":[{"inlineData":{"mimeType":"image/png","data":"AA=="}}]}}]}`, ready: true},
+		{name: "Gemini terminal", data: `{"candidates":[{"finishReason":"SAFETY"}]}`, ready: true},
+		{name: "upstream error", data: `{"error":{"message":"failed"}}`, ready: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			assert.Equal(t, tc.ready, releasesFirstStreamOutput(tc.event, strings.TrimSpace(tc.data)))
+		})
+	}
 }

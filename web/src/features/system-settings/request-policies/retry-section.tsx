@@ -74,7 +74,7 @@ export function RetrySection() {
                 />
               </FormControl>
               <FormDescription>
-                {t('2xx, 504 and 524 are always excluded.')}
+                {t('Accepts comma-separated status codes and inclusive ranges.')}
               </FormDescription>
               <FormMessage />
             </FormItem>

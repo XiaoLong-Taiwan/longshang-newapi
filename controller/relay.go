@@ -176,13 +176,14 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 		}
 	}()
 
-	generalSettings := operation_setting.GetGeneralSetting()
-	if relayFormat == types.RelayFormatClaude && relayInfo.IsStream && generalSettings.PingIntervalEnabled {
-		stopKeepAlive := helper.StartStreamKeepAlive(c, time.Duration(generalSettings.PingIntervalSeconds)*time.Second)
-		defer stopKeepAlive()
+	stopPreparationPing := func() {}
+	if settings := operation_setting.GetGeneralSetting(); relayFormat == types.RelayFormatClaude && relayInfo.IsStream && settings.PingIntervalEnabled && !relayInfo.DisablePing {
+		stopPreparationPing = helper.StartStreamKeepAlive(c, time.Duration(settings.PingIntervalSeconds)*time.Second)
+		defer stopPreparationPing()
 	}
-
-	if newAPIError = relay.PrepareRequestBilling(c, relayInfo); newAPIError != nil {
+	newAPIError = relay.PrepareRequestBilling(c, relayInfo)
+	stopPreparationPing()
+	if newAPIError != nil {
 		return
 	}
 	defer func() {

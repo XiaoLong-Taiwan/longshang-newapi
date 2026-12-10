@@ -165,7 +165,12 @@ func (a *Adaptor) sendStep(c *gin.Context, info *relaycommon.RelayInfo, step jsp
 	if err = a.sign(c.Request.Context(), info, req.Method, req.URL, req.Header); err != nil {
 		return nil, fmt.Errorf("sign request failed: %w", err)
 	}
-	resp, err := channel.DoRequest(c, req, info)
+	// 自訂轉換的上游事件可能不符合原生協定，交由插件判斷其內容。
+	send := channel.DoRequestWithStreamConversion
+	if step.NativeResponse {
+		send = channel.DoRequest
+	}
+	resp, err := send(c, req, info)
 	if err != nil {
 		return nil, fmt.Errorf("do request failed: %w", err)
 	}

@@ -2,6 +2,7 @@ package service
 
 import (
 	"errors"
+	"net/http"
 	"slices"
 	"sync"
 	"time"
@@ -104,6 +105,8 @@ func (s *RequestPolicyState) BeginAttempt(channel *model.Channel, group string) 
 // that wraps another relay error takes that error's source.
 func RelayErrorSource(err *types.NewAPIError) string {
 	switch {
+	case err.GetErrorCode() == types.ErrorCodeChannelResponseTimeExceeded && err.StatusCode == http.StatusGatewayTimeout:
+		return "transport"
 	case types.IsChannelError(err):
 		return "channel"
 	case err.GetErrorCode() == types.ErrorCodeDoRequestFailed:
