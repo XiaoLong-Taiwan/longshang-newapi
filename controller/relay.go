@@ -100,6 +100,12 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 	}()
 
 	defer func() {
+		if c.Request.Context().Err() != nil {
+			if newAPIError != nil {
+				service.RecordRequestPolicyTermination(c, newAPIError)
+			}
+			return
+		}
 		if newAPIError != nil {
 			service.RecordRequestPolicyTermination(c, newAPIError)
 			logger.LogError(c, common.LogText("relay error: %s", common.LocalLogPreview(newAPIError.Error())))
@@ -262,6 +268,9 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 
 		newAPIError = service.NormalizeViolationFeeError(newAPIError)
 		relayInfo.LastError = newAPIError
+		if c.Request.Context().Err() != nil {
+			break
+		}
 
 		decision := service.DecideRelayRetry(c, newAPIError, common.RetryTimes-retryParam.GetRetry())
 		if decision.Action == "retry" && service.IsFirstStreamOutputTimeout(newAPIError) && c.Request.Context().Err() == nil {

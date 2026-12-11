@@ -1,6 +1,7 @@
 package service
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -229,6 +230,12 @@ func TestDecideRelayRetryReasons(t *testing.T) {
 			c.Set(ginKeyChannelAffinitySkipRetry, true)
 			RequestPolicy(c).SessionModeSource = "global"
 		}, want: PolicyDecision{Action: "stop", Reason: "strict_session", Source: "global"}},
+		{name: "upstream context canceled retries while client is connected", err: types.NewError(context.Canceled, types.ErrorCodeDoRequestFailed), retries: 0, want: PolicyDecision{Action: "retry", Reason: "upstream_request_canceled", Source: "transport"}},
+		{name: "client context canceled stops retry", err: types.NewError(context.Canceled, types.ErrorCodeDoRequestFailed), retries: 1, setup: func(c *gin.Context) {
+			requestContext, cancel := context.WithCancel(context.Background())
+			c.Request = httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil).WithContext(requestContext)
+			cancel()
+		}, want: PolicyDecision{Action: "stop", Reason: "client_canceled", Source: "client"}},
 		{name: "nil error", retries: 1, want: PolicyDecision{Action: "stop", Reason: "request_completed", Source: "system"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

@@ -1,6 +1,8 @@
 package service
 
 import (
+	"context"
+	"errors"
 	"net/http"
 	"time"
 
@@ -25,6 +27,12 @@ func IsFirstStreamOutputTimeout(err *types.NewAPIError) bool {
 func DecideRelayRetry(c *gin.Context, err *types.NewAPIError, retryTimes int) PolicyDecision {
 	if err == nil {
 		return PolicyDecision{Action: "stop", Reason: "request_completed", Source: "system"}
+	}
+	if errors.Is(err, context.Canceled) {
+		if c.Request == nil || c.Request.Context().Err() == nil {
+			return PolicyDecision{Action: "retry", Reason: "upstream_request_canceled", Source: "transport"}
+		}
+		return PolicyDecision{Action: "stop", Reason: "client_canceled", Source: "client"}
 	}
 	if ShouldSkipRetryAfterChannelAffinityFailure(c) {
 		source := RequestPolicy(c).SessionModeSource

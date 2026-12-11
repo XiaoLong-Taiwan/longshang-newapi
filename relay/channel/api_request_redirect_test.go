@@ -196,6 +196,23 @@ func TestFirstStreamOutputClientCancellationDoesNotRetry(t *testing.T) {
 	assert.True(t, types.IsSkipRetryError(types.NewOpenAIError(err, types.ErrorCodeDoRequestFailed, http.StatusInternalServerError)))
 }
 
+func TestFirstStreamOutputUpstreamCancellationIsRetryable(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	defer upstream.Close()
+	ctx, cancel := context.WithCancel(context.Background())
+	req, err := http.NewRequest(http.MethodPost, upstream.URL, nil)
+	require.NoError(t, err)
+	req = req.WithContext(ctx)
+	info := &relaycommon.RelayInfo{IsStream: true, RelayMode: constant.RelayModeChatCompletions, ChannelMeta: &relaycommon.ChannelMeta{}}
+	c, _ := gin.CreateTestContext(httptest.NewRecorder())
+	c.Request = httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
+	cancel()
+
+	_, err = sendRequest(c, req, info, 0)
+	require.ErrorIs(t, err, context.Canceled)
+	assert.False(t, types.IsSkipRetryError(err.(*types.NewAPIError)))
+}
+
 func TestFirstStreamOutputBodyCloseCancelsUpstream(t *testing.T) {
 	upstreamCanceled := make(chan struct{})
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
