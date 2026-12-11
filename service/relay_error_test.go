@@ -1,6 +1,7 @@
 package service
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -212,8 +213,8 @@ func TestDecideRelayRetryReasons(t *testing.T) {
 		{name: "success status never retries", err: upstream(http.StatusOK), retries: 1, want: PolicyDecision{Action: "stop", Reason: "system_retry_exclusion", Source: "system"}},
 		{name: "skip retry error", err: types.NewErrorWithStatusCode(errors.New("local"), types.ErrorCodeInvalidRequest, http.StatusBadRequest, types.ErrOptionWithSkipRetry()), retries: 1, want: PolicyDecision{Action: "stop", Reason: "non_retryable_error", Source: "system"}},
 		{name: "channel error retries without budget", err: types.NewError(errors.New("no key"), types.ErrorCodeChannelNoAvailableKey), retries: 0, want: PolicyDecision{Action: "retry", Reason: "channel_error", Source: "system"}},
-		{name: "first response timeout follows configured status policy", err: types.NewErrorWithStatusCode(errors.New("first response timeout"), types.ErrorCodeChannelResponseTimeExceeded, http.StatusGatewayTimeout), retries: 1, want: PolicyDecision{Action: "retry", Reason: "retry_status_matched", Source: "global"}},
-		{name: "first response timeout still honors exhausted budget", err: types.NewErrorWithStatusCode(errors.New("first response timeout"), types.ErrorCodeChannelResponseTimeExceeded, http.StatusGatewayTimeout), retries: 0, want: PolicyDecision{Action: "stop", Reason: "attempt_budget_exhausted", Source: "global"}},
+		{name: "first response timeout continues to next channel", err: types.NewErrorWithStatusCode(errors.New("first response timeout"), types.ErrorCodeChannelResponseTimeExceeded, http.StatusGatewayTimeout), retries: 1, want: PolicyDecision{Action: "retry", Reason: "first_output_timeout_next_channel", Source: "system"}},
+		{name: "first response timeout continues without retry budget", err: types.NewErrorWithStatusCode(errors.New("first response timeout"), types.ErrorCodeChannelResponseTimeExceeded, http.StatusGatewayTimeout), retries: 0, want: PolicyDecision{Action: "retry", Reason: "first_output_timeout_next_channel", Source: "system"}},
 		{name: "first response timeout honors skip retry", err: types.NewErrorWithStatusCode(errors.New("first response timeout"), types.ErrorCodeChannelResponseTimeExceeded, http.StatusGatewayTimeout, types.ErrOptionWithSkipRetry()), retries: 1, want: PolicyDecision{Action: "stop", Reason: "non_retryable_error", Source: "system"}},
 		{name: "first response timeout honors single attempt pin", err: types.NewErrorWithStatusCode(errors.New("first response timeout"), types.ErrorCodeChannelResponseTimeExceeded, http.StatusGatewayTimeout), retries: 1, setup: func(c *gin.Context) {
 			GetChannelConstraints(c).AddPin(dto.ChannelPin{ChannelId: 1, Source: dto.PinSourceToken, Rank: dto.PinRankToken, RetryMode: dto.PinRetrySingleAttempt})
@@ -229,6 +230,12 @@ func TestDecideRelayRetryReasons(t *testing.T) {
 			c.Set(ginKeyChannelAffinitySkipRetry, true)
 			RequestPolicy(c).SessionModeSource = "global"
 		}, want: PolicyDecision{Action: "stop", Reason: "strict_session", Source: "global"}},
+		{name: "upstream context canceled retries while client is connected", err: types.NewError(context.Canceled, types.ErrorCodeDoRequestFailed), retries: 0, want: PolicyDecision{Action: "retry", Reason: "upstream_request_canceled", Source: "transport"}},
+		{name: "client context canceled stops retry", err: types.NewError(context.Canceled, types.ErrorCodeDoRequestFailed), retries: 1, setup: func(c *gin.Context) {
+			requestContext, cancel := context.WithCancel(context.Background())
+			c.Request = httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil).WithContext(requestContext)
+			cancel()
+		}, want: PolicyDecision{Action: "stop", Reason: "client_canceled", Source: "client"}},
 		{name: "nil error", retries: 1, want: PolicyDecision{Action: "stop", Reason: "request_completed", Source: "system"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

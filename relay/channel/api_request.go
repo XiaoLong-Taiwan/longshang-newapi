@@ -1,6 +1,7 @@
 package channel
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -587,6 +588,12 @@ func sendRequest(c *gin.Context, req *http.Request, info *common.RelayInfo, outp
 		resp, err = relayClient.Do(req)
 	}
 	if err != nil {
+		if c.Request.Context().Err() != nil {
+			return nil, types.NewError(c.Request.Context().Err(), types.ErrorCodeDoRequestFailed, types.ErrOptionWithSkipRetry())
+		}
+		if errors.Is(err, context.Canceled) {
+			return nil, types.NewError(err, types.ErrorCodeDoRequestFailed)
+		}
 		var relayErr *types.NewAPIError
 		if errors.As(err, &relayErr) {
 			return nil, relayErr
@@ -603,6 +610,9 @@ func sendRequest(c *gin.Context, req *http.Request, info *common.RelayInfo, outp
 	}
 	if resp == nil {
 		return nil, errors.New("resp is nil")
+	}
+	if outputTimeout > 0 && resp.StatusCode == http.StatusOK {
+		helper.StopStreamKeepAlive(c)
 	}
 	if common2.DebugEnabled {
 		policy := service.NormalizeHTTPTransportPolicy(info.ChannelSetting)

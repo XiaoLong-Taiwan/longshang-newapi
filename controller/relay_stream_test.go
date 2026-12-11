@@ -169,6 +169,20 @@ func TestRelayKeepAliveAcrossUpstreamRetries(t *testing.T) {
 	require.Equal(t, int32(2), attempts.Load())
 }
 
+func TestRelayDoesNotWriteErrorAfterClientCancellation(t *testing.T) {
+	requestContext, cancel := context.WithCancel(context.Background())
+	cancel()
+	recorder := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(recorder)
+	c.Request = httptest.NewRequest(http.MethodPost, "/v1/messages", strings.NewReader(`{"model":"claude-sonnet-4-20250514","stream":true}`)).WithContext(requestContext)
+	c.Request.Header.Set("Content-Type", "application/json")
+
+	Relay(c, types.RelayFormatClaude)
+
+	assert.False(t, recorder.Flushed)
+	assert.Empty(t, recorder.Body.String())
+}
+
 func TestRelayKeepAlivePreservesValidationErrors(t *testing.T) {
 	settings := operation_setting.GetGeneralSetting()
 	previousEnabled := settings.PingIntervalEnabled

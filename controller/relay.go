@@ -100,6 +100,12 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 	}()
 
 	defer func() {
+		if c.Request.Context().Err() != nil {
+			if newAPIError != nil {
+				service.RecordRequestPolicyTermination(c, newAPIError)
+			}
+			return
+		}
 		if newAPIError != nil {
 			service.RecordRequestPolicyTermination(c, newAPIError)
 			logger.LogError(c, common.LogText("relay error: %s", common.LocalLogPreview(newAPIError.Error())))
@@ -177,12 +183,15 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 	}()
 
 	stopPreparationPing := func() {}
-	if settings := operation_setting.GetGeneralSetting(); relayFormat == types.RelayFormatClaude && relayInfo.IsStream && settings.PingIntervalEnabled && !relayInfo.DisablePing {
-		stopPreparationPing = helper.StartStreamKeepAlive(c, time.Duration(settings.PingIntervalSeconds)*time.Second)
+	if relayInfo.IsStream && !relayInfo.DisablePing {
+		pingInterval := helper.DefaultPingInterval
+		if settings := operation_setting.GetGeneralSetting(); settings.PingIntervalEnabled {
+			pingInterval = time.Duration(settings.PingIntervalSeconds) * time.Second
+		}
+		stopPreparationPing = helper.StartStreamKeepAlive(c, pingInterval)
 		defer stopPreparationPing()
 	}
 	newAPIError = relay.PrepareRequestBilling(c, relayInfo)
-	stopPreparationPing()
 	if newAPIError != nil {
 		return
 	}
@@ -199,8 +208,13 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 	}
 	relayInfo.RetryIndex = 0
 	relayInfo.LastError = nil
+	keepTryingFirstOutput := false
 
-	for ; retryParam.GetRetry() <= common.RetryTimes; retryParam.IncreaseRetry() {
+	for ; retryParam.GetRetry() <= common.RetryTimes || keepTryingFirstOutput; retryParam.IncreaseRetry() {
+		keepTryingFirstOutput = false
+		if retryParam.GetRetry() > common.RetryTimes {
+			retryParam.SetRetry(0)
+		}
 		relayInfo.StreamStatus = nil
 		relayInfo.PerformanceBusinessRejection = false
 		relayInfo.PerformanceOutputTokens = 0
@@ -209,6 +223,7 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 		if channelErr != nil {
 			logger.LogError(c, channelErr.Error())
 			newAPIError = channelErr
+			keepTryingFirstOutput = false
 			break
 		}
 		service.AppendUsedChannel(c, channel.Id)
@@ -245,6 +260,7 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 		finishReply()
 
 		if newAPIError == nil {
+			stopPreparationPing()
 			service.MarkRequestPolicySuccess(c, relayInfo.StreamStatus)
 			relayInfo.LastError = nil
 			return
@@ -252,8 +268,15 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 
 		newAPIError = service.NormalizeViolationFeeError(newAPIError)
 		relayInfo.LastError = newAPIError
+		if c.Request.Context().Err() != nil {
+			break
+		}
 
 		decision := service.DecideRelayRetry(c, newAPIError, common.RetryTimes-retryParam.GetRetry())
+		if decision.Action == "retry" && service.IsFirstStreamOutputTimeout(newAPIError) && c.Request.Context().Err() == nil {
+			keepTryingFirstOutput = true
+			decision = service.PolicyDecision{Action: "retry", Reason: "first_output_timeout_next_channel", Source: "system"}
+		}
 		service.RecordPolicyFailure(c, channel.Id, newAPIError, decision)
 		processChannelError(c, *types.NewChannelError(channel.Id, channel.Type, channel.Name, channel.ChannelInfo.IsMultiKey, common.GetContextKeyString(c, constant.ContextKeyChannelKey), channel.GetAutoBan()), newAPIError, relayInfo)
 

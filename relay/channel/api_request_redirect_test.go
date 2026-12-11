@@ -14,6 +14,7 @@ import (
 
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/relay/constant"
+	"github.com/QuantumNous/new-api/relay/helper"
 	"github.com/QuantumNous/new-api/relaykit/types"
 	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/setting/operation_setting"
@@ -144,8 +145,9 @@ func TestFirstStreamOutputTimeoutLeavesDownstreamAndNextAttemptUsable(t *testing
 			require.NoError(t, err)
 			timeout := 200 * time.Millisecond
 			if tc.prefix != "" {
-				timeout = 1200 * time.Millisecond // allow the configured downstream heartbeat to fire if enabled
+				timeout = 2200 * time.Millisecond // allow the configured downstream heartbeat to fire if enabled
 			}
+			stopKeepAlive := helper.StartStreamKeepAlive(c, 100*time.Millisecond)
 			resp, err := sendRequest(c, req, info, timeout)
 			require.Nil(t, resp)
 			require.Error(t, err)
@@ -153,9 +155,8 @@ func TestFirstStreamOutputTimeoutLeavesDownstreamAndNextAttemptUsable(t *testing
 			require.Equal(t, http.StatusGatewayTimeout, relayErr.StatusCode)
 			assert.Equal(t, types.ErrorCodeChannelResponseTimeExceeded, relayErr.GetErrorCode())
 			assert.Equal(t, "retry", service.DecideRelayRetry(c, relayErr, 1).Action)
-			assert.False(t, c.Writer.Written())
-			assert.Empty(t, recorder.Body.String())
-			assert.Empty(t, recorder.Header().Get("Content-Type"))
+			assert.True(t, c.Writer.Written())
+			assert.Contains(t, recorder.Body.String(), ": PING\n\n")
 			assert.NoError(t, c.Request.Context().Err())
 			select {
 			case <-upstreamCanceled:
@@ -167,6 +168,7 @@ func TestFirstStreamOutputTimeoutLeavesDownstreamAndNextAttemptUsable(t *testing
 			require.NoError(t, err)
 			resp, err = doRequest(c, req, info)
 			require.NoError(t, err)
+			stopKeepAlive()
 			defer resp.Body.Close()
 			body, err := io.ReadAll(resp.Body)
 			require.NoError(t, err)
@@ -192,6 +194,23 @@ func TestFirstStreamOutputClientCancellationDoesNotRetry(t *testing.T) {
 	require.Nil(t, resp)
 	require.ErrorIs(t, err, context.Canceled)
 	assert.True(t, types.IsSkipRetryError(types.NewOpenAIError(err, types.ErrorCodeDoRequestFailed, http.StatusInternalServerError)))
+}
+
+func TestFirstStreamOutputUpstreamCancellationIsRetryable(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	defer upstream.Close()
+	ctx, cancel := context.WithCancel(context.Background())
+	req, err := http.NewRequest(http.MethodPost, upstream.URL, nil)
+	require.NoError(t, err)
+	req = req.WithContext(ctx)
+	info := &relaycommon.RelayInfo{IsStream: true, RelayMode: constant.RelayModeChatCompletions, ChannelMeta: &relaycommon.ChannelMeta{}}
+	c, _ := gin.CreateTestContext(httptest.NewRecorder())
+	c.Request = httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
+	cancel()
+
+	_, err = sendRequest(c, req, info, 0)
+	require.ErrorIs(t, err, context.Canceled)
+	assert.False(t, types.IsSkipRetryError(err.(*types.NewAPIError)))
 }
 
 func TestFirstStreamOutputBodyCloseCancelsUpstream(t *testing.T) {
