@@ -60,6 +60,28 @@ func TestStreamResponseStartedExcludesKeepAliveAcrossRestart(t *testing.T) {
 	_, err := c.Writer.WriteString("data: output\n\n")
 	require.NoError(t, err)
 	require.True(t, StreamResponseStarted(c))
+	StartStreamKeepAlive(c, time.Hour)
+	select {
+	case <-previous.done:
+	default:
+		t.Fatal("keepalive restarted after a business response")
+	}
+}
+
+func TestStreamKeepAliveDoesNotSetHeadersBeforeFirstPing(t *testing.T) {
+	recorder := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(recorder)
+	c.Request = httptest.NewRequest(http.MethodPost, "/stream", nil)
+	StartStreamKeepAlive(c, time.Hour)
+	defer StopStreamKeepAlive(c)
+
+	require.Empty(t, c.Writer.Header().Get("Content-Type"))
+	require.Empty(t, c.Writer.Header().Get("X-Accel-Buffering"))
+	c.JSON(http.StatusForbidden, gin.H{"error": "access denied"})
+	require.Equal(t, http.StatusForbidden, recorder.Code)
+	require.Contains(t, recorder.Result().Header.Get("Content-Type"), "application/json")
+	require.Empty(t, recorder.Result().Header.Get("X-Accel-Buffering"))
+	require.NotContains(t, recorder.Body.String(), ": PING")
 }
 
 func TestStreamScannerHandler_RequestKeepAliveHandoff(t *testing.T) {

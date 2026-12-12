@@ -268,6 +268,13 @@ func TestDecideStreamFailover(t *testing.T) {
 		{name: "missing first output 502", err: missing, want: PolicyDecision{Action: "retry", Reason: "first_output_missing_next_channel", Source: "upstream"}},
 		{name: "first output timeout 504", err: timeout, want: PolicyDecision{Action: "retry", Reason: "first_output_timeout_next_channel", Source: "system"}},
 		{name: "upstream 429", err: upstream(http.StatusTooManyRequests), want: transient},
+		{name: "local forbidden", err: types.NewErrorWithStatusCode(errors.New("access denied"), types.ErrorCodeAccessDenied, http.StatusForbidden)},
+		{name: "local 499", err: types.NewErrorWithStatusCode(errors.New("client closed"), types.ErrorCodeDoRequestFailed, 499)},
+		{name: "upstream 499 after downstream cancellation", err: RelayErrorHandler(context.Background(), &http.Response{StatusCode: 499, Body: http.NoBody}, false), setup: func(c *gin.Context) {
+			ctx, cancel := context.WithCancel(c.Request.Context())
+			c.Request = c.Request.WithContext(ctx)
+			cancel()
+		}},
 		{name: "upstream 500", err: upstream(http.StatusInternalServerError), want: transient},
 		{name: "upstream 503", err: upstream(http.StatusServiceUnavailable), want: transient},
 		{name: "upstream request canceled while client connected", err: upstreamCanceled, want: PolicyDecision{Action: "retry", Reason: "upstream_request_canceled", Source: "transport"}},

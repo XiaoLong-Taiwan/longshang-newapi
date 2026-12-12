@@ -43,8 +43,17 @@ func DecideStreamFailover(c *gin.Context, err *types.NewAPIError) (PolicyDecisio
 	if errors.Is(err, context.Canceled) && err.GetErrorCode() == types.ErrorCodeDoRequestFailed {
 		return PolicyDecision{Action: "retry", Reason: "upstream_request_canceled", Source: "transport"}, true
 	}
+	if operation_setting.IsAlwaysSkipRetryCode(err.GetErrorCode()) {
+		return PolicyDecision{}, false
+	}
+	switch err.UpstreamStatusCode {
+	case http.StatusForbidden:
+		return PolicyDecision{Action: "retry", Reason: "upstream_forbidden_next_channel", Source: "upstream"}, true
+	case 499:
+		return PolicyDecision{Action: "retry", Reason: "upstream_http_499_next_channel", Source: "upstream"}, true
+	}
 	source := RelayErrorSource(err)
-	if source == "local" || operation_setting.IsAlwaysSkipRetryCode(err.GetErrorCode()) || !operation_setting.ShouldRetryByStatusCode(err.StatusCode) {
+	if source == "local" || !operation_setting.ShouldRetryByStatusCode(err.StatusCode) {
 		return PolicyDecision{}, false
 	}
 	if err.StatusCode == http.StatusTooManyRequests || err.StatusCode >= 500 && err.StatusCode <= 599 {
@@ -141,6 +150,9 @@ func RecordRelayErrorLog(c *gin.Context, channelId int, err *types.NewAPIError, 
 	other.SetPublic("error_type", err.GetErrorType())
 	other.SetPublic("error_code", err.GetErrorCode())
 	other.SetPublic("status_code", err.StatusCode)
+	if err.UpstreamStatusCode != 0 {
+		other.SetAdmin("upstream_status_code", err.UpstreamStatusCode)
+	}
 	AppendRelayLogAdminInfo(c, relayInfo, other)
 	appendStreamStatus(relayInfo, other)
 	if relayInfo != nil && relayInfo.IsStream && relayInfo.HasSendResponse() {

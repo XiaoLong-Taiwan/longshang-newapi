@@ -84,6 +84,16 @@ func (writer *streamKeepAliveWriter) Written() bool {
 func (writer *streamKeepAliveWriter) ping() error {
 	writer.mutex.Lock()
 	defer writer.mutex.Unlock()
+	if requestContextDone(writer.pingContext) {
+		return writer.pingContext.Request.Context().Err()
+	}
+	if writer.ResponseWriter.Status() != http.StatusOK ||
+		writer.ResponseWriter.Written() && (writer.pingBytes == 0 || writer.ResponseWriter.Size() > writer.pingBytes) {
+		return http.ErrBodyNotAllowed
+	}
+	if writer.pingBytes == 0 {
+		setEventStreamHeaders(writer.ResponseWriter.Header())
+	}
 	size := max(writer.ResponseWriter.Size(), 0)
 	err := PingData(writer.pingContext)
 	writer.pingBytes += max(writer.ResponseWriter.Size(), 0) - size
@@ -106,14 +116,17 @@ func StreamResponseStarted(c *gin.Context) bool {
 // StartStreamKeepAlive 按 interval 发送心跳，覆盖请求准备和重试；业务写入开始后交给流处理器。
 // 内层请求复用外层的保活，内层清理不会提前结束它。
 func StartStreamKeepAlive(c *gin.Context, interval time.Duration) func() {
+	if requestContextDone(c) {
+		return func() {}
+	}
+	if interval <= 0 {
+		interval = DefaultPingInterval
+	}
 	if previous := keepAliveWriter(c); previous != nil {
 		select {
 		case <-previous.done:
-			if requestContextDone(c) {
+			if StreamResponseStarted(c) {
 				return func() {}
-			}
-			if interval <= 0 {
-				interval = DefaultPingInterval
 			}
 			ctx, cancel := context.WithCancel(c.Request.Context())
 			previous.cancel = cancel
@@ -124,17 +137,13 @@ func StartStreamKeepAlive(c *gin.Context, interval time.Duration) func() {
 			return func() {}
 		}
 	}
-	if requestContextDone(c) {
+	if c.Writer.Written() {
 		return func() {}
 	}
-	if interval <= 0 {
-		interval = DefaultPingInterval
-	}
-	SetEventStreamHeaders(c)
 	ctx, cancel := context.WithCancel(c.Request.Context())
 	pingContext := c.Copy()
-	// 心跳使用原 writer，业务写入才会触发交接。
-	pingContext.Writer = c.Writer
+	// 心跳寫入沿用串流寫入期限，並直接使用底層 writer。
+	pingContext.Writer = &streamResponseWriter{ResponseWriter: c.Writer}
 	writer := &streamKeepAliveWriter{ResponseWriter: c.Writer, cancel: cancel, done: make(chan struct{}), pingContext: pingContext}
 	c.Writer = writer
 	go writer.keepAlive(ctx, interval)
@@ -233,15 +242,18 @@ func SetEventStreamHeaders(c *gin.Context) {
 		return
 	}
 
-	// 设置标志，表示头部已经设置过
+	StopStreamKeepAlive(c)
 	c.Set("event_stream_headers_set", true)
-
-	c.Writer.Header().Set("Content-Type", "text/event-stream")
-	c.Writer.Header().Set("Cache-Control", "no-cache")
-	c.Writer.Header().Set("Connection", "keep-alive")
-	c.Writer.Header().Set("Transfer-Encoding", "chunked")
-	c.Writer.Header().Set("X-Accel-Buffering", "no")
+	if !c.Writer.Written() {
+		setEventStreamHeaders(c.Writer.Header())
+	}
 	c.Writer = &streamResponseWriter{ResponseWriter: c.Writer}
+}
+
+func setEventStreamHeaders(header http.Header) {
+	header.Set("Content-Type", "text/event-stream")
+	header.Set("Cache-Control", "no-cache")
+	header.Set("X-Accel-Buffering", "no")
 }
 
 func ClaudeData(c *gin.Context, resp dto.ClaudeResponse) error {

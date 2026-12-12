@@ -1059,7 +1059,7 @@ func TestResponsesHTTPRetriesGatewayTimeoutStatusesAndReplaysRequest(t *testing.
 }
 
 func TestResponsesHTTPStreamFailoverWithoutRetryBudget(t *testing.T) {
-	for _, scenario := range []string{"missing first output", "rate limited", "partial output", "timeout starts another round", "missing starts another round", "all candidates rate limited"} {
+	for _, scenario := range []string{"missing first output", "rate limited", "upstream 403", "upstream 499", "partial output", "timeout starts another round", "missing starts another round", "all candidates rate limited"} {
 		t.Run(scenario, func(t *testing.T) {
 			fixture := newResponsesWSBillingTest(t, `tier("request", fixed(0.002))`, func(*websocket.Conn, *http.Request) {})
 			oldRetries := common.RetryTimes
@@ -1069,6 +1069,12 @@ func TestResponsesHTTPStreamFailoverWithoutRetryBudget(t *testing.T) {
 			previousEnabled, previousInterval := settings.PingIntervalEnabled, settings.PingIntervalSeconds
 			settings.PingIntervalEnabled, settings.PingIntervalSeconds = true, 1
 			t.Cleanup(func() { settings.PingIntervalEnabled, settings.PingIntervalSeconds = previousEnabled, previousInterval })
+
+			upstreamStatus := map[string]int{"upstream 403": http.StatusForbidden, "upstream 499": 499}[scenario]
+			if upstreamStatus != 0 {
+				mapping := fmt.Sprintf(`{"%d":400}`, upstreamStatus)
+				require.NoError(t, model.DB.Model(fixture.channel).Update("status_code_mapping", mapping).Error)
+			}
 
 			var primaryCalls, fallbackCalls atomic.Int32
 			writeSuccess := func(w http.ResponseWriter) {
@@ -1082,6 +1088,9 @@ func TestResponsesHTTPStreamFailoverWithoutRetryBudget(t *testing.T) {
 				assert.NoError(t, err)
 				assert.Contains(t, string(body), "replayed payload")
 				switch scenario {
+				case "upstream 403", "upstream 499":
+					w.WriteHeader(upstreamStatus)
+					_, _ = fmt.Fprint(w, `{"error":{"type":"upstream_error","message":"primary rejected request"}}`)
 				case "missing first output":
 					w.Header().Set("Content-Type", "text/event-stream")
 					_, _ = fmt.Fprint(w, ": upstream heartbeat\n\n")
@@ -1121,6 +1130,9 @@ func TestResponsesHTTPStreamFailoverWithoutRetryBudget(t *testing.T) {
 					_, _ = fmt.Fprint(w, `{"error":{"type":"rate_limit_error","code":"rate_limit_exceeded","message":"try later"}}`)
 					return
 				}
+				if upstreamStatus != 0 {
+					time.Sleep(1200 * time.Millisecond)
+				}
 				writeSuccess(w)
 			}))
 			t.Cleanup(fallback.Close)
@@ -1132,7 +1144,7 @@ func TestResponsesHTTPStreamFailoverWithoutRetryBudget(t *testing.T) {
 			require.NoError(t, err)
 			request.Header.Set("Authorization", "Bearer sk-"+fixture.token.Key)
 			request.Header.Set("Content-Type", "application/json")
-			response, err := (&http.Client{Timeout: 5 * time.Second}).Do(request)
+			response, err := (&http.Client{Timeout: 15 * time.Second}).Do(request)
 			require.NoError(t, err)
 			body, err := io.ReadAll(response.Body)
 			require.NoError(t, err)
@@ -1155,8 +1167,11 @@ func TestResponsesHTTPStreamFailoverWithoutRetryBudget(t *testing.T) {
 			default:
 				assert.Equal(t, http.StatusOK, response.StatusCode)
 				assert.Contains(t, string(body), "recovered")
-				if scenario == "missing first output" {
+				if scenario == "missing first output" || upstreamStatus != 0 {
 					assert.Contains(t, string(body), ": PING\n\n")
+				}
+				if upstreamStatus != 0 {
+					assert.NotContains(t, string(body), "primary rejected request")
 				}
 				if scenario == "timeout starts another round" || scenario == "missing starts another round" {
 					expectedPrimary = 2
