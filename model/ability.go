@@ -124,7 +124,13 @@ func GetChannel(
 	filters []dto.ChannelFilter,
 ) (*Channel, error) {
 	var abilities []Ability
-	err := DB.Where(commonGroupCol+" = ? and model = ? and enabled = ?", group, model, true).Order("priority DESC, weight DESC").Find(&abilities).Error
+	query := DB.Order("priority DESC, weight DESC")
+	for _, filter := range filters {
+		if filter.Kind == dto.FilterExcludeChannel && len(filter.ExcludedChannelIDs) > 0 {
+			query = query.Where("channel_id NOT IN ?", filter.ExcludedChannelIDs)
+		}
+	}
+	err := query.Session(&gorm.Session{}).Where(commonGroupCol+" = ? and model = ? and enabled = ?", group, model, true).Find(&abilities).Error
 	if err != nil {
 		return nil, err
 	}
@@ -132,7 +138,7 @@ func GetChannel(
 	// Like the memory cache, retry with the routing name (for example without
 	// @ modifiers) when no channel serves the exact name.
 	if normalized := ratio_setting.RoutingMatchModelName(model); len(abilities) == 0 && normalized != "" && normalized != model {
-		err = DB.Where(commonGroupCol+" = ? and model = ? and enabled = ?", group, normalized, true).Order("priority DESC, weight DESC").Find(&abilities).Error
+		err = query.Session(&gorm.Session{}).Where(commonGroupCol+" = ? and model = ? and enabled = ?", group, normalized, true).Find(&abilities).Error
 		if err != nil {
 			return nil, err
 		}

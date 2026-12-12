@@ -64,9 +64,8 @@ func setupChannelSelectAutoGroupsTest(t *testing.T) *gorm.DB {
 	return db
 }
 
-func createChannelSelectAutoGroupsChannel(t *testing.T, db *gorm.DB, id int, group, modelName string) {
+func createChannelSelectAutoGroupsChannel(t *testing.T, db *gorm.DB, id int, group, modelName string, priority int64) {
 	t.Helper()
-	priority := int64(0)
 	weight := uint(100)
 	require.NoError(t, db.Create(&model.Channel{
 		Id:       id,
@@ -92,8 +91,8 @@ func createChannelSelectAutoGroupsChannel(t *testing.T, db *gorm.DB, id int, gro
 func TestCacheGetRandomSatisfiedChannelUsesTokenAutoGroupsWhenGlobalAutoIsEmpty(t *testing.T) {
 	db := setupChannelSelectAutoGroupsTest(t)
 	const modelName = "auto-groups-runtime-model"
-	createChannelSelectAutoGroupsChannel(t, db, 2101, "vip", modelName)
-	createChannelSelectAutoGroupsChannel(t, db, 2102, "default", modelName)
+	createChannelSelectAutoGroupsChannel(t, db, 2101, "vip", modelName, 0)
+	createChannelSelectAutoGroupsChannel(t, db, 2102, "default", modelName, 0)
 	model.InitChannelCache()
 
 	gin.SetMode(gin.TestMode)
@@ -126,4 +125,80 @@ func TestCacheGetRandomSatisfiedChannelUsesTokenAutoGroupsWhenGlobalAutoIsEmpty(
 	assert.Equal(t, 2102, second.Id)
 	assert.Equal(t, "default", selectedGroup)
 	assert.Equal(t, "default", common.GetContextKeyString(ctx, constant.ContextKeyAutoGroup))
+}
+
+func TestCacheGetRandomSatisfiedChannelRotatesExcludedChannels(t *testing.T) {
+	db := setupChannelSelectAutoGroupsTest(t)
+	const (
+		modelName = "channel-rotation-model"
+		vipHigh   = 2201
+		vipMiddle = 2202
+		vipLow    = 2203
+		fallback  = 2204
+	)
+	createChannelSelectAutoGroupsChannel(t, db, vipHigh, "vip", modelName, 30)
+	createChannelSelectAutoGroupsChannel(t, db, vipMiddle, "vip", modelName, 20)
+	createChannelSelectAutoGroupsChannel(t, db, vipLow, "vip", modelName, 10)
+	createChannelSelectAutoGroupsChannel(t, db, fallback, "default", modelName, 30)
+	model.InitChannelCache()
+
+	newAutoParam := func(crossGroupRetry bool) *RetryParam {
+		ctx, _ := gin.CreateTestContext(httptest.NewRecorder())
+		common.SetContextKey(ctx, constant.ContextKeyUserGroup, "default")
+		common.SetContextKey(ctx, constant.ContextKeyTokenAutoGroups, []string{"vip", "default"})
+		common.SetContextKey(ctx, constant.ContextKeyTokenCrossGroupRetry, crossGroupRetry)
+		return &RetryParam{Ctx: ctx, TokenGroup: "auto", ModelName: modelName}
+	}
+	assertSelection := func(t *testing.T, param *RetryParam, wantID int, wantGroup string) {
+		t.Helper()
+		channel, group, err := CacheGetRandomSatisfiedChannel(param)
+		require.NoError(t, err)
+		require.NotNil(t, channel)
+		assert.Equal(t, wantID, channel.Id)
+		assert.Equal(t, wantGroup, group)
+	}
+
+	t.Run("highest remaining priority after exclusion", func(t *testing.T) {
+		ctx, _ := gin.CreateTestContext(httptest.NewRecorder())
+		param := &RetryParam{Ctx: ctx, TokenGroup: "vip", ModelName: modelName, ExcludedChannelIDs: []int{vipHigh}}
+		param.SetRetry(1)
+		assertSelection(t, param, vipMiddle, "vip")
+	})
+
+	t.Run("auto keeps selecting current group at zero retry budget", func(t *testing.T) {
+		param := newAutoParam(true)
+		assertSelection(t, param, vipHigh, "vip")
+		param.IncreaseRetry()
+		param.ExcludedChannelIDs = []int{vipHigh}
+		assertSelection(t, param, vipMiddle, "vip")
+		param.ExcludedChannelIDs = []int{vipHigh, vipMiddle}
+		assertSelection(t, param, vipLow, "vip")
+		param.ExcludedChannelIDs = []int{vipHigh, vipMiddle, vipLow}
+		assertSelection(t, param, fallback, "default")
+	})
+
+	t.Run("auto does not cross groups without authorization", func(t *testing.T) {
+		param := newAutoParam(false)
+		assertSelection(t, param, vipHigh, "vip")
+		param.ExcludedChannelIDs = []int{vipHigh, vipMiddle, vipLow}
+		channel, group, err := CacheGetRandomSatisfiedChannel(param)
+		require.NoError(t, err)
+		assert.Nil(t, channel)
+		assert.Equal(t, "vip", group)
+	})
+
+	t.Run("empty non-nil exclusions restart rotation", func(t *testing.T) {
+		param := newAutoParam(true)
+		assertSelection(t, param, vipHigh, "vip")
+		param.ExcludedChannelIDs = []int{vipHigh, vipMiddle, vipLow}
+		assertSelection(t, param, fallback, "default")
+		param.ExcludedChannelIDs = append(param.ExcludedChannelIDs, fallback)
+		channel, _, err := CacheGetRandomSatisfiedChannel(param)
+		require.NoError(t, err)
+		require.Nil(t, channel)
+
+		param.SetRetry(1)
+		param.ExcludedChannelIDs = param.ExcludedChannelIDs[:0]
+		assertSelection(t, param, vipHigh, "vip")
+	})
 }

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"slices"
@@ -591,9 +592,6 @@ func sendRequest(c *gin.Context, req *http.Request, info *common.RelayInfo, outp
 		if c.Request.Context().Err() != nil {
 			return nil, types.NewError(c.Request.Context().Err(), types.ErrorCodeDoRequestFailed, types.ErrOptionWithSkipRetry())
 		}
-		if errors.Is(err, context.Canceled) {
-			return nil, types.NewError(err, types.ErrorCodeDoRequestFailed)
-		}
 		var relayErr *types.NewAPIError
 		if errors.As(err, &relayErr) {
 			return nil, relayErr
@@ -606,7 +604,15 @@ func sendRequest(c *gin.Context, req *http.Request, info *common.RelayInfo, outp
 			reason = fmt.Sprintf("%s %s: %v", urlErr.Op, req.URL.Host, urlErr.Err)
 		}
 		logger.LogError(c, common2.LogText("do request failed: %s", reason))
-		return nil, types.NewError(err, types.ErrorCodeDoRequestFailed, types.ErrOptionWithHideErrMsg("upstream error: do request failed"))
+		if errors.Is(err, context.Canceled) {
+			return nil, types.NewErrorWithStatusCode(context.Canceled, types.ErrorCodeDoRequestFailed, http.StatusBadGateway)
+		}
+		status := http.StatusBadGateway
+		var networkErr net.Error
+		if errors.Is(err, context.DeadlineExceeded) || errors.As(err, &networkErr) && networkErr.Timeout() {
+			status = http.StatusGatewayTimeout
+		}
+		return nil, types.NewErrorWithStatusCode(err, types.ErrorCodeDoRequestFailed, status, types.ErrOptionWithHideErrMsg("upstream error: do request failed"))
 	}
 	if resp == nil {
 		return nil, errors.New("resp is nil")

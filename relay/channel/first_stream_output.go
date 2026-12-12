@@ -21,7 +21,7 @@ import (
 )
 
 const (
-	firstStreamOutputTimeout   = 60 * time.Second
+	firstStreamOutputTimeout   = 30 * time.Second
 	maxFirstStreamMetadata     = 1 << 20
 	maxFirstStreamOutputPrefix = helper.DefaultMaxScannerBufferSize + maxFirstStreamMetadata
 )
@@ -70,11 +70,11 @@ func requestWithFirstStreamOutput(clientCtx context.Context, client *http.Client
 	case clientCtx.Err() != nil:
 		err = types.NewError(clientCtx.Err(), types.ErrorCodeDoRequestFailed, types.ErrOptionWithSkipRetry())
 	case req.Context().Err() != nil:
-		err = types.NewError(req.Context().Err(), types.ErrorCodeDoRequestFailed, types.ErrOptionWithSkipRetry())
+		err = req.Context().Err()
 	case timedOut:
 		err = types.NewOpenAIError(errors.New("timed out waiting for first stream output"), types.ErrorCodeChannelResponseTimeExceeded, http.StatusGatewayTimeout)
 	case prefixErr != nil:
-		err = types.NewErrorWithStatusCode(prefixErr, types.ErrorCodeBadResponseBody, http.StatusBadGateway)
+		err = types.NewErrorWithStatusCode(prefixErr, types.ErrorCodeFirstStreamOutputMissing, http.StatusBadGateway)
 	}
 
 	var storage hostcommon.BodyStorage

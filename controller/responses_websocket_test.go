@@ -27,6 +27,7 @@ import (
 	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/setting"
 	"github.com/QuantumNous/new-api/setting/config"
+	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/alicebob/miniredis/v2"
 	"github.com/gin-gonic/gin"
 	"github.com/go-redis/redis/v8"
@@ -1028,7 +1029,7 @@ func TestResponsesHTTPRetriesGatewayTimeoutStatusesAndReplaysRequest(t *testing.
 			}))
 			t.Cleanup(upstream.Close)
 			require.NoError(t, model.DB.Model(fixture.channel).Update("base_url", upstream.URL).Error)
-			priority := int64(1)
+			priority := int64(-1)
 			fallback := &model.Channel{Name: "responses-http-retry-fallback", Key: "fallback-key", Status: common.ChannelStatusEnabled, Type: constant.ChannelTypeOpenAI, Group: "default", Models: "ws-billing", BaseURL: &upstream.URL}
 			fallback.Priority = &priority
 			require.NoError(t, fallback.Insert())
@@ -1053,6 +1054,116 @@ func TestResponsesHTTPRetriesGatewayTimeoutStatusesAndReplaysRequest(t *testing.
 			assert.Equal(t, http.StatusOK, response.StatusCode)
 			assert.Equal(t, int64(2), attempts.Load())
 			assertResponsesWSAccounting(t, fixture, []int{1000})
+		})
+	}
+}
+
+func TestResponsesHTTPStreamFailoverWithoutRetryBudget(t *testing.T) {
+	for _, scenario := range []string{"missing first output", "rate limited", "partial output", "timeout starts another round", "missing starts another round", "all candidates rate limited"} {
+		t.Run(scenario, func(t *testing.T) {
+			fixture := newResponsesWSBillingTest(t, `tier("request", fixed(0.002))`, func(*websocket.Conn, *http.Request) {})
+			oldRetries := common.RetryTimes
+			common.RetryTimes = 0
+			t.Cleanup(func() { common.RetryTimes = oldRetries })
+			settings := operation_setting.GetGeneralSetting()
+			previousEnabled, previousInterval := settings.PingIntervalEnabled, settings.PingIntervalSeconds
+			settings.PingIntervalEnabled, settings.PingIntervalSeconds = true, 1
+			t.Cleanup(func() { settings.PingIntervalEnabled, settings.PingIntervalSeconds = previousEnabled, previousInterval })
+
+			var primaryCalls, fallbackCalls atomic.Int32
+			writeSuccess := func(w http.ResponseWriter) {
+				w.Header().Set("Content-Type", "text/event-stream")
+				_, _ = fmt.Fprint(w, "data: {\"type\":\"response.output_text.delta\",\"delta\":\"recovered\"}\n\n"+
+					"data: {\"type\":\"response.completed\",\"response\":{\"id\":\"ok\",\"status\":\"completed\",\"usage\":{\"input_tokens\":1000,\"output_tokens\":1,\"total_tokens\":1001}}}\n\n")
+			}
+			fixture.httpUpstream = func(w http.ResponseWriter, r *http.Request) {
+				attempt := primaryCalls.Add(1)
+				body, err := io.ReadAll(r.Body)
+				assert.NoError(t, err)
+				assert.Contains(t, string(body), "replayed payload")
+				switch scenario {
+				case "missing first output":
+					w.Header().Set("Content-Type", "text/event-stream")
+					_, _ = fmt.Fprint(w, ": upstream heartbeat\n\n")
+					w.(http.Flusher).Flush()
+					time.Sleep(1200 * time.Millisecond)
+				case "missing starts another round":
+					if attempt > 1 {
+						writeSuccess(w)
+						return
+					}
+					w.Header().Set("Content-Type", "text/event-stream")
+					_, _ = fmt.Fprint(w, ": upstream heartbeat\n\n")
+				case "partial output":
+					w.Header().Set("Content-Type", "text/event-stream")
+					_, _ = fmt.Fprint(w, "data: {\"type\":\"response.output_text.delta\",\"delta\":\"partial\"}\n\n")
+				case "timeout starts another round":
+					if attempt > 1 {
+						writeSuccess(w)
+						return
+					}
+					// Map a fast upstream response to the gate's error code so the
+					// controller's next-round handling can be tested without a 30s wait.
+					w.WriteHeader(http.StatusGatewayTimeout)
+					_, _ = fmt.Fprint(w, `{"error":{"type":"server_error","code":"channel:response_time_exceeded","message":"first output timed out"}}`)
+				default:
+					w.WriteHeader(http.StatusTooManyRequests)
+					_, _ = fmt.Fprint(w, `{"error":{"type":"rate_limit_error","code":"rate_limit_exceeded","message":"try later"}}`)
+				}
+			}
+			fallback := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				fallbackCalls.Add(1)
+				body, err := io.ReadAll(r.Body)
+				assert.NoError(t, err)
+				assert.Contains(t, string(body), "replayed payload")
+				if scenario == "timeout starts another round" || scenario == "missing starts another round" || scenario == "all candidates rate limited" {
+					w.WriteHeader(http.StatusTooManyRequests)
+					_, _ = fmt.Fprint(w, `{"error":{"type":"rate_limit_error","code":"rate_limit_exceeded","message":"try later"}}`)
+					return
+				}
+				writeSuccess(w)
+			}))
+			t.Cleanup(fallback.Close)
+			fallbackChannel := &model.Channel{Name: "stream-failover", Key: "fallback-key", Status: common.ChannelStatusEnabled, Type: constant.ChannelTypeOpenAI, Group: "default", Models: "ws-billing", BaseURL: &fallback.URL, Priority: common.GetPointer(int64(-1))}
+			require.NoError(t, fallbackChannel.Insert())
+			t.Cleanup(func() { require.NoError(t, fallbackChannel.Delete()) })
+
+			request, err := http.NewRequest(http.MethodPost, fixture.gatewayURL+"/v1/responses", strings.NewReader(`{"model":"ws-billing","input":"replayed payload","stream":true}`))
+			require.NoError(t, err)
+			request.Header.Set("Authorization", "Bearer sk-"+fixture.token.Key)
+			request.Header.Set("Content-Type", "application/json")
+			response, err := (&http.Client{Timeout: 5 * time.Second}).Do(request)
+			require.NoError(t, err)
+			body, err := io.ReadAll(response.Body)
+			require.NoError(t, err)
+			require.NoError(t, response.Body.Close())
+			select {
+			case <-fixture.httpDone:
+			case <-time.After(3 * time.Second):
+				t.Fatal("HTTP request did not finish")
+			}
+			fixture.closeAndWait(t)
+
+			expectedPrimary, expectedFallback := int32(1), int32(1)
+			switch scenario {
+			case "partial output":
+				expectedFallback = 0
+				assert.Contains(t, string(body), "partial")
+				assert.NotContains(t, string(body), "recovered")
+			case "all candidates rate limited":
+				assert.Equal(t, http.StatusTooManyRequests, response.StatusCode)
+			default:
+				assert.Equal(t, http.StatusOK, response.StatusCode)
+				assert.Contains(t, string(body), "recovered")
+				if scenario == "missing first output" {
+					assert.Contains(t, string(body), ": PING\n\n")
+				}
+				if scenario == "timeout starts another round" || scenario == "missing starts another round" {
+					expectedPrimary = 2
+				}
+			}
+			assert.Equal(t, expectedPrimary, primaryCalls.Load())
+			assert.Equal(t, expectedFallback, fallbackCalls.Load())
 		})
 	}
 }

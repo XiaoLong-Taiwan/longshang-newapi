@@ -116,7 +116,7 @@ func RelayErrorSource(err *types.NewAPIError) string {
 	}
 	switch err.GetErrorCode() {
 	case types.ErrorCodeReadResponseBodyFailed, types.ErrorCodeBadResponseStatusCode, types.ErrorCodeBadResponse,
-		types.ErrorCodeBadResponseBody, types.ErrorCodeEmptyResponse, types.ErrorCodeAwsInvokeError:
+		types.ErrorCodeBadResponseBody, types.ErrorCodeEmptyResponse, types.ErrorCodeAwsInvokeError, types.ErrorCodeFirstStreamOutputMissing:
 		return "upstream"
 	}
 	var inner *types.NewAPIError

@@ -18,23 +18,50 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-// DecideRelayRetry is the single retry decision for relay attempts. The reason
-// is recorded in the request policy decision events of the log details.
 func IsFirstStreamOutputTimeout(err *types.NewAPIError) bool {
 	return err != nil && err.GetErrorCode() == types.ErrorCodeChannelResponseTimeExceeded && err.StatusCode == http.StatusGatewayTimeout
 }
 
+// DecideStreamFailover 僅處理尚未寫出業務回應的串流請求。
+func DecideStreamFailover(c *gin.Context, err *types.NewAPIError) (PolicyDecision, bool) {
+	if err == nil || c.Request.Context().Err() != nil || types.IsSkipRetryError(err) ||
+		ShouldSkipRetryAfterChannelAffinityFailure(c) || RequestPolicy(c).SessionMode == "strict" {
+		return PolicyDecision{}, false
+	}
+	if _, pinned, _ := GetChannelConstraints(c).ResolvedPin(); pinned {
+		return PolicyDecision{}, false
+	}
+	if IsFirstStreamOutputTimeout(err) {
+		return PolicyDecision{Action: "retry", Reason: "first_output_timeout_next_channel", Source: "system"}, true
+	}
+	if err.GetErrorCode() == types.ErrorCodeFirstStreamOutputMissing {
+		return PolicyDecision{Action: "retry", Reason: "first_output_missing_next_channel", Source: "upstream"}, true
+	}
+	if err.GetErrorCode() == types.ErrorCodeChannelNoAvailableKey {
+		return PolicyDecision{Action: "retry", Reason: "channel_no_available_key", Source: "channel"}, true
+	}
+	if errors.Is(err, context.Canceled) && err.GetErrorCode() == types.ErrorCodeDoRequestFailed {
+		return PolicyDecision{Action: "retry", Reason: "upstream_request_canceled", Source: "transport"}, true
+	}
+	source := RelayErrorSource(err)
+	if source == "local" || operation_setting.IsAlwaysSkipRetryCode(err.GetErrorCode()) || !operation_setting.ShouldRetryByStatusCode(err.StatusCode) {
+		return PolicyDecision{}, false
+	}
+	if err.StatusCode == http.StatusTooManyRequests || err.StatusCode >= 500 && err.StatusCode <= 599 {
+		return PolicyDecision{Action: "retry", Reason: "transient_upstream_failure_next_channel", Source: source}, true
+	}
+	return PolicyDecision{}, false
+}
+
+// DecideRelayRetry records the retry decision for a relay attempt.
 func DecideRelayRetry(c *gin.Context, err *types.NewAPIError, retryTimes int) PolicyDecision {
 	if err == nil {
 		return PolicyDecision{Action: "stop", Reason: "request_completed", Source: "system"}
 	}
-	if errors.Is(err, context.Canceled) {
-		if c.Request == nil || c.Request.Context().Err() == nil {
-			return PolicyDecision{Action: "retry", Reason: "upstream_request_canceled", Source: "transport"}
-		}
+	if c.Request != nil && c.Request.Context().Err() != nil {
 		return PolicyDecision{Action: "stop", Reason: "client_canceled", Source: "client"}
 	}
-	if ShouldSkipRetryAfterChannelAffinityFailure(c) {
+	if ShouldSkipRetryAfterChannelAffinityFailure(c) || RequestPolicy(c).SessionMode == "strict" {
 		source := RequestPolicy(c).SessionModeSource
 		if source == "" {
 			source = "session_rule"
@@ -52,10 +79,10 @@ func DecideRelayRetry(c *gin.Context, err *types.NewAPIError, retryTimes int) Po
 		return PolicyDecision{Action: "stop", Reason: "non_retryable_error", Source: "system"}
 	}
 	if firstOutputTimeout {
-		if c.Request != nil && c.Request.Context().Err() != nil {
-			return PolicyDecision{Action: "stop", Reason: "client_canceled", Source: "client"}
-		}
 		return PolicyDecision{Action: "retry", Reason: "first_output_timeout_next_channel", Source: "system"}
+	}
+	if errors.Is(err, context.Canceled) && retryTimes > 0 {
+		return PolicyDecision{Action: "retry", Reason: "upstream_request_canceled", Source: "transport"}
 	}
 	if retryTimes <= 0 {
 		return PolicyDecision{Action: "stop", Reason: "attempt_budget_exhausted", Source: "global"}

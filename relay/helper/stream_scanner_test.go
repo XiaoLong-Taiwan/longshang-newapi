@@ -35,6 +35,33 @@ func (w *headerCommitWriter) WriteHeader(code int) {
 	w.ResponseRecorder.WriteHeader(code)
 }
 
+func TestStreamResponseStartedExcludesKeepAliveAcrossRestart(t *testing.T) {
+	c, _ := gin.CreateTestContext(httptest.NewRecorder())
+	c.Request = httptest.NewRequest(http.MethodPost, "/stream", nil)
+	StartStreamKeepAlive(c, time.Hour)
+	defer StopStreamKeepAlive(c)
+	require.False(t, StreamResponseStarted(c))
+	require.NoError(t, keepAliveWriter(c).ping())
+	require.True(t, c.Writer.Written())
+	require.False(t, StreamResponseStarted(c))
+	StopStreamKeepAlive(c)
+	previous := keepAliveWriter(c)
+	c.Writer = &streamResponseWriter{ResponseWriter: c.Writer}
+	StartStreamKeepAlive(c, time.Hour)
+	require.Same(t, previous, keepAliveWriter(c))
+	select {
+	case <-previous.done:
+		t.Fatal("wrapped keepalive did not restart")
+	default:
+	}
+	require.False(t, StreamResponseStarted(c))
+	require.NoError(t, keepAliveWriter(c).ping())
+	require.False(t, StreamResponseStarted(c))
+	_, err := c.Writer.WriteString("data: output\n\n")
+	require.NoError(t, err)
+	require.True(t, StreamResponseStarted(c))
+}
+
 func TestStreamScannerHandler_RequestKeepAliveHandoff(t *testing.T) {
 	settings := operation_setting.GetGeneralSetting()
 	previousEnabled, previousInterval := settings.PingIntervalEnabled, settings.PingIntervalSeconds

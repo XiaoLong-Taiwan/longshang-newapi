@@ -26,6 +26,7 @@ type streamKeepAliveWriter struct {
 	cancel      context.CancelFunc
 	done        chan struct{}
 	pingContext *gin.Context
+	pingBytes   int
 }
 
 func (writer *streamKeepAliveWriter) stop() {
@@ -83,7 +84,23 @@ func (writer *streamKeepAliveWriter) Written() bool {
 func (writer *streamKeepAliveWriter) ping() error {
 	writer.mutex.Lock()
 	defer writer.mutex.Unlock()
-	return PingData(writer.pingContext)
+	size := max(writer.ResponseWriter.Size(), 0)
+	err := PingData(writer.pingContext)
+	writer.pingBytes += max(writer.ResponseWriter.Size(), 0) - size
+	return err
+}
+
+// StreamResponseStarted 判斷是否已提交業務回應，排除等待上游時的 SSE 心跳。
+func StreamResponseStarted(c *gin.Context) bool {
+	if writer := keepAliveWriter(c); writer != nil {
+		writer.mutex.Lock()
+		defer writer.mutex.Unlock()
+		if writer.pingBytes > 0 {
+			return writer.ResponseWriter.Size() > writer.pingBytes
+		}
+		return writer.ResponseWriter.Written()
+	}
+	return c.Writer.Written()
 }
 
 // StartStreamKeepAlive 按 interval 发送心跳，覆盖请求准备和重试；业务写入开始后交给流处理器。
@@ -92,9 +109,17 @@ func StartStreamKeepAlive(c *gin.Context, interval time.Duration) func() {
 	if previous := keepAliveWriter(c); previous != nil {
 		select {
 		case <-previous.done:
-			if c.Writer == gin.ResponseWriter(previous) {
-				c.Writer = previous.ResponseWriter
+			if requestContextDone(c) {
+				return func() {}
 			}
+			if interval <= 0 {
+				interval = DefaultPingInterval
+			}
+			ctx, cancel := context.WithCancel(c.Request.Context())
+			previous.cancel = cancel
+			previous.done = make(chan struct{})
+			go previous.keepAlive(ctx, interval)
+			return previous.stop
 		default:
 			return func() {}
 		}

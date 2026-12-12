@@ -230,7 +230,8 @@ func TestDecideRelayRetryReasons(t *testing.T) {
 			c.Set(ginKeyChannelAffinitySkipRetry, true)
 			RequestPolicy(c).SessionModeSource = "global"
 		}, want: PolicyDecision{Action: "stop", Reason: "strict_session", Source: "global"}},
-		{name: "upstream context canceled retries while client is connected", err: types.NewError(context.Canceled, types.ErrorCodeDoRequestFailed), retries: 0, want: PolicyDecision{Action: "retry", Reason: "upstream_request_canceled", Source: "transport"}},
+		{name: "upstream context canceled retries while client is connected", err: types.NewError(context.Canceled, types.ErrorCodeDoRequestFailed), retries: 1, want: PolicyDecision{Action: "retry", Reason: "upstream_request_canceled", Source: "transport"}},
+		{name: "upstream cancellation honors regular retry budget", err: types.NewError(context.Canceled, types.ErrorCodeDoRequestFailed), retries: 0, want: PolicyDecision{Action: "stop", Reason: "attempt_budget_exhausted", Source: "global"}},
 		{name: "client context canceled stops retry", err: types.NewError(context.Canceled, types.ErrorCodeDoRequestFailed), retries: 1, setup: func(c *gin.Context) {
 			requestContext, cancel := context.WithCancel(context.Background())
 			c.Request = httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil).WithContext(requestContext)
@@ -246,6 +247,60 @@ func TestDecideRelayRetryReasons(t *testing.T) {
 			decision := DecideRelayRetry(c, tc.err, tc.retries)
 			assert.Equal(t, tc.want, decision)
 			assert.Equal(t, tc.want.Action == "retry", ShouldRetryRelayError(c, tc.err, tc.retries))
+		})
+	}
+}
+
+func TestDecideStreamFailover(t *testing.T) {
+	missing := types.NewErrorWithStatusCode(io.EOF, types.ErrorCodeFirstStreamOutputMissing, http.StatusBadGateway)
+	timeout := types.NewErrorWithStatusCode(context.DeadlineExceeded, types.ErrorCodeChannelResponseTimeExceeded, http.StatusGatewayTimeout)
+	upstreamCanceled := types.NewError(fmt.Errorf("sending upstream request: %w", context.Canceled), types.ErrorCodeDoRequestFailed)
+	upstream := func(status int) *types.NewAPIError {
+		return types.NewOpenAIError(errors.New("upstream failure"), types.ErrorCodeBadResponseStatusCode, status)
+	}
+	transient := PolicyDecision{Action: "retry", Reason: "transient_upstream_failure_next_channel", Source: "upstream"}
+	for _, tc := range []struct {
+		name  string
+		err   *types.NewAPIError
+		setup func(*gin.Context)
+		want  PolicyDecision
+	}{
+		{name: "missing first output 502", err: missing, want: PolicyDecision{Action: "retry", Reason: "first_output_missing_next_channel", Source: "upstream"}},
+		{name: "first output timeout 504", err: timeout, want: PolicyDecision{Action: "retry", Reason: "first_output_timeout_next_channel", Source: "system"}},
+		{name: "upstream 429", err: upstream(http.StatusTooManyRequests), want: transient},
+		{name: "upstream 500", err: upstream(http.StatusInternalServerError), want: transient},
+		{name: "upstream 503", err: upstream(http.StatusServiceUnavailable), want: transient},
+		{name: "upstream request canceled while client connected", err: upstreamCanceled, want: PolicyDecision{Action: "retry", Reason: "upstream_request_canceled", Source: "transport"}},
+		{name: "local conversion error with 502", err: types.NewErrorWithStatusCode(errors.New("request conversion failed"), types.ErrorCodeConvertRequestFailed, http.StatusBadGateway)},
+		{name: "local cancellation", err: types.NewError(context.Canceled, types.ErrorCodeConvertRequestFailed)},
+		{name: "skip retry blocks first output timeout", err: types.NewErrorWithStatusCode(context.DeadlineExceeded, types.ErrorCodeChannelResponseTimeExceeded, http.StatusGatewayTimeout, types.ErrOptionWithSkipRetry())},
+		{name: "strict session blocks missing first output", err: missing, setup: func(c *gin.Context) {
+			RequestPolicy(c).SessionMode = "strict"
+		}},
+		{name: "strict affinity blocks upstream 429", err: upstream(http.StatusTooManyRequests), setup: func(c *gin.Context) {
+			c.Set(ginKeyChannelAffinitySkipRetry, true)
+		}},
+		{name: "single attempt pin blocks missing first output", err: missing, setup: func(c *gin.Context) {
+			GetChannelConstraints(c).AddPin(dto.ChannelPin{ChannelId: 1, Source: dto.PinSourceToken, Rank: dto.PinRankToken, RetryMode: dto.PinRetrySingleAttempt})
+		}},
+		{name: "same channel pin blocks failover on timeout", err: timeout, setup: func(c *gin.Context) {
+			GetChannelConstraints(c).AddPin(dto.ChannelPin{ChannelId: 1, Source: dto.PinSourceOriginTask, Rank: dto.PinRankOriginTask, RetryMode: dto.PinRetrySameChannel})
+		}},
+		{name: "client cancellation blocks upstream cancellation failover", err: upstreamCanceled, setup: func(c *gin.Context) {
+			requestContext, cancel := context.WithCancel(c.Request.Context())
+			c.Request = c.Request.WithContext(requestContext)
+			cancel()
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c, _ := gin.CreateTestContext(httptest.NewRecorder())
+			c.Request = httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
+			if tc.setup != nil {
+				tc.setup(c)
+			}
+			decision, failover := DecideStreamFailover(c, tc.err)
+			assert.Equal(t, tc.want, decision)
+			assert.Equal(t, tc.want.Action == "retry", failover)
 		})
 	}
 }

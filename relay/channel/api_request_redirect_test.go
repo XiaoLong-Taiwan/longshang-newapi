@@ -156,7 +156,7 @@ func TestFirstStreamOutputTimeoutLeavesDownstreamAndNextAttemptUsable(t *testing
 			assert.Equal(t, types.ErrorCodeChannelResponseTimeExceeded, relayErr.GetErrorCode())
 			assert.Equal(t, "retry", service.DecideRelayRetry(c, relayErr, 1).Action)
 			assert.True(t, c.Writer.Written())
-			assert.Contains(t, recorder.Body.String(), ": PING\n\n")
+			assert.False(t, helper.StreamResponseStarted(c))
 			assert.NoError(t, c.Request.Context().Err())
 			select {
 			case <-upstreamCanceled:
@@ -208,9 +208,16 @@ func TestFirstStreamOutputUpstreamCancellationIsRetryable(t *testing.T) {
 	c.Request = httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
 	cancel()
 
-	_, err = sendRequest(c, req, info, 0)
-	require.ErrorIs(t, err, context.Canceled)
-	assert.False(t, types.IsSkipRetryError(err.(*types.NewAPIError)))
+	for _, timeout := range []time.Duration{0, time.Second} {
+		_, err = sendRequest(c, req, info, timeout)
+		require.ErrorIs(t, err, context.Canceled)
+		relayErr, ok := err.(*types.NewAPIError)
+		require.True(t, ok)
+		assert.Equal(t, http.StatusBadGateway, relayErr.StatusCode)
+		assert.False(t, types.IsSkipRetryError(relayErr))
+		_, retry := service.DecideStreamFailover(c, relayErr)
+		assert.True(t, retry)
+	}
 }
 
 func TestFirstStreamOutputBodyCloseCancelsUpstream(t *testing.T) {

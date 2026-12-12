@@ -73,8 +73,11 @@ func AppendRelayLogAdminInfo(ctx *gin.Context, relayInfo *relaycommon.RelayInfo,
 	}
 	usedChannels := ctx.GetStringSlice("use_channel")
 	other.SetAdmin("use_channel", usedChannels)
-	if len(usedChannels) > 1 {
-		other.SetAdmin("channel_switched", true)
+	for i := 1; i < len(usedChannels); i++ {
+		if usedChannels[i] != usedChannels[0] {
+			other.SetAdmin("channel_switched", true)
+			break
+		}
 	}
 	if relayInfo != nil {
 		if relayInfo.IsStream && !relayInfo.HasSendResponse() {
