@@ -202,6 +202,9 @@ func (s *responsesWSSession) runRequest(state *responsesWSCallState, message []b
 		// as a normal closure; shutdown itself takes neither lock.
 		outgoing := state.terminal
 		if apiErr != nil {
+			if s.ctx.Err() == nil {
+				service.QueueSiteRequestError(http.MethodGet, "/v1/responses", requestID, apiErr.StatusCode)
+			}
 			if body, err := buildResponsesWSErrorPayload(envelope.EventID, streamID, apiErr, upstreamURLs...); err == nil {
 				outgoing = &responsesWSMessage{kind: websocket.TextMessage, body: body}
 			}

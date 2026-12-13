@@ -212,6 +212,10 @@ func UpdateOption(c *gin.Context) {
 			common.ApiErrorT(c, "Compliance confirmation fields cannot be changed through the general settings API")
 			return
 		}
+		if option.Key == service.SiteNotificationOptionKey {
+			common.ApiErrorT(c, "Invalid parameters")
+			return
+		}
 		// The request plugin API validates each instance config.
 		if option.Key == request_plugin_setting.InstancesOption {
 			common.ApiErrorT(c, "Request plugin instances cannot be changed through the general settings API")
@@ -423,7 +427,11 @@ func UpdateOption(c *gin.Context) {
 		common.ApiSuccess(c, change)
 		return
 	}
-	err = model.UpdateOption(option.Key, option.Value.(string))
+	if option.Key == "Notice" || option.Key == "console_setting.announcements" {
+		err = updateAnnouncementOption(option.Key, option.Value.(string))
+	} else {
+		err = model.UpdateOption(option.Key, option.Value.(string))
+	}
 	if err != nil {
 		if errors.Is(err, system_setting.ErrPasskeyRPIDInvalid) {
 			writeSecurityOperationError(c, err)

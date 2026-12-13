@@ -48,6 +48,16 @@ export const STATIC_I18N_KEYS = [
   'Invalid channel header override',
   'Invalid channel proxy',
   'For this channel, map the model name in client requests to the model name sent upstream.',
+  // Site notification errors returned by the API.
+  'Too many site notification destinations',
+  'Unknown site notification destination',
+  'Duplicate site notification destination ID',
+  'Invalid site notification destination name or ID',
+  'Invalid Discord webhook URL',
+  'Discord destinations cannot have a chat ID',
+  'Invalid site notification platform',
+  'Site notification destination not found',
+  'Site notification delivery failed',
   // Channel provider labels, descriptions and presentation badges.
   'Zhipu GLM',
   'Connect to the OpenAI API or compatible services',
