@@ -25,7 +25,8 @@ func UpdateSiteNotificationSettings(c *gin.Context) {
 	var request struct {
 		Destinations []service.SiteNotificationDestination `json:"destinations"`
 	}
-	body := http.MaxBytesReader(c.Writer, c.Request.Body, 64*1024)
+	// 30 destinations can each carry three full-size Unicode templates.
+	body := http.MaxBytesReader(c.Writer, c.Request.Body, 3*1024*1024)
 	if err := common.DecodeJson(body, &request); err != nil || request.Destinations == nil {
 		common.ApiErrorT(c, "Invalid parameters")
 		return
@@ -48,14 +49,15 @@ func UpdateSiteNotificationSettings(c *gin.Context) {
 
 func TestSiteNotification(c *gin.Context) {
 	var request struct {
-		ID string `json:"id"`
+		ID    string `json:"id"`
+		Event string `json:"event"`
 	}
 	body := http.MaxBytesReader(c.Writer, c.Request.Body, 1024)
 	if err := common.DecodeJson(body, &request); err != nil || request.ID == "" {
 		common.ApiErrorT(c, "Invalid parameters")
 		return
 	}
-	if err := service.SendSiteNotificationTest(c.Request.Context(), request.ID); err != nil {
+	if err := service.SendSiteNotificationTest(c.Request.Context(), request.ID, request.Event); err != nil {
 		common.ApiErrorT(c, err.Error())
 		return
 	}

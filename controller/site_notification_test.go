@@ -115,8 +115,14 @@ func TestSiteNotificationSettingsDatabaseMatrix(t *testing.T) {
 
 			assert.Equal(t, []destination{}, get())
 			input := []destination{
-				{Name: "Release notices", Platform: "discord", Enabled: true, Announcements: true, Secret: discordSecret},
-				{Name: "Relay alerts", Platform: "telegram", RequestErrors: true, ChatID: "-1001234", Secret: telegramSecret},
+				{Name: "Release notices", Platform: "discord", Enabled: true, Announcements: true, Secret: discordSecret, Templates: map[string]service.SiteNotificationTemplate{
+					service.SiteNotificationKindAnnouncement: {Title: "Release", Body: "{{content}}"},
+					service.SiteNotificationKindTest:         {Title: "Discord test", Body: "{{content}}"},
+				}},
+				{Name: "Relay alerts", Platform: "telegram", RequestErrors: true, ChatID: "-1001234", Secret: telegramSecret, Templates: map[string]service.SiteNotificationTemplate{
+					service.SiteNotificationKindRequestError: {Title: "Error {{status}}", Body: "{{channel_name}} {{model}} {{error_code}}"},
+					service.SiteNotificationKindTest:         {Title: "Telegram test", Body: "{{content}}"},
+				}},
 			}
 			created := put(input)
 			require.Len(t, created, len(input))
@@ -139,6 +145,8 @@ func TestSiteNotificationSettingsDatabaseMatrix(t *testing.T) {
 			edited[0].Name = "Updated relay alerts"
 			edited[0].Enabled = true
 			edited[0].Secret = "  "
+			edited[0].Templates[service.SiteNotificationKindRequestError] = service.SiteNotificationTemplate{Title: "Updated {{status}}", Body: "{{request_id}} {{upstream_status}}"}
+			edited[1].Templates = nil
 			updated := put(edited)
 			edited[0].Secret = ""
 			assert.Equal(t, edited, updated)
@@ -146,6 +154,36 @@ func TestSiteNotificationSettingsDatabaseMatrix(t *testing.T) {
 			edited[0].Secret = telegramSecret
 			edited[1].Secret = discordSecret
 			assert.Equal(t, edited, stored())
+
+			for _, tc := range []struct {
+				kind, body, message string
+			}{
+				{service.SiteNotificationKindAnnouncement, "{{unknown}}", "Unknown site notification template variable"},
+				{service.SiteNotificationKindAnnouncement, "{{content", "Invalid site notification template"},
+				{"invalid", "{{content}}", "Invalid site notification template"},
+			} {
+				invalid := updated[0]
+				invalid.Templates = map[string]service.SiteNotificationTemplate{tc.kind: {Body: tc.body}}
+				var response struct {
+					Success bool
+					Message string
+				}
+				recorder := modelManagementRequest(t, UpdateSiteNotificationSettings, http.MethodPut, "/api/site-notifications/", map[string][]destination{"destinations": {invalid}}, &response)
+				require.Equal(t, http.StatusOK, recorder.Code)
+				assert.False(t, response.Success)
+				assert.Equal(t, tc.message, response.Message)
+				assert.Equal(t, edited, stored())
+				assert.Equal(t, updated, get())
+			}
+
+			var testResponse struct {
+				Success bool
+				Message string
+			}
+			recorder := modelManagementRequest(t, TestSiteNotification, http.MethodPost, "/api/site-notifications/test", map[string]string{"id": updated[0].ID, "event": "invalid"}, &testResponse)
+			require.Equal(t, http.StatusOK, recorder.Code)
+			assert.False(t, testResponse.Success)
+			assert.Equal(t, "Invalid site notification test event", testResponse.Message)
 
 			assert.Equal(t, []destination{}, put([]destination{}))
 			assert.Equal(t, []destination{}, get())

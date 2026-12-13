@@ -19,6 +19,18 @@ For commercial licensing, please contact support@quantumnous.com
 import { api } from '@/lib/api'
 import { requireServerSuccess } from '@/lib/server-error-message'
 
+export const NOTIFICATION_EVENTS = [
+  'announcement',
+  'request_error',
+  'test',
+] as const
+
+export type NotificationEvent = (typeof NOTIFICATION_EVENTS)[number]
+
+type NotificationTemplate = { title?: string; body?: string }
+
+export type NotificationTestRequest = { id: string; event?: NotificationEvent }
+
 export type NotificationDestination = {
   id: string
   name: string
@@ -28,6 +40,7 @@ export type NotificationDestination = {
   request_errors: boolean
   chat_id?: string
   has_secret?: boolean
+  templates?: Partial<Record<NotificationEvent, NotificationTemplate>>
 }
 
 export type NotificationDestinationUpdate = Omit<
@@ -59,9 +72,13 @@ export async function saveNotificationDestinations(
   return requireServerSuccess(response.data).data ?? []
 }
 
-export async function testNotificationDestination(id: string) {
+export async function testNotificationDestination(
+  id: string,
+  event?: NotificationEvent
+) {
   const response = await api.post<ApiResponse>('/api/site-notifications/test', {
     id,
+    ...(event ? { event } : {}),
   })
   requireServerSuccess(response.data)
 }

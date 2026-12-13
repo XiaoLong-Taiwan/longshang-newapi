@@ -16,6 +16,7 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
+	"github.com/QuantumNous/new-api/middleware"
 	"github.com/QuantumNous/new-api/relay/channel"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/relay/helper"
@@ -27,6 +28,31 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+func TestRelayNotificationUsesVettedMetadata(t *testing.T) {
+	router := gin.New()
+	router.POST("/v1/models/:model", func(c *gin.Context) {
+		c.Set(common.RequestIdKey, "request-123")
+		common.SetContextKey(c, constant.ContextKeyChannelId, 42)
+		common.SetContextKey(c, constant.ContextKeyChannelName, "configured channel")
+		common.SetContextKey(c, constant.ContextKeyChannelType, constant.ChannelTypeOpenAI)
+		common.SetContextKey(c, constant.ContextKeyChannelBaseUrl, "https://unused.example")
+		common.SetContextKey(c, constant.ContextKeyUpstreamRequestOrigin, "https://user:password@upstream.example:8443/private?key=secret")
+		common.SetContextKey(c, constant.ContextKeyOriginalModel, "requested-model")
+		common.SetContextKey(c, constant.ContextKeyUpstreamRequestModel, "mapped-model")
+		common.SetContextKey(c, constant.ContextKeyUpstreamResponseStatus, http.StatusOK)
+		upstreamErr := types.WithOpenAIError(types.OpenAIError{Message: "private body", Code: "secret-provider-code"}, http.StatusBadGateway)
+		upstreamErr.UpstreamStatusCode = http.StatusTooManyRequests
+
+		assert.Equal(t, service.SiteNotificationEvent{
+			Method: http.MethodPost, Route: "/v1/models/:model", RequestID: "request-123", Status: http.StatusBadGateway,
+			ChannelID: 42, ChannelName: "configured channel", UpstreamType: constant.GetChannelTypeName(constant.ChannelTypeOpenAI),
+			Upstream: "upstream.example", Model: "mapped-model", UpstreamStatus: http.StatusTooManyRequests,
+			ErrorCode: string(types.ErrorCodeBadResponseStatusCode),
+		}, middleware.RelayNotificationEvent(c, nil, upstreamErr))
+	})
+	router.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, "/v1/models/private-model?secret=value", nil))
+}
 
 func TestRelayKeepAliveDuringImagePreparation(t *testing.T) {
 	settings := operation_setting.GetGeneralSetting()

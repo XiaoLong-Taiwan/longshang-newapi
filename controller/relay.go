@@ -84,7 +84,9 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 		var err error
 		ws, err = upgrader.Upgrade(c.Writer, c.Request, nil)
 		if err != nil {
-			helper.WssError(c, ws, types.NewError(err, types.ErrorCodeGetChannelFailed, types.ErrOptionWithSkipRetry()).ToOpenAIError())
+			apiErr := types.NewErrorWithStatusCode(err, types.ErrorCodeInvalidRequest, c.Writer.Status(), types.ErrOptionWithSkipRetry())
+			middleware.SetRelayNotificationError(c, nil, apiErr)
+			helper.WssError(c, ws, apiErr.ToOpenAIError())
 			return
 		}
 		defer ws.Close()
@@ -107,7 +109,7 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 			return
 		}
 		if newAPIError != nil {
-			c.Set(middleware.RelayNotificationStatusKey, newAPIError.StatusCode)
+			middleware.SetRelayNotificationError(c, relayInfo, newAPIError)
 			service.RecordRequestPolicyTermination(c, newAPIError)
 			logger.LogError(c, common.LogText("relay error: %s", common.LocalLogPreview(newAPIError.Error())))
 			newAPIError.SetMessage(common.MessageWithRequestId(newAPIError.Error(), requestId))
@@ -133,6 +135,8 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 					"error": newAPIError.ToOpenAIError(upstreamURLs...),
 				})
 			}
+		} else if relayInfo != nil && (c.Writer.Status() >= http.StatusBadRequest || relayInfo.StreamStatus.ResponseFailed()) {
+			middleware.SetRelayNotificationError(c, relayInfo, nil)
 		}
 	}()
 
@@ -211,7 +215,6 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 	relayInfo.RetryIndex = 0
 	relayInfo.LastError = nil
 	streamFailover := false
-	sawFirstOutputTimeout := false
 
 	for ; retryParam.GetRetry() <= common.RetryTimes || streamFailover; retryParam.IncreaseRetry() {
 		if c.Request.Context().Err() != nil {
@@ -237,23 +240,8 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 			if len(retryParam.ExcludedChannelIDs) > 0 {
 				reason := string(channelErr.GetErrorCode())
 				decision := service.PolicyDecision{Action: "stop", Reason: reason, Source: "routing"}
-				retryRound := sawFirstOutputTimeout && channelErr.GetErrorCode() == types.ErrorCodeChannelCandidatesExhausted
-				if retryRound {
-					decision.Action = "retry"
-				}
 				service.RequestPolicy(c).AddEvent(service.PolicyEvent{Decision: decision})
 				logger.LogInfo(c, common.LogText("stream failover: %s (%s)", reason, decision.Action))
-				if retryRound {
-					select {
-					case <-c.Request.Context().Done():
-					case <-time.After(time.Second):
-						retryParam.ExcludedChannelIDs = retryParam.ExcludedChannelIDs[:0]
-						retryParam.SetRetry(0)
-						retryParam.ResetRetryNextTry()
-						sawFirstOutputTimeout = false
-						continue
-					}
-				}
 				break
 			}
 			if !streamFailover {
@@ -296,7 +284,9 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 		default:
 			newAPIError = relayHandler(c, relayInfo)
 		}
-		finishReply()
+		if replyErr := finishReply(); replyErr != nil {
+			middleware.SetRelayNotificationError(c, relayInfo, replyErr)
+		}
 
 		if newAPIError == nil {
 			helper.StopStreamKeepAlive(c)
@@ -323,7 +313,6 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 		}
 		if streamFailover || len(retryParam.ExcludedChannelIDs) > 0 && decision.Action == "retry" {
 			retryParam.ExcludedChannelIDs = append(retryParam.ExcludedChannelIDs, channel.Id)
-			sawFirstOutputTimeout = sawFirstOutputTimeout || service.IsFirstStreamOutputTimeout(newAPIError) || newAPIError.GetErrorCode() == types.ErrorCodeFirstStreamOutputMissing
 		}
 		if keepAlive && decision.Action == "retry" {
 			helper.StartStreamKeepAlive(c, pingInterval)
@@ -353,7 +342,7 @@ func CountClaudeTokens(c *gin.Context) {
 			"type": "error",
 			"error": gin.H{
 				"type":    "invalid_request_error",
-				"message": common.MessageWithRequestId(err.Error(), c.GetString(common.RequestIdKey)),
+				"message": common.MessageWithRequestId(common.PublicError(err).Error(), c.GetString(common.RequestIdKey)),
 			},
 		})
 		return
@@ -366,7 +355,7 @@ func CountClaudeTokens(c *gin.Context) {
 			"type": "error",
 			"error": gin.H{
 				"type":    "api_error",
-				"message": common.MessageWithRequestId(err.Error(), c.GetString(common.RequestIdKey)),
+				"message": common.MessageWithRequestId(common.PublicError(err).Error(), c.GetString(common.RequestIdKey)),
 			},
 		})
 		return
@@ -451,13 +440,16 @@ func RelayMidjourney(c *gin.Context) {
 	// Registered first so that it runs last: the request plugins' report
 	// hooks receive a submission once the client has the response.
 	defer func() {
+		if reportErr != nil {
+			middleware.SetRelayNotificationError(c, relayInfo, reportErr)
+		}
 		requestplugin.Report(c, types.RelayFormatMjProxy, relayInfo, nil, reportErr)
 	}()
 	relayInfo, err := relaycommon.GenRelayInfo(c, types.RelayFormatMjProxy, nil, nil)
 
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{
-			"description": fmt.Sprintf("failed to generate relay info: %s", err.Error()),
+			"description": fmt.Sprintf("failed to generate relay info: %s", common.PublicError(err)),
 			"type":        "upstream_error",
 			"code":        4,
 		})
@@ -502,7 +494,7 @@ func RelayMidjourney(c *gin.Context) {
 		}
 		reportErr = types.NewErrorWithStatusCode(fmt.Errorf("%s %s", mjErr.Description, mjErr.Result), types.ErrorCodeBadResponseStatusCode, statusCode)
 		c.JSON(statusCode, gin.H{
-			"description": fmt.Sprintf("%s %s", mjErr.Description, mjErr.Result),
+			"description": common.PublicErrorText(fmt.Sprintf("%s %s", mjErr.Description, mjErr.Result)),
 			"type":        "upstream_error",
 			"code":        mjErr.Code,
 		})
@@ -594,7 +586,7 @@ func RelayTaskPluginEndpoint(c *gin.Context, fallback gin.HandlerFunc) {
 func RelayTaskFetch(c *gin.Context) {
 	relayInfo, err := relaycommon.GenRelayInfo(c, types.RelayFormatTask, nil, nil)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, &taskdto.TaskError{
+		respondTaskError(c, &taskdto.TaskError{
 			Code:       "gen_relay_info_failed",
 			Message:    err.Error(),
 			StatusCode: http.StatusInternalServerError,
@@ -1024,6 +1016,7 @@ func presentTaskSubmission(c *gin.Context, outcome *taskSubmissionOutcome) {
 }
 
 func respondTaskSubmissionError(c *gin.Context, taskErr *taskdto.TaskError) {
+	middleware.SetRelayNotificationError(c, nil, taskReportError(taskErr))
 	service.RecordRequestPolicyTermination(c, taskSubmissionAPIError(taskErr))
 	newTaskPluginSubmitDiagnostics(c).presentError(taskErr)
 	// The client of a relayed event stream already has the vendor's events,
@@ -1039,10 +1032,13 @@ func respondTaskSubmissionError(c *gin.Context, taskErr *taskdto.TaskError) {
 
 // respondTaskError 统一输出 Task 错误响应（含 429 限流提示改写）
 func respondTaskError(c *gin.Context, taskErr *taskdto.TaskError) {
+	middleware.SetRelayNotificationError(c, nil, taskReportError(taskErr))
+	public := *taskErr
+	public.Message = common.PublicErrorText(taskErr.Message)
 	if taskErr.StatusCode == http.StatusTooManyRequests {
-		taskErr.Message = i18n.T(c, i18n.MsgRelayGroupUpstreamSaturated)
+		public.Message = i18n.T(c, i18n.MsgRelayGroupUpstreamSaturated)
 	}
-	c.JSON(taskErr.StatusCode, taskErr)
+	c.JSON(public.StatusCode, &public)
 }
 
 // taskSubmissionAPIError adapts a task error for the shared relay error paths.

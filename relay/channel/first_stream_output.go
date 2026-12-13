@@ -84,8 +84,14 @@ func requestWithFirstStreamOutput(clientCtx context.Context, client *http.Client
 	}
 	if err != nil {
 		cleanup()
-		if resp != nil && resp.Body != nil {
-			_ = resp.Body.Close()
+		if resp != nil {
+			var apiErr *types.NewAPIError
+			if errors.As(err, &apiErr) {
+				apiErr.UpstreamStatusCode = resp.StatusCode
+			}
+			if resp.Body != nil {
+				_ = resp.Body.Close()
+			}
 		}
 		return nil, err
 	}

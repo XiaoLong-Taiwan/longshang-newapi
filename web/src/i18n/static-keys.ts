@@ -56,6 +56,11 @@ export const STATIC_I18N_KEYS = [
   'Invalid Discord webhook URL',
   'Discord destinations cannot have a chat ID',
   'Invalid site notification platform',
+  'Invalid site notification template',
+  'Site notification template title is too long',
+  'Site notification template body is too long',
+  'Unknown site notification template variable',
+  'Invalid site notification test event',
   'Site notification destination not found',
   'Site notification delivery failed',
   // Channel provider labels, descriptions and presentation badges.

@@ -313,6 +313,111 @@ test('removing a row keeps the other destination and disables tests until save',
   )
 })
 
+test('template fields save independently by destination and event and the selected sample is sent', async () => {
+  const initial = {
+    ...discord,
+    templates: { announcement: { title: 'News', body: '{{content}}' } },
+  }
+  const templates = {
+    announcement: { title: 'News' },
+    request_error: { body: '{{method}} {{route}}' },
+    test: { title: 'Check' },
+  }
+  vi.spyOn(api, 'get').mockResolvedValue(
+    destinationsResponse([initial, telegram])
+  )
+  const put = vi
+    .spyOn(api, 'put')
+    .mockResolvedValue(
+      destinationsResponse([{ ...discord, templates }, telegram])
+    )
+  const post = vi
+    .spyOn(api, 'post')
+    .mockResolvedValue({ data: { success: true } })
+  const user = renderSettings()
+  const row = within(await screen.findByRole('group', { name: discord.name }))
+  const other = within(screen.getByRole('group', { name: telegram.name }))
+  const toggle = row.getByRole('button', { name: 'Notification templates' })
+  expect(toggle).toHaveAttribute('aria-expanded', 'false')
+  toggle.focus()
+  await user.keyboard(' ')
+  expect(toggle).toHaveAttribute('aria-expanded', 'true')
+  expect(
+    other.getByRole('button', { name: 'Notification templates' })
+  ).toHaveAttribute('aria-expanded', 'false')
+  expect(row.getByText('{{request_id}}')).toBeVisible()
+
+  const announcement = within(row.getByRole('group', { name: 'Announcements' }))
+  const requestError = within(
+    row.getByRole('group', { name: 'Request errors' })
+  )
+  const testMessage = within(row.getByRole('group', { name: 'Test message' }))
+  await user.clear(announcement.getByRole('textbox', { name: 'Template body' }))
+  await user.click(requestError.getByRole('textbox', { name: 'Template body' }))
+  await user.paste('{{method}} {{route}}')
+  await user.type(
+    testMessage.getByRole('textbox', { name: 'Template title' }),
+    'Check'
+  )
+  expect(
+    row.getByRole('combobox', { name: 'Test notification event' })
+  ).toBeDisabled()
+  await user.click(screen.getByRole('button', { name: 'Save Changes' }))
+
+  await waitFor(() =>
+    expect(put).toHaveBeenCalledWith('/api/site-notifications/', {
+      destinations: [
+        { ...discord, has_secret: undefined, templates },
+        { ...telegram, has_secret: undefined },
+      ],
+    })
+  )
+  const savedRow = within(screen.getByRole('group', { name: discord.name }))
+  const event = savedRow.getByRole('combobox', {
+    name: 'Test notification event',
+  })
+  await waitFor(() => expect(event).toBeEnabled())
+  expect(event).toHaveValue('test')
+  await user.selectOptions(event, 'request_error')
+  await user.click(
+    savedRow.getByRole('button', { name: 'Send test notification' })
+  )
+  expect(post).toHaveBeenCalledWith('/api/site-notifications/test', {
+    id: discord.id,
+    event: 'request_error',
+  })
+})
+
+test('saving reopens a collapsed template with invalid values', async () => {
+  vi.spyOn(api, 'get').mockResolvedValue(destinationsResponse([discord]))
+  const put = vi.spyOn(api, 'put')
+  const user = renderSettings()
+  const toggle = await screen.findByRole('button', {
+    name: 'Notification templates',
+  })
+  await user.click(toggle)
+  const announcement = within(
+    screen.getByRole('group', { name: 'Announcements' })
+  )
+  const title = announcement.getByRole('textbox', { name: 'Template title' })
+  await user.click(title)
+  await user.paste('📣'.repeat(257))
+  const body = announcement.getByRole('textbox', { name: 'Template body' })
+  await user.click(body)
+  await user.paste('{{unknown}}')
+  await user.click(toggle)
+  await user.click(screen.getByRole('button', { name: 'Save Changes' }))
+
+  expect(
+    await screen.findByText('Site notification template title is too long')
+  ).toBeVisible()
+  expect(
+    screen.getByText('Unknown site notification template variable')
+  ).toBeVisible()
+  expect(toggle).toHaveAttribute('aria-expanded', 'true')
+  expect(put).not.toHaveBeenCalled()
+})
+
 test('a failed save preserves changes so the administrator can retry', async () => {
   vi.spyOn(api, 'get').mockResolvedValue(destinationsResponse([discord]))
   vi.spyOn(api, 'put').mockResolvedValue({

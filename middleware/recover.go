@@ -1,7 +1,6 @@
 package middleware
 
 import (
-	"fmt"
 	"net/http"
 	"runtime/debug"
 
@@ -9,7 +8,7 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-const panicReportMessage = "Panic detected, error: %v. Please report the issue at https://github.com/XiaoLong-Taiwan/longshang-newapi/issues"
+const panicResponseMessage = "Internal server error. Please submit an issue here: https://github.com/XiaoLong-Taiwan/longshang-newapi/issues"
 
 func RelayPanicRecover() gin.HandlerFunc {
 	return func(c *gin.Context) {
@@ -19,7 +18,7 @@ func RelayPanicRecover() gin.HandlerFunc {
 				common.SysLog(common.LogText("stacktrace from panic: %s", string(debug.Stack())))
 				c.JSON(http.StatusInternalServerError, gin.H{
 					"error": gin.H{
-						"message": fmt.Sprintf(panicReportMessage, err),
+						"message": panicResponseMessage,
 						"type":    "new_api_panic",
 					},
 				})
@@ -37,7 +36,7 @@ func PanicRecover() gin.HandlerFunc {
 		common.SysLog(common.LogText("panic detected: %v", err))
 		c.JSON(http.StatusInternalServerError, gin.H{
 			"error": gin.H{
-				"message": fmt.Sprintf(panicReportMessage, err),
+				"message": panicResponseMessage,
 				"type":    "new_api_panic",
 			},
 		})

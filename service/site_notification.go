@@ -4,17 +4,17 @@ import (
 	"bytes"
 	"context"
 	"errors"
-	"fmt"
+	"html"
 	"net/http"
 	"net/url"
 	"regexp"
 	"strings"
-	"sync"
 	"time"
-	"unicode"
+	"unicode/utf16"
 	"unicode/utf8"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/model"
 )
 
 const SiteNotificationOptionKey = "SiteNotificationSecret"
@@ -29,25 +29,19 @@ var (
 		Timeout:       10 * time.Second,
 		CheckRedirect: func(_ *http.Request, _ []*http.Request) error { return http.ErrUseLastResponse },
 	}
-	siteNotificationDispatch struct {
-		sync.Mutex
-		once      sync.Once
-		queues    [siteNotificationMaxDestinations]chan siteNotificationJob
-		ids       [siteNotificationMaxDestinations]string
-		lastError [siteNotificationMaxDestinations]time.Time
-	}
 )
 
 type SiteNotificationDestination struct {
-	ID            string `json:"id"`
-	Name          string `json:"name"`
-	Platform      string `json:"platform"`
-	Enabled       bool   `json:"enabled"`
-	Announcements bool   `json:"announcements"`
-	RequestErrors bool   `json:"request_errors"`
-	Secret        string `json:"secret,omitempty"`
-	ChatID        string `json:"chat_id,omitempty"`
-	HasSecret     bool   `json:"has_secret,omitempty"`
+	ID            string                              `json:"id"`
+	Name          string                              `json:"name"`
+	Platform      string                              `json:"platform"`
+	Enabled       bool                                `json:"enabled"`
+	Announcements bool                                `json:"announcements"`
+	RequestErrors bool                                `json:"request_errors"`
+	Secret        string                              `json:"secret,omitempty"`
+	ChatID        string                              `json:"chat_id,omitempty"`
+	HasSecret     bool                                `json:"has_secret,omitempty"`
+	Templates     map[string]SiteNotificationTemplate `json:"templates,omitempty"`
 }
 
 // SiteNotificationDestinations returns an independent snapshot containing saved secrets.
@@ -96,6 +90,9 @@ func PrepareSiteNotificationDestinations(input, current []SiteNotificationDestin
 		if err := validateSiteNotificationDestination(destination); err != nil {
 			return nil, err
 		}
+		if err := validateSiteNotificationTemplates(destination.Templates); err != nil {
+			return nil, err
+		}
 		destination.HasSecret = destination.Secret != ""
 		prepared = append(prepared, destination)
 	}
@@ -125,10 +122,31 @@ func validateSiteNotificationDestination(destination SiteNotificationDestination
 	return nil
 }
 
-func SendSiteNotificationTest(ctx context.Context, id string) error {
+func SendSiteNotificationTest(ctx context.Context, id string, kinds ...string) error {
+	kind := SiteNotificationKindTest
+	if len(kinds) > 1 {
+		return errors.New(invalidSiteNotificationEventKind)
+	}
+	if len(kinds) == 1 && kinds[0] != "" {
+		kind = kinds[0]
+	}
+	event := SiteNotificationEvent{Kind: kind}
+	switch kind {
+	case SiteNotificationKindTest:
+		event.Content = "This is a test notification."
+	case SiteNotificationKindAnnouncement:
+		event.Content = "This is a sample site announcement."
+	case SiteNotificationKindRequestError:
+		event.Method, event.Route, event.RequestID = "POST", "/v1/chat/completions", "example-request-id"
+		event.Status, event.ChannelID, event.ChannelName = 502, 1, "Example channel"
+		event.Upstream, event.UpstreamStatus, event.UpstreamType = "Example provider", 503, "server_error"
+		event.Model, event.ErrorCode = "example-model", "upstream_error"
+	default:
+		return errors.New(invalidSiteNotificationEventKind)
+	}
 	for _, destination := range SiteNotificationDestinations() {
 		if destination.ID == id {
-			return sendSiteNotification(ctx, destination, "Site notification test")
+			return sendSiteNotification(ctx, destination, event)
 		}
 	}
 	return errors.New("Site notification destination not found")
@@ -151,27 +169,46 @@ func truncateSiteNotification(text string, limit int) string {
 	return result.String()
 }
 
-func sendSiteNotification(ctx context.Context, destination SiteNotificationDestination, text string) error {
+func sendSiteNotification(ctx context.Context, destination SiteNotificationDestination, event SiteNotificationEvent) error {
 	if validateSiteNotificationDestination(destination) != nil {
 		return errors.New("Site notification delivery failed")
 	}
+	title, text := renderSiteNotification(destination, event)
 	endpoint := destination.Secret
 	var payload any
 	if destination.Platform == "discord" {
-		payload = struct {
-			Content         string `json:"content"`
-			AllowedMentions struct {
-				Parse []string `json:"parse"`
-			} `json:"allowed_mentions"`
-		}{Content: truncateSiteNotification(text, 2000), AllowedMentions: struct {
+		type embed struct {
+			Title       string `json:"title"`
+			Description string `json:"description"`
+		}
+		type allowedMentions struct {
 			Parse []string `json:"parse"`
-		}{Parse: []string{}}}
+		}
+		payload = struct {
+			Embeds          []embed         `json:"embeds"`
+			AllowedMentions allowedMentions `json:"allowed_mentions"`
+		}{
+			Embeds: []embed{{
+				Title:       truncateSiteNotification(escapeSiteNotificationDiscord(title), siteNotificationTitleLimit),
+				Description: truncateSiteNotification(escapeSiteNotificationDiscord(text), siteNotificationBodyLimit),
+			}},
+			AllowedMentions: allowedMentions{Parse: []string{}},
+		}
 	} else {
 		endpoint = "https://api.telegram.org/bot" + destination.Secret + "/sendMessage"
+		title = truncateSiteNotification(title, siteNotificationTitleLimit)
+		text = truncateSiteNotification(text, siteNotificationBodyLimit-len(utf16.Encode([]rune(title)))-2)
 		payload = struct {
-			ChatID string `json:"chat_id"`
-			Text   string `json:"text"`
-		}{ChatID: destination.ChatID, Text: truncateSiteNotification(text, 4096)}
+			ChatID                string `json:"chat_id"`
+			Text                  string `json:"text"`
+			ParseMode             string `json:"parse_mode"`
+			DisableWebPagePreview bool   `json:"disable_web_page_preview"`
+		}{
+			ChatID:                destination.ChatID,
+			Text:                  "<b>" + html.EscapeString(title) + "</b>\n\n" + html.EscapeString(text),
+			ParseMode:             "HTML",
+			DisableWebPagePreview: true,
+		}
 	}
 	body, err := common.Marshal(payload)
 	if err != nil {
@@ -201,17 +238,20 @@ func sendSiteNotification(ctx context.Context, destination SiteNotificationDesti
 	return nil
 }
 
-type siteNotificationJob struct {
-	id           string
-	messages     []string
-	requestError bool
+func (destination SiteNotificationDestination) accepts(requestError bool) bool {
+	if requestError {
+		return destination.Enabled && destination.RequestErrors
+	}
+	return destination.Enabled && destination.Announcements
 }
 
 func QueueSiteAnnouncements(texts []string) {
 	var messages []string
 	for _, text := range texts {
 		if text = strings.TrimSpace(text); text != "" {
-			messages = append(messages, truncateSiteNotification(text, 4096))
+			if message := encodeSiteNotificationEvent(SiteNotificationEvent{Kind: SiteNotificationKindAnnouncement, Content: text}); message != "" {
+				messages = append(messages, message)
+			}
 		}
 	}
 	if len(messages) > 0 {
@@ -219,87 +259,75 @@ func QueueSiteAnnouncements(texts []string) {
 	}
 }
 
-func QueueSiteRequestError(method, route, requestID string, status int) {
-	// The caller supplies a route template, never a raw URL or request body.
-	fields := []*string{&method, &route, &requestID}
-	limits := []int{16, 200, 100}
-	for i, field := range fields {
-		*field = truncateSiteNotification(strings.Map(func(r rune) rune {
-			if unicode.IsControl(r) {
-				return -1
-			}
-			return r
-		}, truncateSiteNotification(*field, limits[i])), limits[i])
+func QueueSiteRequestError(event SiteNotificationEvent) {
+	event.Kind = SiteNotificationKindRequestError
+	event.Content = ""
+	if message := encodeSiteNotificationEvent(boundSiteNotificationMetadata(event)); message != "" {
+		queueSiteNotification([]string{message}, true)
 	}
-	text := fmt.Sprintf("Relay request error\nMethod: %s\nRoute: %s\nRequest ID: %s\nStatus: %d", method, route, requestID, status)
-	queueSiteNotification([]string{text}, true)
 }
 
 func queueSiteNotification(messages []string, requestError bool) {
+	dispatch := siteNotificationDispatch.Load()
+	if dispatch == nil {
+		return
+	}
 	destinations := SiteNotificationDestinations()
 	if len(destinations) == 0 {
 		return
 	}
-	siteNotificationDispatch.once.Do(func() {
-		for i := range siteNotificationDispatch.queues {
-			queue := make(chan siteNotificationJob, 8)
-			siteNotificationDispatch.queues[i] = queue
-			go runSiteNotificationWorker(queue)
-		}
-	})
-	siteNotificationDispatch.Lock()
-	defer siteNotificationDispatch.Unlock()
-	active := make(map[string]bool, len(destinations))
-	for _, destination := range destinations {
-		active[destination.ID] = true
-	}
-	for i, id := range siteNotificationDispatch.ids {
-		if !active[id] {
-			siteNotificationDispatch.ids[i] = ""
-			siteNotificationDispatch.lastError[i] = time.Time{}
-		}
-	}
-	for _, destination := range destinations {
-		i := 0
-		for slot, id := range siteNotificationDispatch.ids {
-			if id == destination.ID {
-				i = slot
-				break
-			}
-			if id == "" {
-				i = slot
+	now := time.Now()
+	if requestError {
+		dispatch.mu.Lock()
+		defer dispatch.mu.Unlock()
+		for id, last := range dispatch.lastError {
+			if now.Sub(last) >= siteNotificationErrorWindow {
+				delete(dispatch.lastError, id)
 			}
 		}
-		siteNotificationDispatch.ids[i] = destination.ID
-		if !destination.Enabled || (requestError && !destination.RequestErrors) || (!requestError && !destination.Announcements) {
+	}
+	var deliveries []model.SiteNotificationDelivery
+	for _, destination := range destinations {
+		if !destination.accepts(requestError) || (requestError && now.Sub(dispatch.lastError[destination.ID]) < siteNotificationErrorWindow) {
 			continue
 		}
-		now := time.Now()
-		if requestError && now.Sub(siteNotificationDispatch.lastError[i]) < 30*time.Second {
-			continue
-		}
-		select {
-		case siteNotificationDispatch.queues[i] <- siteNotificationJob{id: destination.ID, messages: messages, requestError: requestError}:
-			if requestError {
-				siteNotificationDispatch.lastError[i] = now
-			}
-		default:
+		for _, text := range messages {
+			deliveries = append(deliveries, model.SiteNotificationDelivery{
+				ID:            common.GetUUID(),
+				DestinationID: destination.ID,
+				Message:       text,
+				RequestError:  requestError,
+				CreatedAt:     now.Unix(),
+			})
 		}
 	}
-}
-
-func runSiteNotificationWorker(queue <-chan siteNotificationJob) {
-	for job := range queue {
-		for _, destination := range SiteNotificationDestinations() {
-			if destination.ID != job.id || !destination.Enabled || (job.requestError && !destination.RequestErrors) || (!job.requestError && !destination.Announcements) {
-				continue
-			}
-			for _, text := range job.messages {
-				if err := sendSiteNotification(context.Background(), destination, text); err != nil {
-					common.SysError(common.LogText("Site notification delivery failed for destination %s", destination.ID))
-				}
-			}
-			break
+	if len(deliveries) == 0 {
+		return
+	}
+	if !requestError {
+		dispatch.mu.Lock()
+		if dispatch.ingress == nil {
+			dispatch.mu.Unlock()
+			return
+		}
+		dispatch.writes.Add(1)
+		dispatch.mu.Unlock()
+		defer dispatch.writes.Done()
+		dispatch.persist(deliveries)
+		return
+	}
+	if dispatch.ingress == nil {
+		return
+	}
+	select {
+	case dispatch.ingress <- deliveries:
+		for _, delivery := range deliveries {
+			dispatch.lastError[delivery.DestinationID] = now
+		}
+	default:
+		if time.Since(dispatch.lastOverflow) >= time.Minute {
+			dispatch.lastOverflow = now
+			common.SysError(common.LogText("site notification ingress is full; incoming request error deliveries were dropped"))
 		}
 	}
 }

@@ -19,15 +19,65 @@ For commercial licensing, please contact support@quantumnous.com
 import type { TFunction } from 'i18next'
 import { z } from 'zod'
 
-import type {
-  NotificationDestination,
-  NotificationDestinationUpdate,
+import {
+  NOTIFICATION_EVENTS,
+  type NotificationDestination,
+  type NotificationDestinationUpdate,
 } from '../site-notifications-api'
 
 const platform = z.enum(['discord', 'telegram'])
 export const MAX_NOTIFICATION_DESTINATIONS = 30
+export const TEMPLATE_TITLE_LIMIT = 256
+export const TEMPLATE_BODY_LIMIT = 4096
+export const NOTIFICATION_TEMPLATE_VARIABLES = [
+  'content',
+  'method',
+  'route',
+  'request_id',
+  'status',
+  'channel_id',
+  'channel_name',
+  'upstream',
+  'upstream_status',
+  'upstream_type',
+  'model',
+  'error_code',
+] as const
+const templateVariables = new Set<string>(NOTIFICATION_TEMPLATE_VARIABLES)
 
 export function createSiteNotificationsSchema(t: TFunction) {
+  const templateField = (limit: number, lengthError: string) =>
+    z.string().superRefine((value, ctx) => {
+      if ([...value].length > limit) {
+        ctx.addIssue({ code: 'custom', message: lengthError })
+      }
+      for (const [placeholder] of value.matchAll(/\{\{.*?(?:\}\}|$)/gs)) {
+        if (!placeholder.endsWith('}}')) {
+          ctx.addIssue({
+            code: 'custom',
+            message: t('Invalid site notification template'),
+          })
+          return
+        }
+        if (!templateVariables.has(placeholder.slice(2, -2))) {
+          ctx.addIssue({
+            code: 'custom',
+            message: t('Unknown site notification template variable'),
+          })
+          return
+        }
+      }
+    })
+  const template = z.object({
+    title: templateField(
+      TEMPLATE_TITLE_LIMIT,
+      t('Site notification template title is too long')
+    ),
+    body: templateField(
+      TEMPLATE_BODY_LIMIT,
+      t('Site notification template body is too long')
+    ),
+  })
   const destination = z
     .object({
       id: z.string(),
@@ -49,6 +99,7 @@ export function createSiteNotificationsSchema(t: TFunction) {
       secret: z.string().trim(),
       chat_id: z.string().trim(),
       savedCredentialPlatform: platform.nullable(),
+      templates: z.record(z.enum(NOTIFICATION_EVENTS), template),
     })
     .superRefine((value, ctx) => {
       if (!value.secret && value.savedCredentialPlatform !== value.platform) {
@@ -113,6 +164,23 @@ export type SiteNotificationsFormValues = z.infer<
 >
 type DestinationDraft = SiteNotificationsFormValues['destinations'][number]
 
+function toTemplateDrafts(templates?: NotificationDestination['templates']) {
+  return {
+    announcement: {
+      title: templates?.announcement?.title ?? '',
+      body: templates?.announcement?.body ?? '',
+    },
+    request_error: {
+      title: templates?.request_error?.title ?? '',
+      body: templates?.request_error?.body ?? '',
+    },
+    test: {
+      title: templates?.test?.title ?? '',
+      body: templates?.test?.body ?? '',
+    },
+  }
+}
+
 export const NEW_DESTINATION: DestinationDraft = {
   id: '',
   name: '',
@@ -123,6 +191,7 @@ export const NEW_DESTINATION: DestinationDraft = {
   secret: '',
   chat_id: '',
   savedCredentialPlatform: null,
+  templates: toTemplateDrafts(),
 }
 
 export function toSiteNotificationsFormValues(
@@ -141,6 +210,7 @@ export function toSiteNotificationsFormValues(
       savedCredentialPlatform: destination.has_secret
         ? destination.platform
         : null,
+      templates: toTemplateDrafts(destination.templates),
     })),
   }
 }
@@ -148,16 +218,27 @@ export function toSiteNotificationsFormValues(
 export function toNotificationDestinationUpdates(
   values: SiteNotificationsFormValues
 ): NotificationDestinationUpdate[] {
-  return values.destinations.map((destination) => ({
-    id: destination.id,
-    name: destination.name,
-    platform: destination.platform,
-    enabled: destination.enabled,
-    announcements: destination.announcements,
-    request_errors: destination.request_errors,
-    ...(destination.secret ? { secret: destination.secret } : {}),
-    ...(destination.platform === 'telegram'
-      ? { chat_id: destination.chat_id }
-      : {}),
-  }))
+  return values.destinations.map((destination) => {
+    const templates: NonNullable<NotificationDestinationUpdate['templates']> =
+      {}
+    for (const event of NOTIFICATION_EVENTS) {
+      const { title, body } = destination.templates[event]
+      if (title || body) {
+        templates[event] = { ...(title && { title }), ...(body && { body }) }
+      }
+    }
+    return {
+      id: destination.id,
+      name: destination.name,
+      platform: destination.platform,
+      enabled: destination.enabled,
+      announcements: destination.announcements,
+      request_errors: destination.request_errors,
+      ...(destination.secret ? { secret: destination.secret } : {}),
+      ...(destination.platform === 'telegram'
+        ? { chat_id: destination.chat_id }
+        : {}),
+      ...(Object.keys(templates).length ? { templates } : {}),
+    }
+  })
 }

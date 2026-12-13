@@ -28,6 +28,7 @@ type pluginDispatchStateKey struct{}
 type pluginDispatchState struct {
 	generation *jsplugin.RoutingGeneration
 	hit        atomic.Bool
+	relayRoute bool
 	writer     *gatedResponseWriter
 	requestID  string
 	language   string
@@ -144,6 +145,16 @@ func productionPluginRouteHandlers(generation *jsplugin.RoutingGeneration, group
 			binding.Route.Method,
 			c.Writer.Status(),
 		)
+	}
+	if binding.Route.Type == jsplugin.RouteTypeRead {
+		return []gin.HandlerFunc{
+			pinRoute,
+			middleware.NativeReadCredential(binding.Route.AuthHeader),
+			middleware.TokenAuth(),
+			middleware.SystemPerformanceCheck(),
+			middleware.ModelRequestRateLimit(),
+			controller.ReadPluginResource,
+		}
 	}
 	return []gin.HandlerFunc{
 		pinRoute,
@@ -347,6 +358,14 @@ func (b *pluginGenerationBuilder) buildInnerEngine(generation *jsplugin.RoutingG
 		return nil, "", err
 	}
 	engine.Use(importPluginDispatchState())
+	notifyRelayError := middleware.NotifyRelayRequestError()
+	engine.Use(func(c *gin.Context) {
+		if c.FullPath() == "" {
+			c.Next()
+			return
+		}
+		notifyRelayError(c)
+	})
 	engine.Use(pluginRouteRecovery())
 	engine.Use(middleware.BodyStorageCleanup())
 	engine.NoMethod(func(c *gin.Context) {
@@ -378,6 +397,7 @@ func importPluginDispatchState() gin.HandlerFunc {
 		state, _ := c.Request.Context().Value(pluginDispatchStateKey{}).(*pluginDispatchState)
 		if state != nil {
 			if c.FullPath() != "" {
+				state.relayRoute = true
 				state.markHit()
 			}
 			if state.requestID != "" {
@@ -452,6 +472,9 @@ func (d *pluginRouteDispatcher) dispatch(c *gin.Context) {
 
 	generation.RuntimeHandler().ServeHTTP(gatedWriter, c.Request)
 	if state.hit.Load() {
+		if state.relayRoute {
+			middleware.DelegateRelayRequestNotification(c)
+		}
 		if !c.Writer.Written() {
 			c.Writer.WriteHeaderNow()
 		}
@@ -491,6 +514,8 @@ func (d *pluginRouteDispatcher) handOffNativeTaskQuery(c *gin.Context) {
 	for _, binding := range jsplugin.PluginRouteBindings(plugin) {
 		route := binding.Route
 		switch {
+		case route.Type == jsplugin.RouteTypeRead:
+			continue
 		case route.Type != jsplugin.RouteTypeQuery:
 			submittedNatively = submittedNatively || routePatternsIntersect(route.Path, task.PrivateData.Execution.RequestPath)
 		case route.Method == c.Request.Method && routePatternsIntersect(route.Path, c.Request.URL.Path):

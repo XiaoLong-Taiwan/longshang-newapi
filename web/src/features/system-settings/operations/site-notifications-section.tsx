@@ -50,6 +50,7 @@ import {
   SITE_NOTIFICATIONS_QUERY_KEY,
   testNotificationDestination,
   type NotificationDestination,
+  type NotificationTestRequest,
 } from './site-notifications-api'
 
 export function SiteNotificationsSection() {
@@ -122,7 +123,8 @@ function SiteNotificationsForm(props: {
     onError: (error) => handleServerError(error, t('Failed to save')),
   })
   const testMutation = useMutation({
-    mutationFn: testNotificationDestination,
+    mutationFn: (request: NotificationTestRequest) =>
+      testNotificationDestination(request.id, request.event),
     onSuccess: () => toast.success(t('Test notification sent')),
     onError: (error) =>
       handleServerError(error, t('Failed to send test notification')),
@@ -167,7 +169,7 @@ function SiteNotificationsForm(props: {
       <SettingsForm onSubmit={submit} noValidate>
         <p className='text-muted-foreground text-sm'>
           {t(
-            'Request errors are limited to one notification every 30 seconds per destination on each server.'
+            'Request errors are limited to one notification every 30 seconds per destination across the cluster.'
           )}
         </p>
         {fields.length === 0 ? (
@@ -195,7 +197,7 @@ function SiteNotificationsForm(props: {
                 locked={isLocked}
                 testDisabled={isDirty || isLocked}
                 testingId={
-                  testMutation.isPending ? testMutation.variables : undefined
+                  testMutation.isPending ? testMutation.variables.id : undefined
                 }
                 onTest={testMutation.mutate}
                 onRemove={remove}

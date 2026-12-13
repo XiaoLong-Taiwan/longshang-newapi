@@ -12,10 +12,13 @@ import (
 )
 
 func abortWithOpenAiMessage(c *gin.Context, statusCode int, message string, code ...types.ErrorCode) {
+	errorCode := types.ErrorCodeInvalidRequest
 	codeStr := ""
 	if len(code) > 0 {
-		codeStr = string(code[0])
+		errorCode = code[0]
+		codeStr = string(errorCode)
 	}
+	common.SetContextKey(c, relayNotificationErrorCodeKey, errorCode)
 	userId := c.GetInt("id")
 	_, preparedPluginRoute := c.Get(pluginruntime.ContextKeyRouteRequest)
 	if !preparedPluginRoute || !RespondTaskPluginError(c, &dto.TaskError{
@@ -46,7 +49,7 @@ func invalidRequestStatus(err error) int {
 
 func abortWithMidjourneyMessage(c *gin.Context, statusCode int, code int, description string) {
 	c.JSON(statusCode, gin.H{
-		"description": description,
+		"description": common.PublicErrorText(description),
 		"type":        "new_api_error",
 		"code":        code,
 	})

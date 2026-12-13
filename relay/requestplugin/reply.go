@@ -73,10 +73,10 @@ func replyEndpoint(format types.RelayFormat, mode int, path string) bool {
 // the attempt succeeded. Without a matching instance, or on an endpoint the
 // checks do not cover, the response path stays as it is and the function
 // does nothing.
-func Reply(c *gin.Context, format types.RelayFormat, info *relaycommon.RelayInfo) func() {
+func Reply(c *gin.Context, format types.RelayFormat, info *relaycommon.RelayInfo) func() *types.NewAPIError {
 	plan := planOf(c)
 	if plan == nil || info == nil {
-		return func() {}
+		return func() *types.NewAPIError { return nil }
 	}
 	setting, _ := common.GetContextKeyType[dto.ChannelSettings](c, constant.ContextKeyChannelSetting)
 	group := requestGroup(c)
@@ -91,11 +91,11 @@ func Reply(c *gin.Context, format types.RelayFormat, info *relaycommon.RelayInfo
 		plan.capture(c, group, info.OriginModelName, channelType, setting.RequestPlugins)
 	}
 	if !plan.replies || !replyEndpoint(format, info.RelayMode, c.Request.URL.Path) {
-		return func() {}
+		return func() *types.NewAPIError { return nil }
 	}
 	instances := plan.scope(StageReply, group, info.OriginModelName, channelType, setting.RequestPlugins)
 	if len(instances) == 0 {
-		return func() {}
+		return func() *types.NewAPIError { return nil }
 	}
 	parent := c.Request.Context()
 	ctx, cancel := context.WithCancel(parent)
@@ -782,6 +782,7 @@ type replyWriter struct {
 	buffer  []byte
 	queue   []*replyEvent
 	stopped bool
+	stopErr *types.NewAPIError
 	// socket is set on a WebSocket, where each event is one message: it
 	// sends one to the client. info is then nil when the session keeps the
 	// steps and the record itself.
@@ -973,6 +974,7 @@ func (w *replyWriter) stopError() *types.NewAPIError {
 		apiErr = types.NewErrorWithStatusCode(fmt.Errorf("%s (code: %s)", message, stop.code), types.ErrorCodeResponseRejected, http.StatusBadRequest, types.ErrOptionWithSkipRetry())
 	}
 	apiErr.SetMessage(common.MessageWithRequestId(apiErr.Error(), w.c.GetString(common.RequestIdKey)))
+	w.stopErr = apiErr
 	return apiErr
 }
 
@@ -1528,7 +1530,7 @@ func (w *replyWriter) endStream() {
 // finish ends the checks of the attempt: an answer still waiting is checked
 // and written, a stream's outputs end and its events go out. After a stop the
 // writer stays in place and drops what the handler writes.
-func (w *replyWriter) finish() {
+func (w *replyWriter) finish() *types.NewAPIError {
 	w.mu.Lock()
 	switch w.mode {
 	case replyWhole:
@@ -1543,11 +1545,11 @@ func (w *replyWriter) finish() {
 			w.status = 0
 		}
 	}
-	stopped := w.stopped
+	stopped, stopErr := w.stopped, w.stopErr
 	w.mode = replyPassing
 	w.mu.Unlock()
 	if stopped {
-		return
+		return stopErr
 	}
 	// A writer the handler put on top, such as the event stream's, stays;
 	// this one then passes everything on.
@@ -1556,4 +1558,5 @@ func (w *replyWriter) finish() {
 	}
 	w.c.Request = w.c.Request.WithContext(w.parent)
 	w.cancel()
+	return nil
 }

@@ -500,16 +500,20 @@ func DoWssRequest(a Adaptor, c *gin.Context, info *common.RelayInfo, requestBody
 	if info.ChannelSetting.TLSInsecureSkipVerify {
 		dialer.TLSClientConfig = common2.InsecureTLSConfig
 	}
+	common2.SetContextKey(c, appconstant.ContextKeyUpstreamRequestModel, info.UpstreamModelName)
 	targetConn, resp, err := dialer.DialContext(c.Request.Context(), fullRequestURL, targetHeader)
 	if err != nil {
-		statusCode := http.StatusInternalServerError
+		statusCode, upstreamStatus := http.StatusInternalServerError, 0
 		if resp != nil {
-			statusCode = resp.StatusCode
+			statusCode, upstreamStatus = resp.StatusCode, resp.StatusCode
+			common2.SetContextKey(c, appconstant.ContextKeyUpstreamResponseStatus, upstreamStatus)
 			if resp.Body != nil {
 				_ = resp.Body.Close()
 			}
 		}
-		return nil, types.NewErrorWithStatusCode(fmt.Errorf("dial failed to %s: %w", common.SanitizeURLForLog(fullRequestURL), err), types.ErrorCodeDoRequestFailed, statusCode)
+		apiErr := types.NewErrorWithStatusCode(fmt.Errorf("dial failed to %s: %w", common.SanitizeURLForLog(fullRequestURL), err), types.ErrorCodeDoRequestFailed, statusCode)
+		apiErr.UpstreamStatusCode = upstreamStatus
+		return nil, apiErr
 	}
 	return targetConn, nil
 }
@@ -580,6 +584,7 @@ func sendRequest(c *gin.Context, req *http.Request, info *common.RelayInfo, outp
 	}
 
 	common2.SetContextKey(c, appconstant.ContextKeyUpstreamRequestOrigin, req.URL.Scheme+"://"+req.URL.Host)
+	common2.SetContextKey(c, appconstant.ContextKeyUpstreamRequestModel, info.UpstreamModelName)
 	var resp *http.Response
 	if outputTimeout > 0 {
 		// 首字檢查完成前，延後送出下游標頭和心跳，保留重試空間。
@@ -593,6 +598,7 @@ func sendRequest(c *gin.Context, req *http.Request, info *common.RelayInfo, outp
 		}
 		var relayErr *types.NewAPIError
 		if errors.As(err, &relayErr) {
+			common2.SetContextKey(c, appconstant.ContextKeyUpstreamResponseStatus, relayErr.UpstreamStatusCode)
 			return nil, relayErr
 		}
 		// A url.Error quotes the request URL, whose query may carry a
@@ -616,6 +622,7 @@ func sendRequest(c *gin.Context, req *http.Request, info *common.RelayInfo, outp
 	if resp == nil {
 		return nil, errors.New("resp is nil")
 	}
+	common2.SetContextKey(c, appconstant.ContextKeyUpstreamResponseStatus, resp.StatusCode)
 	if outputTimeout > 0 && resp.StatusCode == http.StatusOK {
 		helper.StopStreamKeepAlive(c)
 	}

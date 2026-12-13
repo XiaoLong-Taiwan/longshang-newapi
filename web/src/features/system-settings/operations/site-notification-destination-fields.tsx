@@ -17,12 +17,17 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { Send, Trash2 } from 'lucide-react'
-import { useId } from 'react'
-import { useFormContext, useWatch } from 'react-hook-form'
+import { useId, useState } from 'react'
+import { useFormContext, useFormState, useWatch } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
 
 import { PasswordInput } from '@/components/password-input'
 import { Button } from '@/components/ui/button'
+import {
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
+} from '@/components/ui/collapsible'
 import {
   FormControl,
   FormDescription,
@@ -33,19 +38,30 @@ import {
 } from '@/components/ui/form'
 import { Input } from '@/components/ui/input'
 import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select'
+import { Textarea } from '@/components/ui/textarea'
 
 import {
   SettingsFormGrid,
   SettingsSwitchField,
 } from '../components/settings-form-layout'
-import type { SiteNotificationsFormValues } from './lib/site-notifications-schema'
+import {
+  NOTIFICATION_TEMPLATE_VARIABLES,
+  TEMPLATE_BODY_LIMIT,
+  TEMPLATE_TITLE_LIMIT,
+  type SiteNotificationsFormValues,
+} from './lib/site-notifications-schema'
+import {
+  NOTIFICATION_EVENTS,
+  type NotificationEvent,
+  type NotificationTestRequest,
+} from './site-notifications-api'
 
 type SiteNotificationDestinationFieldsProps = {
   index: number
   locked: boolean
   testDisabled: boolean
   testingId?: string
-  onTest: (id: string) => void
+  onTest: (request: NotificationTestRequest) => void
   onRemove: (index: number) => void
 }
 
@@ -56,6 +72,12 @@ export function SiteNotificationDestinationFields(
   const form = useFormContext<SiteNotificationsFormValues>()
   const labelId = useId()
   const path = `destinations.${props.index}` as const
+  const [testEvent, setTestEvent] = useState<NotificationEvent>('test')
+  const templateLabels = {
+    announcement: t('Announcements'),
+    request_error: t('Request errors'),
+    test: t('Test message'),
+  }
   const [id, name, platform, savedCredentialPlatform] = useWatch({
     control: form.control,
     name: [
@@ -68,6 +90,7 @@ export function SiteNotificationDestinationFields(
   const isTelegram = platform === 'telegram'
   const hasSavedCredential = savedCredentialPlatform === platform
   const isTesting = Boolean(id && props.testingId === id)
+  const cannotTest = !id || !hasSavedCredential || props.testDisabled
   const toggles = [
     { field: 'enabled', label: t('Enabled') },
     { field: 'announcements', label: t('Announcement sync') },
@@ -84,13 +107,35 @@ export function SiteNotificationDestinationFields(
         <h3 id={labelId} className='min-w-0 text-sm font-semibold break-words'>
           {name.trim() || t('Notification destination')}
         </h3>
-        <div className='flex flex-wrap gap-2'>
+        <div className='flex flex-wrap items-center gap-2'>
+          <NativeSelect
+            size='sm'
+            aria-label={t('Test notification event')}
+            value={testEvent}
+            disabled={cannotTest}
+            onChange={(change) => {
+              const selected = NOTIFICATION_EVENTS.find(
+                (event) => event === change.target.value
+              )
+              if (selected) setTestEvent(selected)
+            }}
+          >
+            {NOTIFICATION_EVENTS.map((event) => (
+              <NativeSelectOption key={event} value={event}>
+                {templateLabels[event]}
+              </NativeSelectOption>
+            ))}
+          </NativeSelect>
           <Button
             type='button'
             size='sm'
             variant='outline'
-            disabled={!id || !hasSavedCredential || props.testDisabled}
-            onClick={() => props.onTest(id)}
+            disabled={cannotTest}
+            onClick={() =>
+              props.onTest(
+                testEvent === 'test' ? { id } : { id, event: testEvent }
+              )
+            }
           >
             <Send data-icon='inline-start' aria-hidden='true' />
             {isTesting ? t('Sending...') : t('Send test notification')}
@@ -206,6 +251,86 @@ export function SiteNotificationDestinationFields(
           />
         ))}
       </div>
+      <NotificationTemplateFields index={props.index} labels={templateLabels} />
     </fieldset>
+  )
+}
+
+function NotificationTemplateFields(props: {
+  index: number
+  labels: Record<NotificationEvent, string>
+}) {
+  const { t } = useTranslation()
+  const form = useFormContext<SiteNotificationsFormValues>()
+  const [open, setOpen] = useState(false)
+  const path = `destinations.${props.index}.templates` as const
+  const { errors, submitCount } = useFormState({
+    control: form.control,
+    name: path,
+  })
+  const [lastSubmitCount, setLastSubmitCount] = useState(submitCount)
+  if (submitCount !== lastSubmitCount) {
+    setLastSubmitCount(submitCount)
+    if (errors.destinations?.[props.index]?.templates) setOpen(true)
+  }
+
+  return (
+    <Collapsible open={open} onOpenChange={setOpen}>
+      <CollapsibleTrigger
+        render={<Button type='button' variant='outline' size='sm' />}
+      >
+        {t('Notification templates')}
+      </CollapsibleTrigger>
+      <CollapsibleContent className='mt-3 space-y-4'>
+        <p className='text-muted-foreground text-sm'>
+          {t(
+            'Leave either field blank to use its default. Titles allow up to {{titleLimit}} characters and bodies up to {{bodyLimit}}.',
+            { titleLimit: TEMPLATE_TITLE_LIMIT, bodyLimit: TEMPLATE_BODY_LIMIT }
+          )}
+        </p>
+        <div className='text-muted-foreground flex flex-wrap items-baseline gap-x-3 gap-y-1 text-sm'>
+          <span>{t('Template variables:')}</span>
+          {NOTIFICATION_TEMPLATE_VARIABLES.map((variable) => (
+            <code key={variable}>{`{{${variable}}}`}</code>
+          ))}
+        </div>
+        {NOTIFICATION_EVENTS.map((event) => (
+          <fieldset
+            key={event}
+            className='min-w-0 space-y-3 rounded-md border p-3'
+          >
+            <legend className='px-1 text-sm font-medium'>
+              {props.labels[event]}
+            </legend>
+            <FormField
+              control={form.control}
+              name={`${path}.${event}.title`}
+              render={({ field }) => (
+                <FormItem>
+                  <FormLabel>{t('Template title')}</FormLabel>
+                  <FormControl>
+                    <Input {...field} />
+                  </FormControl>
+                  <FormMessage />
+                </FormItem>
+              )}
+            />
+            <FormField
+              control={form.control}
+              name={`${path}.${event}.body`}
+              render={({ field }) => (
+                <FormItem>
+                  <FormLabel>{t('Template body')}</FormLabel>
+                  <FormControl>
+                    <Textarea {...field} />
+                  </FormControl>
+                  <FormMessage />
+                </FormItem>
+              )}
+            />
+          </fieldset>
+        ))}
+      </CollapsibleContent>
+    </Collapsible>
   )
 }
