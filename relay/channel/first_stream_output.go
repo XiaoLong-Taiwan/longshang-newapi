@@ -17,6 +17,7 @@ import (
 	"github.com/QuantumNous/new-api/relay/constant"
 	"github.com/QuantumNous/new-api/relay/helper"
 	"github.com/QuantumNous/new-api/relaykit/types"
+	"github.com/QuantumNous/new-api/service"
 	"github.com/tidwall/gjson"
 )
 
@@ -74,7 +75,12 @@ func requestWithFirstStreamOutput(clientCtx context.Context, client *http.Client
 	case timedOut:
 		err = types.NewOpenAIError(errors.New("timed out waiting for first stream output"), types.ErrorCodeChannelResponseTimeExceeded, http.StatusGatewayTimeout)
 	case prefixErr != nil:
-		err = types.NewErrorWithStatusCode(prefixErr, types.ErrorCodeFirstStreamOutputMissing, http.StatusBadGateway)
+		var relayErr *types.NewAPIError
+		if errors.As(prefixErr, &relayErr) {
+			err = relayErr
+		} else {
+			err = types.NewErrorWithStatusCode(prefixErr, types.ErrorCodeFirstStreamOutputMissing, http.StatusBadGateway)
+		}
 	}
 
 	var storage hostcommon.BodyStorage
@@ -119,6 +125,9 @@ func readFirstStreamOutput(ctx context.Context, body io.Reader, legacyText bool)
 		line := scanner.Text()
 		if data, ok := strings.CutPrefix(line, "data:"); ok {
 			data = strings.TrimSpace(data)
+			if startupErr := FirstStreamFrameError(event, data); startupErr != nil {
+				return nil, startupErr
+			}
 			if releasesFirstStreamOutput(event, data) || (legacyText && event != "ping" && data != "" && (!strings.HasPrefix(data, "{") || !gjson.Valid(data))) {
 				return prefix.Bytes(), nil
 			}
@@ -159,6 +168,36 @@ func (b *firstStreamOutputBody) Close() error {
 		}
 	})
 	return b.err
+}
+
+// FirstStreamFrameError classifies upstream startup errors before output is released.
+func FirstStreamFrameError(event, data string) *types.NewAPIError {
+	chunk := gjson.Parse(data)
+	if kind := chunk.Get("type").Str; kind != "" {
+		event = kind
+	}
+	paths := []string{"error.message", "error", "error_msg", "response.error.message"}
+	switch event {
+	case "error", "response.error", "response.failed", "response.incomplete":
+		paths = append(paths, "message")
+		if service.IsUpstreamStreamDisconnectCode(chunk.Get("code").Str) {
+			return types.NewErrorWithStatusCode(errors.New("upstream stream disconnected before output"), types.ErrorCodeFirstStreamOutputMissing, http.StatusBadGateway)
+		}
+	}
+	for _, path := range []string{"error.code", "response.error.code"} {
+		if service.IsUpstreamStreamDisconnectCode(chunk.Get(path).Str) {
+			return types.NewErrorWithStatusCode(errors.New("upstream stream disconnected before output"), types.ErrorCodeFirstStreamOutputMissing, http.StatusBadGateway)
+		}
+	}
+	for _, path := range paths {
+		if service.IsUpstreamFirstStreamTimeoutMessage(chunk.Get(path).Str) {
+			return types.NewErrorWithStatusCode(errors.New("upstream timed out waiting for first stream output"), types.ErrorCodeChannelResponseTimeExceeded, http.StatusGatewayTimeout)
+		}
+	}
+	if event == "error" && !chunk.IsObject() && service.IsUpstreamFirstStreamTimeoutMessage(data) {
+		return types.NewErrorWithStatusCode(errors.New("upstream timed out waiting for first stream output"), types.ErrorCodeChannelResponseTimeExceeded, http.StatusGatewayTimeout)
+	}
+	return nil
 }
 
 func releasesFirstStreamOutput(event, data string) bool {

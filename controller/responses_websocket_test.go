@@ -722,6 +722,145 @@ func TestResponsesWebSocketDialsNativeResponsesChannelTypes(t *testing.T) {
 	}
 }
 
+func TestResponsesWebSocketFirstFrameFailover(t *testing.T) {
+	require.NoError(t, i18n.Init())
+	for _, scenario := range []string{"timeout", "missing frame", "upstream first token error", "upstream client gone", "downstream disconnect", "rate limited", "candidates exhausted", "stateful override", "after first frame"} {
+		t.Run(scenario, func(t *testing.T) {
+			const payload = `{"type":"response.create","model":"ws-billing","input":"replayed payload","stream_id":"planner"}`
+			const created = `{"type":"response.created","stream_id":"planner","response":{"id":"fallback_1","status":"in_progress"}}`
+			const rateLimited = `{"type":"error","status":429,"stream_id":"planner","error":{"type":"rate_limit_error","code":"rate_limit_exceeded","message":"try later"}}`
+			primaryReceived := make(chan struct{})
+			fixture := newResponsesWSBillingTest(t, `tier("request", fixed(0.002))`, func(ws *websocket.Conn, _ *http.Request) {
+				_, body, err := ws.ReadMessage()
+				if !assert.NoError(t, err) {
+					return
+				}
+				assert.Contains(t, string(body), `"input":"replayed payload"`)
+				close(primaryReceived)
+				switch scenario {
+				case "downstream disconnect":
+					_, _, _ = ws.ReadMessage()
+				case "upstream first token error":
+					assert.NoError(t, ws.WriteMessage(websocket.TextMessage, []byte(`{"type":"response.failed","stream_id":"planner","response":{"error":{"message":"no first token in 30s"}}}`)))
+					_, _, _ = ws.ReadMessage()
+				case "upstream client gone":
+					assert.NoError(t, ws.WriteMessage(websocket.TextMessage, []byte(`{"type":"error","stream_id":"planner","error":{"code":"client_gone"}}`)))
+					_, _, _ = ws.ReadMessage()
+				case "timeout":
+					_, _, err = ws.ReadMessage()
+					assert.True(t, websocket.IsCloseError(err, websocket.CloseInternalServerErr), "timed-out target closed with %v", err)
+				case "rate limited", "candidates exhausted", "stateful override":
+					if scenario == "stateful override" {
+						assert.Contains(t, string(body), `"previous_response_id":"resp_remote"`)
+					}
+					assert.NoError(t, ws.WriteMessage(websocket.TextMessage, []byte(rateLimited)))
+					_, _, _ = ws.ReadMessage()
+				case "after first frame":
+					assert.NoError(t, ws.WriteMessage(websocket.TextMessage, []byte(created)))
+				}
+			})
+			oldRetries := common.RetryTimes
+			common.RetryTimes = 0
+			t.Cleanup(func() { common.RetryTimes = oldRetries })
+			if scenario == "timeout" {
+				constant.StreamingTimeout = 1
+			}
+			if scenario == "stateful override" {
+				require.NoError(t, model.DB.Model(fixture.channel).Update("param_override", `{"previous_response_id":"resp_remote"}`).Error)
+			}
+			var fallbackCalls atomic.Int32
+			fallbackDone := make(chan struct{})
+			fallback := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if fallbackCalls.Add(1) == 1 {
+					defer close(fallbackDone)
+				}
+				ws, err := (&websocket.Upgrader{}).Upgrade(w, r, nil)
+				if !assert.NoError(t, err) {
+					return
+				}
+				defer ws.Close()
+				for turn, request := range []string{payload, `{"type":"response.create","model":"ws-billing","input":"next","previous_response_id":"fallback_1"}`} {
+					_, body, err := ws.ReadMessage()
+					if !assert.NoError(t, err) || !assert.JSONEq(t, request, string(body)) {
+						return
+					}
+					if scenario == "candidates exhausted" {
+						assert.NoError(t, ws.WriteMessage(websocket.TextMessage, []byte(rateLimited)))
+						_, _, _ = ws.ReadMessage()
+						return
+					}
+					if turn == 0 && !assert.NoError(t, ws.WriteMessage(websocket.TextMessage, []byte(created))) {
+						return
+					}
+					terminal := fmt.Sprintf(`{"type":"response.completed","response":{"id":"fallback_%d","status":"completed","usage":{"input_tokens":1000,"output_tokens":1,"total_tokens":1001}}}`, turn+1)
+					if !assert.NoError(t, ws.WriteMessage(websocket.TextMessage, []byte(terminal))) {
+						return
+					}
+				}
+				_, _, _ = ws.ReadMessage()
+			}))
+			t.Cleanup(fallback.Close)
+			channel := &model.Channel{Name: "responses-ws-fallback", Key: "fallback-key", Status: common.ChannelStatusEnabled, Type: constant.ChannelTypeOpenAI, Group: "default", Models: "ws-billing", BaseURL: &fallback.URL, Priority: common.GetPointer(int64(-1))}
+			channel.SetSetting(dto.ChannelSettings{ResponsesWebSocketEnabled: true})
+			require.NoError(t, channel.Insert())
+			t.Cleanup(func() { require.NoError(t, channel.Delete()) })
+			t.Cleanup(func() {
+				fixture.closeAndWait(t)
+				if fallbackCalls.Load() > 0 {
+					select {
+					case <-fallbackDone:
+					case <-time.After(3 * time.Second):
+						t.Error("fallback connection was not closed")
+					}
+				}
+			})
+
+			require.NoError(t, fixture.client.WriteMessage(websocket.TextMessage, []byte(payload)))
+			if scenario == "downstream disconnect" {
+				select {
+				case <-primaryReceived:
+				case <-time.After(3 * time.Second):
+					t.Fatal("primary did not receive the request")
+				}
+				fixture.closeAndWait(t)
+				require.Zero(t, fallbackCalls.Load())
+				require.EventuallyWithT(t, func(c *assert.CollectT) {
+					var token model.Token
+					if assert.NoError(c, model.DB.First(&token, fixture.token.Id).Error) {
+						assert.Equal(c, 3000, token.RemainQuota)
+					}
+				}, 3*time.Second, 10*time.Millisecond)
+				assertResponsesWSAccounting(t, fixture, nil)
+				return
+			}
+			if scenario == "stateful override" || scenario == "candidates exhausted" {
+				rejection := readResponsesWSTestEvent(t, fixture.client)
+				assert.Equal(t, float64(http.StatusTooManyRequests), rejection["status"])
+				assert.Equal(t, "planner", rejection["stream_id"])
+				if scenario == "candidates exhausted" {
+					assert.Equal(t, int32(1), fallbackCalls.Load())
+				} else {
+					assert.Zero(t, fallbackCalls.Load())
+				}
+				return
+			}
+			assert.Equal(t, "response.created", readResponsesWSTestEvent(t, fixture.client)["type"])
+			if scenario == "after first frame" {
+				_, _, err := fixture.client.ReadMessage()
+				assert.True(t, websocket.IsCloseError(err, websocket.CloseInternalServerErr), "interrupted response closed with %v", err)
+				assert.Zero(t, fallbackCalls.Load())
+				return
+			}
+			assert.Equal(t, "response.completed", readResponsesWSTestEvent(t, fixture.client)["type"])
+			require.NoError(t, fixture.client.WriteMessage(websocket.TextMessage, []byte(`{"type":"response.create","model":"ws-billing","input":"next","previous_response_id":"fallback_1"}`)))
+			assert.Equal(t, "response.completed", readResponsesWSTestEvent(t, fixture.client)["type"])
+			assert.Equal(t, int32(1), fixture.connections.Load())
+			assert.Equal(t, int32(1), fallbackCalls.Load())
+			assertResponsesWSAccounting(t, fixture, []int{1000, 1000})
+		})
+	}
+}
+
 func TestResponsesWebSocketDisconnectSettlesDeliveredOutputOnce(t *testing.T) {
 	fixture := newResponsesWSBillingTest(t, `tier("output", c * 2)`, func(ws *websocket.Conn, _ *http.Request) {
 		if _, _, err := ws.ReadMessage(); !assert.NoError(t, err) {
@@ -1059,7 +1198,8 @@ func TestResponsesHTTPRetriesGatewayTimeoutStatusesAndReplaysRequest(t *testing.
 }
 
 func TestResponsesHTTPStreamFailoverWithoutRetryBudget(t *testing.T) {
-	for _, scenario := range []string{"missing first output", "rate limited", "upstream 403", "upstream 499", "partial output", "timeout starts another round", "missing starts another round", "all candidates rate limited"} {
+	require.NoError(t, i18n.Init())
+	for _, scenario := range []string{"missing first output", "scanner error", "scanner error without SSE content type", "first token HTTP error", "first token SSE error", "first token cross group", "cross group disabled", "rate limited", "upstream 403", "upstream 499", "partial output", "timeout candidates exhausted", "missing candidates exhausted", "all candidates rate limited"} {
 		t.Run(scenario, func(t *testing.T) {
 			fixture := newResponsesWSBillingTest(t, `tier("request", fixed(0.002))`, func(*websocket.Conn, *http.Request) {})
 			oldRetries := common.RetryTimes
@@ -1070,6 +1210,19 @@ func TestResponsesHTTPStreamFailoverWithoutRetryBudget(t *testing.T) {
 			settings.PingIntervalEnabled, settings.PingIntervalSeconds = true, 1
 			t.Cleanup(func() { settings.PingIntervalEnabled, settings.PingIntervalSeconds = previousEnabled, previousInterval })
 
+			crossGroup := scenario == "first token cross group" || scenario == "cross group disabled"
+			fallbackGroup := "default"
+			if crossGroup {
+				fallbackGroup = "backup"
+				originalGroups := setting.UserUsableGroups2JSONString()
+				t.Cleanup(func() { require.NoError(t, setting.UpdateUserUsableGroupsByJSONString(originalGroups)) })
+				require.NoError(t, setting.UpdateUserUsableGroupsByJSONString(`{"default":"Default","backup":"Backup","auto":"Auto"}`))
+				require.NoError(t, config.GlobalConfig.LoadFromDB(map[string]string{"group_ratio_setting.group_ratio": `{"default":1,"backup":1}`}))
+				fixture.token.Group = "auto"
+				fixture.token.CrossGroupRetry = scenario != "cross group disabled"
+				require.NoError(t, fixture.token.SetAutoGroups([]string{"default", "backup"}))
+				require.NoError(t, fixture.token.Update())
+			}
 			upstreamStatus := map[string]int{"upstream 403": http.StatusForbidden, "upstream 499": 499}[scenario]
 			if upstreamStatus != 0 {
 				mapping := fmt.Sprintf(`{"%d":400}`, upstreamStatus)
@@ -1083,7 +1236,7 @@ func TestResponsesHTTPStreamFailoverWithoutRetryBudget(t *testing.T) {
 					"data: {\"type\":\"response.completed\",\"response\":{\"id\":\"ok\",\"status\":\"completed\",\"usage\":{\"input_tokens\":1000,\"output_tokens\":1,\"total_tokens\":1001}}}\n\n")
 			}
 			fixture.httpUpstream = func(w http.ResponseWriter, r *http.Request) {
-				attempt := primaryCalls.Add(1)
+				primaryCalls.Add(1)
 				body, err := io.ReadAll(r.Body)
 				assert.NoError(t, err)
 				assert.Contains(t, string(body), "replayed payload")
@@ -1096,23 +1249,29 @@ func TestResponsesHTTPStreamFailoverWithoutRetryBudget(t *testing.T) {
 					_, _ = fmt.Fprint(w, ": upstream heartbeat\n\n")
 					w.(http.Flusher).Flush()
 					time.Sleep(1200 * time.Millisecond)
-				case "missing starts another round":
-					if attempt > 1 {
-						writeSuccess(w)
-						return
+				case "scanner error", "scanner error without SSE content type":
+					contentType := "text/event-stream"
+					if scenario == "scanner error without SSE content type" {
+						contentType = "text/plain"
 					}
+					w.Header().Set("Content-Type", contentType)
+					w.Header().Set("Content-Length", "4096")
+					_, _ = fmt.Fprint(w, ": upstream heartbeat\n\n")
+					w.(http.Flusher).Flush()
+				case "first token HTTP error", "first token cross group", "cross group disabled":
+					w.WriteHeader(http.StatusBadRequest)
+					_, _ = fmt.Fprint(w, `{"error":{"message":"no first token in 30s"}}`)
+				case "first token SSE error":
+					w.Header().Set("Content-Type", "text/event-stream")
+					_, _ = fmt.Fprint(w, "data: {\"type\":\"response.created\"}\n\n"+
+						"data: {\"type\":\"response.failed\",\"response\":{\"error\":{\"message\":\"no first token in 30s\"}}}\n\n")
+				case "missing candidates exhausted":
 					w.Header().Set("Content-Type", "text/event-stream")
 					_, _ = fmt.Fprint(w, ": upstream heartbeat\n\n")
 				case "partial output":
 					w.Header().Set("Content-Type", "text/event-stream")
 					_, _ = fmt.Fprint(w, "data: {\"type\":\"response.output_text.delta\",\"delta\":\"partial\"}\n\n")
-				case "timeout starts another round":
-					if attempt > 1 {
-						writeSuccess(w)
-						return
-					}
-					// Map a fast upstream response to the gate's error code so the
-					// controller's next-round handling can be tested without a 30s wait.
+				case "timeout candidates exhausted":
 					w.WriteHeader(http.StatusGatewayTimeout)
 					_, _ = fmt.Fprint(w, `{"error":{"type":"server_error","code":"channel:response_time_exceeded","message":"first output timed out"}}`)
 				default:
@@ -1125,7 +1284,7 @@ func TestResponsesHTTPStreamFailoverWithoutRetryBudget(t *testing.T) {
 				body, err := io.ReadAll(r.Body)
 				assert.NoError(t, err)
 				assert.Contains(t, string(body), "replayed payload")
-				if scenario == "timeout starts another round" || scenario == "missing starts another round" || scenario == "all candidates rate limited" {
+				if scenario == "timeout candidates exhausted" || scenario == "missing candidates exhausted" || scenario == "all candidates rate limited" {
 					w.WriteHeader(http.StatusTooManyRequests)
 					_, _ = fmt.Fprint(w, `{"error":{"type":"rate_limit_error","code":"rate_limit_exceeded","message":"try later"}}`)
 					return
@@ -1136,7 +1295,7 @@ func TestResponsesHTTPStreamFailoverWithoutRetryBudget(t *testing.T) {
 				writeSuccess(w)
 			}))
 			t.Cleanup(fallback.Close)
-			fallbackChannel := &model.Channel{Name: "stream-failover", Key: "fallback-key", Status: common.ChannelStatusEnabled, Type: constant.ChannelTypeOpenAI, Group: "default", Models: "ws-billing", BaseURL: &fallback.URL, Priority: common.GetPointer(int64(-1))}
+			fallbackChannel := &model.Channel{Name: "stream-failover", Key: "fallback-key", Status: common.ChannelStatusEnabled, Type: constant.ChannelTypeOpenAI, Group: fallbackGroup, Models: "ws-billing", BaseURL: &fallback.URL, Priority: common.GetPointer(int64(-1))}
 			require.NoError(t, fallbackChannel.Insert())
 			t.Cleanup(func() { require.NoError(t, fallbackChannel.Delete()) })
 
@@ -1156,28 +1315,30 @@ func TestResponsesHTTPStreamFailoverWithoutRetryBudget(t *testing.T) {
 			}
 			fixture.closeAndWait(t)
 
-			expectedPrimary, expectedFallback := int32(1), int32(1)
+			expectedFallback := int32(1)
 			switch scenario {
 			case "partial output":
 				expectedFallback = 0
 				assert.Contains(t, string(body), "partial")
 				assert.NotContains(t, string(body), "recovered")
-			case "all candidates rate limited":
+			case "all candidates rate limited", "timeout candidates exhausted", "missing candidates exhausted":
 				assert.Equal(t, http.StatusTooManyRequests, response.StatusCode)
+			case "cross group disabled":
+				expectedFallback = 0
+				assert.Equal(t, http.StatusBadRequest, response.StatusCode)
 			default:
 				assert.Equal(t, http.StatusOK, response.StatusCode)
 				assert.Contains(t, string(body), "recovered")
+				assert.NotContains(t, string(body), "no first token")
+				assert.NotContains(t, string(body), "response.failed")
 				if scenario == "missing first output" || upstreamStatus != 0 {
 					assert.Contains(t, string(body), ": PING\n\n")
 				}
 				if upstreamStatus != 0 {
 					assert.NotContains(t, string(body), "primary rejected request")
 				}
-				if scenario == "timeout starts another round" || scenario == "missing starts another round" {
-					expectedPrimary = 2
-				}
 			}
-			assert.Equal(t, expectedPrimary, primaryCalls.Load())
+			assert.Equal(t, int32(1), primaryCalls.Load())
 			assert.Equal(t, expectedFallback, fallbackCalls.Load())
 		})
 	}

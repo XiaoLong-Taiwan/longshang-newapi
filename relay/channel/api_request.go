@@ -508,7 +508,14 @@ func DoWssRequest(a Adaptor, c *gin.Context, info *common.RelayInfo, requestBody
 			statusCode, upstreamStatus = resp.StatusCode, resp.StatusCode
 			common2.SetContextKey(c, appconstant.ContextKeyUpstreamResponseStatus, upstreamStatus)
 			if resp.Body != nil {
-				_ = resp.Body.Close()
+				if info.RelayMode == constant.RelayModeResponses && upstreamStatus >= http.StatusBadRequest {
+					rejection := service.RelayErrorHandler(c.Request.Context(), resp, false)
+					if service.IsFirstStreamOutputTimeout(rejection) || service.IsUpstreamStreamDisconnectCode(string(rejection.GetErrorCode())) {
+						return nil, rejection
+					}
+				} else {
+					_ = resp.Body.Close()
+				}
 			}
 		}
 		apiErr := types.NewErrorWithStatusCode(fmt.Errorf("dial failed to %s: %w", common.SanitizeURLForLog(fullRequestURL), err), types.ErrorCodeDoRequestFailed, statusCode)

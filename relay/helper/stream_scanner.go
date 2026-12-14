@@ -15,6 +15,7 @@ import (
 	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/logger"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
+	"github.com/QuantumNous/new-api/relaykit/types"
 	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/setting/operation_setting"
 
@@ -35,6 +36,22 @@ const (
 	streamWriteTimeout  = 30 * time.Second
 	streamMinClientRate = 8 << 10 // bytes per second
 )
+
+// StreamReadErrorBeforeOutput lets an adaptor retry a transport failure before finalizing a stream.
+func StreamReadErrorBeforeOutput(c *gin.Context, info *relaycommon.RelayInfo) *types.NewAPIError {
+	status := info.StreamStatus
+	if status == nil || c.Request.Context().Err() != nil || StreamResponseStarted(c) ||
+		status.ResponseOutcome() != string(relaycommon.ResponseOutcomeUnknown) {
+		return nil
+	}
+	switch status.EndReason {
+	case relaycommon.StreamEndReasonScannerErr:
+		return types.NewErrorWithStatusCode(status.EndError, types.ErrorCodeFirstStreamOutputMissing, http.StatusBadGateway)
+	case relaycommon.StreamEndReasonTimeout:
+		return types.NewErrorWithStatusCode(context.DeadlineExceeded, types.ErrorCodeChannelResponseTimeExceeded, http.StatusGatewayTimeout)
+	}
+	return nil
+}
 
 func getScannerBufferSize() int {
 	if constant.StreamScannerMaxBufferMB > 0 {
@@ -379,11 +396,16 @@ func StreamScannerHandler(c *gin.Context, resp *http.Response, info *relaycommon
 	// All stream goroutines have joined. Done from a successfully delivered
 	// protocol completion can now correct a cancellation that won while its
 	// callback was still running. Bare EOF and failed writes never qualify.
+	clientErr := c.Request.Context().Err()
 	if sr.done && info.StreamStatus.ResponseOutcome() == string(relaycommon.ResponseOutcomeCompleted) &&
 		info.StreamStatus.EndReason == relaycommon.StreamEndReasonClientGone &&
 		errors.Is(info.StreamStatus.EndError, context.Canceled) && !info.StreamStatus.HasErrors() {
 		info.StreamStatus.EndReason = relaycommon.StreamEndReasonDone
 		info.StreamStatus.EndError = nil
+	} else if clientErr != nil && (info.StreamStatus.EndReason == relaycommon.StreamEndReasonScannerErr ||
+		info.StreamStatus.EndReason == relaycommon.StreamEndReasonEOF) {
+		info.StreamStatus.EndReason = relaycommon.StreamEndReasonClientGone
+		info.StreamStatus.EndError = clientErr
 	}
 	if info.StreamStatus.EndReason == relaycommon.StreamEndReasonClientGone {
 		logger.LogInfo(c, common.LogText("stream client disconnected: %s, received=%d", info.StreamStatus.Summary(), info.ReceivedResponseCount))

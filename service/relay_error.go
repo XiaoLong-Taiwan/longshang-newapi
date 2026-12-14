@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
@@ -19,12 +20,32 @@ import (
 )
 
 func IsFirstStreamOutputTimeout(err *types.NewAPIError) bool {
-	return err != nil && err.GetErrorCode() == types.ErrorCodeChannelResponseTimeExceeded && err.StatusCode == http.StatusGatewayTimeout
+	if err == nil {
+		return false
+	}
+	if err.GetErrorCode() == types.ErrorCodeChannelResponseTimeExceeded &&
+		(err.StatusCode == http.StatusGatewayTimeout || err.UpstreamStatusCode == http.StatusGatewayTimeout || IsUpstreamFirstStreamTimeoutMessage(err.Error())) {
+		return true
+	}
+	return err.UpstreamStatusCode >= 400 && IsUpstreamFirstStreamTimeoutMessage(err.Error())
+}
+
+// IsUpstreamFirstStreamTimeoutMessage matches a provider's first-token error.
+func IsUpstreamFirstStreamTimeoutMessage(message string) bool {
+	message = strings.ToLower(message)
+	return strings.Contains(message, "no first token in 30s") ||
+		strings.Contains(message, "no first token 30s") ||
+		strings.Contains(message, "timed out waiting for first stream output")
+}
+
+// IsUpstreamStreamDisconnectCode matches transport failures reported by the provider.
+func IsUpstreamStreamDisconnectCode(code string) bool {
+	return strings.EqualFold(code, "scanner_error") || strings.EqualFold(code, "client_gone")
 }
 
 // DecideStreamFailover 僅處理尚未寫出業務回應的串流請求。
 func DecideStreamFailover(c *gin.Context, err *types.NewAPIError) (PolicyDecision, bool) {
-	if err == nil || c.Request.Context().Err() != nil || types.IsSkipRetryError(err) ||
+	if err == nil || (c.Request != nil && c.Request.Context().Err() != nil) || types.IsSkipRetryError(err) ||
 		ShouldSkipRetryAfterChannelAffinityFailure(c) || RequestPolicy(c).SessionMode == "strict" {
 		return PolicyDecision{}, false
 	}
@@ -34,7 +55,8 @@ func DecideStreamFailover(c *gin.Context, err *types.NewAPIError) (PolicyDecisio
 	if IsFirstStreamOutputTimeout(err) {
 		return PolicyDecision{Action: "retry", Reason: "first_output_timeout_next_channel", Source: "system"}, true
 	}
-	if err.GetErrorCode() == types.ErrorCodeFirstStreamOutputMissing {
+	if err.GetErrorCode() == types.ErrorCodeFirstStreamOutputMissing ||
+		err.UpstreamStatusCode >= 400 && IsUpstreamStreamDisconnectCode(string(err.GetErrorCode())) {
 		return PolicyDecision{Action: "retry", Reason: "first_output_missing_next_channel", Source: "upstream"}, true
 	}
 	if err.GetErrorCode() == types.ErrorCodeChannelNoAvailableKey {
@@ -80,7 +102,7 @@ func DecideRelayRetry(c *gin.Context, err *types.NewAPIError, retryTimes int) Po
 	if GetChannelConstraints(c).SuppressesRetry() {
 		return PolicyDecision{Action: "stop", Reason: "pinned_channel", Source: "channel_constraint"}
 	}
-	firstOutputTimeout := err.GetErrorCode() == types.ErrorCodeChannelResponseTimeExceeded && err.StatusCode == http.StatusGatewayTimeout
+	firstOutputTimeout := IsFirstStreamOutputTimeout(err)
 	if types.IsChannelError(err) && !firstOutputTimeout {
 		return PolicyDecision{Action: "retry", Reason: "channel_error", Source: "system"}
 	}

@@ -348,3 +348,26 @@ func TestFirstStreamOutputProtocolFrames(t *testing.T) {
 		})
 	}
 }
+
+func TestFirstStreamOutputUpstreamErrorFrames(t *testing.T) {
+	for _, tc := range []struct {
+		name, event, data string
+		code              types.ErrorCode
+	}{
+		{"text error", "error", "no first token in 30s", types.ErrorCodeChannelResponseTimeExceeded},
+		{"upstream scanner error", "", `{"type":"error","error":{"code":"scanner_error"}}`, types.ErrorCodeFirstStreamOutputMissing},
+		{"upstream client gone", "", `{"type":"response.failed","response":{"error":{"code":"client_gone"}}}`, types.ErrorCodeFirstStreamOutputMissing},
+		{"generated text", "", `{"choices":[{"delta":{"content":"no first token in 30s"}}]}`, ""},
+		{"terminal with earlier generated text", "", `{"type":"response.failed","response":{"error":{"message":"quota exhausted"},"output":[{"text":"no first token in 30s"}]}}`, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			err := FirstStreamFrameError(tc.event, tc.data)
+			if tc.code == "" {
+				require.Nil(t, err)
+				return
+			}
+			require.NotNil(t, err)
+			assert.Equal(t, tc.code, err.GetErrorCode())
+		})
+	}
+}

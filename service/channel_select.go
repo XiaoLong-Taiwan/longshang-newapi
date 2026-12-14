@@ -146,9 +146,7 @@ func CacheGetRandomSatisfiedChannel(param *RetryParam) (*model.Channel, string, 
 				channel, err := model.GetRandomSatisfiedChannel(group, param.ModelName, 0, filters)
 				return channel, group, err
 			}
-			if i := slices.Index(autoGroups, group); len(param.ExcludedChannelIDs) > 0 && i >= 0 {
-				startGroupIndex = i
-			}
+			// Preserve the configured group order, even if affinity started in a later group.
 		} else if lastGroupIndex, exists := common.GetContextKey(param.Ctx, constant.ContextKeyAutoGroupIndex); exists {
 			if idx, ok := lastGroupIndex.(int); ok {
 				startGroupIndex = idx
@@ -179,9 +177,6 @@ func CacheGetRandomSatisfiedChannel(param *RetryParam) (*model.Channel, string, 
 				filters,
 			)
 			if groupErr != nil {
-				if rotatingChannels {
-					return nil, autoGroup, groupErr
-				}
 				lookupErr = groupErr
 			}
 			if groupErr != nil || candidate == nil {
@@ -357,7 +352,7 @@ func SelectChannelForRequest(c *gin.Context, modelName string, retry *RetryParam
 	usingGroup := retry.TokenGroup
 	var channel *model.Channel
 	var selectGroup string
-	if retry.GetRetry() == 0 {
+	if retry.GetRetry() == 0 && len(retry.ExcludedChannelIDs) == 0 {
 		if preferredChannelID, found := GetPreferredChannelByAffinity(c, modelName, usingGroup); found {
 			affinityUsable := false
 			preferred, err := model.CacheGetChannel(preferredChannelID)

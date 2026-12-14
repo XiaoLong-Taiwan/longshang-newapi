@@ -208,7 +208,7 @@ func (s *responsesWSSession) runRequest(state *responsesWSCallState, message []b
 		}
 		s.clientWriteMu.Lock()
 		s.stateMu.Lock()
-		if outgoing != nil {
+		if outgoing != nil && s.ctx.Err() == nil {
 			if err := s.client.SetWriteDeadline(s.clientWriteBudget.Deadline(time.Now(), len(outgoing.body))); err != nil {
 				state.closeCode = websocket.CloseInternalServerErr
 			} else if err := s.client.WriteMessage(outgoing.kind, outgoing.body); err != nil {
@@ -300,6 +300,12 @@ func (s *responsesWSSession) runCall(c *gin.Context, state *responsesWSCallState
 	}
 	service.GetChannelConstraints(c).AddFilter(appdto.ChannelFilter{Kind: appdto.FilterRequestPath, RequestPath: c.Request.URL.Path})
 
+	timeout := time.Duration(appconstant.StreamingTimeout) * time.Second
+	if timeout <= 0 {
+		timeout = 300 * time.Second
+	}
+	inbox := state.inbox
+	var pendingControl []byte
 	if s.lockedChannelID != 0 {
 		if apiErr = s.restoreConnectionContext(c, modelName); apiErr != nil {
 			return apiErr
@@ -325,11 +331,28 @@ func (s *responsesWSSession) runCall(c *gin.Context, state *responsesWSCallState
 		}
 	} else {
 		retry := &service.RetryParam{Ctx: c, TokenGroup: common.GetContextKeyString(c, appconstant.ContextKeyUsingGroup), ModelName: modelName, RequestPath: c.Request.URL.Path, Retry: common.GetPointer(0)}
-		for ; retry.GetRetry() <= common.RetryTimes; retry.IncreaseRetry() {
-			var channel *appmodel.Channel
-			channel, apiErr = selectResponsesWSChannel(c, modelName, retry)
-			if apiErr != nil {
-				return apiErr
+		for ; retry.GetRetry() <= common.RetryTimes || len(retry.ExcludedChannelIDs) > 0; retry.IncreaseRetry() {
+			if s.ctx.Err() != nil {
+				return types.NewError(s.ctx.Err(), types.ErrorCodeDoRequestFailed, types.ErrOptionWithSkipRetry())
+			}
+			channel, selectErr := selectResponsesWSChannel(c, modelName, retry)
+			if selectErr != nil {
+				if channel != nil {
+					if decision, failover := service.DecideStreamFailover(c, selectErr); failover {
+						service.AppendUsedChannel(c, channel.Id)
+						service.RecordPolicyFailure(c, channel.Id, selectErr, decision)
+						service.RecordRelayErrorLog(c, channel.Id, selectErr, nil)
+						retry.ExcludedChannelIDs = append(retry.ExcludedChannelIDs, channel.Id)
+						if apiErr == nil {
+							apiErr = selectErr
+						}
+						continue
+					}
+				}
+				if apiErr != nil && len(retry.ExcludedChannelIDs) > 0 {
+					return apiErr
+				}
+				return selectErr
 			}
 			service.AppendUsedChannel(c, channel.Id)
 			if info == nil {
@@ -343,39 +366,80 @@ func (s *responsesWSSession) runCall(c *gin.Context, state *responsesWSCallState
 				billingPrepared = true
 			} else {
 				info.PriceData.GroupRatioInfo = helper.HandleGroupRatio(c, info)
-				if apiErr = service.PrepareTieredBillingForSelectedGroup(c, info); apiErr != nil {
-					return apiErr
+				if billingErr := service.PrepareTieredBillingForSelectedGroup(c, info); billingErr != nil {
+					return billingErr
 				}
 			}
 			info.RetryIndex = retry.GetRetry()
 			policy.BeginAttempt(channel, info.UsingGroup)
-			var payload []byte
-			payload, apiErr = buildResponsesWSCreatePayload(c, info, create.Request, create.Generate, create.StreamID)
-			if apiErr != nil {
-				recordResponsesWSPluginError(c, info, apiErr)
+			payload, payloadErr := buildResponsesWSCreatePayload(c, info, create.Request, create.Generate, create.StreamID)
+			if payloadErr != nil {
+				recordResponsesWSPluginError(c, info, payloadErr)
+				return payloadErr
+			}
+			stateful := responsesWSHasUpstreamState(payload)
+			if stateful && apiErr != nil {
 				return apiErr
 			}
+			state.closeCode, state.closeReason = 0, ""
+			common.SetContextKey(c, appconstant.ContextKeyUpstreamResponseStatus, 0)
+			apiErr = nil
 			adaptor := GetAdaptor(info.ApiType)
 			adaptor.Init(info)
 			target, dialErr := relaychannel.DoWssRequest(adaptor, c, info, nil)
+			var first responsesWSMessage
+			var stopReader, readerDone chan struct{}
 			if dialErr != nil {
-				apiErr = service.NormalizeViolationFeeError(types.NewError(dialErr, types.ErrorCodeDoRequestFailed))
-				service.ResetStatusCode(apiErr, c.GetString("status_code_mapping"))
-				info.LastError = apiErr
-				decision := service.DecideRelayRetry(c, apiErr, common.RetryTimes-retry.GetRetry())
-				service.RecordPolicyFailure(c, channel.Id, apiErr, decision)
-				service.ProcessChannelError(c, *types.NewChannelError(channel.Id, channel.Type, channel.Name, channel.ChannelInfo.IsMultiKey, info.ApiKey, channel.GetAutoBan()), apiErr, info)
-				if decision.Action == "retry" {
-					continue
+				apiErr = types.NewError(dialErr, types.ErrorCodeDoRequestFailed)
+			} else {
+				if !s.setTarget(target) {
+					return types.NewError(context.Canceled, types.ErrorCodeBadResponse, types.ErrOptionWithSkipRetry())
 				}
-				return apiErr
+				if err := s.writeTarget(websocket.TextMessage, payload); err != nil {
+					state.closeCode = websocket.CloseInternalServerErr
+					apiErr = types.NewError(err, types.ErrorCodeBadResponse)
+				} else {
+					stopReader = make(chan struct{})
+					readerDone = s.startTargetReader(target, stopReader)
+					first, pendingControl, apiErr = s.waitForTargetStartup(state, create.StreamID, timeout)
+				}
 			}
-			if !s.setTarget(target) {
-				return types.NewError(context.Canceled, types.ErrorCodeBadResponse, types.ErrOptionWithSkipRetry())
+			if apiErr != nil {
+				apiErr = service.NormalizeViolationFeeError(apiErr)
+				if dialErr != nil || apiErr.UpstreamStatusCode != 0 {
+					service.ResetStatusCode(apiErr, c.GetString("status_code_mapping"))
+				}
+				decision, failover := service.DecideStreamFailover(c, apiErr)
+				if stateful {
+					decision, failover = service.PolicyDecision{Action: "stop", Reason: "stateful_request", Source: "system"}, false
+				} else if dialErr != nil && !failover {
+					decision = service.DecideRelayRetry(c, apiErr, common.RetryTimes-retry.GetRetry())
+				} else if !failover {
+					decision = service.PolicyDecision{Action: "stop", Reason: "startup_failed", Source: "system"}
+				}
+				if failover || first.kind == 0 {
+					if target != nil {
+						s.discardTarget(target, stopReader, readerDone, state.closeCode, state.closeReason)
+					}
+					if s.ctx.Err() != nil {
+						return types.NewError(s.ctx.Err(), types.ErrorCodeDoRequestFailed, types.ErrOptionWithSkipRetry())
+					}
+					info.LastError = apiErr
+					service.RecordPolicyFailure(c, channel.Id, apiErr, decision)
+					service.ProcessChannelError(c, *types.NewChannelError(channel.Id, channel.Type, channel.Name, channel.ChannelInfo.IsMultiKey, info.ApiKey, channel.GetAutoBan()), apiErr, info)
+					if failover || decision.Action == "retry" && len(retry.ExcludedChannelIDs) > 0 {
+						retry.ExcludedChannelIDs = append(retry.ExcludedChannelIDs, channel.Id)
+					}
+					if decision.Action == "retry" {
+						continue
+					}
+					return apiErr
+				}
+				// Let the request loop handle a non-retryable error frame as usual.
 			}
-			if err := s.writeTarget(websocket.TextMessage, payload); err != nil {
-				state.closeCode = websocket.CloseInternalServerErr
-				return types.NewError(err, types.ErrorCodeBadResponse, types.ErrOptionWithSkipRetry())
+			if first.kind != 0 {
+				inbox = make(chan responsesWSMessage, 1)
+				inbox <- first
 			}
 			s.lockedModel, s.lockedChannelID, s.lockedGroup = modelName, channel.Id, info.UsingGroup
 			s.lockedKey, s.lockedKeyIndex = info.ApiKey, info.ChannelMultiKeyIndex
@@ -394,7 +458,7 @@ func (s *responsesWSSession) runCall(c *gin.Context, state *responsesWSCallState
 				}
 			}
 			s.registerChannelClose(channel.Id)
-			s.startTargetReader(target)
+			info.LastError = nil
 			apiErr = nil
 			break
 		}
@@ -442,22 +506,23 @@ func (s *responsesWSSession) runCall(c *gin.Context, state *responsesWSCallState
 	info.StreamStatus = relaycommon.NewStreamStatus()
 	info.StreamStatus.RequireTerminal()
 	common.SetContextKey(c, appconstant.ContextKeyResponseStreamStatus, info.StreamStatus)
-	timeout := time.Duration(appconstant.StreamingTimeout) * time.Second
-	if timeout <= 0 {
-		timeout = 300 * time.Second
-	}
 	idle := time.NewTimer(timeout)
 	defer idle.Stop()
 	accepted := false
-	var pendingControl []byte
 	var sentControl []byte
 	// cancelled is set once the response.cancel of a stop went upstream.
 	cancelled := false
 	for {
 		select {
-		case incoming := <-state.inbox:
+		case incoming := <-inbox:
+			inbox = state.inbox
 			idle.Reset(timeout)
 			if incoming.err != nil {
+				if s.ctx.Err() != nil {
+					info.StreamStatus.SetEndReason(relaycommon.StreamEndReasonClientGone, s.ctx.Err())
+					ConsumeResponsesQuota(c, info, accumulator.Finish())
+					return nil
+				}
 				finishSocket()
 				info.StreamStatus.SetEndReason(relaycommon.StreamEndReasonScannerErr, incoming.err)
 				state.closeCode, state.closeReason = websocket.CloseInternalServerErr, "upstream connection closed"
@@ -529,16 +594,7 @@ func (s *responsesWSSession) runCall(c *gin.Context, state *responsesWSCallState
 						ConsumeResponsesQuota(c, info, accumulator.Finish())
 						return nil
 					}
-					if rejection.Error == nil {
-						// An error frame without an error object still describes the
-						// rejected request; keep the client-facing type stable.
-						rejection.Error = &types.OpenAIError{Type: "invalid_request_error", Message: event.Message, Code: event.Code}
-					}
-					rejected := types.WithOpenAIError(*rejection.Error, rejection.Status, types.ErrOptionWithSkipRetry())
-					if rejected.StatusCode < 400 || rejected.StatusCode > 599 {
-						rejected.StatusCode = http.StatusBadRequest
-					}
-					return rejected
+					return responsesWSRejectionError(rejection, event.Message, event.Code, types.ErrOptionWithSkipRetry())
 				}
 				if strings.HasPrefix(event.Type, "response.") {
 					if !accepted {
@@ -623,6 +679,75 @@ func (s *responsesWSSession) runCall(c *gin.Context, state *responsesWSCallState
 			return nil
 		}
 	}
+}
+
+func (s *responsesWSSession) waitForTargetStartup(state *responsesWSCallState, streamID string, timeout time.Duration) (responsesWSMessage, []byte, *types.NewAPIError) {
+	firstOutput := time.NewTimer(min(30*time.Second, timeout))
+	defer firstOutput.Stop()
+	select {
+	case first := <-state.inbox:
+		if first.err != nil {
+			state.closeCode, state.closeReason = websocket.CloseInternalServerErr, "upstream connection closed"
+			return responsesWSMessage{}, nil, types.NewErrorWithStatusCode(first.err, types.ErrorCodeFirstStreamOutputMissing, http.StatusBadGateway)
+		}
+		return first, nil, responsesWSInitialRejection(first.body, streamID)
+	case control := <-state.controls:
+		// Keep the queued control on this target until the request is accepted.
+		return responsesWSMessage{}, control.body, nil
+	case <-firstOutput.C:
+		state.closeCode, state.closeReason = websocket.CloseInternalServerErr, "upstream response timed out"
+		return responsesWSMessage{}, nil, types.NewErrorWithStatusCode(context.DeadlineExceeded, types.ErrorCodeChannelResponseTimeExceeded, http.StatusGatewayTimeout)
+	case <-s.ctx.Done():
+		return responsesWSMessage{}, nil, types.NewError(s.ctx.Err(), types.ErrorCodeDoRequestFailed, types.ErrOptionWithSkipRetry())
+	}
+}
+
+func responsesWSHasUpstreamState(payload []byte) bool {
+	previous := ojson.GetBytesNoCopy(payload, "previous_response_id")
+	conversation := ojson.GetBytesNoCopy(payload, "conversation")
+	return previous.Exists() && previous.Raw != "null" && previous.Raw != `""` ||
+		conversation.Exists() && conversation.Raw != "null" && conversation.Raw != `""`
+}
+
+func responsesWSInitialRejection(body []byte, streamID string) *types.NewAPIError {
+	var frame struct {
+		responsesWSErrorEvent
+		Message string `json:"message"`
+		Code    string `json:"code"`
+	}
+	if err := common.Unmarshal(body, &frame); err != nil {
+		return nil
+	}
+	if frame.Type == "error" {
+		if terminal, _, _ := responsesWSErrorEndsRequest(frame.responsesWSErrorEvent, streamID, "", nil); !terminal {
+			return nil
+		}
+	} else if (frame.Type != "response.failed" && frame.Type != "response.incomplete" && frame.Type != "response.error") ||
+		(frame.StreamID != "" && frame.StreamID != streamID) {
+		return nil
+	}
+	if startupErr := relaychannel.FirstStreamFrameError(frame.Type, string(body)); startupErr != nil {
+		return startupErr
+	}
+	if frame.Type == "error" {
+		return responsesWSRejectionError(frame.responsesWSErrorEvent, frame.Message, frame.Code)
+	}
+	return nil
+}
+
+func responsesWSRejectionError(event responsesWSErrorEvent, message, code string, options ...types.NewAPIErrorOptions) *types.NewAPIError {
+	if event.Error == nil {
+		event.Error = &types.OpenAIError{Type: "invalid_request_error", Message: message, Code: code}
+	}
+	status := event.Status
+	if status < 400 || status > 599 {
+		status = http.StatusBadRequest
+	}
+	apiErr := types.WithOpenAIError(*event.Error, status, options...)
+	if status == event.Status {
+		apiErr.UpstreamStatusCode = status
+	}
+	return apiErr
 }
 
 // A single generation is active, but a cancel can fail independently. Correlate
@@ -787,13 +912,15 @@ func buildResponsesWSCreatePayload(c *gin.Context, info *relaycommon.RelayInfo, 
 	return event, nil
 }
 
-func (s *responsesWSSession) startTargetReader(target *websocket.Conn) {
+func (s *responsesWSSession) startTargetReader(target *websocket.Conn, stop <-chan struct{}) chan struct{} {
+	done := make(chan struct{})
 	limit := int64(helper.DefaultMaxScannerBufferSize)
 	if appconstant.StreamScannerMaxBufferMB > 0 {
 		limit = int64(appconstant.StreamScannerMaxBufferMB) << 20
 	}
 	target.SetReadLimit(limit)
 	s.workers.Go(func() {
+		defer close(done)
 		for {
 			kind, body, err := target.ReadMessage()
 			incoming := responsesWSMessage{kind: kind, body: body, err: err}
@@ -805,9 +932,18 @@ func (s *responsesWSSession) startTargetReader(target *websocket.Conn) {
 					}
 					continue
 				case <-state.done:
+				case <-stop:
+					return
 				case <-s.ctx.Done():
 					return
 				}
+			}
+			select {
+			case <-stop:
+				return
+			case <-s.ctx.Done():
+				return
+			default:
 			}
 			// No request owns this message. An idle upstream that closed
 			// normally ends the client session with the same code.
@@ -825,6 +961,28 @@ func (s *responsesWSSession) startTargetReader(target *websocket.Conn) {
 			}
 		}
 	})
+	return done
+}
+
+func (s *responsesWSSession) discardTarget(target *websocket.Conn, stop chan struct{}, done <-chan struct{}, code int, reason string) {
+	if stop != nil {
+		close(stop)
+	}
+	s.connectionMu.Lock()
+	ownsTarget := s.target == target
+	if ownsTarget {
+		s.target = nil
+	}
+	s.connectionMu.Unlock()
+	if ownsTarget {
+		if code != 0 {
+			_ = target.WriteControl(websocket.CloseMessage, websocket.FormatCloseMessage(code, reason), time.Now().Add(time.Second))
+		}
+		_ = target.Close()
+	}
+	if done != nil {
+		<-done
+	}
 }
 
 func (s *responsesWSSession) getCurrent() *responsesWSCallState {
@@ -1111,7 +1269,7 @@ func selectResponsesWSChannel(c *gin.Context, modelName string, retryParam *serv
 		return nil, types.NewErrorWithStatusCode(errors.New(message), code, selectErr.StatusCode, types.ErrOptionWithSkipRetry())
 	}
 	if err := middleware.SetupContextForSelectedChannel(c, channel, modelName); err != nil {
-		return nil, err
+		return channel, err
 	}
 	return channel, nil
 }

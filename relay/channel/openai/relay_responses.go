@@ -101,6 +101,9 @@ func OaiResponsesStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp
 
 	common.SetContextKey(c, constant.ContextKeyResponseStreamStatus, info.StreamStatus)
 	info.StreamStatus.RequireTerminal()
+	if err := helper.StreamReadErrorBeforeOutput(c, info); err != nil {
+		return nil, err
+	}
 	return accumulator.Finish(), nil
 }
 

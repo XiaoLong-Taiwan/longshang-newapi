@@ -105,6 +105,9 @@ func RelayErrorHandler(ctx context.Context, resp *http.Response, showBodyWhenFai
 
 	err = common.Unmarshal(responseBody, &errResponse)
 	if err != nil {
+		if resp.StatusCode >= 400 && IsUpstreamFirstStreamTimeoutMessage(responseBodyText) {
+			return types.NewErrorWithStatusCode(errors.New("upstream timed out waiting for first stream output"), types.ErrorCodeChannelResponseTimeExceeded, http.StatusGatewayTimeout)
+		}
 		if showBodyWhenFail {
 			newApiErr.Err = buildErrWithBody("")
 		} else {

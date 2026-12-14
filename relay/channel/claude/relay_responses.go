@@ -161,6 +161,9 @@ func ClaudeResponsesStreamHandler(c *gin.Context, resp *http.Response, info *rel
 			}
 		}
 	})
+	if streamErr == nil {
+		streamErr = helper.StreamReadErrorBeforeOutput(c, info)
+	}
 	if streamErr != nil {
 		return nil, streamErr
 	}
