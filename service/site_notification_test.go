@@ -99,14 +99,14 @@ func (transport siteTestTransport) RoundTrip(request *http.Request) (*http.Respo
 }
 
 func TestSiteNotificationQueue(t *testing.T) {
-	outbox, err := openSiteNotificationOutbox(t.Context(), filepath.Join(t.TempDir(), "outbox.sqlite3"), 10)
+	const burst = 256
+	outbox, err := openSiteNotificationOutbox(t.Context(), filepath.Join(t.TempDir(), "outbox.sqlite3"), burst+3)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, outbox.db.Close()) })
 	dispatch := &siteNotificationDispatcher{
-		outbox:    outbox,
-		ingress:   make(chan []model.SiteNotificationDelivery, 1),
-		wake:      make(chan struct{}, 1),
-		lastError: make(map[string]time.Time),
+		outbox:  outbox,
+		ingress: make(chan []model.SiteNotificationDelivery, siteNotificationIngressSize),
+		wake:    make(chan struct{}, 1),
 	}
 	previous := siteNotificationDispatch.Swap(dispatch)
 	t.Cleanup(func() { siteNotificationDispatch.Store(previous) })
@@ -129,7 +129,7 @@ func TestSiteNotificationQueue(t *testing.T) {
 		assert.False(t, announcement.RequestError)
 	}
 
-	QueueSiteRequestError(SiteNotificationEvent{
+	queueSiteRequestError(SiteNotificationEvent{
 		Kind: SiteNotificationKindTest, Content: "private upstream response", Method: "POST\n", Route: "/v1/:model?api_key=private",
 		RequestID: "request\n123", Status: 502, ChannelID: 7, ChannelName: "Primary channel", Upstream: "Provider",
 		UpstreamStatus: 503, UpstreamType: "server_error", Model: "example-model", ErrorCode: "upstream_error",
@@ -142,21 +142,42 @@ func TestSiteNotificationQueue(t *testing.T) {
 	assert.Equal(t, SiteNotificationEvent{
 		Kind: SiteNotificationKindRequestError, Method: "POST", Route: "/v1/:model", RequestID: "request123", Status: 502,
 		ChannelID: 7, ChannelName: "Primary channel", Upstream: "Provider", UpstreamStatus: 503,
-		UpstreamType: "server_error", Model: "example-model", ErrorCode: "upstream_error",
+		UpstreamType: "server_error", Model: "example-model", ErrorCode: "upstream_error", FromCommonLog: true,
 	}, decodeSiteNotificationEvent(batch[0].Message, true))
 	assert.NotContains(t, batch[0].Message, "private")
 
-	// Reordering saved destinations must preserve the destination cooldown.
-	destinations[0], destinations[1] = destinations[1], destinations[0]
-	saveSiteTestDestinations(t, destinations)
-	QueueSiteRequestError(SiteNotificationEvent{Method: "POST", Route: "/v1/:model", RequestID: "request456", Status: 502})
+	queueSiteRequestError(SiteNotificationEvent{RequestID: "unauthorized", Status: http.StatusUnauthorized})
+	queueSiteRequestError(SiteNotificationEvent{RequestID: "mapped unauthorized", Status: http.StatusBadGateway, UpstreamStatus: http.StatusUnauthorized})
 	assert.Empty(t, dispatch.ingress)
 
+	// A burst of identical events must reach the durable queue as separate rows.
+	destinations[0], destinations[1] = destinations[1], destinations[0]
+	saveSiteTestDestinations(t, destinations)
 	dispatch.ingress <- batch
-	delete(dispatch.lastError, "errors")
-	QueueSiteRequestError(SiteNotificationEvent{Method: "POST", Route: "/v1/:model", RequestID: "request789", Status: 502})
-	assert.Len(t, dispatch.ingress, 1)
-	assert.NotContains(t, dispatch.lastError, "errors")
+	for range burst {
+		queueSiteRequestError(SiteNotificationEvent{Method: "POST", Route: "/v1/:model", RequestID: "request456", Status: 502, UpstreamStatus: http.StatusServiceUnavailable})
+	}
+	require.Len(t, dispatch.ingress, burst+1)
+	close(dispatch.ingress)
+	dispatch.spoolRequestErrors(dispatch.ingress)
+	seen := make(map[string]bool)
+	for {
+		count, err := outbox.replay(t.Context(), func(_ context.Context, deliveries []model.SiteNotificationDelivery) error {
+			for _, delivery := range deliveries {
+				if delivery.RequestError {
+					assert.Equal(t, "errors", delivery.DestinationID)
+					assert.False(t, seen[delivery.ID])
+					seen[delivery.ID] = true
+				}
+			}
+			return nil
+		})
+		require.NoError(t, err)
+		if count == 0 {
+			break
+		}
+	}
+	assert.Len(t, seen, burst+1)
 }
 
 func TestSiteNotificationOutboxReplay(t *testing.T) {
@@ -245,6 +266,7 @@ func TestSiteNotificationSharedDelivery(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, db.Create(&model.Option{Key: SiteNotificationOptionKey, Value: string(body)}).Error)
 	messages := make(chan string, 8)
+	var rejectSecondPart bool
 	previousClient := siteNotificationClient
 	siteNotificationClient = &http.Client{Transport: siteTestTransport(func(request *http.Request) (*http.Response, error) {
 		var payload struct {
@@ -256,8 +278,14 @@ func TestSiteNotificationSharedDelivery(t *testing.T) {
 		if err := common.DecodeJson(request.Body, &payload); err != nil {
 			return nil, err
 		}
-		require.Len(t, payload.Embeds, 1)
-		messages <- payload.Embeds[0].Description
+		var description strings.Builder
+		for _, embed := range payload.Embeds {
+			description.WriteString(embed.Description)
+		}
+		messages <- description.String()
+		if rejectSecondPart && len(messages) == 2 {
+			return &http.Response{StatusCode: http.StatusTooManyRequests, Body: http.NoBody}, nil
+		}
 		return &http.Response{StatusCode: http.StatusNoContent, Body: http.NoBody}, nil
 	})}
 	t.Cleanup(func() { siteNotificationClient = previousClient })
@@ -316,7 +344,7 @@ func TestSiteNotificationSharedDelivery(t *testing.T) {
 	checkBatch(true, 0)
 	assert.Empty(t, messages)
 
-	// Old request-error rows retain their original plaintext through local replay and delivery.
+	// Upgrade-era request-error rows without a common-log source are retired.
 	destinations[0].RequestErrors = true
 	body, err = common.Marshal(destinations)
 	require.NoError(t, err)
@@ -327,8 +355,77 @@ func TestSiteNotificationSharedDelivery(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, 1, count)
 	checkBatch(true, 1)
+	assert.Empty(t, messages)
+	var finished model.SiteNotificationDelivery
+	require.NoError(t, db.Take(&finished, "id = ?", legacyError.ID).Error)
+	assert.NotZero(t, finished.FinishedAt)
+
+	previousID := legacyError.ID
+	for _, test := range []struct {
+		id    string
+		event SiteNotificationEvent
+	}{
+		{"old-structured", SiteNotificationEvent{Status: http.StatusBadGateway}},
+		{"queued-unauthorized", SiteNotificationEvent{FromCommonLog: true, Status: http.StatusUnauthorized}},
+		{"queued-mapped-unauthorized", SiteNotificationEvent{FromCommonLog: true, Status: http.StatusBadGateway, UpstreamStatus: http.StatusUnauthorized}},
+	} {
+		test.event.Kind = SiteNotificationKindRequestError
+		delivery := model.SiteNotificationDelivery{
+			ID: test.id, DestinationID: "discord", RequestError: true, CreatedAt: now,
+			Message: encodeSiteNotificationEvent(test.event),
+		}
+		require.NoError(t, model.EnqueueSiteNotificationDeliveries(ctx, []model.SiteNotificationDelivery{delivery}))
+		checkBatch(true, 0) // A prior request-error claim still enforces the shared cooldown.
+		require.NoError(t, db.Model(&model.SiteNotificationDelivery{}).Where("id = ?", previousID).Update("claimed_at", now-31).Error)
+		checkBatch(true, 1)
+		assert.Empty(t, messages)
+		var finished model.SiteNotificationDelivery
+		require.NoError(t, db.Take(&finished, "id = ?", delivery.ID).Error)
+		assert.NotZero(t, finished.FinishedAt)
+		assert.Empty(t, finished.Message)
+		previousID = delivery.ID
+	}
+
+	valid := model.SiteNotificationDelivery{
+		ID: "queued-common-log", DestinationID: "discord", RequestError: true, CreatedAt: now,
+		Message: encodeSiteNotificationEvent(SiteNotificationEvent{Kind: SiteNotificationKindRequestError, FromCommonLog: true, Status: http.StatusBadGateway}),
+	}
+	require.NoError(t, model.EnqueueSiteNotificationDeliveries(ctx, []model.SiteNotificationDelivery{valid}))
+	require.NoError(t, db.Model(&model.SiteNotificationDelivery{}).Where("id = ?", previousID).Update("claimed_at", now-31).Error)
+	checkBatch(true, 1)
 	require.Len(t, messages, 1)
-	assert.Equal(t, legacyError.Message, <-messages)
+	<-messages
+
+	// A failed later Discord part leaves the row retryable. The retry attempts all parts.
+	destinations[0].Templates = map[string]SiteNotificationTemplate{
+		SiteNotificationKindAnnouncement: {Body: "{{content}}{{content}}"},
+	}
+	body, err = common.Marshal(destinations)
+	require.NoError(t, err)
+	require.NoError(t, db.Model(&model.Option{}).Where("key = ?", SiteNotificationOptionKey).Update("value", string(body)).Error)
+	content := strings.Repeat("abc", 1200)
+	multipart := model.SiteNotificationDelivery{
+		ID: "multipart", DestinationID: "discord", CreatedAt: now,
+		Message: encodeSiteNotificationEvent(SiteNotificationEvent{Kind: SiteNotificationKindAnnouncement, Content: content}),
+	}
+	require.NoError(t, model.EnqueueSiteNotificationDeliveries(ctx, []model.SiteNotificationDelivery{multipart}))
+	rejectSecondPart = true
+	checkBatch(true, 1)
+	require.Len(t, messages, 2)
+	firstPart, secondPart := <-messages, <-messages
+	assert.Equal(t, content+content, firstPart+secondPart)
+	var retryDelivery model.SiteNotificationDelivery
+	require.NoError(t, db.Take(&retryDelivery, "id = ?", multipart.ID).Error)
+	assert.Zero(t, retryDelivery.FinishedAt)
+	assert.Equal(t, multipart.Message, retryDelivery.Message)
+	require.NoError(t, db.Model(&model.SiteNotificationDelivery{}).Where("id = ?", multipart.ID).Update("available_at", now).Error)
+	rejectSecondPart = false
+	checkBatch(true, 1)
+	require.Len(t, messages, 2)
+	assert.Equal(t, firstPart, <-messages)
+	assert.Equal(t, secondPart, <-messages)
+	require.NoError(t, db.Take(&retryDelivery, "id = ?", multipart.ID).Error)
+	assert.NotZero(t, retryDelivery.FinishedAt)
 }
 
 func TestSiteNotificationDelivery(t *testing.T) {
@@ -344,6 +441,7 @@ func TestSiteNotificationDelivery(t *testing.T) {
 	assert.Equal(t, siteTestWebhook, SiteNotificationDestinations()[0].Secret)
 
 	var received map[string]any
+	var discordDescriptions strings.Builder
 	siteNotificationClient = &http.Client{Transport: siteTestTransport(func(request *http.Request) (*http.Response, error) {
 		assert.Equal(t, http.MethodPost, request.Method)
 		assert.Equal(t, "application/json", request.Header.Get("Content-Type"))
@@ -352,6 +450,11 @@ func TestSiteNotificationDelivery(t *testing.T) {
 			assert.Equal(t, "/bot"+siteTestToken+"/sendMessage", request.URL.Path)
 		} else {
 			assert.Equal(t, "discord.com", request.URL.Host)
+			for _, raw := range received["embeds"].([]any) {
+				if description, ok := raw.(map[string]any)["description"].(string); ok {
+					discordDescriptions.WriteString(description)
+				}
+			}
 		}
 		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(`{"ok":true}`)), Header: make(http.Header)}, nil
 	})}
@@ -370,11 +473,12 @@ func TestSiteNotificationDelivery(t *testing.T) {
 	assert.Equal(t, "<b>Site notification test</b>\n\nThis is a test notification.", received["text"])
 	require.EqualError(t, SendSiteNotificationTest(context.Background(), "missing"), "Site notification destination not found")
 
+	discordDescriptions.Reset()
 	for _, destination := range destinations {
-		require.NoError(t, sendSiteNotification(context.Background(), destination, SiteNotificationEvent{Kind: SiteNotificationKindAnnouncement, Content: strings.Repeat("😀", 5000)}))
+		content := strings.Repeat("😀", 5000)
+		require.NoError(t, sendSiteNotification(context.Background(), destination, SiteNotificationEvent{Kind: SiteNotificationKindAnnouncement, Content: content}))
 		if destination.Platform == "discord" {
-			embed := received["embeds"].([]any)[0].(map[string]any)
-			assert.Len(t, utf16.Encode([]rune(embed["description"].(string))), siteNotificationBodyLimit)
+			assert.Equal(t, content, discordDescriptions.String())
 		} else {
 			text := html.UnescapeString(strings.ReplaceAll(strings.ReplaceAll(received["text"].(string), "<b>", ""), "</b>", ""))
 			assert.LessOrEqual(t, len(utf16.Encode([]rune(text))), siteNotificationBodyLimit)
@@ -506,12 +610,8 @@ func TestSiteNotificationEscapingAndUnicode(t *testing.T) {
 				}
 				assert.Empty(t, payload["allowed_mentions"].(map[string]any)["parse"])
 			}
-			require.NoError(t, sendSiteNotification(t.Context(), destination, SiteNotificationEvent{Kind: SiteNotificationKindAnnouncement, Content: strings.Repeat("😀<&", 100_000)}))
-			if platform == "discord" {
-				embed := payload["embeds"].([]any)[0].(map[string]any)
-				assert.Len(t, utf16.Encode([]rune(embed["title"].(string))), siteNotificationTitleLimit)
-				assert.Len(t, utf16.Encode([]rune(embed["description"].(string))), siteNotificationBodyLimit)
-			} else {
+			if platform == "telegram" {
+				require.NoError(t, sendSiteNotification(t.Context(), destination, SiteNotificationEvent{Kind: SiteNotificationKindAnnouncement, Content: strings.Repeat("😀<&", 100_000)}))
 				text := payload["text"].(string)
 				text = strings.TrimPrefix(text, "<b>")
 				text = strings.Replace(text, "</b>\n\n", "\n\n", 1)

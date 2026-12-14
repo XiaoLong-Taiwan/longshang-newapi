@@ -116,13 +116,11 @@ func ResponsesWebSocket(c *gin.Context) {
 	runner := newResponsesWSRequestRunner(c)
 	ws, err := upgrader.Upgrade(c.Writer, c.Request, nil)
 	if err != nil {
-		middleware.SetRelayNotificationError(c, nil, types.NewErrorWithStatusCode(err, types.ErrorCodeInvalidRequest, c.Writer.Status()))
 		return
 	}
 	defer ws.Close()
 
 	if apiError := relay.ResponsesWebSocketHelper(c, ws, runner); apiError != nil {
-		middleware.SetRelayNotificationError(c, nil, apiError)
 		logger.LogError(c, common.LogText("responses websocket relay error: %s", common.LocalLogPreview(apiError.Error())))
 		apiError.SetMessage(common.MessageWithRequestId(apiError.Error(), requestID))
 		helper.WssError(c, ws, apiError.ToOpenAIError(common.UpstreamAddresses(c)...))

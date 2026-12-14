@@ -190,7 +190,6 @@ func (s *responsesWSSession) runRequest(state *responsesWSCallState, message []b
 	create, parseErr := normalizeResponsesWSCreateEvent(message, envelope, streamID)
 	var apiErr *types.NewAPIError
 	var upstreamURLs []string
-	event := service.SiteNotificationEvent{Model: create.Request.Model}
 	defer func() {
 		if recovered := recover(); recovered != nil {
 			apiErr = types.NewError(fmt.Errorf("responses websocket request panic: %v", recovered), types.ErrorCodeBadResponse, types.ErrOptionWithSkipRetry())
@@ -203,17 +202,9 @@ func (s *responsesWSSession) runRequest(state *responsesWSCallState, message []b
 		// as a normal closure; shutdown itself takes neither lock.
 		outgoing := state.terminal
 		if apiErr != nil {
-			middleware.ApplyRelayNotificationError(&event, apiErr)
-			if event.Status == 0 {
-				event.Status = http.StatusInternalServerError
-			}
 			if body, err := buildResponsesWSErrorPayload(envelope.EventID, streamID, apiErr, upstreamURLs...); err == nil {
 				outgoing = &responsesWSMessage{kind: websocket.TextMessage, body: body}
 			}
-		}
-		if event.Status >= http.StatusBadRequest && s.ctx.Err() == nil {
-			event.Method, event.Route, event.RequestID = http.MethodGet, "/v1/responses", requestID
-			service.QueueSiteRequestError(event)
 		}
 		s.clientWriteMu.Lock()
 		s.stateMu.Lock()
@@ -242,14 +233,14 @@ func (s *responsesWSSession) runRequest(state *responsesWSCallState, message []b
 		}
 		c.Request.Body = io.NopCloser(bytes.NewReader(create.Body))
 		c.Request.ContentLength = int64(len(create.Body))
-		return s.runCall(c, state, create, &event, &upstreamURLs)
+		return s.runCall(c, state, create, &upstreamURLs)
 	})
 	if apiErr != nil && (apiErr.StatusCode == http.StatusUnauthorized || apiErr.StatusCode == http.StatusForbidden) {
 		state.closeCode = websocket.ClosePolicyViolation
 	}
 }
 
-func (s *responsesWSSession) runCall(c *gin.Context, state *responsesWSCallState, create responsesWSCreateRequest, notification *service.SiteNotificationEvent, upstreamURLs *[]string) (apiErr *types.NewAPIError) {
+func (s *responsesWSSession) runCall(c *gin.Context, state *responsesWSCallState, create responsesWSCreateRequest, upstreamURLs *[]string) (apiErr *types.NewAPIError) {
 	policy := service.RequestPolicy(c)
 	modelName := create.Request.Model
 	started := time.Now()
@@ -260,7 +251,6 @@ func (s *responsesWSSession) runCall(c *gin.Context, state *responsesWSCallState
 	// stopErr is the error the client gets for a response a request plugin
 	// stopped while checking its text.
 	var stopErr *types.NewAPIError
-	var terminalErr *types.NewAPIError
 	defer func() {
 		if recovered := recover(); recovered != nil {
 			apiErr = types.NewError(fmt.Errorf("responses websocket call panic: %v", recovered), types.ErrorCodeBadResponse, types.ErrOptionWithSkipRetry())
@@ -276,9 +266,6 @@ func (s *responsesWSSession) runCall(c *gin.Context, state *responsesWSCallState
 		// so neither policy record belongs here.
 		if info != nil && billingPrepared {
 			apiErr = RefundFailedRequestBilling(c, info, apiErr)
-		}
-		if apiErr != nil || stopErr != nil || terminalErr != nil || info != nil && info.StreamStatus.ResponseFailed() {
-			*notification = middleware.RelayNotificationEvent(c, info, cmp.Or(apiErr, stopErr, terminalErr))
 		}
 		if apiErr != nil {
 			*upstreamURLs = common.UpstreamAddresses(c)
@@ -471,7 +458,6 @@ func (s *responsesWSSession) runCall(c *gin.Context, state *responsesWSCallState
 		case incoming := <-state.inbox:
 			idle.Reset(timeout)
 			if incoming.err != nil {
-				terminalErr = types.NewErrorWithStatusCode(incoming.err, types.ErrorCodeBadResponse, http.StatusBadGateway)
 				finishSocket()
 				info.StreamStatus.SetEndReason(relaycommon.StreamEndReasonScannerErr, incoming.err)
 				state.closeCode, state.closeReason = websocket.CloseInternalServerErr, "upstream connection closed"
@@ -626,7 +612,6 @@ func (s *responsesWSSession) runCall(c *gin.Context, state *responsesWSCallState
 			}
 			sentControl = control.body
 		case <-idle.C:
-			terminalErr = types.NewErrorWithStatusCode(context.DeadlineExceeded, types.ErrorCodeChannelResponseTimeExceeded, http.StatusGatewayTimeout)
 			finishSocket()
 			info.StreamStatus.SetEndReason(relaycommon.StreamEndReasonTimeout, context.DeadlineExceeded)
 			state.closeCode, state.closeReason = websocket.CloseInternalServerErr, "upstream response timed out"

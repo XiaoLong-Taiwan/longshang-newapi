@@ -169,7 +169,7 @@ function SiteNotificationsForm(props: {
       <SettingsForm onSubmit={submit} noValidate>
         <p className='text-muted-foreground text-sm'>
           {t(
-            'Request errors are limited to one notification every 30 seconds per destination across the cluster.'
+            'Request error notifications are queued and sent at most once every 30 seconds per destination across the cluster.'
           )}
         </p>
         {fields.length === 0 ? (

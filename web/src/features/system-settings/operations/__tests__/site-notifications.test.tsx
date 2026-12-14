@@ -345,20 +345,25 @@ test('template fields save independently by destination and event and the select
   expect(
     other.getByRole('button', { name: 'Notification templates' })
   ).toHaveAttribute('aria-expanded', 'false')
-  expect(row.getByText('{{request_id}}')).toBeVisible()
+  const announcement = row.getByRole('tab', { name: 'Announcements' })
+  expect(announcement).toHaveAttribute('aria-selected', 'true')
+  await user.clear(row.getByRole('textbox', { name: 'Template body' }))
 
-  const announcement = within(row.getByRole('group', { name: 'Announcements' }))
-  const requestError = within(
-    row.getByRole('group', { name: 'Request errors' })
+  announcement.focus()
+  await user.keyboard('{ArrowRight}{Enter}')
+  expect(row.getByRole('tab', { name: 'Request errors' })).toHaveAttribute(
+    'aria-selected',
+    'true'
   )
-  const testMessage = within(row.getByRole('group', { name: 'Test message' }))
-  await user.clear(announcement.getByRole('textbox', { name: 'Template body' }))
-  await user.click(requestError.getByRole('textbox', { name: 'Template body' }))
+  await user.click(row.getByRole('textbox', { name: 'Template body' }))
   await user.paste('{{method}} {{route}}')
-  await user.type(
-    testMessage.getByRole('textbox', { name: 'Template title' }),
-    'Check'
+  await user.click(row.getByRole('tab', { name: 'Test message' }))
+  await user.type(row.getByRole('textbox', { name: 'Template title' }), 'Check')
+  await user.click(announcement)
+  expect(row.getByRole('textbox', { name: 'Template title' })).toHaveValue(
+    'News'
   )
+  expect(row.getByRole('textbox', { name: 'Template body' })).toHaveValue('')
   expect(
     row.getByRole('combobox', { name: 'Test notification event' })
   ).toBeDisabled()
@@ -388,7 +393,88 @@ test('template fields save independently by destination and event and the select
   })
 })
 
-test('saving reopens a collapsed template with invalid values', async () => {
+test('variable buttons insert into the body by default and replace the selection in the last focused field', async () => {
+  vi.spyOn(api, 'get').mockResolvedValue(destinationsResponse([discord]))
+  const user = renderSettings()
+  await user.click(
+    await screen.findByRole('button', { name: 'Notification templates' })
+  )
+  await user.click(screen.getByRole('tab', { name: 'Request errors' }))
+  const panel = within(screen.getByRole('tabpanel', { name: 'Request errors' }))
+  const preview = within(
+    panel.getByRole('region', { name: 'Live sample preview' })
+  )
+  expect(preview.getByText('Relay request error')).toBeVisible()
+  expect(preview.getByText(/Upstream status: 503/)).toBeVisible()
+
+  const body = panel.getByRole('textbox', { name: 'Template body' })
+  await user.click(panel.getByRole('button', { name: '{{route}}' }))
+  expect(body).toHaveValue('{{route}}')
+  expect(body).toHaveFocus()
+  expect(
+    preview.getByText('/v1/chat/completions', { exact: true })
+  ).toBeVisible()
+
+  const title = panel.getByRole<HTMLInputElement>('textbox', {
+    name: 'Template title',
+  })
+  await user.type(title, '(replace)')
+  title.setSelectionRange(1, 8)
+  panel.getByRole('button', { name: '{{status}}' }).focus()
+  await user.keyboard('{Enter}')
+  await user.keyboard('!')
+  expect(title).toHaveValue('({{status}}!)')
+  expect(title).toHaveFocus()
+  expect(preview.getByText('(502!)')).toBeVisible()
+  expect(body).toHaveValue('{{route}}')
+  expect(
+    screen.getByRole('button', { name: 'Send test notification' })
+  ).toBeDisabled()
+})
+
+test('resetting a template restores its sample defaults and keeps other event and destination drafts', async () => {
+  vi.spyOn(api, 'get').mockResolvedValue(
+    destinationsResponse([
+      {
+        ...discord,
+        templates: {
+          announcement: { title: 'News', body: 'Custom body' },
+          test: { title: 'Check' },
+        },
+      },
+      { ...telegram, templates: { announcement: { title: 'Telegram news' } } },
+    ])
+  )
+  const user = renderSettings()
+  const row = within(await screen.findByRole('group', { name: discord.name }))
+  await user.click(row.getByRole('button', { name: 'Notification templates' }))
+  const reset = row.getByRole('button', { name: 'Reset to default' })
+  await user.click(reset)
+
+  expect(reset).toBeDisabled()
+  expect(row.getByRole('textbox', { name: 'Template title' })).toHaveValue('')
+  expect(row.getByRole('textbox', { name: 'Template body' })).toHaveValue('')
+  const preview = within(
+    row.getByRole('region', { name: 'Live sample preview' })
+  )
+  expect(preview.getByText('Site announcement')).toBeVisible()
+  expect(preview.getByText('This is a sample site announcement.')).toBeVisible()
+  expect(screen.getByRole('button', { name: 'Save Changes' })).toBeEnabled()
+
+  await user.click(row.getByRole('tab', { name: 'Test message' }))
+  expect(row.getByRole('textbox', { name: 'Template title' })).toHaveValue(
+    'Check'
+  )
+  const other = within(screen.getByRole('group', { name: telegram.name }))
+  await user.click(
+    other.getByRole('button', { name: 'Notification templates' })
+  )
+  expect(other.getByRole('textbox', { name: 'Template title' })).toHaveValue(
+    'Telegram news'
+  )
+})
+
+test('saving reopens a collapsed template and selects the event with invalid values', async () => {
   vi.spyOn(api, 'get').mockResolvedValue(destinationsResponse([discord]))
   const put = vi.spyOn(api, 'put')
   const user = renderSettings()
@@ -396,15 +482,17 @@ test('saving reopens a collapsed template with invalid values', async () => {
     name: 'Notification templates',
   })
   await user.click(toggle)
-  const announcement = within(
-    screen.getByRole('group', { name: 'Announcements' })
+  await user.click(screen.getByRole('tab', { name: 'Request errors' }))
+  const requestError = within(
+    screen.getByRole('tabpanel', { name: 'Request errors' })
   )
-  const title = announcement.getByRole('textbox', { name: 'Template title' })
+  const title = requestError.getByRole('textbox', { name: 'Template title' })
   await user.click(title)
   await user.paste('📣'.repeat(257))
-  const body = announcement.getByRole('textbox', { name: 'Template body' })
+  const body = requestError.getByRole('textbox', { name: 'Template body' })
   await user.click(body)
   await user.paste('{{unknown}}')
+  await user.click(screen.getByRole('tab', { name: 'Announcements' }))
   await user.click(toggle)
   await user.click(screen.getByRole('button', { name: 'Save Changes' }))
 
@@ -415,6 +503,10 @@ test('saving reopens a collapsed template with invalid values', async () => {
     screen.getByText('Unknown site notification template variable')
   ).toBeVisible()
   expect(toggle).toHaveAttribute('aria-expanded', 'true')
+  expect(screen.getByRole('tab', { name: 'Request errors' })).toHaveAttribute(
+    'aria-selected',
+    'true'
+  )
   expect(put).not.toHaveBeenCalled()
 })
 

@@ -85,7 +85,6 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 		ws, err = upgrader.Upgrade(c.Writer, c.Request, nil)
 		if err != nil {
 			apiErr := types.NewErrorWithStatusCode(err, types.ErrorCodeInvalidRequest, c.Writer.Status(), types.ErrOptionWithSkipRetry())
-			middleware.SetRelayNotificationError(c, nil, apiErr)
 			helper.WssError(c, ws, apiErr.ToOpenAIError())
 			return
 		}
@@ -109,7 +108,6 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 			return
 		}
 		if newAPIError != nil {
-			middleware.SetRelayNotificationError(c, relayInfo, newAPIError)
 			service.RecordRequestPolicyTermination(c, newAPIError)
 			logger.LogError(c, common.LogText("relay error: %s", common.LocalLogPreview(newAPIError.Error())))
 			newAPIError.SetMessage(common.MessageWithRequestId(newAPIError.Error(), requestId))
@@ -135,8 +133,6 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 					"error": newAPIError.ToOpenAIError(upstreamURLs...),
 				})
 			}
-		} else if relayInfo != nil && (c.Writer.Status() >= http.StatusBadRequest || relayInfo.StreamStatus.ResponseFailed()) {
-			middleware.SetRelayNotificationError(c, relayInfo, nil)
 		}
 	}()
 
@@ -284,9 +280,7 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 		default:
 			newAPIError = relayHandler(c, relayInfo)
 		}
-		if replyErr := finishReply(); replyErr != nil {
-			middleware.SetRelayNotificationError(c, relayInfo, replyErr)
-		}
+		finishReply()
 
 		if newAPIError == nil {
 			helper.StopStreamKeepAlive(c)
@@ -440,9 +434,6 @@ func RelayMidjourney(c *gin.Context) {
 	// Registered first so that it runs last: the request plugins' report
 	// hooks receive a submission once the client has the response.
 	defer func() {
-		if reportErr != nil {
-			middleware.SetRelayNotificationError(c, relayInfo, reportErr)
-		}
 		requestplugin.Report(c, types.RelayFormatMjProxy, relayInfo, nil, reportErr)
 	}()
 	relayInfo, err := relaycommon.GenRelayInfo(c, types.RelayFormatMjProxy, nil, nil)
@@ -1016,7 +1007,6 @@ func presentTaskSubmission(c *gin.Context, outcome *taskSubmissionOutcome) {
 }
 
 func respondTaskSubmissionError(c *gin.Context, taskErr *taskdto.TaskError) {
-	middleware.SetRelayNotificationError(c, nil, taskReportError(taskErr))
 	service.RecordRequestPolicyTermination(c, taskSubmissionAPIError(taskErr))
 	newTaskPluginSubmitDiagnostics(c).presentError(taskErr)
 	// The client of a relayed event stream already has the vendor's events,
@@ -1032,7 +1022,6 @@ func respondTaskSubmissionError(c *gin.Context, taskErr *taskdto.TaskError) {
 
 // respondTaskError 统一输出 Task 错误响应（含 429 限流提示改写）
 func respondTaskError(c *gin.Context, taskErr *taskdto.TaskError) {
-	middleware.SetRelayNotificationError(c, nil, taskReportError(taskErr))
 	public := *taskErr
 	public.Message = common.PublicErrorText(taskErr.Message)
 	if taskErr.StatusCode == http.StatusTooManyRequests {

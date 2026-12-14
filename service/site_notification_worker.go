@@ -13,11 +13,11 @@ import (
 )
 
 const (
-	siteNotificationIngressSize = 128
-	siteNotificationPoll        = 2 * time.Second
-	siteNotificationClaimBatch  = 8
-	siteNotificationErrorWindow = 30 * time.Second
-	siteNotificationCleanup     = 5 * time.Minute
+	siteNotificationIngressSize  = 1024
+	siteNotificationIngressBatch = 16
+	siteNotificationPoll         = 2 * time.Second
+	siteNotificationClaimBatch   = 8
+	siteNotificationCleanup      = 5 * time.Minute
 )
 
 var siteNotificationDispatch atomic.Pointer[siteNotificationDispatcher]
@@ -28,10 +28,11 @@ type siteNotificationDispatcher struct {
 	wake    chan struct{}
 	writes  sync.WaitGroup
 
-	mu           sync.Mutex
-	lastError    map[string]time.Time
-	lastOverflow time.Time
-	lastSpoolLog time.Time
+	mu                    sync.Mutex
+	lastOverflow          time.Time
+	overflowSinceLastLog  int
+	lastSpoolLog          time.Time
+	spoolLossSinceLastLog int
 }
 
 func StartSiteNotificationWorker() (func(context.Context), error) {
@@ -45,21 +46,16 @@ func StartSiteNotificationWorker() (func(context.Context), error) {
 	if err == nil {
 		ingress := make(chan []model.SiteNotificationDelivery, siteNotificationIngressSize)
 		dispatch = &siteNotificationDispatcher{
-			outbox:    outbox,
-			ingress:   ingress,
-			wake:      make(chan struct{}, 1),
-			lastError: make(map[string]time.Time),
+			outbox:  outbox,
+			ingress: ingress,
+			wake:    make(chan struct{}, 1),
 		}
 		if !siteNotificationDispatch.CompareAndSwap(nil, dispatch) {
 			cancel()
 			_ = outbox.db.Close()
 			return func(context.Context) {}, errors.New("site notification worker already started")
 		}
-		workers.Go(func() {
-			for deliveries := range ingress {
-				dispatch.persist(deliveries)
-			}
-		})
+		workers.Go(func() { dispatch.spoolRequestErrors(ingress) })
 		workers.Go(func() { dispatch.replay(ctx) })
 	}
 	isMaster := common.IsMasterNode
@@ -94,37 +90,136 @@ func StartSiteNotificationWorker() (func(context.Context), error) {
 	}, err
 }
 
+func (dispatch *siteNotificationDispatcher) enqueueRequestErrors(deliveries []model.SiteNotificationDelivery) {
+	dispatch.mu.Lock()
+	if dispatch.ingress == nil {
+		dispatch.mu.Unlock()
+		return
+	}
+	var dropped int
+	select {
+	case dispatch.ingress <- deliveries:
+	default:
+		dispatch.overflowSinceLastLog += len(deliveries)
+		if time.Since(dispatch.lastOverflow) >= time.Minute {
+			dispatch.lastOverflow = time.Now()
+			dropped = dispatch.overflowSinceLastLog
+			dispatch.overflowSinceLastLog = 0
+		}
+	}
+	dispatch.mu.Unlock()
+	if dropped > 0 {
+		common.SysError(common.LogText("site notification ingress is full (%d request slots); dropped %d request-error deliveries since the last warning", siteNotificationIngressSize, dropped))
+	}
+}
+
+func (dispatch *siteNotificationDispatcher) spoolRequestErrors(ingress <-chan []model.SiteNotificationDelivery) {
+	for first := range ingress {
+		var batches [siteNotificationIngressBatch][]model.SiteNotificationDelivery
+		batches[0] = first
+		count := 1
+	collect:
+		for count < len(batches) {
+			select {
+			case batch, open := <-ingress:
+				if !open {
+					break collect
+				}
+				batches[count] = batch
+				count++
+			default:
+				break collect
+			}
+		}
+		if count == 1 {
+			dispatch.persist(first)
+			continue
+		}
+		var deliveries []model.SiteNotificationDelivery
+		for _, batch := range batches[:count] {
+			deliveries = append(deliveries, batch...)
+		}
+		err := dispatch.appendToOutbox(deliveries)
+		if errors.Is(err, errSiteNotificationOutboxFull) {
+			// Keep each request's fanout intact and use any remaining outbox space.
+			for _, batch := range batches[:count] {
+				dispatch.persist(batch)
+			}
+		} else if err != nil {
+			dispatch.logOutboxLoss(err, len(deliveries))
+		}
+	}
+}
+
 func (dispatch *siteNotificationDispatcher) persist(deliveries []model.SiteNotificationDelivery) {
+	if err := dispatch.appendToOutbox(deliveries); err != nil {
+		dispatch.logOutboxLoss(err, len(deliveries))
+	}
+}
+
+func (dispatch *siteNotificationDispatcher) appendToOutbox(deliveries []model.SiteNotificationDelivery) error {
 	ctx, cancel := context.WithTimeout(context.Background(), siteNotificationDBTimeout)
 	defer cancel()
 	if err := dispatch.outbox.append(ctx, deliveries); err != nil {
-		dispatch.mu.Lock()
-		defer dispatch.mu.Unlock()
-		if time.Since(dispatch.lastSpoolLog) >= time.Minute {
-			dispatch.lastSpoolLog = time.Now()
-			common.SysError(common.LogText("site notification outbox rejected incoming deliveries: %v", err))
-		}
-		return
+		return err
 	}
 	select {
 	case dispatch.wake <- struct{}{}:
 	default:
+	}
+	return nil
+}
+
+func (dispatch *siteNotificationDispatcher) logOutboxLoss(err error, count int) {
+	dispatch.mu.Lock()
+	dispatch.spoolLossSinceLastLog += count
+	var dropped int
+	if time.Since(dispatch.lastSpoolLog) >= time.Minute {
+		dispatch.lastSpoolLog = time.Now()
+		dropped = dispatch.spoolLossSinceLastLog
+		dispatch.spoolLossSinceLastLog = 0
+	}
+	dispatch.mu.Unlock()
+	if dropped == 0 {
+		return
+	}
+	if errors.Is(err, errSiteNotificationOutboxFull) {
+		common.SysError(common.LogText("site notification outbox reached its %d-row capacity; dropped %d deliveries since the last outbox warning", dispatch.outbox.maxRows, dropped))
+	} else {
+		common.SysError(common.LogText("site notification outbox write failed; dropped %d deliveries since the last outbox warning", dropped))
 	}
 }
 
 func (dispatch *siteNotificationDispatcher) replay(ctx context.Context) {
 	ticker := time.NewTicker(siteNotificationPoll)
 	defer ticker.Stop()
-	var lastLog time.Time
+	var lastFullLog, lastFailureLog time.Time
 	for ctx.Err() == nil {
 		uploadCtx, cancel := context.WithTimeout(ctx, siteNotificationDBTimeout)
 		count, err := dispatch.outbox.replay(uploadCtx, model.EnqueueSiteNotificationDeliveries)
 		cancel()
-		if err != nil && ctx.Err() == nil && time.Since(lastLog) >= time.Minute {
-			lastLog = time.Now()
-			common.SysError(common.LogText("site notification outbox upload failed; pending deliveries will be retried"))
+		if err != nil {
+			if ctx.Err() != nil {
+				return
+			}
+			if errors.Is(err, model.ErrSiteNotificationQueueFull) {
+				if time.Since(lastFullLog) >= time.Minute {
+					lastFullLog = time.Now()
+					common.SysError(common.LogText("shared site notification queue is full; pending deliveries remain in the local outbox"))
+				}
+			} else if time.Since(lastFailureLog) >= time.Minute {
+				lastFailureLog = time.Now()
+				common.SysError(common.LogText("site notification outbox upload failed; pending deliveries will be retried"))
+			}
+			// New ingress cannot resolve a failed upload. Wait before trying again.
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				continue
+			}
 		}
-		if err == nil && count == siteNotificationOutboxBatch {
+		if count == siteNotificationOutboxBatch {
 			continue
 		}
 		select {
@@ -216,9 +311,12 @@ func deliverSiteNotificationBatch(ctx context.Context, isMaster bool) (int, erro
 			retry := claimErr != nil || ctx.Err() != nil
 			destination := destinations[delivery.DestinationID]
 			if !retry && destination.accepts(delivery.RequestError) {
-				sendCtx, cancel := context.WithDeadline(ctx, leaseEnd.Add(-siteNotificationDBTimeout))
-				retry = sendCtx.Err() != nil || sendSiteNotification(sendCtx, destination, decodeSiteNotificationEvent(delivery.Message, delivery.RequestError)) != nil
-				cancel()
+				event := decodeSiteNotificationEvent(delivery.Message, delivery.RequestError)
+				if !delivery.RequestError || event.FromCommonLog && !event.isUnauthorized() {
+					sendCtx, cancel := context.WithDeadline(ctx, leaseEnd.Add(-siteNotificationDBTimeout))
+					retry = sendCtx.Err() != nil || sendSiteNotification(sendCtx, destination, event) != nil
+					cancel()
+				}
 			}
 			now := time.Now()
 			finishDeadline := now.Add(siteNotificationDBTimeout)

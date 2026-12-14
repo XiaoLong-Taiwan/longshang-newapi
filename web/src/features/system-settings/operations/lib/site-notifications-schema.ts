@@ -23,6 +23,7 @@ import {
   NOTIFICATION_EVENTS,
   type NotificationDestination,
   type NotificationDestinationUpdate,
+  type NotificationEvent,
 } from '../site-notifications-api'
 
 const platform = z.enum(['discord', 'telegram'])
@@ -44,6 +45,75 @@ export const NOTIFICATION_TEMPLATE_VARIABLES = [
   'error_code',
 ] as const
 const templateVariables = new Set<string>(NOTIFICATION_TEMPLATE_VARIABLES)
+
+// Mirror the server's built-in templates and saved test samples.
+const TEMPLATE_PREVIEW_SAMPLES: Record<
+  NotificationEvent,
+  {
+    title: string
+    body: string
+    values: ReadonlyMap<string, string>
+  }
+> = {
+  announcement: {
+    title: 'Site announcement',
+    body: '{{content}}',
+    values: new Map([['content', 'This is a sample site announcement.']]),
+  },
+  request_error: {
+    title: 'Relay request error',
+    body: `Method: {{method}}
+Route: {{route}}
+Request ID: {{request_id}}
+Status: {{status}}
+Channel ID: {{channel_id}}
+Channel name: {{channel_name}}
+Upstream: {{upstream}}
+Upstream status: {{upstream_status}}
+Upstream type: {{upstream_type}}
+Model: {{model}}
+Error code: {{error_code}}`,
+    values: new Map([
+      ['method', 'POST'],
+      ['route', '/v1/chat/completions'],
+      ['request_id', 'example-request-id'],
+      ['status', '502'],
+      ['channel_id', '1'],
+      ['channel_name', 'Example channel'],
+      ['upstream', 'Example provider'],
+      ['upstream_status', '503'],
+      ['upstream_type', 'server_error'],
+      ['model', 'example-model'],
+      ['error_code', 'upstream_error'],
+    ]),
+  },
+  test: {
+    title: 'Site notification test',
+    body: '{{content}}',
+    values: new Map([['content', 'This is a test notification.']]),
+  },
+}
+
+export function previewNotificationTemplate(
+  event: NotificationEvent,
+  template: { title: string; body: string }
+): { title: string; body: string } {
+  const sample = TEMPLATE_PREVIEW_SAMPLES[event]
+  const render = (text: string) =>
+    text.replaceAll(
+      /\{\{([a-z_][a-z0-9_]*)\}\}/g,
+      (placeholder, variable: string) =>
+        templateVariables.has(variable)
+          ? (sample.values.get(variable) ?? '')
+          : placeholder
+    )
+  const title = render(template.title)
+  const body = render(template.body)
+  return {
+    title: title.trim() ? title : sample.title,
+    body: body.trim() ? body : render(sample.body),
+  }
+}
 
 export function createSiteNotificationsSchema(t: TFunction) {
   const templateField = (limit: number, lengthError: string) =>

@@ -28,7 +28,6 @@ type pluginDispatchStateKey struct{}
 type pluginDispatchState struct {
 	generation *jsplugin.RoutingGeneration
 	hit        atomic.Bool
-	relayRoute bool
 	writer     *gatedResponseWriter
 	requestID  string
 	language   string
@@ -358,14 +357,6 @@ func (b *pluginGenerationBuilder) buildInnerEngine(generation *jsplugin.RoutingG
 		return nil, "", err
 	}
 	engine.Use(importPluginDispatchState())
-	notifyRelayError := middleware.NotifyRelayRequestError()
-	engine.Use(func(c *gin.Context) {
-		if c.FullPath() == "" {
-			c.Next()
-			return
-		}
-		notifyRelayError(c)
-	})
 	engine.Use(pluginRouteRecovery())
 	engine.Use(middleware.BodyStorageCleanup())
 	engine.NoMethod(func(c *gin.Context) {
@@ -397,7 +388,6 @@ func importPluginDispatchState() gin.HandlerFunc {
 		state, _ := c.Request.Context().Value(pluginDispatchStateKey{}).(*pluginDispatchState)
 		if state != nil {
 			if c.FullPath() != "" {
-				state.relayRoute = true
 				state.markHit()
 			}
 			if state.requestID != "" {
@@ -472,9 +462,6 @@ func (d *pluginRouteDispatcher) dispatch(c *gin.Context) {
 
 	generation.RuntimeHandler().ServeHTTP(gatedWriter, c.Request)
 	if state.hit.Load() {
-		if state.relayRoute {
-			middleware.DelegateRelayRequestNotification(c)
-		}
 		if !c.Writer.Written() {
 			c.Writer.WriteHeaderNow()
 		}

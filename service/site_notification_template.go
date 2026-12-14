@@ -50,6 +50,7 @@ type SiteNotificationEvent struct {
 	ErrorCode      string `json:"error_code,omitempty"`
 	UpstreamStatus int    `json:"upstream_status,omitempty"`
 	UpstreamType   string `json:"upstream_type,omitempty"`
+	FromCommonLog  bool   `json:"from_common_log,omitempty"`
 }
 
 func validateSiteNotificationTemplates(templates map[string]SiteNotificationTemplate) error {
@@ -108,6 +109,11 @@ func (event SiteNotificationEvent) templateValues() map[string]string {
 }
 
 func renderSiteNotification(destination SiteNotificationDestination, event SiteNotificationEvent) (title, body string) {
+	title, body, _ = renderSiteNotificationTemplate(destination, event)
+	return title, body
+}
+
+func renderSiteNotificationTemplate(destination SiteNotificationDestination, event SiteNotificationEvent) (title, body string, defaultBody bool) {
 	event.Content = strings.ReplaceAll(event.Content, "@everyone", "@\u200beveryone")
 	event.Content = strings.ReplaceAll(event.Content, "@here", "@\u200bhere")
 	var defaults SiteNotificationTemplate
@@ -144,10 +150,47 @@ Error code: {{error_code}}`}
 	if strings.TrimSpace(title) == "" {
 		title = render(defaults.Title)
 	}
-	if strings.TrimSpace(body) == "" {
+	defaultBody = strings.TrimSpace(body) == ""
+	if defaultBody {
 		body = render(defaults.Body)
 	}
-	return title, body
+	return title, body, defaultBody
+}
+
+type siteNotificationDiscordField struct {
+	Name   string `json:"name"`
+	Value  string `json:"value"`
+	Inline bool   `json:"inline,omitempty"`
+}
+
+func siteNotificationDiscordErrorFields(event SiteNotificationEvent) []siteNotificationDiscordField {
+	values := event.templateValues()
+	var fields []siteNotificationDiscordField
+	add := func(name, value string, inline bool) {
+		if value = strings.TrimSpace(value); value != "" {
+			fields = append(fields, siteNotificationDiscordField{Name: name, Value: escapeSiteNotificationDiscord(value), Inline: inline})
+		}
+	}
+	add("Request", strings.TrimSpace(event.Method+" "+event.Route), false)
+	add("Status", values["status"], true)
+	add("Upstream status", values["upstream_status"], true)
+	add("Error code", event.ErrorCode, true)
+	add("Channel", strings.Join(nonemptySiteNotificationValues(event.ChannelName, values["channel_id"]), " · "), true)
+	add("Upstream", event.Upstream, true)
+	add("Upstream type", event.UpstreamType, true)
+	add("Model", event.Model, false)
+	add("Request ID", event.RequestID, false)
+	return fields
+}
+
+func nonemptySiteNotificationValues(values ...string) []string {
+	var result []string
+	for _, value := range values {
+		if value = strings.TrimSpace(value); value != "" {
+			result = append(result, value)
+		}
+	}
+	return result
 }
 
 func escapeSiteNotificationDiscord(text string) string {

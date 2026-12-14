@@ -5,12 +5,12 @@ import (
 	"context"
 	"errors"
 	"html"
+	"iter"
 	"net/http"
 	"net/url"
 	"regexp"
 	"strings"
 	"time"
-	"unicode/utf16"
 	"unicode/utf8"
 
 	"github.com/QuantumNous/new-api/common"
@@ -152,53 +152,52 @@ func SendSiteNotificationTest(ctx context.Context, id string, kinds ...string) e
 	return errors.New("Site notification destination not found")
 }
 
-// truncateSiteNotification counts UTF-16 units to also respect Discord's limit.
-func truncateSiteNotification(text string, limit int) string {
-	var result strings.Builder
-	for _, character := range text {
+// siteNotificationPrefix returns a prefix and its length in UTF-16 code units.
+func siteNotificationPrefix(text string, limit int) (string, int) {
+	used := 0
+	for index, character := range text {
 		units := 1
 		if character > 0xffff {
 			units = 2
 		}
-		if limit < units {
-			break
+		if used+units > limit {
+			return text[:index], used
 		}
-		result.WriteRune(character)
-		limit -= units
+		used += units
 	}
-	return result.String()
+	return text, used
 }
 
-func sendSiteNotification(ctx context.Context, destination SiteNotificationDestination, event SiteNotificationEvent) error {
-	if validateSiteNotificationDestination(destination) != nil {
-		return errors.New("Site notification delivery failed")
-	}
-	title, text := renderSiteNotification(destination, event)
-	endpoint := destination.Secret
-	var payload any
-	if destination.Platform == "discord" {
-		type embed struct {
-			Title       string `json:"title"`
-			Description string `json:"description"`
+func truncateSiteNotification(text string, limit int) string {
+	prefix, _ := siteNotificationPrefix(text, limit)
+	return prefix
+}
+
+type siteNotificationDiscordEmbed struct {
+	Title       string                         `json:"title,omitempty"`
+	Description string                         `json:"description,omitempty"`
+	Fields      []siteNotificationDiscordField `json:"fields,omitempty"`
+	Color       int                            `json:"color,omitempty"`
+}
+
+type siteNotificationDiscordPayload struct {
+	Embeds          []siteNotificationDiscordEmbed `json:"embeds"`
+	AllowedMentions struct {
+		Parse []string `json:"parse"`
+	} `json:"allowed_mentions"`
+}
+
+// renderSiteNotificationPayloads yields one payload per provider request, in display order.
+func renderSiteNotificationPayloads(destination SiteNotificationDestination, event SiteNotificationEvent) iter.Seq[any] {
+	return func(yield func(any) bool) {
+		title, text, defaultBody := renderSiteNotificationTemplate(destination, event)
+		if destination.Platform == "discord" {
+			renderSiteNotificationDiscordPayloads(title, text, event, defaultBody, yield)
+			return
 		}
-		type allowedMentions struct {
-			Parse []string `json:"parse"`
-		}
-		payload = struct {
-			Embeds          []embed         `json:"embeds"`
-			AllowedMentions allowedMentions `json:"allowed_mentions"`
-		}{
-			Embeds: []embed{{
-				Title:       truncateSiteNotification(escapeSiteNotificationDiscord(title), siteNotificationTitleLimit),
-				Description: truncateSiteNotification(escapeSiteNotificationDiscord(text), siteNotificationBodyLimit),
-			}},
-			AllowedMentions: allowedMentions{Parse: []string{}},
-		}
-	} else {
-		endpoint = "https://api.telegram.org/bot" + destination.Secret + "/sendMessage"
-		title = truncateSiteNotification(title, siteNotificationTitleLimit)
-		text = truncateSiteNotification(text, siteNotificationBodyLimit-len(utf16.Encode([]rune(title)))-2)
-		payload = struct {
+		title, titleUnits := siteNotificationPrefix(title, siteNotificationTitleLimit)
+		text = truncateSiteNotification(text, siteNotificationBodyLimit-titleUnits-2)
+		yield(struct {
 			ChatID                string `json:"chat_id"`
 			Text                  string `json:"text"`
 			ParseMode             string `json:"parse_mode"`
@@ -208,11 +207,89 @@ func sendSiteNotification(ctx context.Context, destination SiteNotificationDesti
 			Text:                  "<b>" + html.EscapeString(title) + "</b>\n\n" + html.EscapeString(text),
 			ParseMode:             "HTML",
 			DisableWebPagePreview: true,
+		})
+	}
+}
+
+func renderSiteNotificationDiscordPayloads(title, text string, event SiteNotificationEvent, defaultBody bool, yield func(any) bool) {
+	const (
+		maxUnits  = 6000
+		maxEmbeds = 10
+		errorRed  = 0xed4245
+	)
+	title = escapeSiteNotificationDiscord(title)
+	text = escapeSiteNotificationDiscord(text)
+	var fields []siteNotificationDiscordField
+	fieldUnits := 0
+	if event.Kind == SiteNotificationKindRequestError && defaultBody && event.Content == "" {
+		fields = siteNotificationDiscordErrorFields(event)
+		for _, field := range fields {
+			name, nameUnits := siteNotificationPrefix(field.Name, 256)
+			value, valueUnits := siteNotificationPrefix(field.Value, 1024)
+			if name != field.Name || value != field.Value {
+				fields = nil
+				break
+			}
+			fieldUnits += nameUnits + valueUnits
+		}
+		if len(fields) > 0 && fieldUnits <= maxUnits-siteNotificationTitleLimit {
+			text = ""
+		} else {
+			fields, fieldUnits = nil, 0
 		}
 	}
-	body, err := common.Marshal(payload)
-	if err != nil {
+
+	for {
+		payload := siteNotificationDiscordPayload{}
+		payload.AllowedMentions.Parse = []string{}
+		remaining := maxUnits
+		for len(payload.Embeds) < maxEmbeds {
+			embed := siteNotificationDiscordEmbed{Fields: fields}
+			var titleUnits, textUnits int
+			remaining -= fieldUnits
+			embed.Title, titleUnits = siteNotificationPrefix(title, min(siteNotificationTitleLimit, remaining))
+			title = title[len(embed.Title):]
+			remaining -= titleUnits
+			if title == "" {
+				embed.Description, textUnits = siteNotificationPrefix(text, min(siteNotificationBodyLimit, remaining))
+				text = text[len(embed.Description):]
+				remaining -= textUnits
+			}
+			if embed.Title == "" && embed.Description == "" && len(embed.Fields) == 0 {
+				break
+			}
+			if event.Kind == SiteNotificationKindRequestError {
+				embed.Color = errorRed
+			}
+			payload.Embeds = append(payload.Embeds, embed)
+			fields, fieldUnits = nil, 0
+		}
+		if len(payload.Embeds) == 0 || !yield(payload) || (title == "" && text == "") {
+			return
+		}
+	}
+}
+
+func sendSiteNotification(ctx context.Context, destination SiteNotificationDestination, event SiteNotificationEvent) error {
+	for payload := range renderSiteNotificationPayloads(destination, event) {
+		body, err := common.Marshal(payload)
+		if err != nil {
+			return errors.New("Site notification delivery failed")
+		}
+		if err := sendSiteNotificationPayload(ctx, destination, body); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func sendSiteNotificationPayload(ctx context.Context, destination SiteNotificationDestination, body []byte) error {
+	if validateSiteNotificationDestination(destination) != nil {
 		return errors.New("Site notification delivery failed")
+	}
+	endpoint := destination.Secret
+	if destination.Platform == "telegram" {
+		endpoint = "https://api.telegram.org/bot" + destination.Secret + "/sendMessage"
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(body))
 	if err != nil {
@@ -259,8 +336,16 @@ func QueueSiteAnnouncements(texts []string) {
 	}
 }
 
-func QueueSiteRequestError(event SiteNotificationEvent) {
+func (event SiteNotificationEvent) isUnauthorized() bool {
+	return event.Status == http.StatusUnauthorized || event.UpstreamStatus == http.StatusUnauthorized
+}
+
+func queueSiteRequestError(event SiteNotificationEvent) {
+	if event.isUnauthorized() {
+		return
+	}
 	event.Kind = SiteNotificationKindRequestError
+	event.FromCommonLog = true
 	event.Content = ""
 	if message := encodeSiteNotificationEvent(boundSiteNotificationMetadata(event)); message != "" {
 		queueSiteNotification([]string{message}, true)
@@ -276,19 +361,10 @@ func queueSiteNotification(messages []string, requestError bool) {
 	if len(destinations) == 0 {
 		return
 	}
-	now := time.Now()
-	if requestError {
-		dispatch.mu.Lock()
-		defer dispatch.mu.Unlock()
-		for id, last := range dispatch.lastError {
-			if now.Sub(last) >= siteNotificationErrorWindow {
-				delete(dispatch.lastError, id)
-			}
-		}
-	}
+	now := time.Now().Unix()
 	var deliveries []model.SiteNotificationDelivery
 	for _, destination := range destinations {
-		if !destination.accepts(requestError) || (requestError && now.Sub(dispatch.lastError[destination.ID]) < siteNotificationErrorWindow) {
+		if !destination.accepts(requestError) {
 			continue
 		}
 		for _, text := range messages {
@@ -297,37 +373,24 @@ func queueSiteNotification(messages []string, requestError bool) {
 				DestinationID: destination.ID,
 				Message:       text,
 				RequestError:  requestError,
-				CreatedAt:     now.Unix(),
+				CreatedAt:     now,
 			})
 		}
 	}
 	if len(deliveries) == 0 {
 		return
 	}
-	if !requestError {
-		dispatch.mu.Lock()
-		if dispatch.ingress == nil {
-			dispatch.mu.Unlock()
-			return
-		}
-		dispatch.writes.Add(1)
-		dispatch.mu.Unlock()
-		defer dispatch.writes.Done()
-		dispatch.persist(deliveries)
+	if requestError {
+		dispatch.enqueueRequestErrors(deliveries)
 		return
 	}
+	dispatch.mu.Lock()
 	if dispatch.ingress == nil {
+		dispatch.mu.Unlock()
 		return
 	}
-	select {
-	case dispatch.ingress <- deliveries:
-		for _, delivery := range deliveries {
-			dispatch.lastError[delivery.DestinationID] = now
-		}
-	default:
-		if time.Since(dispatch.lastOverflow) >= time.Minute {
-			dispatch.lastOverflow = now
-			common.SysError(common.LogText("site notification ingress is full; incoming request error deliveries were dropped"))
-		}
-	}
+	dispatch.writes.Add(1)
+	dispatch.mu.Unlock()
+	defer dispatch.writes.Done()
+	dispatch.persist(deliveries)
 }

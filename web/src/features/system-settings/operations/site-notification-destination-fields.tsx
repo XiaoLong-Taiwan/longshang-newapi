@@ -17,7 +17,8 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { Send, Trash2 } from 'lucide-react'
-import { useId, useState } from 'react'
+import { useId, useRef, useState } from 'react'
+import { flushSync } from 'react-dom'
 import { useFormContext, useFormState, useWatch } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
 
@@ -38,6 +39,7 @@ import {
 } from '@/components/ui/form'
 import { Input } from '@/components/ui/input'
 import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select'
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Textarea } from '@/components/ui/textarea'
 
 import {
@@ -46,6 +48,7 @@ import {
 } from '../components/settings-form-layout'
 import {
   NOTIFICATION_TEMPLATE_VARIABLES,
+  previewNotificationTemplate,
   TEMPLATE_BODY_LIMIT,
   TEMPLATE_TITLE_LIMIT,
   type SiteNotificationsFormValues,
@@ -251,7 +254,11 @@ export function SiteNotificationDestinationFields(
           />
         ))}
       </div>
-      <NotificationTemplateFields index={props.index} labels={templateLabels} />
+      <NotificationTemplateFields
+        index={props.index}
+        labels={templateLabels}
+        locked={props.locked}
+      />
     </fieldset>
   )
 }
@@ -259,10 +266,13 @@ export function SiteNotificationDestinationFields(
 function NotificationTemplateFields(props: {
   index: number
   labels: Record<NotificationEvent, string>
+  locked: boolean
 }) {
   const { t } = useTranslation()
   const form = useFormContext<SiteNotificationsFormValues>()
   const [open, setOpen] = useState(false)
+  const [activeEvent, setActiveEvent] =
+    useState<NotificationEvent>('announcement')
   const path = `destinations.${props.index}.templates` as const
   const { errors, submitCount } = useFormState({
     control: form.control,
@@ -271,7 +281,14 @@ function NotificationTemplateFields(props: {
   const [lastSubmitCount, setLastSubmitCount] = useState(submitCount)
   if (submitCount !== lastSubmitCount) {
     setLastSubmitCount(submitCount)
-    if (errors.destinations?.[props.index]?.templates) setOpen(true)
+    const templateErrors = errors.destinations?.[props.index]?.templates
+    const invalidEvent = NOTIFICATION_EVENTS.find(
+      (event) => templateErrors?.[event]
+    )
+    if (invalidEvent) {
+      setOpen(true)
+      if (!templateErrors?.[activeEvent]) setActiveEvent(invalidEvent)
+    }
   }
 
   return (
@@ -288,49 +305,175 @@ function NotificationTemplateFields(props: {
             { titleLimit: TEMPLATE_TITLE_LIMIT, bodyLimit: TEMPLATE_BODY_LIMIT }
           )}
         </p>
-        <div className='text-muted-foreground flex flex-wrap items-baseline gap-x-3 gap-y-1 text-sm'>
-          <span>{t('Template variables:')}</span>
-          {NOTIFICATION_TEMPLATE_VARIABLES.map((variable) => (
-            <code key={variable}>{`{{${variable}}}`}</code>
-          ))}
-        </div>
-        {NOTIFICATION_EVENTS.map((event) => (
-          <fieldset
-            key={event}
-            className='min-w-0 space-y-3 rounded-md border p-3'
+        <Tabs
+          value={activeEvent}
+          onValueChange={(value) => {
+            const event = NOTIFICATION_EVENTS.find((event) => event === value)
+            if (event) setActiveEvent(event)
+          }}
+        >
+          <TabsList
+            aria-label={t('Notification templates')}
+            className='max-w-full justify-start overflow-x-auto'
           >
-            <legend className='px-1 text-sm font-medium'>
-              {props.labels[event]}
-            </legend>
-            <FormField
-              control={form.control}
-              name={`${path}.${event}.title`}
-              render={({ field }) => (
-                <FormItem>
-                  <FormLabel>{t('Template title')}</FormLabel>
-                  <FormControl>
-                    <Input {...field} />
-                  </FormControl>
-                  <FormMessage />
-                </FormItem>
+            {NOTIFICATION_EVENTS.map((event) => (
+              <TabsTrigger key={event} value={event} disabled={props.locked}>
+                {props.labels[event]}
+              </TabsTrigger>
+            ))}
+          </TabsList>
+          {NOTIFICATION_EVENTS.map((event) => (
+            <TabsContent key={event} value={event} className='min-w-0'>
+              {event === activeEvent && (
+                <NotificationTemplateEditor
+                  path={`${path}.${event}`}
+                  event={event}
+                />
               )}
-            />
-            <FormField
-              control={form.control}
-              name={`${path}.${event}.body`}
-              render={({ field }) => (
-                <FormItem>
-                  <FormLabel>{t('Template body')}</FormLabel>
-                  <FormControl>
-                    <Textarea {...field} />
-                  </FormControl>
-                  <FormMessage />
-                </FormItem>
-              )}
-            />
-          </fieldset>
-        ))}
+            </TabsContent>
+          ))}
+        </Tabs>
       </CollapsibleContent>
     </Collapsible>
+  )
+}
+
+function NotificationTemplateEditor(props: {
+  path: `destinations.${number}.templates.${NotificationEvent}`
+  event: NotificationEvent
+}) {
+  const { t } = useTranslation()
+  const form = useFormContext<SiteNotificationsFormValues>()
+  const lastFocused = useRef<'title' | 'body'>('body')
+  const titleInput = useRef<HTMLInputElement | null>(null)
+  const bodyInput = useRef<HTMLTextAreaElement | null>(null)
+  const previewLabel = useId()
+  const [title, body] = useWatch({
+    control: form.control,
+    name: [`${props.path}.title`, `${props.path}.body`],
+  })
+  const preview = previewNotificationTemplate(props.event, { title, body })
+
+  function insertVariable(token: string): void {
+    const target = lastFocused.current
+    const input = target === 'title' ? titleInput.current : bodyInput.current
+    if (!input) return
+    const { value, selectionStart, selectionEnd } = input
+    const start = selectionStart ?? value.length
+    const end = selectionEnd ?? start
+    const nextValue = value.slice(0, start) + token + value.slice(end)
+    flushSync(() => {
+      form.setValue(`${props.path}.${target}`, nextValue, {
+        shouldDirty: true,
+        shouldValidate: form.formState.isSubmitted,
+      })
+    })
+    input.focus()
+    input.setSelectionRange(start + token.length, start + token.length)
+  }
+
+  function resetTemplate(): void {
+    const options = {
+      shouldDirty: true,
+      shouldValidate: form.formState.isSubmitted,
+    }
+    form.setValue(`${props.path}.title`, '', options)
+    form.setValue(`${props.path}.body`, '', options)
+  }
+
+  return (
+    <div className='min-w-0 space-y-3 rounded-md border p-3'>
+      <FormField
+        control={form.control}
+        name={`${props.path}.title`}
+        render={({ field }) => (
+          <FormItem>
+            <FormLabel>{t('Template title')}</FormLabel>
+            <FormControl>
+              <Input
+                {...field}
+                ref={(input) => {
+                  field.ref(input)
+                  titleInput.current = input
+                }}
+                onFocus={() => {
+                  lastFocused.current = 'title'
+                }}
+              />
+            </FormControl>
+            <FormMessage />
+          </FormItem>
+        )}
+      />
+      <FormField
+        control={form.control}
+        name={`${props.path}.body`}
+        render={({ field }) => (
+          <FormItem>
+            <FormLabel>{t('Template body')}</FormLabel>
+            <FormControl>
+              <Textarea
+                {...field}
+                ref={(input) => {
+                  field.ref(input)
+                  bodyInput.current = input
+                }}
+                onFocus={() => {
+                  lastFocused.current = 'body'
+                }}
+              />
+            </FormControl>
+            <FormMessage />
+          </FormItem>
+        )}
+      />
+      <p className='text-muted-foreground text-sm'>
+        {t(
+          'Select a variable to insert it into the last focused field, or the body by default.'
+        )}
+      </p>
+      <div
+        className='flex flex-wrap gap-2'
+        role='group'
+        aria-label={t('Template variables:')}
+      >
+        {NOTIFICATION_TEMPLATE_VARIABLES.map((variable) => {
+          const token = `{{${variable}}}`
+          return (
+            <Button
+              key={variable}
+              type='button'
+              variant='outline'
+              size='xs'
+              onClick={() => insertVariable(token)}
+            >
+              <code>{token}</code>
+            </Button>
+          )
+        })}
+      </div>
+      <Button
+        type='button'
+        variant='outline'
+        size='sm'
+        disabled={!title && !body}
+        onClick={resetTemplate}
+      >
+        {t('Reset to default')}
+      </Button>
+      <section
+        aria-labelledby={previewLabel}
+        className='bg-muted/50 space-y-2 rounded-md p-3 wrap-anywhere'
+      >
+        <h4
+          id={previewLabel}
+          className='text-muted-foreground text-sm font-medium'
+        >
+          {t('Live sample preview')}
+        </h4>
+        <p className='font-semibold whitespace-pre-wrap'>{preview.title}</p>
+        <p className='whitespace-pre-wrap'>{preview.body}</p>
+      </section>
+    </div>
   )
 }
