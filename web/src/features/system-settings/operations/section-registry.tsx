@@ -25,6 +25,7 @@ import { PerformanceSection } from '../maintenance/performance-section'
 import { UpdateCheckerSection } from '../maintenance/update-checker-section'
 import type { OperationsSettings } from '../types'
 import { createSectionRegistry } from '../utils/section-registry'
+import { SiteNotificationsSection } from './site-notifications-section'
 
 const OPERATIONS_SECTIONS = [
   {
@@ -82,6 +83,11 @@ const OPERATIONS_SECTIONS = [
         }}
       />
     ),
+  },
+  {
+    id: 'site-notifications',
+    titleKey: 'Site Notifications',
+    build: () => <SiteNotificationsSection />,
   },
   {
     id: 'worker',

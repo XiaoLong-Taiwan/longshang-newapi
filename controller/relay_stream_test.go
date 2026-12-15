@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -16,6 +17,7 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
+	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/relay/channel"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/relay/helper"
@@ -24,9 +26,128 @@ import (
 	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/QuantumNous/new-api/setting/system_setting"
 	"github.com/gin-gonic/gin"
+	"github.com/glebarez/sqlite"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"gorm.io/gorm"
 )
+
+func TestRelayNotificationRequiresPersistedCommonLog(t *testing.T) {
+	t.Setenv("SITE_NOTIFICATION_OUTBOX_PATH", filepath.Join(t.TempDir(), "outbox.sqlite"))
+	database, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	require.NoError(t, err)
+	sqlDB, err := database.DB()
+	require.NoError(t, err)
+	sqlDB.SetMaxOpenConns(1)
+	t.Cleanup(func() { require.NoError(t, sqlDB.Close()) })
+	require.NoError(t, database.AutoMigrate(&model.User{}, &model.Log{}, &model.SiteNotificationDelivery{}, &model.SystemInstance{}))
+	require.NoError(t, database.Exec(`CREATE TABLE site_notification_queue_locks (id integer PRIMARY KEY)`).Error)
+	require.NoError(t, database.Exec(`CREATE TRIGGER reject_test_log BEFORE INSERT ON logs WHEN NEW.request_id = 'failed-insert' BEGIN SELECT RAISE(ABORT, 'test insert failure'); END`).Error)
+	require.NoError(t, database.Create(&model.User{Id: 7, Username: "log-owner"}).Error)
+	require.NoError(t, database.Create(&model.SystemInstance{NodeName: "master", LastSeenAt: time.Now().Unix(), Info: `{"role":{"is_master":true}}`}).Error)
+
+	previousDB, previousLogDB := model.DB, model.LOG_DB
+	previousRedis, previousMaster, previousErrorLogs := common.RedisEnabled, common.IsMasterNode, constant.ErrorLogEnabled
+	common.OptionMapRWMutex.Lock()
+	previousOptions := common.OptionMap
+	common.OptionMap = map[string]string{service.SiteNotificationOptionKey: `[{"id":"alert-destination","platform":"discord","enabled":true,"request_errors":true}]`}
+	common.OptionMapRWMutex.Unlock()
+	model.DB, model.LOG_DB = database, database
+	common.RedisEnabled, common.IsMasterNode = false, false
+	t.Cleanup(func() {
+		model.DB, model.LOG_DB = previousDB, previousLogDB
+		common.RedisEnabled, common.IsMasterNode, constant.ErrorLogEnabled = previousRedis, previousMaster, previousErrorLogs
+		common.OptionMapRWMutex.Lock()
+		common.OptionMap = previousOptions
+		common.OptionMapRWMutex.Unlock()
+	})
+	stop, err := service.StartSiteNotificationWorker()
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		stop(ctx)
+	})
+	require.NoError(t, err)
+
+	router := gin.New()
+	router.POST("/v1/models/:model", func(c *gin.Context) {
+		c.Set("id", 7)
+		common.SetContextKey(c, constant.ContextKeyChannelId, 42)
+		common.SetContextKey(c, constant.ContextKeyChannelName, "configured channel")
+		common.SetContextKey(c, constant.ContextKeyChannelType, constant.ChannelTypeOpenAI)
+		common.SetContextKey(c, constant.ContextKeyChannelBaseUrl, "https://unused.example")
+		common.SetContextKey(c, constant.ContextKeyUpstreamRequestOrigin, "https://user:password@upstream.example:8443/private?key=secret")
+		common.SetContextKey(c, constant.ContextKeyOriginalModel, "requested-model")
+		common.SetContextKey(c, constant.ContextKeyUpstreamRequestModel, "mapped-model")
+		common.SetContextKey(c, constant.ContextKeyUpstreamResponseStatus, http.StatusOK)
+		apiErr := types.WithOpenAIError(types.OpenAIError{Message: "private body", Code: "secret-provider-code"}, http.StatusBadGateway)
+		apiErr.UpstreamStatusCode = http.StatusTooManyRequests
+		requestID := c.Param("model")
+		switch requestID {
+		case "mapped-401":
+			service.ResetStatusCode(apiErr, `{"502":401}`)
+		case "upstream-401":
+			apiErr.StatusCode = http.StatusUnauthorized
+			apiErr.UpstreamStatusCode = http.StatusUnauthorized
+			service.ResetStatusCode(apiErr, `{"401":502}`)
+		case "context-401":
+			apiErr.UpstreamStatusCode = 0
+			common.SetContextKey(c, constant.ContextKeyUpstreamResponseStatus, http.StatusUnauthorized)
+		case "no-record":
+			types.ErrOptionWithNoRecordErrorLog()(apiErr)
+		case "generated":
+			requestID = ""
+		}
+		c.Set(common.RequestIdKey, requestID)
+		service.RecordRelayErrorLog(c, 42, apiErr, nil)
+		if requestID == "retries" {
+			service.RecordRelayErrorLog(c, 42, apiErr, nil)
+		}
+	})
+	send := func(requestID string) {
+		router.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, "/v1/models/"+requestID+"?secret=value", nil))
+	}
+	constant.ErrorLogEnabled = false
+	send("disabled")
+	constant.ErrorLogEnabled = true
+	for _, requestID := range []string{"failed-insert", "mapped-401", "upstream-401", "context-401", "no-record", "generated", "retries"} {
+		send(requestID)
+	}
+
+	var logs []model.Log
+	require.NoError(t, database.Order("id").Find(&logs).Error)
+	require.Len(t, logs, 6)
+	assert.Equal(t, "mapped-401", logs[0].RequestId)
+	assert.Equal(t, "upstream-401", logs[1].RequestId)
+	assert.Equal(t, "context-401", logs[2].RequestId)
+	generatedID := logs[3].RequestId
+	require.NotEmpty(t, generatedID)
+	assert.Equal(t, "retries", logs[4].RequestId)
+	assert.Equal(t, "retries", logs[5].RequestId)
+
+	var deliveries []model.SiteNotificationDelivery
+	require.EventuallyWithT(t, func(c *assert.CollectT) {
+		assert.NoError(c, database.Find(&deliveries).Error)
+		assert.Len(c, deliveries, 3)
+	}, 5*time.Second, 20*time.Millisecond)
+	var requestIDs []string
+	for _, delivery := range deliveries {
+		assert.True(t, delivery.RequestError)
+		assert.Equal(t, "alert-destination", delivery.DestinationID)
+		_, payload, found := strings.Cut(delivery.Message, "{")
+		require.True(t, found)
+		var event service.SiteNotificationEvent
+		require.NoError(t, common.UnmarshalJsonStr("{"+payload, &event))
+		requestIDs = append(requestIDs, event.RequestID)
+		assert.Equal(t, service.SiteNotificationEvent{
+			Kind: service.SiteNotificationKindRequestError, Method: http.MethodPost, Route: "/v1/models/:model", RequestID: event.RequestID,
+			Status: http.StatusBadGateway, ChannelID: 42, ChannelName: "configured channel", UpstreamType: constant.GetChannelTypeName(constant.ChannelTypeOpenAI),
+			Upstream: "upstream.example", Model: "mapped-model", UpstreamStatus: http.StatusTooManyRequests,
+			ErrorCode: string(types.ErrorCodeBadResponseStatusCode), FromCommonLog: true,
+		}, event)
+	}
+	assert.ElementsMatch(t, []string{generatedID, "retries", "retries"}, requestIDs)
+}
 
 func TestRelayKeepAliveDuringImagePreparation(t *testing.T) {
 	settings := operation_setting.GetGeneralSetting()
@@ -167,6 +288,20 @@ func TestRelayKeepAliveAcrossUpstreamRetries(t *testing.T) {
 	require.NoError(t, err)
 	require.Contains(t, string(body), "data: ok\n\n")
 	require.Equal(t, int32(2), attempts.Load())
+}
+
+func TestRelayDoesNotWriteErrorAfterClientCancellation(t *testing.T) {
+	requestContext, cancel := context.WithCancel(context.Background())
+	cancel()
+	recorder := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(recorder)
+	c.Request = httptest.NewRequest(http.MethodPost, "/v1/messages", strings.NewReader(`{"model":"claude-sonnet-4-20250514","stream":true}`)).WithContext(requestContext)
+	c.Request.Header.Set("Content-Type", "application/json")
+
+	Relay(c, types.RelayFormatClaude)
+
+	assert.False(t, recorder.Flushed)
+	assert.Empty(t, recorder.Body.String())
 }
 
 func TestRelayKeepAlivePreservesValidationErrors(t *testing.T) {

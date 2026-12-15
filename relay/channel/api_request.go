@@ -1,9 +1,11 @@
 package channel
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"slices"
@@ -498,16 +500,27 @@ func DoWssRequest(a Adaptor, c *gin.Context, info *common.RelayInfo, requestBody
 	if info.ChannelSetting.TLSInsecureSkipVerify {
 		dialer.TLSClientConfig = common2.InsecureTLSConfig
 	}
+	common2.SetContextKey(c, appconstant.ContextKeyUpstreamRequestModel, info.UpstreamModelName)
 	targetConn, resp, err := dialer.DialContext(c.Request.Context(), fullRequestURL, targetHeader)
 	if err != nil {
-		statusCode := http.StatusInternalServerError
+		statusCode, upstreamStatus := http.StatusInternalServerError, 0
 		if resp != nil {
-			statusCode = resp.StatusCode
+			statusCode, upstreamStatus = resp.StatusCode, resp.StatusCode
+			common2.SetContextKey(c, appconstant.ContextKeyUpstreamResponseStatus, upstreamStatus)
 			if resp.Body != nil {
-				_ = resp.Body.Close()
+				if info.RelayMode == constant.RelayModeResponses && upstreamStatus >= http.StatusBadRequest {
+					rejection := service.RelayErrorHandler(c.Request.Context(), resp, false)
+					if service.IsFirstStreamOutputTimeout(rejection) || service.IsUpstreamStreamDisconnectCode(string(rejection.GetErrorCode())) {
+						return nil, rejection
+					}
+				} else {
+					_ = resp.Body.Close()
+				}
 			}
 		}
-		return nil, types.NewErrorWithStatusCode(fmt.Errorf("dial failed to %s: %w", common.SanitizeURLForLog(fullRequestURL), err), types.ErrorCodeDoRequestFailed, statusCode)
+		apiErr := types.NewErrorWithStatusCode(fmt.Errorf("dial failed to %s: %w", common.SanitizeURLForLog(fullRequestURL), err), types.ErrorCodeDoRequestFailed, statusCode)
+		apiErr.UpstreamStatusCode = upstreamStatus
+		return nil, apiErr
 	}
 	return targetConn, nil
 }
@@ -569,7 +582,6 @@ func sendRequest(c *gin.Context, req *http.Request, info *common.RelayInfo, outp
 	}
 
 	if info.IsStream && outputTimeout == 0 {
-		helper.SetEventStreamHeaders(c)
 		generalSettings := operation_setting.GetGeneralSetting()
 		if generalSettings.PingIntervalEnabled && !info.DisablePing {
 			pingInterval := time.Duration(generalSettings.PingIntervalSeconds) * time.Second
@@ -579,6 +591,7 @@ func sendRequest(c *gin.Context, req *http.Request, info *common.RelayInfo, outp
 	}
 
 	common2.SetContextKey(c, appconstant.ContextKeyUpstreamRequestOrigin, req.URL.Scheme+"://"+req.URL.Host)
+	common2.SetContextKey(c, appconstant.ContextKeyUpstreamRequestModel, info.UpstreamModelName)
 	var resp *http.Response
 	if outputTimeout > 0 {
 		// 首字檢查完成前，延後送出下游標頭和心跳，保留重試空間。
@@ -587,8 +600,12 @@ func sendRequest(c *gin.Context, req *http.Request, info *common.RelayInfo, outp
 		resp, err = relayClient.Do(req)
 	}
 	if err != nil {
+		if c.Request.Context().Err() != nil {
+			return nil, types.NewError(c.Request.Context().Err(), types.ErrorCodeDoRequestFailed, types.ErrOptionWithSkipRetry())
+		}
 		var relayErr *types.NewAPIError
 		if errors.As(err, &relayErr) {
+			common2.SetContextKey(c, appconstant.ContextKeyUpstreamResponseStatus, relayErr.UpstreamStatusCode)
 			return nil, relayErr
 		}
 		// A url.Error quotes the request URL, whose query may carry a
@@ -599,10 +616,22 @@ func sendRequest(c *gin.Context, req *http.Request, info *common.RelayInfo, outp
 			reason = fmt.Sprintf("%s %s: %v", urlErr.Op, req.URL.Host, urlErr.Err)
 		}
 		logger.LogError(c, common2.LogText("do request failed: %s", reason))
-		return nil, types.NewError(err, types.ErrorCodeDoRequestFailed, types.ErrOptionWithHideErrMsg("upstream error: do request failed"))
+		if errors.Is(err, context.Canceled) {
+			return nil, types.NewErrorWithStatusCode(context.Canceled, types.ErrorCodeDoRequestFailed, http.StatusBadGateway)
+		}
+		status := http.StatusBadGateway
+		var networkErr net.Error
+		if errors.Is(err, context.DeadlineExceeded) || errors.As(err, &networkErr) && networkErr.Timeout() {
+			status = http.StatusGatewayTimeout
+		}
+		return nil, types.NewErrorWithStatusCode(err, types.ErrorCodeDoRequestFailed, status, types.ErrOptionWithHideErrMsg("upstream error: do request failed"))
 	}
 	if resp == nil {
 		return nil, errors.New("resp is nil")
+	}
+	common2.SetContextKey(c, appconstant.ContextKeyUpstreamResponseStatus, resp.StatusCode)
+	if outputTimeout > 0 && resp.StatusCode == http.StatusOK {
+		helper.StopStreamKeepAlive(c)
 	}
 	if common2.DebugEnabled {
 		policy := service.NormalizeHTTPTransportPolicy(info.ChannelSetting)

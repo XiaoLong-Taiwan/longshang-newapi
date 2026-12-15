@@ -1,7 +1,10 @@
 package service
 
 import (
+	"context"
+	"errors"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
@@ -16,13 +19,80 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-// DecideRelayRetry is the single retry decision for relay attempts. The reason
-// is recorded in the request policy decision events of the log details.
+func IsFirstStreamOutputTimeout(err *types.NewAPIError) bool {
+	if err == nil {
+		return false
+	}
+	if err.GetErrorCode() == types.ErrorCodeChannelResponseTimeExceeded &&
+		(err.StatusCode == http.StatusGatewayTimeout || err.UpstreamStatusCode == http.StatusGatewayTimeout || IsUpstreamFirstStreamTimeoutMessage(err.Error())) {
+		return true
+	}
+	return err.UpstreamStatusCode >= 400 && IsUpstreamFirstStreamTimeoutMessage(err.Error())
+}
+
+// IsUpstreamFirstStreamTimeoutMessage matches a provider's first-token error.
+func IsUpstreamFirstStreamTimeoutMessage(message string) bool {
+	message = strings.ToLower(message)
+	return strings.Contains(message, "no first token in 30s") ||
+		strings.Contains(message, "no first token 30s") ||
+		strings.Contains(message, "timed out waiting for first stream output")
+}
+
+// IsUpstreamStreamDisconnectCode matches transport failures reported by the provider.
+func IsUpstreamStreamDisconnectCode(code string) bool {
+	return strings.EqualFold(code, "scanner_error") || strings.EqualFold(code, "client_gone")
+}
+
+// DecideStreamFailover 僅處理尚未寫出業務回應的串流請求。
+func DecideStreamFailover(c *gin.Context, err *types.NewAPIError) (PolicyDecision, bool) {
+	if err == nil || (c.Request != nil && c.Request.Context().Err() != nil) || types.IsSkipRetryError(err) ||
+		ShouldSkipRetryAfterChannelAffinityFailure(c) || RequestPolicy(c).SessionMode == "strict" {
+		return PolicyDecision{}, false
+	}
+	if _, pinned, _ := GetChannelConstraints(c).ResolvedPin(); pinned {
+		return PolicyDecision{}, false
+	}
+	if IsFirstStreamOutputTimeout(err) {
+		return PolicyDecision{Action: "retry", Reason: "first_output_timeout_next_channel", Source: "system"}, true
+	}
+	if err.GetErrorCode() == types.ErrorCodeFirstStreamOutputMissing ||
+		err.UpstreamStatusCode >= 400 && IsUpstreamStreamDisconnectCode(string(err.GetErrorCode())) {
+		return PolicyDecision{Action: "retry", Reason: "first_output_missing_next_channel", Source: "upstream"}, true
+	}
+	if err.GetErrorCode() == types.ErrorCodeChannelNoAvailableKey {
+		return PolicyDecision{Action: "retry", Reason: "channel_no_available_key", Source: "channel"}, true
+	}
+	if errors.Is(err, context.Canceled) && err.GetErrorCode() == types.ErrorCodeDoRequestFailed {
+		return PolicyDecision{Action: "retry", Reason: "upstream_request_canceled", Source: "transport"}, true
+	}
+	if operation_setting.IsAlwaysSkipRetryCode(err.GetErrorCode()) {
+		return PolicyDecision{}, false
+	}
+	switch err.UpstreamStatusCode {
+	case http.StatusForbidden:
+		return PolicyDecision{Action: "retry", Reason: "upstream_forbidden_next_channel", Source: "upstream"}, true
+	case 499:
+		return PolicyDecision{Action: "retry", Reason: "upstream_http_499_next_channel", Source: "upstream"}, true
+	}
+	source := RelayErrorSource(err)
+	if source == "local" || !operation_setting.ShouldRetryByStatusCode(err.StatusCode) {
+		return PolicyDecision{}, false
+	}
+	if err.StatusCode == http.StatusTooManyRequests || err.StatusCode >= 500 && err.StatusCode <= 599 {
+		return PolicyDecision{Action: "retry", Reason: "transient_upstream_failure_next_channel", Source: source}, true
+	}
+	return PolicyDecision{}, false
+}
+
+// DecideRelayRetry records the retry decision for a relay attempt.
 func DecideRelayRetry(c *gin.Context, err *types.NewAPIError, retryTimes int) PolicyDecision {
 	if err == nil {
 		return PolicyDecision{Action: "stop", Reason: "request_completed", Source: "system"}
 	}
-	if ShouldSkipRetryAfterChannelAffinityFailure(c) {
+	if c.Request != nil && c.Request.Context().Err() != nil {
+		return PolicyDecision{Action: "stop", Reason: "client_canceled", Source: "client"}
+	}
+	if ShouldSkipRetryAfterChannelAffinityFailure(c) || RequestPolicy(c).SessionMode == "strict" {
 		source := RequestPolicy(c).SessionModeSource
 		if source == "" {
 			source = "session_rule"
@@ -32,12 +102,18 @@ func DecideRelayRetry(c *gin.Context, err *types.NewAPIError, retryTimes int) Po
 	if GetChannelConstraints(c).SuppressesRetry() {
 		return PolicyDecision{Action: "stop", Reason: "pinned_channel", Source: "channel_constraint"}
 	}
-	firstOutputTimeout := err.GetErrorCode() == types.ErrorCodeChannelResponseTimeExceeded && err.StatusCode == http.StatusGatewayTimeout
+	firstOutputTimeout := IsFirstStreamOutputTimeout(err)
 	if types.IsChannelError(err) && !firstOutputTimeout {
 		return PolicyDecision{Action: "retry", Reason: "channel_error", Source: "system"}
 	}
 	if types.IsSkipRetryError(err) {
 		return PolicyDecision{Action: "stop", Reason: "non_retryable_error", Source: "system"}
+	}
+	if firstOutputTimeout {
+		return PolicyDecision{Action: "retry", Reason: "first_output_timeout_next_channel", Source: "system"}
+	}
+	if errors.Is(err, context.Canceled) && retryTimes > 0 {
+		return PolicyDecision{Action: "retry", Reason: "upstream_request_canceled", Source: "transport"}
 	}
 	if retryTimes <= 0 {
 		return PolicyDecision{Action: "stop", Reason: "attempt_budget_exhausted", Source: "global"}
@@ -78,8 +154,9 @@ func ProcessChannelError(c *gin.Context, channelError types.ChannelError, err *t
 	RecordRelayErrorLog(c, channelError.ChannelId, err, relayInfo)
 }
 
-// RecordRelayErrorLog writes the error log of a failed relay request when
-// error logs are on. channelId is 0 for a request that reached no channel.
+// RecordRelayErrorLog records each failed attempt when ERROR_LOG_ENABLED is on
+// and offers the saved Common Log for notification. channelId is 0 for an
+// error before channel selection.
 func RecordRelayErrorLog(c *gin.Context, channelId int, err *types.NewAPIError, relayInfo *relaycommon.RelayInfo) {
 	if !constant.ErrorLogEnabled || !types.IsRecordErrorLog(err) {
 		return
@@ -96,7 +173,14 @@ func RecordRelayErrorLog(c *gin.Context, channelId int, err *types.NewAPIError, 
 	other.SetPublic("error_type", err.GetErrorType())
 	other.SetPublic("error_code", err.GetErrorCode())
 	other.SetPublic("status_code", err.StatusCode)
+	if err.UpstreamStatusCode != 0 {
+		other.SetAdmin("upstream_status_code", err.UpstreamStatusCode)
+	}
 	AppendRelayLogAdminInfo(c, relayInfo, other)
+	appendStreamStatus(relayInfo, other)
+	if relayInfo != nil && relayInfo.IsStream && relayInfo.HasSendResponse() {
+		other.SetPublic("frt", float64(relayInfo.FirstResponseTime.UnixMilli()-relayInfo.StartTime.UnixMilli()))
+	}
 	appendRequestPluginRecord(relayInfo, other)
 	AppendResponseModelLogInfo(relayInfo, other)
 	AppendTaskPluginContextAuditInfo(c, other)
@@ -105,5 +189,6 @@ func RecordRelayErrorLog(c *gin.Context, channelId int, err *types.NewAPIError, 
 		startTime = time.Now()
 	}
 	useTimeSeconds := int(time.Since(startTime).Seconds())
-	model.RecordErrorLog(c, userId, channelId, modelName, tokenName, err.MaskSensitiveErrorWithStatusCode(common.UpstreamAddresses(c)...), tokenId, useTimeSeconds, common.GetContextKeyBool(c, constant.ContextKeyIsStream), userGroup, other)
+	log := model.RecordErrorLog(c, userId, channelId, modelName, tokenName, err.MaskSensitiveErrorWithStatusCode(common.UpstreamAddresses(c)...), tokenId, useTimeSeconds, common.GetContextKeyBool(c, constant.ContextKeyIsStream), userGroup, other)
+	queueRelayLogNotification(c, log, relayInfo, err)
 }

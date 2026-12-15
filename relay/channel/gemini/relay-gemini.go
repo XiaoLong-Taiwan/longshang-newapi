@@ -374,6 +374,11 @@ func geminiStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http
 		}
 	})
 	info.StreamStatus.RequireTerminal()
+	if streamErr == nil {
+		if readErr := helper.StreamReadErrorBeforeOutput(c, info); readErr != nil {
+			return nil, readErr
+		}
+	}
 
 	if !hasBillableUsageMetadata {
 		if info.ReceivedResponseCount > 0 {

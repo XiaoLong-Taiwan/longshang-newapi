@@ -35,6 +35,55 @@ func (w *headerCommitWriter) WriteHeader(code int) {
 	w.ResponseRecorder.WriteHeader(code)
 }
 
+func TestStreamResponseStartedExcludesKeepAliveAcrossRestart(t *testing.T) {
+	c, _ := gin.CreateTestContext(httptest.NewRecorder())
+	c.Request = httptest.NewRequest(http.MethodPost, "/stream", nil)
+	StartStreamKeepAlive(c, time.Hour)
+	defer StopStreamKeepAlive(c)
+	require.False(t, StreamResponseStarted(c))
+	require.NoError(t, keepAliveWriter(c).ping())
+	require.True(t, c.Writer.Written())
+	require.False(t, StreamResponseStarted(c))
+	StopStreamKeepAlive(c)
+	previous := keepAliveWriter(c)
+	c.Writer = &streamResponseWriter{ResponseWriter: c.Writer}
+	StartStreamKeepAlive(c, time.Hour)
+	require.Same(t, previous, keepAliveWriter(c))
+	select {
+	case <-previous.done:
+		t.Fatal("wrapped keepalive did not restart")
+	default:
+	}
+	require.False(t, StreamResponseStarted(c))
+	require.NoError(t, keepAliveWriter(c).ping())
+	require.False(t, StreamResponseStarted(c))
+	_, err := c.Writer.WriteString("data: output\n\n")
+	require.NoError(t, err)
+	require.True(t, StreamResponseStarted(c))
+	StartStreamKeepAlive(c, time.Hour)
+	select {
+	case <-previous.done:
+	default:
+		t.Fatal("keepalive restarted after a business response")
+	}
+}
+
+func TestStreamKeepAliveDoesNotSetHeadersBeforeFirstPing(t *testing.T) {
+	recorder := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(recorder)
+	c.Request = httptest.NewRequest(http.MethodPost, "/stream", nil)
+	StartStreamKeepAlive(c, time.Hour)
+	defer StopStreamKeepAlive(c)
+
+	require.Empty(t, c.Writer.Header().Get("Content-Type"))
+	require.Empty(t, c.Writer.Header().Get("X-Accel-Buffering"))
+	c.JSON(http.StatusForbidden, gin.H{"error": "access denied"})
+	require.Equal(t, http.StatusForbidden, recorder.Code)
+	require.Contains(t, recorder.Result().Header.Get("Content-Type"), "application/json")
+	require.Empty(t, recorder.Result().Header.Get("X-Accel-Buffering"))
+	require.NotContains(t, recorder.Body.String(), ": PING")
+}
+
 func TestStreamScannerHandler_RequestKeepAliveHandoff(t *testing.T) {
 	settings := operation_setting.GetGeneralSetting()
 	previousEnabled, previousInterval := settings.PingIntervalEnabled, settings.PingIntervalSeconds

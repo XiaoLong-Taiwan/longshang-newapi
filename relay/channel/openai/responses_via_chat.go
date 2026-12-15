@@ -181,6 +181,9 @@ func OaiChatToResponsesStreamHandler(c *gin.Context, info *relaycommon.RelayInfo
 		}
 	}, helper.WithFirstResponsePredicate(hasOpenAIStreamOutput))
 
+	if streamErr == nil {
+		streamErr = helper.StreamReadErrorBeforeOutput(c, info)
+	}
 	if streamErr != nil {
 		return nil, streamErr
 	}

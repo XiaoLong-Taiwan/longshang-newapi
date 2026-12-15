@@ -233,6 +233,11 @@ func SetApiRouter(router *gin.Engine) {
 			optionRoute.GET("/waffo-pancake/subscription-product-options", controller.ListWaffoPancakeSubscriptionProductOptions)
 		}
 
+		siteNotificationRoute := apiRouter.Group("/site-notifications", middleware.RootAuth())
+		siteNotificationRoute.GET("/", controller.GetSiteNotificationSettings)
+		siteNotificationRoute.PUT("/", controller.UpdateSiteNotificationSettings)
+		siteNotificationRoute.POST("/test", controller.TestSiteNotification)
+
 		// Custom OAuth provider management (root only)
 		customOAuthRoute := apiRouter.Group("/custom-oauth-provider")
 		customOAuthRoute.Use(middleware.RootAuth())

@@ -378,6 +378,9 @@ func ClaudeStreamHandler(c *gin.Context, resp *http.Response, info *relaycommon.
 	if err != nil {
 		return HandleStartedStreamError(c, info, claudeInfo, started, err)
 	}
+	if readErr := helper.StreamReadErrorBeforeOutput(c, info); readErr != nil {
+		return nil, readErr
+	}
 
 	HandleStreamFinalResponse(c, info, claudeInfo)
 	return claudeInfo.Usage, nil
