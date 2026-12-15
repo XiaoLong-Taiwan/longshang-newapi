@@ -38,6 +38,7 @@ type SiteNotificationDestination struct {
 	Enabled       bool                                `json:"enabled"`
 	Announcements bool                                `json:"announcements"`
 	RequestErrors bool                                `json:"request_errors"`
+	UseEmbeds     *bool                               `json:"use_embeds,omitempty"`
 	Secret        string                              `json:"secret,omitempty"`
 	ChatID        string                              `json:"chat_id,omitempty"`
 	HasSecret     bool                                `json:"has_secret,omitempty"`
@@ -181,7 +182,8 @@ type siteNotificationDiscordEmbed struct {
 }
 
 type siteNotificationDiscordPayload struct {
-	Embeds          []siteNotificationDiscordEmbed `json:"embeds"`
+	Content         string                         `json:"content,omitempty"`
+	Embeds          []siteNotificationDiscordEmbed `json:"embeds,omitempty"`
 	AllowedMentions struct {
 		Parse []string `json:"parse"`
 	} `json:"allowed_mentions"`
@@ -192,7 +194,7 @@ func renderSiteNotificationPayloads(destination SiteNotificationDestination, eve
 	return func(yield func(any) bool) {
 		title, text, defaultBody := renderSiteNotificationTemplate(destination, event)
 		if destination.Platform == "discord" {
-			renderSiteNotificationDiscordPayloads(title, text, event, defaultBody, yield)
+			renderSiteNotificationDiscordPayloads(destination, title, text, event, defaultBody, yield)
 			return
 		}
 		title, titleUnits := siteNotificationPrefix(title, siteNotificationTitleLimit)
@@ -211,7 +213,7 @@ func renderSiteNotificationPayloads(destination SiteNotificationDestination, eve
 	}
 }
 
-func renderSiteNotificationDiscordPayloads(title, text string, event SiteNotificationEvent, defaultBody bool, yield func(any) bool) {
+func renderSiteNotificationDiscordPayloads(destination SiteNotificationDestination, title, text string, event SiteNotificationEvent, defaultBody bool, yield func(any) bool) {
 	const (
 		maxUnits  = 6000
 		maxEmbeds = 10
@@ -219,6 +221,10 @@ func renderSiteNotificationDiscordPayloads(title, text string, event SiteNotific
 	)
 	title = escapeSiteNotificationDiscord(title)
 	text = escapeSiteNotificationDiscord(text)
+	if destination.UseEmbeds != nil && !*destination.UseEmbeds {
+		renderSiteNotificationDiscordText(title, text, event, defaultBody, yield)
+		return
+	}
 	var fields []siteNotificationDiscordField
 	fieldUnits := 0
 	if event.Kind == SiteNotificationKindRequestError && defaultBody && event.Content == "" {
@@ -267,6 +273,35 @@ func renderSiteNotificationDiscordPayloads(title, text string, event SiteNotific
 		if len(payload.Embeds) == 0 || !yield(payload) || (title == "" && text == "") {
 			return
 		}
+	}
+}
+
+func renderSiteNotificationDiscordText(title, text string, event SiteNotificationEvent, defaultBody bool, yield func(any) bool) {
+	content := title + "\n" + text
+	if event.Kind == SiteNotificationKindRequestError && defaultBody && event.Content == "" {
+		var lines strings.Builder
+		for _, field := range siteNotificationDiscordErrorFields(event) {
+			if lines.Len() > 0 {
+				lines.WriteByte('\n')
+			}
+			lines.WriteString(field.Name)
+			lines.WriteString(": ")
+			lines.WriteString(field.Value)
+		}
+		content = title + "\n\n" + lines.String()
+	}
+	content = strings.TrimSpace(content)
+	for content != "" {
+		chunk, _ := siteNotificationPrefix(content, 2000)
+		if chunk == "" {
+			return
+		}
+		payload := siteNotificationDiscordPayload{Content: chunk}
+		payload.AllowedMentions.Parse = []string{}
+		if !yield(payload) {
+			return
+		}
+		content = content[len(chunk):]
 	}
 }
 

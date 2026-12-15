@@ -36,6 +36,7 @@ const discord: NotificationDestination = {
   enabled: false,
   announcements: true,
   request_errors: false,
+  use_embeds: true,
   has_secret: true,
 }
 const telegram: NotificationDestination = {
@@ -150,6 +151,7 @@ test('a new Telegram destination is added independently and uses its server ID a
           enabled: false,
           announcements: true,
           request_errors: false,
+          use_embeds: true,
         },
         {
           id: '',
@@ -213,10 +215,40 @@ test('a new Discord destination rejects a non-Discord URL and saves a webhook UR
           enabled: true,
           announcements: true,
           request_errors: false,
+          use_embeds: true,
           secret: webhookUrl,
         },
       ],
     })
+  )
+})
+
+test('Discord destinations can save plain-text logs instead of embeds', async () => {
+  vi.spyOn(api, 'get').mockResolvedValue(destinationsResponse([discord]))
+  const put = vi.spyOn(api, 'put').mockResolvedValue(
+    destinationsResponse([{ ...discord, use_embeds: false }])
+  )
+  const user = renderSettings()
+  const row = within(await screen.findByRole('group', { name: discord.name }))
+  const embedSwitch = row.getByRole('switch', {
+    name: 'Display notifications as embeds',
+  })
+
+  expect(embedSwitch).toBeChecked()
+  await user.click(embedSwitch)
+  expect(embedSwitch).not.toBeChecked()
+  expect(
+    row.getByText(/2,000-character limit/)
+  ).toBeVisible()
+  await user.click(screen.getByRole('button', { name: 'Save Changes' }))
+
+  await waitFor(() =>
+    expect(put).toHaveBeenCalledWith(
+      '/api/site-notifications/',
+      expect.objectContaining({
+        destinations: [expect.objectContaining({ use_embeds: false })],
+      })
+    )
   )
 })
 

@@ -75,7 +75,9 @@ async function fetchLogStats<T>(
 // ============================================================================
 
 export const getAllLogs = (params: GetLogsParams = {}) =>
-  fetchLogs('/api/log', params, true)
+  // Keep the trailing slash used by the Gin route. Some reverse proxies
+  // return 502 instead of forwarding the redirect from /api/log.
+  fetchLogs('/api/log/', params, true)
 
 export const getUserLogs = (
   params: Omit<GetLogsParams, 'username' | 'channel'> = {}

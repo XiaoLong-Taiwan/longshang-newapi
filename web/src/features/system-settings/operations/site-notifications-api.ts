@@ -38,6 +38,7 @@ export type NotificationDestination = {
   enabled: boolean
   announcements: boolean
   request_errors: boolean
+  use_embeds?: boolean
   chat_id?: string
   has_secret?: boolean
   templates?: Partial<Record<NotificationEvent, NotificationTemplate>>

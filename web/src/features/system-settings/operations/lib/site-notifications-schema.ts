@@ -61,7 +61,7 @@ const TEMPLATE_PREVIEW_SAMPLES: Record<
     values: new Map([['content', 'This is a sample site announcement.']]),
   },
   request_error: {
-    title: 'Relay request error',
+    title: 'API request error',
     body: `Method: {{method}}
 Route: {{route}}
 Request ID: {{request_id}}
@@ -166,6 +166,7 @@ export function createSiteNotificationsSchema(t: TFunction) {
       enabled: z.boolean(),
       announcements: z.boolean(),
       request_errors: z.boolean(),
+      use_embeds: z.boolean(),
       secret: z.string().trim(),
       chat_id: z.string().trim(),
       savedCredentialPlatform: platform.nullable(),
@@ -258,6 +259,7 @@ export const NEW_DESTINATION: DestinationDraft = {
   enabled: true,
   announcements: true,
   request_errors: false,
+  use_embeds: true,
   secret: '',
   chat_id: '',
   savedCredentialPlatform: null,
@@ -275,6 +277,7 @@ export function toSiteNotificationsFormValues(
       enabled: destination.enabled,
       announcements: destination.announcements,
       request_errors: destination.request_errors,
+      use_embeds: destination.use_embeds ?? true,
       secret: '',
       chat_id: destination.chat_id ?? '',
       savedCredentialPlatform: destination.has_secret
@@ -304,6 +307,9 @@ export function toNotificationDestinationUpdates(
       enabled: destination.enabled,
       announcements: destination.announcements,
       request_errors: destination.request_errors,
+      ...(destination.platform === 'discord'
+        ? { use_embeds: destination.use_embeds }
+        : {}),
       ...(destination.secret ? { secret: destination.secret } : {}),
       ...(destination.platform === 'telegram'
         ? { chat_id: destination.chat_id }

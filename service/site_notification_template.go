@@ -119,9 +119,9 @@ func renderSiteNotificationTemplate(destination SiteNotificationDestination, eve
 	var defaults SiteNotificationTemplate
 	switch event.Kind {
 	case SiteNotificationKindAnnouncement:
-		defaults = SiteNotificationTemplate{Title: "Site announcement", Body: "{{content}}"}
+		defaults = SiteNotificationTemplate{Title: "站點公告", Body: "{{content}}"}
 	case SiteNotificationKindRequestError:
-		defaults = SiteNotificationTemplate{Title: "Relay request error", Body: `Method: {{method}}
+		defaults = SiteNotificationTemplate{Title: "API 請求錯誤", Body: `Method: {{method}}
 Route: {{route}}
 Request ID: {{request_id}}
 Status: {{status}}
@@ -136,7 +136,7 @@ Error code: {{error_code}}`}
 			defaults.Body = "{{content}}"
 		}
 	case SiteNotificationKindTest:
-		defaults = SiteNotificationTemplate{Title: "Site notification test", Body: "{{content}}"}
+		defaults = SiteNotificationTemplate{Title: "站點通知測試", Body: "{{content}}"}
 	}
 	values := event.templateValues()
 	render := func(text string) string {
@@ -171,15 +171,15 @@ func siteNotificationDiscordErrorFields(event SiteNotificationEvent) []siteNotif
 			fields = append(fields, siteNotificationDiscordField{Name: name, Value: escapeSiteNotificationDiscord(value), Inline: inline})
 		}
 	}
-	add("Request", strings.TrimSpace(event.Method+" "+event.Route), false)
-	add("Status", values["status"], true)
-	add("Upstream status", values["upstream_status"], true)
-	add("Error code", event.ErrorCode, true)
-	add("Channel", strings.Join(nonemptySiteNotificationValues(event.ChannelName, values["channel_id"]), " · "), true)
-	add("Upstream", event.Upstream, true)
-	add("Upstream type", event.UpstreamType, true)
-	add("Model", event.Model, false)
-	add("Request ID", event.RequestID, false)
+	add("請求", strings.TrimSpace(event.Method+" "+event.Route), false)
+	add("狀態碼", values["status"], true)
+	add("上游狀態碼", values["upstream_status"], true)
+	add("錯誤代碼", event.ErrorCode, true)
+	add("渠道", strings.Join(nonemptySiteNotificationValues(event.ChannelName, values["channel_id"]), " · "), true)
+	add("上游服務", event.Upstream, true)
+	add("上游錯誤類型", event.UpstreamType, true)
+	add("模型", event.Model, false)
+	add("請求 ID", event.RequestID, false)
 	return fields
 }
 

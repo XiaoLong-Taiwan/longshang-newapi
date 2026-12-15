@@ -29,13 +29,13 @@ func TestSiteNotificationDiscordDefaultRequestError(t *testing.T) {
 	assert.Empty(t, embed.Description)
 	assert.NotZero(t, embed.Color)
 	assert.Equal(t, []siteNotificationDiscordField{
-		{Name: "Request", Value: "POST /v1/chat/completions"},
-		{Name: "Status", Value: "502", Inline: true},
-		{Name: "Upstream status", Value: "503", Inline: true},
-		{Name: "Error code", Value: "upstream_error", Inline: true},
-		{Name: "Channel", Value: "Example @\u200beveryone · 42", Inline: true},
-		{Name: "Model", Value: "example-model"},
-		{Name: "Request ID", Value: "req-123"},
+		{Name: "請求", Value: "POST /v1/chat/completions"},
+		{Name: "狀態碼", Value: "502", Inline: true},
+		{Name: "上游狀態碼", Value: "503", Inline: true},
+		{Name: "錯誤代碼", Value: "upstream_error", Inline: true},
+		{Name: "渠道", Value: "Example @\u200beveryone · 42", Inline: true},
+		{Name: "模型", Value: "example-model"},
+		{Name: "請求 ID", Value: "req-123"},
 	}, embed.Fields)
 
 	destination.Templates[SiteNotificationKindRequestError] = SiteNotificationTemplate{Body: "{{method}} on {{route}}"}
@@ -50,6 +50,21 @@ func TestSiteNotificationDiscordDefaultRequestError(t *testing.T) {
 	embed = payloads[0].(siteNotificationDiscordPayload).Embeds[0]
 	assert.Empty(t, embed.Fields)
 	assert.Equal(t, event.Content, embed.Description)
+}
+
+func TestSiteNotificationDiscordPlainTextRequestError(t *testing.T) {
+	useEmbeds := false
+	destination := SiteNotificationDestination{Platform: "discord", UseEmbeds: &useEmbeds}
+	event := SiteNotificationEvent{
+		Kind: SiteNotificationKindRequestError, Method: "POST", Route: "/v1/chat/completions",
+		Status: 502, UpstreamStatus: 503, ErrorCode: "upstream_error", RequestID: "req-123",
+	}
+	payloads := slices.Collect(renderSiteNotificationPayloads(destination, event))
+	require.Len(t, payloads, 1)
+	payload := payloads[0].(siteNotificationDiscordPayload)
+	assert.Empty(t, payload.Embeds)
+	assert.Equal(t, []string{}, payload.AllowedMentions.Parse)
+	assert.Equal(t, "API 請求錯誤\n\n請求: POST /v1/chat/completions\n狀態碼: 502\n上游狀態碼: 503\n錯誤代碼: upstream_error\n請求 ID: req-123", payload.Content)
 }
 
 func TestSiteNotificationDiscordPayloadLimits(t *testing.T) {

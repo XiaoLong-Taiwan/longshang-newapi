@@ -99,6 +99,7 @@ export function SiteNotificationDestinationFields(
     { field: 'announcements', label: t('Announcement sync') },
     { field: 'request_errors', label: t('Request errors') },
   ] as const
+  const useEmbeds = useWatch({ control: form.control, name: `${path}.use_embeds` })
 
   return (
     <fieldset
@@ -254,6 +255,33 @@ export function SiteNotificationDestinationFields(
           />
         ))}
       </div>
+      {platform === 'discord' && (
+        <FormField
+          control={form.control}
+          name={`${path}.use_embeds`}
+          render={({ field }) => (
+            <FormItem>
+              <SettingsSwitchField
+                controlId={`${labelId}-use-embeds`}
+                checked={field.value}
+                onCheckedChange={field.onChange}
+                label={t('Display notifications as embeds')}
+                description={t(
+                  'When enabled, Discord displays notifications as rich cards with labeled fields. Turn it off to send a plain-text log with each detail on its own line.'
+                )}
+                disabled={props.locked}
+              />
+            </FormItem>
+          )}
+        />
+      )}
+      {platform === 'discord' && !useEmbeds && (
+        <p className='text-muted-foreground text-sm'>
+          {t(
+            'Plain-text messages have a 2,000-character limit. Longer notices are split into consecutive messages.'
+          )}
+        </p>
+      )}
       <NotificationTemplateFields
         index={props.index}
         labels={templateLabels}
