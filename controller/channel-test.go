@@ -1178,12 +1178,22 @@ func selectChannelsForAutomaticTest(channels []*model.Channel, mode string) []*m
 	return selected
 }
 
+// RecoverDisabledChannels queues passive health checks for auto-disabled channels.
+func RecoverDisabledChannels(c *gin.Context) {
+	c.Request.URL.RawQuery = "mode=" + operation_setting.ChannelTestModePassiveRecovery
+	TestAllChannels(c)
+}
+
 // TestAllChannels enqueues a channel_test system task instead of running the
 // test loop inline. If any channel_test task is already active, the manual run is
 // rejected so the caller does not mistake a scheduled run for this manual one.
 func TestAllChannels(c *gin.Context) {
+	mode := operation_setting.ChannelTestModeScheduledAll
+	if c.Query("mode") == operation_setting.ChannelTestModePassiveRecovery {
+		mode = operation_setting.ChannelTestModePassiveRecovery
+	}
 	task, created, err := service.EnqueueSystemTask(model.SystemTaskTypeChannelTest, channelTestTaskPayload{
-		Mode:   operation_setting.ChannelTestModeScheduledAll,
+		Mode:   mode,
 		Notify: true,
 	})
 	if err != nil {

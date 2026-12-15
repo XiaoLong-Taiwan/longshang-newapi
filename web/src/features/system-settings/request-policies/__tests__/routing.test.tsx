@@ -22,6 +22,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { api } from '@/lib/api'
 
 import { SettingsPageProvider } from '../../components/settings-page-context'
+import { PolicyDecisionRecord } from '../decision-record'
 import { RoutingPolicySection } from '../routing-section'
 
 const options = {
@@ -1032,3 +1033,30 @@ it.each([
     expect(api.patch).not.toHaveBeenCalled()
   }
 )
+
+it('shows client and upstream errors with the retry decision for each attempt', () => {
+  render(
+    <PolicyDecisionRecord
+      events={[
+        {
+          attempt: 2,
+          channel_id: 7,
+          group: 'vip',
+          status: 502,
+          upstream_status: 429,
+          error_source: 'upstream',
+          error_code: 'rate_limit_exceeded',
+          elapsed_ms: 125,
+          decision: {
+            action: 'retry',
+            reason: 'upstream_retry',
+            source: 'default',
+          },
+        },
+      ]}
+    />
+  )
+  expect(screen.getByText(/Upstream status/)).toHaveTextContent('429')
+  expect(screen.getByText(/rate_limit_exceeded/)).toBeVisible()
+  expect(screen.getByText(/Attempt 2/)).toHaveTextContent('HTTP 502')
+})

@@ -56,23 +56,23 @@ const TEMPLATE_PREVIEW_SAMPLES: Record<
   }
 > = {
   announcement: {
-    title: 'Site announcement',
+    title: '站點公告',
     body: '{{content}}',
     values: new Map([['content', 'This is a sample site announcement.']]),
   },
   request_error: {
-    title: 'API request error',
-    body: `Method: {{method}}
-Route: {{route}}
-Request ID: {{request_id}}
-Status: {{status}}
-Channel ID: {{channel_id}}
-Channel name: {{channel_name}}
-Upstream: {{upstream}}
-Upstream status: {{upstream_status}}
-Upstream type: {{upstream_type}}
-Model: {{model}}
-Error code: {{error_code}}`,
+    title: 'API 請求錯誤',
+    body: `請求方法：{{method}}
+請求路徑：{{route}}
+請求 ID：{{request_id}}
+客戶端狀態碼：{{status}}
+渠道 ID：{{channel_id}}
+渠道名稱：{{channel_name}}
+上游服務：{{upstream}}
+上游狀態碼：{{upstream_status}}
+上游錯誤類型：{{upstream_type}}
+請求模型：{{model}}
+錯誤代碼：{{error_code}}`,
     values: new Map([
       ['method', 'POST'],
       ['route', '/v1/chat/completions'],
@@ -88,7 +88,7 @@ Error code: {{error_code}}`,
     ]),
   },
   test: {
-    title: 'Site notification test',
+    title: '站點通知測試',
     body: '{{content}}',
     values: new Map([['content', 'This is a test notification.']]),
   },

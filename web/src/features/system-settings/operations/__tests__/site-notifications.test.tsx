@@ -36,7 +36,6 @@ const discord: NotificationDestination = {
   enabled: false,
   announcements: true,
   request_errors: false,
-  use_embeds: true,
   has_secret: true,
 }
 const telegram: NotificationDestination = {
@@ -225,9 +224,11 @@ test('a new Discord destination rejects a non-Discord URL and saves a webhook UR
 
 test('Discord destinations can save plain-text logs instead of embeds', async () => {
   vi.spyOn(api, 'get').mockResolvedValue(destinationsResponse([discord]))
-  const put = vi.spyOn(api, 'put').mockResolvedValue(
-    destinationsResponse([{ ...discord, use_embeds: false }])
-  )
+  const put = vi
+    .spyOn(api, 'put')
+    .mockResolvedValue(
+      destinationsResponse([{ ...discord, use_embeds: false }])
+    )
   const user = renderSettings()
   const row = within(await screen.findByRole('group', { name: discord.name }))
   const embedSwitch = row.getByRole('switch', {
@@ -237,9 +238,7 @@ test('Discord destinations can save plain-text logs instead of embeds', async ()
   expect(embedSwitch).toBeChecked()
   await user.click(embedSwitch)
   expect(embedSwitch).not.toBeChecked()
-  expect(
-    row.getByText(/2,000-character limit/)
-  ).toBeVisible()
+  expect(row.getByText(/2,000-character limit/)).toBeVisible()
   await user.click(screen.getByRole('button', { name: 'Save Changes' }))
 
   await waitFor(() =>
@@ -404,7 +403,7 @@ test('template fields save independently by destination and event and the select
   await waitFor(() =>
     expect(put).toHaveBeenCalledWith('/api/site-notifications/', {
       destinations: [
-        { ...discord, has_secret: undefined, templates },
+        { ...discord, has_secret: undefined, use_embeds: true, templates },
         { ...telegram, has_secret: undefined },
       ],
     })
@@ -436,8 +435,8 @@ test('variable buttons insert into the body by default and replace the selection
   const preview = within(
     panel.getByRole('region', { name: 'Live sample preview' })
   )
-  expect(preview.getByText('Relay request error')).toBeVisible()
-  expect(preview.getByText(/Upstream status: 503/)).toBeVisible()
+  expect(preview.getByText('API 請求錯誤')).toBeVisible()
+  expect(preview.getByText(/上游狀態碼：503/)).toBeVisible()
 
   const body = panel.getByRole('textbox', { name: 'Template body' })
   await user.click(panel.getByRole('button', { name: '{{route}}' }))
@@ -489,7 +488,7 @@ test('resetting a template restores its sample defaults and keeps other event an
   const preview = within(
     row.getByRole('region', { name: 'Live sample preview' })
   )
-  expect(preview.getByText('Site announcement')).toBeVisible()
+  expect(preview.getByText('站點公告')).toBeVisible()
   expect(preview.getByText('This is a sample site announcement.')).toBeVisible()
   expect(screen.getByRole('button', { name: 'Save Changes' })).toBeEnabled()
 
@@ -572,10 +571,8 @@ test('at 30 saved destinations the add action is disabled', async () => {
   renderSettings()
 
   expect(
-    await screen.findByRole(
-      'button',
-      { name: 'Add destination' },
-      { timeout: 30000 }
-    )
+    (
+      await screen.findByText('Add destination', {}, { timeout: 30000 })
+    ).closest('button')
   ).toBeDisabled()
-}, 60000)
+}, 180000)

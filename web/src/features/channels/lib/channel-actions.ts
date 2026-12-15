@@ -637,15 +637,20 @@ export async function handleFixAbilities(
  */
 export async function handleTestAllChannels(
   queryClient?: QueryClient,
-  onSuccess?: () => void
+  onSuccess?: () => void,
+  recovery = false
 ): Promise<void> {
   try {
-    const response = await testAllChannels()
+    const response = await testAllChannels(recovery)
     if (response.success) {
       toast.success(
-        i18next.t(
-          'Testing all enabled channels started. Please refresh to see results.'
-        )
+        recovery
+          ? i18next.t(
+              'Recovery tests started. Channels recover when automatic enable is configured.'
+            )
+          : i18next.t(
+              'Testing all enabled channels started. Please refresh to see results.'
+            )
       )
       queryClient?.invalidateQueries({ queryKey: channelsQueryKeys.lists() })
       onSuccess?.()

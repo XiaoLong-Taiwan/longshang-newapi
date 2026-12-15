@@ -100,3 +100,9 @@ channel.upstream_update_failed_channels: "失败渠道 ID（展示 {{.Shown}}/{{
 channel.upstream_update_more_omitted: "（其余 {{.Count}} 个已省略）"
 
 channel.notify_scheduled_subject: "渠道“{{.Name}}” (#{{.Id}}) 插件通知"
+
+# Token count utility endpoints
+token_count.invalid_request: "无效的 token 计数请求"
+token_count.invalid_contents: "contents 为必填，且 maxOutputTokens 必须有效"
+token_count.expanded_cache_required: "本地 token 计数需要展开缓存内容"
+token_count.failed: "token 计数失败"

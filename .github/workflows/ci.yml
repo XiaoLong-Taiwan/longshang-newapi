@@ -75,7 +75,11 @@ jobs:
         run: go build ./...
 
       - name: Test root, relaykit, tokenkit, and pluginkit modules
-        run: make test
+        run: |
+          go test ./...
+          (cd relaykit && go test ./...)
+          (cd tokenkit && go test ./...)
+          (cd pluginkit && go test ./...)
 
   frontend:
     name: Frontend typecheck and test

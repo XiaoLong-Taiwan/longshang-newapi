@@ -99,3 +99,9 @@ channel.upstream_update_failed_channels: "Failed channel IDs (showing {{.Shown}}
 channel.upstream_update_more_omitted: " ({{.Count}} more omitted)"
 
 channel.notify_scheduled_subject: "Channel \"{{.Name}}\" (#{{.Id}}) plugin notification"
+
+# Token count utility endpoints
+token_count.invalid_request: "Invalid token count request"
+token_count.invalid_contents: "Contents are required and maxOutputTokens must be valid"
+token_count.expanded_cache_required: "Local token counting requires expanded cached content"
+token_count.failed: "Token counting failed"

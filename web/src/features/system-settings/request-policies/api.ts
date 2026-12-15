@@ -11,6 +11,7 @@ export type PolicyEvent = {
   group?: string
   rule?: string
   status?: number
+  upstream_status?: number
   error_code?: string
   error_source?: string
   elapsed_ms: number

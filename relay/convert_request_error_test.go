@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -381,7 +382,7 @@ func TestImageHelperLocalFailuresAreRequestErrors(t *testing.T) {
 		code        types.ErrorCode
 		status      int
 	}{
-		{name: "adaptor conversion failure", channelType: constant.ChannelTypeAnthropic, code: types.ErrorCodeConvertRequestFailed, status: http.StatusInternalServerError},
+		{name: "adaptor conversion failure", channelType: constant.ChannelTypeAnthropic, code: types.ErrorCode("unsupported_operation"), status: http.StatusNotImplemented},
 		{
 			name:        "override condition meets a request value of another type",
 			channelType: constant.ChannelTypeOpenAI,
@@ -420,5 +421,50 @@ func TestImageHelperLocalFailuresAreRequestErrors(t *testing.T) {
 			assert.True(t, types.IsSkipRetryError(apiErr), "the same request fails the same way on every channel")
 			assert.Equal(t, "local", service.RelayErrorSource(apiErr))
 		})
+	}
+}
+
+func TestAdvertisedUnsupportedConversionsReturnClassifiedErrors(t *testing.T) {
+	tested := map[string]bool{}
+	for channelType := range constant.ChannelTypeNames {
+		apiType, mapped := common.ChannelType2APIType(channelType)
+		if !mapped {
+			continue
+		}
+		adaptor := GetAdaptor(apiType)
+		if adaptor == nil {
+			continue
+		}
+		value := reflect.ValueOf(adaptor)
+		packagePath := value.Type().Elem().PkgPath()
+		provider := packagePath[strings.LastIndex(packagePath, "/")+1:]
+		if tested[provider] || provider == "tencent" {
+			continue
+		}
+		tested[provider] = true
+		for _, operation := range providerUnsupportedConversions[provider] {
+			t.Run(provider+"/"+operation, func(t *testing.T) {
+				method := value.MethodByName(operation)
+				require.True(t, method.IsValid())
+				args := make([]reflect.Value, method.Type().NumIn())
+				for i := range args {
+					argumentType := method.Type().In(i)
+					args[i] = reflect.Zero(argumentType)
+					if argumentType.Kind() == reflect.Pointer {
+						args[i] = reflect.New(argumentType.Elem())
+					}
+				}
+				results := method.Call(args)
+				require.Len(t, results, 2)
+				require.False(t, results[1].IsNil())
+				err, ok := results[1].Interface().(error)
+				require.True(t, ok)
+				var classified *types.NewAPIError
+				require.ErrorAs(t, err, &classified)
+				assert.Equal(t, http.StatusNotImplemented, classified.StatusCode)
+				assert.EqualValues(t, "unsupported_operation", classified.GetErrorCode())
+				assert.True(t, types.IsSkipRetryError(classified))
+			})
+		}
 	}
 }

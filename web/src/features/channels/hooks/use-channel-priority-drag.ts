@@ -132,6 +132,9 @@ type DragPoint = {
 /** The gesture keeps React rows and DOM order fixed. Only transforms change. */
 export function useChannelPriorityDrag(options: DragOptions) {
   const root = useRef<HTMLDivElement>(null)
+  const setRoot = useCallback((element: HTMLDivElement | null) => {
+    root.current = element
+  }, [])
   const point = useRef<DragPoint | null>(null)
   const [feedbackContainer, setFeedbackContainer] =
     useState<HTMLElement | null>(null)
@@ -140,7 +143,9 @@ export function useChannelPriorityDrag(options: DragOptions) {
   const landing = useRef<AnimationPlaybackControls | null>(null)
   const animations = useRef(new Map<HTMLElement, AnimationPlaybackControls>())
   const latest = useRef(options)
-  latest.current = options
+  useEffect(() => {
+    latest.current = options
+  }, [options])
   const reduced = useReducedMotion()
   const transition = useMemo(
     () =>
@@ -334,7 +339,7 @@ export function useChannelPriorityDrag(options: DragOptions) {
   )
 
   const tick = useCallback(
-    (time: number) => {
+    function tick(time: number) {
       frame.current = undefined
       const current = point.current
       if (!current || !root.current) return
@@ -477,18 +482,20 @@ export function useChannelPriorityDrag(options: DragOptions) {
         document.body.append(overlay)
         current.feedback = feedback
         current.insertion = insertion
-        setFeedbackContainer(feedback)
         current.overlay = overlay
         current.clone = ghost
         for (const slot of current.slots) {
-          slot.element.style.willChange = 'transform'
-          if (slot.element.tagName !== 'TR') {
-            slot.element.style.minHeight = `${slot.rect.height}px`
-          }
+          Object.assign(slot.element.style, {
+            willChange: 'transform',
+            ...(slot.element.tagName !== 'TR' && {
+              minHeight: `${slot.rect.height}px`,
+            }),
+          })
         }
         current.source.style.opacity = '0.2'
         current.source.style.outline = '2px dashed var(--primary)'
         root.current.dataset.priorityDragging = 'true'
+        setFeedbackContainer(feedback)
       }
       // No geometry reads, sorting or React table updates in the pointer frame.
       const scrollBefore = current.scroller.scrollTop
@@ -762,7 +769,7 @@ export function useChannelPriorityDrag(options: DragOptions) {
   }, [clearVisuals, stop])
 
   return {
-    root,
+    setRoot,
     feedbackContainer,
     start,
     keyDown,

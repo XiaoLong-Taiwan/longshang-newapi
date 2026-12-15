@@ -67,6 +67,22 @@ func TestSiteNotificationDiscordPlainTextRequestError(t *testing.T) {
 	assert.Equal(t, "API 請求錯誤\n\n請求: POST /v1/chat/completions\n狀態碼: 502\n上游狀態碼: 503\n錯誤代碼: upstream_error\n請求 ID: req-123", payload.Content)
 }
 
+func TestSiteNotificationDiscordPlainTextSplitsLongNotices(t *testing.T) {
+	useEmbeds := false
+	destination := SiteNotificationDestination{Platform: "discord", UseEmbeds: &useEmbeds}
+	event := SiteNotificationEvent{Kind: SiteNotificationKindAnnouncement, Content: strings.Repeat("a", 2100)}
+	payloads := slices.Collect(renderSiteNotificationPayloads(destination, event))
+	require.Len(t, payloads, 2)
+	var content strings.Builder
+	for _, raw := range payloads {
+		payload := raw.(siteNotificationDiscordPayload)
+		assert.Empty(t, payload.Embeds)
+		assert.LessOrEqual(t, len(utf16.Encode([]rune(payload.Content))), 2000)
+		content.WriteString(payload.Content)
+	}
+	assert.Equal(t, "站點公告\n"+event.Content, content.String())
+}
+
 func TestSiteNotificationDiscordPayloadLimits(t *testing.T) {
 	for _, tc := range []struct {
 		name         string

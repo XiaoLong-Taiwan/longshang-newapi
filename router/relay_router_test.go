@@ -181,3 +181,40 @@ func setupRelayRouterTestDB(t *testing.T) {
 		}
 	})
 }
+
+func TestUtilityEndpointsAuthenticateAndUnsupportedRoutesDoNotRequireModel(t *testing.T) {
+	setupRelayRouterTestDB(t)
+	require.NoError(t, i18n.Init())
+	user := model.User{Username: "utility-user", Status: common.UserStatusEnabled, Group: "default", Quota: 100}
+	require.NoError(t, model.DB.Create(&user).Error)
+	require.NoError(t, model.DB.Create(&model.Token{UserId: user.Id, Key: "utilitytestkey", Status: common.TokenStatusEnabled, ExpiredTime: -1, UnlimitedQuota: true, ModelLimitsEnabled: true, ModelLimits: "allowed-model"}).Error)
+	engine := gin.New()
+	SetRelayRouter(engine)
+	for _, tc := range []struct {
+		path, method, body string
+		authenticated      bool
+		status             int
+	}{
+		{path: "/v1/files", method: http.MethodGet, status: http.StatusUnauthorized},
+		{path: "/v1/files", method: http.MethodGet, authenticated: true, status: http.StatusNotImplemented},
+		{path: "/v1/images/variations", method: http.MethodPost, body: "{}", authenticated: true, status: http.StatusNotImplemented},
+		{path: "/v1/messages/count_tokens", method: http.MethodPost, body: "{\"model\":\"blocked-model\",\"messages\":[{\"role\":\"user\",\"content\":\"hello\"}]}", status: http.StatusUnauthorized},
+		{path: "/v1/messages/count_tokens", method: http.MethodPost, body: "{\"model\":\"blocked-model\",\"messages\":[{\"role\":\"user\",\"content\":\"hello\"}]}", authenticated: true, status: http.StatusForbidden},
+		{path: "/v1beta/models/blocked-model:countTokens", method: http.MethodPost, body: "{\"contents\":[{\"parts\":[{\"text\":\"hello\"}]}]}", authenticated: true, status: http.StatusForbidden},
+	} {
+		t.Run(tc.path+fmt.Sprint(tc.authenticated), func(t *testing.T) {
+			request := httptest.NewRequest(tc.method, tc.path, strings.NewReader(tc.body))
+			request.Header.Set("Content-Type", "application/json")
+			if tc.authenticated {
+				request.Header.Set("Authorization", "Bearer utilitytestkey")
+			}
+			recorder := httptest.NewRecorder()
+			engine.ServeHTTP(recorder, request)
+			assert.Equal(t, tc.status, recorder.Code, recorder.Body.String())
+			if tc.status == http.StatusNotImplemented {
+				assert.Contains(t, recorder.Body.String(), "api_not_implemented")
+				assert.Contains(t, recorder.Header().Get("Link"), "/api/capabilities")
+			}
+		})
+	}
+}

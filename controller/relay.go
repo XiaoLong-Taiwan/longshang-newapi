@@ -355,6 +355,7 @@ func CountClaudeTokens(c *gin.Context) {
 		return
 	}
 
+	c.Header("X-Token-Count-Method", "local-estimate")
 	c.JSON(http.StatusOK, gin.H{"input_tokens": inputTokens})
 }
 
@@ -516,6 +517,8 @@ func midjourneyRequestPlugins(c *gin.Context, relayInfo *relaycommon.RelayInfo) 
 }
 
 func RelayNotImplemented(c *gin.Context) {
+	c.Header("Cache-Control", "no-store")
+	c.Header("Link", "</api/capabilities>; rel=\"describedby\"")
 	err := types.OpenAIError{
 		Message: "API not implemented",
 		Type:    "new_api_error",

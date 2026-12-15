@@ -16,7 +16,9 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { act, render, screen } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { createInstance } from 'i18next'
 import { I18nextProvider, initReactI18next } from 'react-i18next'
 import { beforeEach, expect, it, vi } from 'vitest'
@@ -25,7 +27,9 @@ import { BillingHistoryDialog } from '@/features/wallet/components/dialogs/billi
 import en from '@/i18n/locales/en.json'
 import zh from '@/i18n/locales/zh.json'
 import { api } from '@/lib/api'
+import { useAuthStore } from '@/stores/auth-store'
 
+import { PaymentWebhookHistory } from '../components/dialogs/payment-webhook-history'
 import { RechargeFormCard } from '../components/recharge-form-card'
 
 const i18n = createInstance()
@@ -45,31 +49,134 @@ it('translates billing history statuses and updates them when the language chang
     data: {
       success: true,
       data: {
-        total: 3,
-        items: ['success', 'pending', 'expired'].map((status, id) => ({
-          id,
-          status,
-          amount: 10,
-          money: 10,
-          trade_no: `order-${id}`,
-          payment_method: 'stripe',
-          create_time: 1,
-        })),
+        total: 4,
+        items: ['success', 'pending', 'expired', 'failed'].map(
+          (status, id) => ({
+            id,
+            status,
+            amount: 10,
+            money: 10,
+            trade_no: `order-${id}`,
+            payment_method: 'stripe',
+            create_time: 1,
+          })
+        ),
       },
     },
   })
   render(
-    <I18nextProvider i18n={i18n}>
-      <BillingHistoryDialog open onOpenChange={vi.fn()} />
-    </I18nextProvider>
+    <QueryClientProvider
+      client={
+        new QueryClient({ defaultOptions: { queries: { retry: false } } })
+      }
+    >
+      <I18nextProvider i18n={i18n}>
+        <BillingHistoryDialog open onOpenChange={vi.fn()} />
+      </I18nextProvider>
+    </QueryClientProvider>
   )
   await screen.findByText('order-0')
-  for (const label of ['成功', '待确认', '已过期']) {
+  for (const label of ['成功', '待确认', '已过期', '失败']) {
     expect(screen.getByText(label)).toBeVisible()
   }
   await act(() => i18n.changeLanguage('en'))
-  for (const label of ['Success', 'Pending', 'Expired']) {
+  for (const label of ['Success', 'Pending', 'Expired', 'Failed']) {
     expect(screen.getByText(label)).toBeVisible()
+  }
+})
+
+it('shows a retry action after billing history fails and loads records after retry', async () => {
+  await i18n.changeLanguage('en')
+  vi.spyOn(api, 'get')
+    .mockRejectedValueOnce(new Error('unavailable'))
+    .mockResolvedValue({
+      data: {
+        success: true,
+        data: {
+          total: 1,
+          items: [
+            {
+              id: 1,
+              status: 'success',
+              amount: 10,
+              money: 10,
+              trade_no: 'recovered-order',
+              payment_method: 'stripe',
+              create_time: 1,
+            },
+          ],
+        },
+      },
+    })
+  render(
+    <QueryClientProvider
+      client={
+        new QueryClient({ defaultOptions: { queries: { retry: false } } })
+      }
+    >
+      <I18nextProvider i18n={i18n}>
+        <BillingHistoryDialog open onOpenChange={vi.fn()} />
+      </I18nextProvider>
+    </QueryClientProvider>
+  )
+  await userEvent
+    .setup()
+    .click(await screen.findByRole('button', { name: 'Retry' }))
+  expect(await screen.findByText('recovered-order')).toBeVisible()
+})
+
+it('isolates billing history when the signed-in user changes', async () => {
+  await i18n.changeLanguage('en')
+  const originalUser = useAuthStore.getState().auth.user
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  })
+  const get = vi
+    .spyOn(api, 'get')
+    .mockResolvedValueOnce({
+      data: {
+        success: true,
+        data: {
+          total: 1,
+          items: [
+            {
+              id: 1,
+              status: 'success',
+              trade_no: 'first-user-order',
+              create_time: 1,
+              amount: 10,
+              money: 10,
+              payment_method: 'stripe',
+            },
+          ],
+        },
+      },
+    })
+    .mockImplementation(() => new Promise(() => {}))
+  try {
+    act(() =>
+      useAuthStore
+        .getState()
+        .auth.setUser({ id: 1001, username: 'first', role: 1 })
+    )
+    render(
+      <QueryClientProvider client={client}>
+        <I18nextProvider i18n={i18n}>
+          <BillingHistoryDialog open onOpenChange={vi.fn()} />
+        </I18nextProvider>
+      </QueryClientProvider>
+    )
+    expect(await screen.findByText('first-user-order')).toBeVisible()
+    act(() =>
+      useAuthStore
+        .getState()
+        .auth.setUser({ id: 1002, username: 'second', role: 1 })
+    )
+    expect(screen.queryByText('first-user-order')).not.toBeInTheDocument()
+    expect(get).toHaveBeenCalledTimes(2)
+  } finally {
+    act(() => useAuthStore.getState().auth.setUser(originalUser))
+    client.clear()
   }
 })
 
@@ -125,3 +232,55 @@ it.each([
     expect(screen.getByPlaceholderText('Minimum 1')).toBeVisible()
   }
 )
+
+it('keeps webhook verification distinct from pending settlement and paginates events', async () => {
+  await i18n.changeLanguage('en')
+  const get = vi.spyOn(api, 'get').mockResolvedValue({
+    data: {
+      success: true,
+      data: {
+        total: 21,
+        items: [
+          {
+            event_id: 'event-a',
+            created_at: 1,
+            status: 200,
+            request_id: 'request-a',
+            other: {
+              op: {
+                params: {
+                  provider: 'stripe',
+                  verified: true,
+                  trade_no: 'pending-order',
+                  order_status: 'pending',
+                },
+              },
+            },
+          },
+        ],
+      },
+    },
+  })
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  })
+  const view = render(
+    <I18nextProvider i18n={i18n}>
+      <QueryClientProvider client={client}>
+        <PaymentWebhookHistory />
+      </QueryClientProvider>
+    </I18nextProvider>
+  )
+  const user = userEvent.setup()
+  expect(get).not.toHaveBeenCalled()
+  await user.click(screen.getByRole('button', { name: 'Webhook history' }))
+  expect(await screen.findByText('pending-order')).toBeVisible()
+  expect(screen.getByText('Pending')).toBeVisible()
+  expect(screen.getByText('Yes')).toBeVisible()
+  await user.click(screen.getByRole('button', { name: 'Next' }))
+  expect(get).toHaveBeenLastCalledWith('/api/user/topup/webhooks', {
+    params: { p: 2, page_size: 20 },
+  })
+  view.unmount()
+  client.clear()
+})

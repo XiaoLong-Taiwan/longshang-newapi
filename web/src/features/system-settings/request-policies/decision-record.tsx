@@ -44,6 +44,13 @@ export function PolicyDecisionRecord(props: {
             {event.status ? ` · HTTP ${event.status}` : ''}
           </p>
           <p className='text-muted-foreground text-xs'>
+            {event.upstream_status && (
+              <span>
+                {t('Upstream status')} {event.upstream_status} ·{' '}
+              </span>
+            )}
+            {event.error_source && <span>{event.error_source} · </span>}
+            {event.error_code && <span>{event.error_code} · </span>}
             {t('Source')}: {policyLabel(t, event.decision.source)}
             {event.health ? ` · ${policyLabel(t, event.health)}` : ''}
           </p>

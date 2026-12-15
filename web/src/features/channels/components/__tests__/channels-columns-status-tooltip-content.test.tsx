@@ -17,11 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import {
-  flexRender,
-  getCoreRowModel,
-  useReactTable,
-} from '@tanstack/react-table'
+import { flexRender, getCoreRowModel, createTable } from '@tanstack/react-table'
 import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { expect, test } from 'vitest'
@@ -31,7 +27,10 @@ import { useChannelsColumns } from '../channels-columns'
 import { ChannelsProvider } from '../channels-provider'
 
 function ExampleAutoDisabledStatusCell(props: { channel: Channel }) {
-  const table = useReactTable({
+  const table = createTable({
+    state: {},
+    onStateChange: () => {},
+    renderFallbackValue: null,
     data: [props.channel],
     columns: useChannelsColumns({ enableSelection: false }),
     getCoreRowModel: getCoreRowModel(),
@@ -74,4 +73,36 @@ test('keeps the long string inside the status tooltip is wrapped when show', asy
   expect(await screen.findByText(reason, { exact: false })).toHaveClass(
     'wrap-anywhere'
   )
+})
+
+test('counts enabled entries and ignores stale key indexes when showing key availability', async () => {
+  const channelItem = channelSchema.parse({
+    id: 2,
+    type: 1,
+    key: '',
+    name: 'Key status fixture',
+    status: 1,
+    created_time: 1,
+    test_time: 0,
+    response_time: 0,
+    balance_updated_time: 0,
+    channel_info: {
+      is_multi_key: true,
+      multi_key_size: 2,
+      multi_key_polling_index: 0,
+      multi_key_mode: 'random',
+      multi_key_status_list: { '0': 1, '1': 3, '9': 3 },
+    },
+  })
+  const client = new QueryClient()
+  const view = render(
+    <QueryClientProvider client={client}>
+      <ChannelsProvider>
+        <ExampleAutoDisabledStatusCell channel={channelItem} />
+      </ChannelsProvider>
+    </QueryClientProvider>
+  )
+  expect(await screen.findByText('Enabled (1/2)')).toBeVisible()
+  view.unmount()
+  client.clear()
 })

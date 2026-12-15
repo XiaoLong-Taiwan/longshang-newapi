@@ -121,17 +121,17 @@ func renderSiteNotificationTemplate(destination SiteNotificationDestination, eve
 	case SiteNotificationKindAnnouncement:
 		defaults = SiteNotificationTemplate{Title: "站點公告", Body: "{{content}}"}
 	case SiteNotificationKindRequestError:
-		defaults = SiteNotificationTemplate{Title: "API 請求錯誤", Body: `Method: {{method}}
-Route: {{route}}
-Request ID: {{request_id}}
-Status: {{status}}
-Channel ID: {{channel_id}}
-Channel name: {{channel_name}}
-Upstream: {{upstream}}
-Upstream status: {{upstream_status}}
-Upstream type: {{upstream_type}}
-Model: {{model}}
-Error code: {{error_code}}`}
+		defaults = SiteNotificationTemplate{Title: "API 請求錯誤", Body: `請求方法：{{method}}
+請求路徑：{{route}}
+請求 ID：{{request_id}}
+客戶端狀態碼：{{status}}
+渠道 ID：{{channel_id}}
+渠道名稱：{{channel_name}}
+上游服務：{{upstream}}
+上游狀態碼：{{upstream_status}}
+上游錯誤類型：{{upstream_type}}
+請求模型：{{model}}
+錯誤代碼：{{error_code}}`}
 		if event.Content != "" { // Previously queued request errors already contain the formatted body.
 			defaults.Body = "{{content}}"
 		}

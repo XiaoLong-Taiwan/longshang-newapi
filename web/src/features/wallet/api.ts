@@ -224,11 +224,17 @@ export async function getUserBillingHistory(
 export async function getAllBillingHistory(
   page: number,
   pageSize: number,
-  keyword?: string
+  keyword?: string,
+  status?: string,
+  provider?: string,
+  stale?: boolean
 ): Promise<ApiResponse<BillingHistoryResponse>> {
   const params = new URLSearchParams({
     p: page.toString(),
     page_size: pageSize.toString(),
+    ...(status ? { status } : {}),
+    ...(provider ? { provider } : {}),
+    ...(stale ? { stale: 'true' } : {}),
   })
   if (keyword) {
     params.append('keyword', keyword)

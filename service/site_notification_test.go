@@ -462,7 +462,7 @@ func TestSiteNotificationDelivery(t *testing.T) {
 	require.NoError(t, SendSiteNotificationTest(context.Background(), "discord"))
 	embeds := received["embeds"].([]any)
 	require.Len(t, embeds, 1)
-	assert.Equal(t, "Site notification test", embeds[0].(map[string]any)["title"])
+	assert.Equal(t, "站點通知測試", embeds[0].(map[string]any)["title"])
 	assert.Equal(t, "This is a test notification.", embeds[0].(map[string]any)["description"])
 	assert.NotContains(t, received, "content")
 	assert.Empty(t, received["allowed_mentions"].(map[string]any)["parse"])
@@ -470,7 +470,7 @@ func TestSiteNotificationDelivery(t *testing.T) {
 	assert.Equal(t, "@channel_name", received["chat_id"])
 	assert.Equal(t, "HTML", received["parse_mode"])
 	assert.Equal(t, true, received["disable_web_page_preview"])
-	assert.Equal(t, "<b>Site notification test</b>\n\nThis is a test notification.", received["text"])
+	assert.Equal(t, "<b>站點通知測試</b>\n\nThis is a test notification.", received["text"])
 	require.EqualError(t, SendSiteNotificationTest(context.Background(), "missing"), "Site notification destination not found")
 
 	discordDescriptions.Reset()
@@ -521,13 +521,13 @@ func TestSiteNotificationTemplates(t *testing.T) {
 	for _, template := range []SiteNotificationTemplate{{}, {Title: " \n", Body: "{{request_id}}"}} {
 		destination := SiteNotificationDestination{Templates: map[string]SiteNotificationTemplate{SiteNotificationKindAnnouncement: template}}
 		title, body = renderSiteNotification(destination, event)
-		assert.Equal(t, "Site announcement", title)
+		assert.Equal(t, "站點公告", title)
 		assert.Equal(t, event.Content, body)
 	}
 	title, body = renderSiteNotification(SiteNotificationDestination{}, SiteNotificationEvent{Kind: SiteNotificationKindRequestError, Method: "POST", Route: "/v1/chat/completions", Status: 502})
-	assert.Equal(t, "Relay request error", title)
-	assert.Contains(t, body, "Method: POST\nRoute: /v1/chat/completions")
-	assert.Contains(t, body, "Status: 502")
+	assert.Equal(t, "API 請求錯誤", title)
+	assert.Contains(t, body, "請求方法：POST\n請求路徑：/v1/chat/completions")
+	assert.Contains(t, body, "客戶端狀態碼：502")
 
 	for _, tc := range []struct {
 		name     string

@@ -16,22 +16,15 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { Search, Copy, Check, ChevronLeft, ChevronRight } from 'lucide-react'
+import { Search, ChevronLeft, ChevronRight } from 'lucide-react'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
+import { ConfirmDialog } from '@/components/confirm-dialog'
+import { CopyButton } from '@/components/copy-button'
 import { Dialog } from '@/components/dialog'
+import { ErrorState } from '@/components/error-state'
 import { StatusBadge } from '@/components/status-badge'
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from '@/components/ui/alert-dialog'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -44,7 +37,6 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import { Skeleton } from '@/components/ui/skeleton'
-import { useCopyToClipboard } from '@/hooks/use-copy-to-clipboard'
 import { formatCurrencyFromUSD } from '@/lib/currency'
 import { formatNumber } from '@/lib/format'
 
@@ -54,6 +46,7 @@ import {
   getPaymentMethodName,
   formatTimestamp,
 } from '../../lib/billing'
+import { PaymentWebhookHistory } from './payment-webhook-history'
 
 interface BillingHistoryDialogProps {
   open: boolean
@@ -71,17 +64,22 @@ export function BillingHistoryDialog({
     page,
     pageSize,
     keyword,
+    status,
+    provider,
+    stale,
+    changeFilters,
     loading,
+    error,
     completing,
     isAdmin,
     handlePageChange,
     handlePageSizeChange,
     handleSearch,
     handleCompleteOrder,
+    refresh,
   } = useBillingHistory()
 
   const [confirmTradeNo, setConfirmTradeNo] = useState<string | null>(null)
-  const { copyToClipboard, copiedText } = useCopyToClipboard({ notify: false })
 
   const totalPages = Math.ceil(total / pageSize)
 
@@ -146,7 +144,54 @@ export function BillingHistoryDialog({
           </div>
 
           {/* Records List */}
+          {isAdmin && (
+            <div className='flex flex-wrap items-center gap-2'>
+              <Label htmlFor='billing-status'>{t('Status')}</Label>
+              <Select
+                value={status || 'all'}
+                onValueChange={(value) =>
+                  changeFilters(
+                    value === 'all' ? '' : (value ?? ''),
+                    provider,
+                    stale
+                  )
+                }
+              >
+                <SelectTrigger id='billing-status' className='w-36'>
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value='all'>{t('All')}</SelectItem>
+                  <SelectItem value='pending'>{t('Pending')}</SelectItem>
+                  <SelectItem value='success'>{t('Success')}</SelectItem>
+                  <SelectItem value='expired'>{t('Expired')}</SelectItem>
+                  <SelectItem value='failed'>{t('Failed')}</SelectItem>
+                </SelectContent>
+              </Select>
+              <Label htmlFor='billing-provider'>{t('Provider')}</Label>
+              <Input
+                id='billing-provider'
+                className='w-40'
+                value={provider}
+                maxLength={50}
+                onChange={(event) =>
+                  changeFilters(status, event.target.value, stale)
+                }
+              />
+              <Button
+                variant={stale ? 'secondary' : 'outline'}
+                aria-pressed={stale}
+                onClick={() => changeFilters(status, provider, !stale)}
+              >
+                {t('Pending over one hour')}
+              </Button>
+              <PaymentWebhookHistory />
+            </div>
+          )}
           <div className='max-h-[min(54vh,520px)] overflow-y-auto pr-1'>
+            {!loading && error != null && (
+              <ErrorState onRetry={() => void refresh()} />
+            )}
             {loading && (
               <div className='space-y-3'>
                 {['first', 'second', 'third', 'fourth', 'fifth'].map(
@@ -172,7 +217,7 @@ export function BillingHistoryDialog({
                 )}
               </div>
             )}
-            {!loading && records.length === 0 && (
+            {!loading && error == null && records.length === 0 && (
               <div className='text-muted-foreground flex min-h-40 flex-col items-center justify-center py-10 text-center'>
                 <p className='text-sm font-medium'>
                   {t('No billing records found')}
@@ -200,18 +245,11 @@ export function BillingHistoryDialog({
                             <code className='text-foreground truncate font-mono text-sm'>
                               {record.trade_no}
                             </code>
-                            <Button
-                              variant='ghost'
-                              size='sm'
-                              className='h-5 w-5 p-0'
-                              onClick={() => copyToClipboard(record.trade_no)}
-                            >
-                              {copiedText === record.trade_no ? (
-                                <Check className='h-3 w-3' />
-                              ) : (
-                                <Copy className='h-3 w-3' />
-                              )}
-                            </Button>
+                            <CopyButton
+                              value={record.trade_no}
+                              size='icon'
+                              className='h-5 w-5'
+                            />
                             {isAdmin && record.user_id != null && (
                               <StatusBadge
                                 label={`${t('User ID')}: ${record.user_id}`}
@@ -323,32 +361,17 @@ export function BillingHistoryDialog({
       </Dialog>
 
       {/* Confirm Complete Order Dialog */}
-      <AlertDialog
+      <ConfirmDialog
         open={!!confirmTradeNo}
-        onOpenChange={(open) => !open && setConfirmTradeNo(null)}
-      >
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>{t('Complete Order')}</AlertDialogTitle>
-            <AlertDialogDescription>
-              {t(
-                'Are you sure you want to manually complete this order? The user will be credited with the corresponding quota.'
-              )}
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel disabled={completing}>
-              {t('Cancel')}
-            </AlertDialogCancel>
-            <AlertDialogAction
-              onClick={handleConfirmComplete}
-              disabled={completing}
-            >
-              {completing ? t('Processing...') : t('Confirm')}
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+        onOpenChange={(value) => !value && setConfirmTradeNo(null)}
+        title={t('Complete Order')}
+        desc={t(
+          'Are you sure you want to manually complete this order? The user will be credited with the corresponding quota.'
+        )}
+        handleConfirm={() => void handleConfirmComplete()}
+        isLoading={completing}
+        confirmText={t('Confirm')}
+      />
     </>
   )
 }

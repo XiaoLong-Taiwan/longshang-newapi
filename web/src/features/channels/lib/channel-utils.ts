@@ -21,6 +21,7 @@ import { formatTimestampToDate } from '@/lib/format'
 
 import {
   CHANNEL_STATUS_CONFIG,
+  CHANNEL_STATUS,
   CHANNEL_TYPES,
   MULTI_KEY_STATUS_CONFIG,
   RESPONSE_TIME_CONFIG,
@@ -554,6 +555,20 @@ export function validateGroups(groups: string): boolean {
   return parseGroupsList(groups).length > 0
 }
 
+/** Count usable keys while ignoring status entries from older key lists. */
+export function getAvailableChannelKeyCount(channel: Channel): number {
+  const info = channel.channel_info
+  if (!info?.is_multi_key) return 1
+  const disabled = Object.entries(info.multi_key_status_list ?? {}).filter(
+    ([index, status]) =>
+      Number.isInteger(Number(index)) &&
+      Number(index) >= 0 &&
+      Number(index) < info.multi_key_size &&
+      status !== CHANNEL_STATUS.ENABLED
+  ).length
+  return Math.max(0, info.multi_key_size - disabled)
+}
+
 /**
  * Check if channel needs attention (low balance, auto-disabled, etc.)
  */
@@ -571,9 +586,7 @@ export function channelNeedsAttention(channel: Channel): boolean {
   // Multi-key channel with all keys disabled
   if (
     channel.channel_info?.is_multi_key &&
-    channel.channel_info.multi_key_status_list &&
-    Object.keys(channel.channel_info.multi_key_status_list).length >=
-      channel.channel_info.multi_key_size
+    getAvailableChannelKeyCount(channel) === 0
   ) {
     return true
   }
@@ -593,9 +606,7 @@ export function getAttentionReason(channel: Channel): string | null {
   }
   if (
     channel.channel_info?.is_multi_key &&
-    channel.channel_info.multi_key_status_list &&
-    Object.keys(channel.channel_info.multi_key_status_list).length >=
-      channel.channel_info.multi_key_size
+    getAvailableChannelKeyCount(channel) === 0
   ) {
     return 'All keys disabled'
   }

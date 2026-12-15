@@ -760,11 +760,17 @@ export async function deleteOllamaModel(params: {
 /**
  * Test all enabled channels
  */
-export async function testAllChannels(): Promise<{
+export async function testAllChannels(recovery = false): Promise<{
   success: boolean
   message?: string
 }> {
-  const res = await api.get('/api/channel/test', channelActionConfig())
+  const res = recovery
+    ? await api.post(
+        '/api/channel/health/recover',
+        undefined,
+        channelActionConfig()
+      )
+    : await api.get('/api/channel/test', channelActionConfig())
   return res.data
 }
 

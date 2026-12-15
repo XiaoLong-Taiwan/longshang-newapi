@@ -100,3 +100,9 @@ channel.upstream_update_failed_channels: "失敗管道 ID（顯示 {{.Shown}}/{{
 channel.upstream_update_more_omitted: "（其餘 {{.Count}} 個已省略）"
 
 channel.notify_scheduled_subject: "渠道「{{.Name}}」(#{{.Id}}) 外掛通知"
+
+# Token count utility endpoints
+token_count.invalid_request: "無效的 token 計數請求"
+token_count.invalid_contents: "contents 為必填，且 maxOutputTokens 必須有效"
+token_count.expanded_cache_required: "本地 token 計數需要展開快取內容"
+token_count.failed: "token 計數失敗"

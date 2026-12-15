@@ -93,6 +93,7 @@ import {
   formatChannelBalanceSummary,
   getChannelBalanceUsedPercent,
 } from '../lib/channel-balance'
+import { getAvailableChannelKeyCount } from '../lib/channel-utils'
 import { parseUpstreamUpdateMeta } from '../lib/upstream-update-utils'
 import type { Channel } from '../types'
 import { ChannelBalanceDetails } from './channel-balance-details'
@@ -1035,10 +1036,7 @@ export function useChannelsColumns(
 
           const isMultiKey = isMultiKeyChannel(channel)
           const keySize = channel.channel_info?.multi_key_size ?? 0
-          const disabledCount = channel.channel_info?.multi_key_status_list
-            ? Object.keys(channel.channel_info.multi_key_status_list).length
-            : 0
-          const enabledCount = Math.max(0, keySize - disabledCount)
+          const enabledCount = getAvailableChannelKeyCount(channel)
           const label =
             isMultiKey && keySize > 0
               ? `${t(config.label)} (${enabledCount}/${keySize})`

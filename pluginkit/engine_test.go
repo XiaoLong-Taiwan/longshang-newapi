@@ -601,7 +601,7 @@ export function run(mib) {
   }
   for (let i = 0; i < mib; i++) new ArrayBuffer(1 << 20);
   return calls;
-}`, Options{Key: "memory", Version: "1", Concurrency: 1})
+}`, Options{Key: "memory", Version: "1", Concurrency: 1, Timeout: 30 * time.Second})
 	require.NoError(t, err)
 
 	// Each call on the one pooled runtime allocates three quarters of the

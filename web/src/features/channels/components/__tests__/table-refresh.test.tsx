@@ -153,3 +153,21 @@ it('refetches the channel list with the current filters and marks Refresh busy w
   release()
   await waitFor(() => expect(refresh).toHaveAttribute('aria-busy', 'false'))
 })
+
+it('shows Retry after a channel refresh fails and restores the list after retry', async () => {
+  let fail = false
+  await renderChannelsPage(async () => {
+    if (fail) throw new Error('unavailable')
+  })
+  fail = true
+  await userEvent.setup().click(screen.getByRole('button', { name: 'Refresh' }))
+  const retry = await screen.findByRole('button', { name: 'Retry' })
+  fail = false
+  await userEvent.setup().click(retry)
+  await waitFor(() =>
+    expect(
+      screen.queryByRole('button', { name: 'Retry' })
+    ).not.toBeInTheDocument()
+  )
+  expect(screen.getAllByText('prod').length).toBeGreaterThan(0)
+})
