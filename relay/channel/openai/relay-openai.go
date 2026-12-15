@@ -145,7 +145,8 @@ func OaiStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http.Re
 	}, helper.WithFirstResponsePredicate(hasOpenAIStreamOutput))
 
 	info.StreamStatus.RequireTerminal()
-	if err := helper.StreamReadErrorBeforeOutput(c, info); err != nil {
+	// The last chunk is held for usage processing but may already contain generated output.
+	if err := helper.StreamReadErrorBeforeOutput(c, info); err != nil && !hasOpenAIStreamOutput(lastStreamData) {
 		return nil, err
 	}
 

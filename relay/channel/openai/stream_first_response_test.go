@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"testing/iotest"
 	"time"
 
 	"github.com/QuantumNous/new-api/constant"
@@ -200,4 +201,46 @@ func TestOaiStreamHandler_ZeroOutputDoesNotSetFirstResponseTime(t *testing.T) {
 	require.NotNil(t, usage)
 	assert.Equal(t, 0, usage.CompletionTokens)
 	assert.False(t, info.HasSendResponse())
+}
+
+func TestOaiStreamHandler_ReadErrorWithBufferedChunk(t *testing.T) {
+	oldTimeout := constant.StreamingTimeout
+	constant.StreamingTimeout = 30
+	t.Cleanup(func() { constant.StreamingTimeout = oldTimeout })
+
+	for _, tc := range []struct {
+		name     string
+		delta    string
+		wantText bool
+	}{
+		{name: "metadata only can retry", delta: `{"role":"assistant"}`},
+		{name: "generated content is delivered", delta: `{"content":"Hello"}`, wantText: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			recorder := httptest.NewRecorder()
+			c, _ := gin.CreateTestContext(recorder)
+			c.Request = httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
+			stream := true
+			info, err := relaycommon.GenRelayInfo(c, types.RelayFormatOpenAI, &dto.GeneralOpenAIRequest{Model: "gpt-4o-mini", Stream: &stream}, nil)
+			require.NoError(t, err)
+			info.ChannelMeta = &relaycommon.ChannelMeta{UpstreamModelName: "gpt-4o-mini"}
+			info.DisablePing = true
+			chunk := fmt.Sprintf(`data: {"model":"gpt-4o-mini","choices":[{"index":0,"delta":%s}]}`+"\n\n", tc.delta)
+			body := io.MultiReader(strings.NewReader(chunk), iotest.ErrReader(io.ErrUnexpectedEOF))
+
+			usage, apiErr := OaiStreamHandler(c, info, &http.Response{Body: io.NopCloser(body)})
+
+			if tc.wantText {
+				require.Nil(t, apiErr)
+				require.NotNil(t, usage)
+				assert.Equal(t, 1, strings.Count(recorder.Body.String(), `"content":"Hello"`))
+				assert.Positive(t, usage.CompletionTokens)
+				return
+			}
+			require.NotNil(t, apiErr)
+			assert.Equal(t, types.ErrorCodeFirstStreamOutputMissing, apiErr.GetErrorCode())
+			assert.Nil(t, usage)
+			assert.Empty(t, recorder.Body.String())
+		})
+	}
 }
