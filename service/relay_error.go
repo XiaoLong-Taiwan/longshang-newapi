@@ -154,11 +154,14 @@ func ProcessChannelError(c *gin.Context, channelError types.ChannelError, err *t
 	RecordRelayErrorLog(c, channelError.ChannelId, err, relayInfo)
 }
 
-// RecordRelayErrorLog records each failed attempt when ERROR_LOG_ENABLED is on
-// and offers the saved Common Log for notification. channelId is 0 for an
-// error before channel selection.
+// RecordRelayErrorLog writes the error log of a failed relay request when
+// error logs are on, and always for a stream the upstream ended without
+// output. channelId is 0 for a request that reached no channel.
 func RecordRelayErrorLog(c *gin.Context, channelId int, err *types.NewAPIError, relayInfo *relaycommon.RelayInfo) {
-	if !constant.ErrorLogEnabled || !types.IsRecordErrorLog(err) {
+	// A stream the upstream ended without output leaves no consume log once
+	// it is refunded, so it is logged even with error logs off.
+	emptyFailure := relayInfo != nil && relayInfo.StreamStatus.EndedWithoutEvent()
+	if (!constant.ErrorLogEnabled && !emptyFailure) || !types.IsRecordErrorLog(err) {
 		return
 	}
 	userId := c.GetInt("id")
@@ -175,6 +178,9 @@ func RecordRelayErrorLog(c *gin.Context, channelId int, err *types.NewAPIError, 
 	other.SetPublic("status_code", err.StatusCode)
 	if err.UpstreamStatusCode != 0 {
 		other.SetAdmin("upstream_status_code", err.UpstreamStatusCode)
+	}
+	if emptyFailure {
+		other.SetPublic("empty_failure", true)
 	}
 	AppendRelayLogAdminInfo(c, relayInfo, other)
 	appendStreamStatus(relayInfo, other)
