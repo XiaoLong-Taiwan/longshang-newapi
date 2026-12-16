@@ -724,7 +724,7 @@ func TestResponsesWebSocketDialsNativeResponsesChannelTypes(t *testing.T) {
 
 func TestResponsesWebSocketFirstFrameFailover(t *testing.T) {
 	require.NoError(t, i18n.Init())
-	for _, scenario := range []string{"timeout", "missing frame", "upstream first token error", "upstream client gone", "downstream disconnect", "rate limited", "candidates exhausted", "stateful override", "after first frame"} {
+	for _, scenario := range []string{"timeout", "missing frame", "upstream first token error", "upstream client gone", "upstream client gone type", "downstream disconnect", "rate limited", "candidates exhausted", "stateful override", "after first frame"} {
 		t.Run(scenario, func(t *testing.T) {
 			const payload = `{"type":"response.create","model":"ws-billing","input":"replayed payload","stream_id":"planner"}`
 			const created = `{"type":"response.created","stream_id":"planner","response":{"id":"fallback_1","status":"in_progress"}}`
@@ -745,6 +745,9 @@ func TestResponsesWebSocketFirstFrameFailover(t *testing.T) {
 					_, _, _ = ws.ReadMessage()
 				case "upstream client gone":
 					assert.NoError(t, ws.WriteMessage(websocket.TextMessage, []byte(`{"type":"error","stream_id":"planner","error":{"code":"client_gone"}}`)))
+					_, _, _ = ws.ReadMessage()
+				case "upstream client gone type":
+					assert.NoError(t, ws.WriteMessage(websocket.TextMessage, []byte(`{"type":"error","stream_id":"planner","error":{"type":"client_gone","message":"upstream connection closed"}}`)))
 					_, _, _ = ws.ReadMessage()
 				case "timeout":
 					_, _, err = ws.ReadMessage()
@@ -1259,7 +1262,7 @@ func TestResponsesHTTPRetriesGatewayTimeoutStatusesAndReplaysRequest(t *testing.
 
 func TestResponsesHTTPStreamFailoverWithoutRetryBudget(t *testing.T) {
 	require.NoError(t, i18n.Init())
-	for _, scenario := range []string{"missing first output", "scanner error", "scanner error without SSE content type", "first token HTTP error", "first token SSE error", "first token cross group", "cross group disabled", "rate limited", "upstream 403", "upstream 499", "partial output", "timeout candidates exhausted", "missing candidates exhausted", "all candidates rate limited"} {
+	for _, scenario := range []string{"missing first output", "scanner error", "scanner error without SSE content type", "first token HTTP error", "first token SSE error", "client gone SSE type", "client gone SSE message", "client gone HTTP type", "client gone HTTP string", "client gone HTTP text", "partial output client gone", "first token cross group", "cross group disabled", "rate limited", "upstream 403", "upstream 499", "partial output", "timeout candidates exhausted", "missing candidates exhausted", "all candidates rate limited"} {
 		t.Run(scenario, func(t *testing.T) {
 			fixture := newResponsesWSBillingTest(t, `tier("request", fixed(0.002))`, func(*websocket.Conn, *http.Request) {})
 			oldRetries := common.RetryTimes
@@ -1325,6 +1328,26 @@ func TestResponsesHTTPStreamFailoverWithoutRetryBudget(t *testing.T) {
 					w.Header().Set("Content-Type", "text/event-stream")
 					_, _ = fmt.Fprint(w, "data: {\"type\":\"response.created\"}\n\n"+
 						"data: {\"type\":\"response.failed\",\"response\":{\"error\":{\"message\":\"no first token in 30s\"}}}\n\n")
+				case "client gone SSE type", "client gone SSE message":
+					w.Header().Set("Content-Type", "text/event-stream")
+					errorFrame := `{"type":"response.failed","response":{"error":{"type":"client_gone","message":"upstream connection closed"}}}`
+					if scenario == "client gone SSE message" {
+						errorFrame = `{"type":"response.failed","response":{"error":{"message":"stream ended: client_gone, received=0"}}}`
+					}
+					_, _ = fmt.Fprintf(w, "data: {\"type\":\"response.created\"}\n\ndata: %s\n\n", errorFrame)
+				case "client gone HTTP type", "client gone HTTP string", "client gone HTTP text":
+					w.WriteHeader(http.StatusBadRequest)
+					errorBody := `{"error":{"type":"client_gone","message":"upstream connection closed"}}`
+					if scenario == "client gone HTTP string" {
+						errorBody = `{"error":"client_gone"}`
+					} else if scenario == "client gone HTTP text" {
+						errorBody = "stream ended: client_gone, received=0"
+					}
+					_, _ = fmt.Fprint(w, errorBody)
+				case "partial output client gone":
+					w.Header().Set("Content-Type", "text/event-stream")
+					_, _ = fmt.Fprint(w, "data: {\"type\":\"response.output_text.delta\",\"delta\":\"partial\"}\n\n"+
+						"data: {\"type\":\"response.failed\",\"response\":{\"error\":{\"type\":\"client_gone\",\"message\":\"upstream connection closed\"}}}\n\n")
 				case "missing candidates exhausted":
 					w.Header().Set("Content-Type", "text/event-stream")
 					_, _ = fmt.Fprint(w, ": upstream heartbeat\n\n")
@@ -1377,7 +1400,7 @@ func TestResponsesHTTPStreamFailoverWithoutRetryBudget(t *testing.T) {
 
 			expectedFallback := int32(1)
 			switch scenario {
-			case "partial output":
+			case "partial output", "partial output client gone":
 				expectedFallback = 0
 				assert.Contains(t, string(body), "partial")
 				assert.NotContains(t, string(body), "recovered")
@@ -1400,6 +1423,10 @@ func TestResponsesHTTPStreamFailoverWithoutRetryBudget(t *testing.T) {
 			}
 			assert.Equal(t, int32(1), primaryCalls.Load())
 			assert.Equal(t, expectedFallback, fallbackCalls.Load())
+			if strings.HasPrefix(scenario, "client gone ") {
+				assert.NotContains(t, string(body), "client_gone")
+				assertResponsesWSAccounting(t, fixture, []int{1000})
+			}
 		})
 	}
 }
