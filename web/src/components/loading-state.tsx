@@ -40,8 +40,15 @@ export function LoadingState(props: LoadingStateProps) {
 
   if (props.inline) {
     return (
-      <span className={cn('inline-flex items-center gap-2', props.className)}>
-        <Loader2 className={cn(iconSize, 'animate-spin')} />
+      <span
+        role='status'
+        aria-label={props.message ?? t('Loading...')}
+        className={cn('inline-flex items-center gap-2', props.className)}
+      >
+        <Loader2
+          aria-hidden='true'
+          className={cn(iconSize, 'animate-spin motion-reduce:animate-none')}
+        />
         {props.message != null && (
           <span className='text-muted-foreground text-sm'>{props.message}</span>
         )}
@@ -51,13 +58,18 @@ export function LoadingState(props: LoadingStateProps) {
 
   return (
     <div
+      role='status'
+      aria-label={props.message ?? t('Loading...')}
       className={cn(
-        'flex min-h-[200px] flex-col items-center justify-center gap-3',
+        'bg-card flex min-h-64 flex-col items-center justify-center gap-4 rounded-xl border border-border/70 px-6 py-10 text-center',
         props.className
       )}
     >
-      <div className='animate-spin'>
-        <Loader2 className={iconSize} />
+      <div className='bg-accent text-accent-foreground flex size-12 items-center justify-center rounded-lg'>
+        <Loader2
+          aria-hidden='true'
+          className={cn(iconSize, 'animate-spin motion-reduce:animate-none')}
+        />
       </div>
       <p className='text-muted-foreground text-sm'>
         {props.message ?? t('Loading...')}

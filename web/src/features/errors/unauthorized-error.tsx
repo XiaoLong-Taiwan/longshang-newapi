@@ -26,15 +26,17 @@ export function UnauthorisedError() {
   const navigate = useNavigate()
   const { history } = useRouter()
   return (
-    <div className='h-svh'>
-      <div className='m-auto flex h-full w-full flex-col items-center justify-center gap-2'>
-        <h1 className='text-[7rem] leading-tight font-bold'>401</h1>
-        <span className='font-medium'>{t('Unauthorized Access')}</span>
+    <div className='error-page'>
+      <div className='error-page-content'>
+        <h1 className='error-page-code'>401</h1>
+        <span className='text-xl font-semibold tracking-tight'>
+          {t('Unauthorized Access')}
+        </span>
         <p className='text-muted-foreground text-center'>
           {t('Please log in with the appropriate credentials')} <br />{' '}
           {t('to access this resource.')}
         </p>
-        <div className='mt-6 flex gap-4'>
+        <div className='mt-3 flex flex-wrap justify-center gap-3'>
           <Button variant='outline' onClick={() => history.go(-1)}>
             {t('Go Back')}
           </Button>

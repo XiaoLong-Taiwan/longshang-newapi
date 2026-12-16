@@ -21,6 +21,7 @@ import { PieChart as PieChartIcon } from 'lucide-react'
 import { useEffect, useMemo, useState, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 
+import { Button } from '@/components/ui/button'
 import { IconBadge } from '@/components/ui/icon-badge'
 import { useThemeCustomization } from '@/context/theme-customization-provider'
 import { useTheme } from '@/context/theme-provider'
@@ -73,9 +74,11 @@ export function ModelCharts(props: ModelChartsProps) {
   >(null)
   const timeGranularity = props.timeGranularity ?? DEFAULT_TIME_GRANULARITY
 
-  useEffect(() => {
+  const [previousDefault, setPreviousDefault] = useState(props.defaultChartTab)
+  if (props.defaultChartTab !== previousDefault) {
+    setPreviousDefault(props.defaultChartTab)
     if (props.defaultChartTab) setActiveTab(props.defaultChartTab)
-  }, [props.defaultChartTab])
+  }
 
   useEffect(() => {
     const updateTheme = async () => {
@@ -119,8 +122,8 @@ export function ModelCharts(props: ModelChartsProps) {
   ].join('-')
 
   return (
-    <div className='overflow-hidden rounded-lg border'>
-      <div className='flex w-full flex-col gap-1.5 border-b px-3 py-2 sm:gap-3 sm:px-5 sm:py-3 lg:flex-row lg:items-center lg:justify-between'>
+    <div className='bg-card border-border/70 min-w-0 overflow-hidden rounded-xl border shadow-[var(--surface-shadow)]'>
+      <div className='bg-muted/25 flex w-full flex-col gap-1.5 border-b px-4 py-3 sm:gap-3 sm:px-5 sm:py-3 lg:flex-row lg:items-center lg:justify-between'>
         <div className='flex items-center gap-2'>
           <IconBadge tone='chart-4' size='sm'>
             <PieChartIcon />
@@ -133,9 +136,11 @@ export function ModelCharts(props: ModelChartsProps) {
           </span>
         </div>
 
-        <div className='bg-muted/60 inline-flex h-7 w-full overflow-x-auto rounded-lg border p-0.5 sm:h-8 sm:w-auto'>
+        <div className='bg-muted/60 inline-flex min-h-11 w-full overflow-x-auto rounded-lg border p-0.5 sm:min-h-10 sm:w-auto'>
           {MODEL_ANALYTICS_CHART_OPTIONS.map((tab) => (
-            <button
+            <Button
+              variant='ghost'
+              aria-pressed={activeTab === tab.value}
               key={tab.value}
               type='button'
               onClick={() => setActiveTab(tab.value)}
@@ -146,7 +151,7 @@ export function ModelCharts(props: ModelChartsProps) {
               }`}
             >
               {t(tab.labelKey)}
-            </button>
+            </Button>
           ))}
         </div>
       </div>

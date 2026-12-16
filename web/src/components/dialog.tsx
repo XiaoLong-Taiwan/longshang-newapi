@@ -84,7 +84,7 @@ export function Dialog({
         }
       >
         <DialogHeader
-          className={cn('flex-shrink-0 text-start', headerClassName)}
+          className={cn('flex-shrink-0 pr-9 text-start', headerClassName)}
         >
           <DialogTitle className={titleClassName}>{title}</DialogTitle>
           {description ? (
@@ -115,7 +115,7 @@ export function Dialog({
         {footer ? (
           <DialogFooter
             className={cn(
-              'flex-shrink-0 gap-2 sm:-mx-6 sm:-mb-6 sm:justify-end sm:p-6',
+              'flex-shrink-0 gap-2 pb-[max(1rem,env(safe-area-inset-bottom))] sm:-mx-6 sm:-mb-6 sm:justify-end sm:p-6',
               footerClassName
             )}
           >

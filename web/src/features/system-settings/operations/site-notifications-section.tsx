@@ -61,11 +61,7 @@ export function SiteNotificationsSection() {
     meta: { errorToast: false },
   })
 
-  let content = (
-    <div role='status'>
-      <LoadingState />
-    </div>
-  )
+  let content = <LoadingState />
   if (destinations.data) {
     content = <SiteNotificationsForm destinations={destinations.data} />
   } else if (destinations.isError) {

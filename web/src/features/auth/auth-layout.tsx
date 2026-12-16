@@ -19,6 +19,8 @@ For commercial licensing, please contact support@quantumnous.com
 import { Link } from '@tanstack/react-router'
 import { useTranslation } from 'react-i18next'
 
+import { LanguageSwitcher } from '@/components/language-switcher'
+import { ThemeSwitch } from '@/components/theme-switch'
 import { Skeleton } from '@/components/ui/skeleton'
 import { useSystemConfig } from '@/hooks/use-system-config'
 
@@ -31,33 +33,39 @@ export function AuthLayout({ children }: AuthLayoutProps) {
   const { systemName, logo, loading } = useSystemConfig()
 
   return (
-    <div className='relative grid h-svh max-w-none'>
-      <Link
-        to='/'
-        className='absolute top-4 left-4 z-10 flex items-center gap-2 transition-opacity hover:opacity-80 sm:top-8 sm:left-8'
-      >
-        <div className='relative h-8 w-8'>
+    <div className='public-page-glow relative flex min-h-svh max-w-none flex-col px-4'>
+      <header className='mx-auto flex w-full max-w-7xl items-center justify-between gap-3 pt-[max(1rem,env(safe-area-inset-top))] sm:pt-6'>
+        <Link
+          to='/'
+          className='flex min-h-11 min-w-0 items-center gap-2 transition-opacity hover:opacity-80'
+        >
+          <div className='relative h-8 w-8'>
+            {loading ? (
+              <Skeleton className='absolute inset-0 rounded-full' />
+            ) : (
+              <img
+                src={logo}
+                alt={t('Logo')}
+                className='h-8 w-8 rounded-full object-cover'
+              />
+            )}
+          </div>
           {loading ? (
-            <Skeleton className='absolute inset-0 rounded-full' />
+            <Skeleton className='h-6 w-24' />
           ) : (
-            <img
-              src={logo}
-              alt={t('Logo')}
-              className='h-8 w-8 rounded-full object-cover'
-            />
+            <span className='truncate text-lg font-semibold'>{systemName}</span>
           )}
+        </Link>
+        <div className='flex shrink-0 items-center gap-1'>
+          <LanguageSwitcher />
+          <ThemeSwitch />
         </div>
-        {loading ? (
-          <Skeleton className='h-6 w-24' />
-        ) : (
-          <h1 className='text-xl font-medium'>{systemName}</h1>
-        )}
-      </Link>
-      <div className='container flex items-center pt-16 sm:pt-0'>
-        <div className='mx-auto flex w-full flex-col justify-center space-y-2 px-4 py-8 sm:w-[480px] sm:p-8'>
+      </header>
+      <main className='flex flex-1 items-center justify-center py-8 pb-[max(2rem,env(safe-area-inset-bottom))] sm:py-12'>
+        <div className='bg-card border-border/70 flex w-full max-w-[460px] flex-col justify-center space-y-4 rounded-xl border px-5 py-7 shadow-[var(--surface-shadow)] sm:p-9 [&_button[type=submit]]:min-h-11 [&_input]:min-h-11'>
           {children}
         </div>
-      </div>
+      </main>
     </div>
   )
 }

@@ -108,6 +108,7 @@ For commercial licensing, please contact support@quantumnous.com
   }
   html {
     @apply overflow-x-hidden font-sans;
+    scroll-padding-top: calc(var(--app-header-height) + 1rem);
   }
   body {
     @apply bg-background text-foreground has-[div[data-variant='inset']]:bg-sidebar min-h-svh w-full;
@@ -120,6 +121,11 @@ For commercial licensing, please contact support@quantumnous.com
   /* Keep sticky headers stable while primitives lock body scrolling. */
   body[data-scroll-locked] {
     overflow: unset !important;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 3px;
   }
 
   /* Cursor pointer for buttons */
@@ -743,5 +749,36 @@ For commercial licensing, please contact support@quantumnous.com
 @media (prefers-reduced-motion: reduce) {
   .auto-group-flow-border {
     display: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    scroll-behavior: auto !important;
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+@layer components {
+  .public-page-glow {
+    background: radial-gradient(
+      ellipse at 70% 0%,
+      color-mix(in oklch, var(--primary) 9%, transparent),
+      transparent 65%
+    );
+  }
+  .error-page {
+    @apply bg-background flex min-h-svh w-full items-center justify-center overflow-y-auto px-4 py-12;
+    padding-top: max(3rem, env(safe-area-inset-top));
+    padding-bottom: max(3rem, env(safe-area-inset-bottom));
+  }
+  .error-page-content {
+    @apply bg-card border-border/70 flex w-full max-w-xl flex-col items-center gap-4 rounded-xl border px-5 py-10 text-center shadow-[var(--surface-shadow)] sm:px-10 sm:py-12;
+  }
+  .error-page-code {
+    @apply text-primary text-7xl leading-none font-semibold tracking-tight sm:text-8xl;
   }
 }

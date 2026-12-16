@@ -136,6 +136,8 @@ describe('overview setup guide', () => {
     expect(toggle).toHaveFocus()
     await user.keyboard('{Enter}')
     expect(toggle).toHaveAttribute('aria-expanded', 'true')
+    const headings = screen.getAllByRole('heading')
+    expect(headings[1]).toHaveTextContent('Usage at a glance')
     expect(
       document.getElementById(toggle.getAttribute('aria-controls') ?? '')
     ).toBeVisible()
