@@ -949,6 +949,7 @@ func TestResponsesWebSocketCancelErrorDoesNotFinishActiveRequest(t *testing.T) {
 }
 
 func TestResponsesWebSocketInitialUpstreamRejectionRefundsReservation(t *testing.T) {
+	require.NoError(t, i18n.Init())
 	for _, tc := range []struct {
 		name, upstream, wantType, wantMessage string
 		status                                int
@@ -993,7 +994,7 @@ func TestResponsesWebSocketInitialUpstreamRejectionRefundsReservation(t *testing
 			assert.Equal(t, float64(tc.status), rejection["status"])
 			rejectionError, _ := rejection["error"].(map[string]any)
 			assert.Equal(t, tc.wantType, rejectionError["type"])
-			assert.Equal(t, tc.wantMessage, rejectionError["message"])
+			assert.Equal(t, i18n.ClientErrorText(tc.wantMessage, tc.wantType, tc.status), rejectionError["message"])
 			assert.Equal(t, 2000, <-preConsumed, "the rejected request reserved quota before contacting upstream")
 			deadline := time.NewTimer(3 * time.Second)
 			defer deadline.Stop()
@@ -1055,7 +1056,7 @@ func TestClaudeResponsesFailureFixedPrice(t *testing.T) {
 			assert.Equal(t, 1, strings.Count(string(body), "event: response.failed\n"))
 			assert.NotContains(t, string(body), "[DONE]")
 			assert.NotContains(t, string(body), "backend.test")
-			assert.Equal(t, 2, strings.Count(string(body), "Network connection failed or server not responding"))
+			assert.Equal(t, 2, strings.Count(string(body), "網絡連接失敗或伺服器未回應"))
 			if tc.output {
 				var log model.Log
 				require.NoError(t, model.LOG_DB.Where("token_id = ? AND type = ?", fixture.token.Id, model.LogTypeConsume).Take(&log).Error)
@@ -1144,13 +1145,13 @@ func TestResponsesStreamOutcomesPreserveAccounting(t *testing.T) {
 					require.NoError(t, err)
 					require.NoError(t, response.Body.Close())
 					assert.Equal(t, http.StatusOK, response.StatusCode)
-					assert.Contains(t, string(body), terminal)
+					assert.Contains(t, string(body), string(common.ClientErrorJSON([]byte(terminal), 0)))
 				} else {
 					require.NoError(t, fixture.client.WriteMessage(websocket.TextMessage, []byte(`{"type":"response.create","stream_id":"planner","model":"ws-billing","input":"hi","max_output_tokens":1}`)))
 					for _, expected := range events {
 						actual, err := common.Marshal(readResponsesWSTestEvent(t, fixture.client))
 						require.NoError(t, err)
-						assert.JSONEq(t, expected, string(actual), "upstream frames must be delivered once and unchanged")
+						assert.JSONEq(t, string(common.ClientErrorJSON([]byte(expected), 0)), string(actual), "protocol fields and event order survive error translation")
 					}
 				}
 				quotas := []int{1000}
@@ -1541,7 +1542,7 @@ func TestResponsesWebSocketAmbiguousControlErrorClosesAndSettlesOnce(t *testing.
 	require.NoError(t, fixture.client.WriteMessage(websocket.TextMessage, []byte(`{"type":"response.cancel","response_id":"active"}`)))
 	body, err := common.Marshal(readResponsesWSTestEvent(t, fixture.client))
 	require.NoError(t, err)
-	assert.JSONEq(t, terminal, string(body))
+	assert.JSONEq(t, string(common.ClientErrorJSON([]byte(terminal), 0)), string(body))
 	_, _, err = fixture.client.ReadMessage()
 	// A dropped socket would read as a synthetic 1006; 1011 is the gateway's frame.
 	var closeErr *websocket.CloseError
@@ -1634,7 +1635,7 @@ func TestResponsesWebSocketCloseCodes(t *testing.T) {
 			for _, event := range tc.events {
 				actual, err := common.Marshal(readResponsesWSTestEvent(t, fixture.client))
 				require.NoError(t, err)
-				assert.JSONEq(t, event, string(actual))
+				assert.JSONEq(t, string(common.ClientErrorJSON([]byte(event), 0)), string(actual))
 			}
 			close(clientRead)
 			if tc.end != nil {
@@ -1806,7 +1807,7 @@ func TestResponsesWebSocketForwardsErrorForOtherResponseWithoutEndingRequest(t *
 	assert.Equal(t, "response.created", readResponsesWSTestEvent(t, fixture.client)["type"])
 	stray, err := common.Marshal(readResponsesWSTestEvent(t, fixture.client))
 	require.NoError(t, err)
-	assert.JSONEq(t, strayError, string(stray))
+	assert.JSONEq(t, string(common.ClientErrorJSON([]byte(strayError), 0)), string(stray))
 	assert.Equal(t, "response.completed", readResponsesWSTestEvent(t, fixture.client)["type"])
 	fixture.closeAndWait(t)
 	assertResponsesWSAccounting(t, fixture, []int{1000})

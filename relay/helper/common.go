@@ -389,6 +389,7 @@ func WssError(c *gin.Context, ws *websocket.Conn, openaiError types.OpenAIError)
 	if ws == nil {
 		return
 	}
+	openaiError.Message = common.TranslateClientError(openaiError.Message, fmt.Sprint(openaiError.Code), 0)
 	errorObj := &dto.RealtimeEvent{
 		Type:    "error",
 		EventId: GetLocalRealtimeID(c),

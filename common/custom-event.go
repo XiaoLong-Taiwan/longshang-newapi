@@ -73,6 +73,9 @@ func writeData(w stringWriter, data any) error {
 }
 
 func (r CustomEvent) Render(w http.ResponseWriter) error {
+	if data, ok := r.Data.(string); ok {
+		r.Data = ClientErrorEvent(data)
+	}
 	r.WriteContentType(w)
 	return encode(w, r)
 }
