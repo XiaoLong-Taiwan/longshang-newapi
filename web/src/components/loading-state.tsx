@@ -59,6 +59,7 @@ export function LoadingState(props: LoadingStateProps) {
   return (
     <div
       role='status'
+      aria-label={props.message ?? t('Loading...')}
       className={cn(
         'bg-card flex min-h-64 flex-col items-center justify-center gap-4 rounded-xl border border-border/70 px-6 py-10 text-center',
         props.className

@@ -48,6 +48,7 @@ export function ErrorState(props: ErrorStateProps) {
   return (
     <FadeIn>
       <Empty
+        role='alert'
         className={cn(
           'bg-card min-h-64 border border-border/70',
           props.className
@@ -55,7 +56,7 @@ export function ErrorState(props: ErrorStateProps) {
       >
         <EmptyHeader>
           <EmptyMedia variant='icon' className='bg-destructive/10'>
-            <Icon className='text-destructive size-6' />
+            <Icon aria-hidden='true' className='text-destructive size-6' />
           </EmptyMedia>
           <EmptyTitle>
             {props.title ?? t('Oops! Something went wrong')}

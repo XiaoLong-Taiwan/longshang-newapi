@@ -25,6 +25,7 @@ import {
   PricingToolbar,
   type PricingToolbarProps,
 } from '../components/pricing-toolbar'
+import { SearchBar } from '../components/search-bar'
 import { filterByQuotaType } from '../lib/filters'
 import type { PricingModel } from '../types'
 
@@ -62,6 +63,24 @@ function toolbarProps(): PricingToolbarProps {
 }
 
 describe('pricing controls', () => {
+  it('focuses model search with Ctrl K and clears a long query with its named action', async () => {
+    const user = userEvent.setup()
+    const clear = vi.fn()
+    render(
+      <SearchBar
+        value='a very long model name with a provider and endpoint'
+        onChange={vi.fn()}
+        onClear={clear}
+      />
+    )
+    const search = screen.getByRole('searchbox', { name: 'Search models' })
+    await user.keyboard('{Control>}k{/Control}')
+    expect(search).toHaveFocus()
+    expect(search).toHaveClass('min-w-0', 'h-12')
+    await user.click(screen.getByRole('button', { name: 'Clear search' }))
+    expect(clear).toHaveBeenCalledOnce()
+  })
+
   it.each<{
     name: string
     pricing: Partial<PricingModel>

@@ -139,7 +139,7 @@ function ApiKeysMobileList({
           >
             <div className='flex items-start justify-between gap-3'>
               <div className='min-w-0'>
-                <div className='text-sm leading-5 font-semibold break-words'>
+                <div className='text-sm leading-6 font-semibold break-words'>
                   {apiKey.name}
                 </div>
               </div>
@@ -176,8 +176,8 @@ function ApiKeysMobileList({
               <IpRestrictionsCell apiKey={apiKey} detailsTrigger='click' />
             </div>
 
-            <div className='border-border/70 grid grid-cols-3 items-start gap-3 border-t pt-3'>
-              <div className='col-span-2 min-w-0'>
+            <div className='border-border/70 grid grid-cols-1 items-start gap-3 border-t pt-3 min-[400px]:grid-cols-3'>
+              <div className='min-w-0 min-[400px]:col-span-2'>
                 <ApiKeyActivityCell
                   apiKey={apiKey}
                   now={now}
@@ -347,7 +347,7 @@ export function ApiKeysTable() {
             aria-label={t('Filter by API key...')}
             value={tokenFilterInput}
             onChange={(e) => setTokenFilterInput(e.target.value)}
-            className='w-full sm:w-50 lg:w-60'
+            className='min-h-11 w-full sm:w-50 lg:w-60'
           />
         ),
         filters: [

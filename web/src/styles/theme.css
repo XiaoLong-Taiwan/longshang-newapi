@@ -96,6 +96,7 @@ For commercial licensing, please contact support@quantumnous.com
 }
 
 :root {
+  color-scheme: light;
   --radius: 18px;
   --app-header-height: 3.75rem;
   /* Static build-channel fallback consumed when JS hasn't booted yet. */
@@ -104,13 +105,13 @@ For commercial licensing, please contact support@quantumnous.com
    * saved preference. Explicit Sans selects Public Sans in theme-presets.css. */
   --font-ui-sans: sans-serif;
   --font-body: var(--font-ui-sans);
-  --background: #f6f7f5;
+  --background: #f7f8f7;
   --foreground: #26352f;
   --card: #ffffff;
   --card-foreground: #26352f;
   --popover: #ffffff;
   --popover-foreground: #26352f;
-  --primary: #426b59;
+  --primary: #35634f;
   --primary-foreground: #ffffff;
   --secondary: #edf2ee;
   --secondary-foreground: #354e41;
@@ -185,11 +186,11 @@ For commercial licensing, please contact support@quantumnous.com
      the built-in dark theme. */
   color-scheme: dark;
   /* Soft charcoal surfaces paired with a muted sage accent. */
-  --background: #1b211e;
+  --background: #171d1a;
   --foreground: #e7eee8;
-  --card: #242c27;
+  --card: #202923;
   --card-foreground: #e7eee8;
-  --popover: #2a332d;
+  --popover: #27312a;
   --popover-foreground: #e7eee8;
   --primary: #a2c5ac;
   --primary-foreground: #1d3325;

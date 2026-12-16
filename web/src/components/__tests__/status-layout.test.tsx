@@ -49,6 +49,7 @@ describe('shared status presentation', () => {
   it('keeps retry keyboard accessible inside the error panel', async () => {
     const retry = vi.fn()
     render(<ErrorState description='Unable to load data' onRetry={retry} />)
+    expect(screen.getByRole('alert')).toHaveTextContent('Unable to load data')
     const button = screen.getByRole('button', { name: 'Retry' })
     await userEvent.tab()
     expect(button).toHaveFocus()
@@ -61,6 +62,7 @@ describe('shared status presentation', () => {
     (inline) => {
       render(<LoadingState inline={inline} message='Loading API keys' />)
       const status = screen.getByRole('status')
+      expect(status).toHaveAccessibleName('Loading API keys')
       if (inline) expect(status).toHaveAccessibleName('Loading API keys')
       else expect(status).toHaveTextContent('Loading API keys')
       expect(status.querySelector('svg')).toHaveAttribute('aria-hidden', 'true')

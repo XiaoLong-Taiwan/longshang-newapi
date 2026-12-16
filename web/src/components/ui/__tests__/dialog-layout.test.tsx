@@ -65,6 +65,23 @@ describe('dialog viewport layout', () => {
     expect(onConfirm).toHaveBeenCalledOnce()
   })
 
+  test('Escape closes the popup and restores focus to its trigger', async () => {
+    const user = userEvent.setup()
+    render(
+      <Dialog title='Model settings' trigger={<Button>Open settings</Button>}>
+        <p>Settings content</p>
+      </Dialog>
+    )
+    const trigger = screen.getByRole('button', { name: 'Open settings' })
+    await user.click(trigger)
+    expect(
+      await screen.findByRole('dialog', { name: 'Model settings' })
+    ).toBeVisible()
+    expect(screen.getByRole('button', { name: 'Close' })).toHaveClass('size-10')
+    await user.keyboard('{Escape}')
+    expect(trigger).toHaveFocus()
+  })
+
   test('unwrapped dialogs bound and scroll long content within the visible viewport', () => {
     render(
       <DialogRoot open>

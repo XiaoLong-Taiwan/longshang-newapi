@@ -55,7 +55,7 @@ export function EmptyState(props: EmptyStateProps) {
       >
         <EmptyHeader>
           <EmptyMedia variant='icon'>
-            <Icon className='size-6' />
+            <Icon aria-hidden='true' className='size-6' />
           </EmptyMedia>
           <EmptyTitle>{props.title ?? t('No Data')}</EmptyTitle>
           {props.description != null && (
