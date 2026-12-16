@@ -172,6 +172,9 @@ func (b *firstStreamOutputBody) Close() error {
 
 // FirstStreamFrameError classifies upstream startup errors before output is released.
 func FirstStreamFrameError(event, data string) *types.NewAPIError {
+	if service.IsUpstreamStreamDisconnectPayload(event, data) {
+		return types.NewErrorWithStatusCode(errors.New("upstream stream disconnected before output"), types.ErrorCodeFirstStreamOutputMissing, http.StatusBadGateway)
+	}
 	chunk := gjson.Parse(data)
 	if kind := chunk.Get("type").Str; kind != "" {
 		event = kind
@@ -180,14 +183,6 @@ func FirstStreamFrameError(event, data string) *types.NewAPIError {
 	switch event {
 	case "error", "response.error", "response.failed", "response.incomplete":
 		paths = append(paths, "message")
-		if service.IsUpstreamStreamDisconnectCode(chunk.Get("code").Str) {
-			return types.NewErrorWithStatusCode(errors.New("upstream stream disconnected before output"), types.ErrorCodeFirstStreamOutputMissing, http.StatusBadGateway)
-		}
-	}
-	for _, path := range []string{"error.code", "response.error.code"} {
-		if service.IsUpstreamStreamDisconnectCode(chunk.Get(path).Str) {
-			return types.NewErrorWithStatusCode(errors.New("upstream stream disconnected before output"), types.ErrorCodeFirstStreamOutputMissing, http.StatusBadGateway)
-		}
 	}
 	for _, path := range paths {
 		if service.IsUpstreamFirstStreamTimeoutMessage(chunk.Get(path).Str) {

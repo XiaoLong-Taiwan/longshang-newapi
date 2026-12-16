@@ -14,6 +14,7 @@ import (
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/relaykit/dto"
+	"github.com/QuantumNous/new-api/web"
 )
 
 const (
@@ -42,12 +43,24 @@ func Init() error {
 
 		// Load embedded translation files
 		files := []string{"locales/zh-CN.yaml", "locales/zh-TW.yaml", "locales/en.yaml"}
+		messages := make(map[string]map[string]string)
 		for _, file := range files {
 			_, err := bundle.LoadMessageFileFS(localeFS, file)
 			if err != nil {
 				initErr = err
 				return
 			}
+			data, readErr := localeFS.ReadFile(file)
+			if readErr != nil {
+				initErr = readErr
+				return
+			}
+			var texts map[string]string
+			if initErr = yaml.Unmarshal(data, &texts); initErr != nil {
+				return
+			}
+			lang := strings.TrimSuffix(strings.TrimPrefix(file, "locales/"), ".yaml")
+			messages[lang] = texts
 		}
 
 		// Pre-create localizers for supported languages
@@ -57,6 +70,16 @@ func Init() error {
 
 		// Set the TranslateMessage function in common package
 		common.TranslateMessage = T
+		var consoleLocale struct {
+			Translation map[string]string `json:"translation"`
+		}
+		if initErr = common.Unmarshal(web.TraditionalChineseMessages, &consoleLocale); initErr != nil {
+			return
+		}
+		clientConsoleMessages = consoleLocale.Translation
+		common.TranslateClientMessage = ClientMessageText
+		loadClientErrorTemplates(messages)
+		common.TranslateClientError = ClientErrorText
 	})
 	return initErr
 }

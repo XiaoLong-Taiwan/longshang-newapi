@@ -682,7 +682,7 @@ export function prepareRequest(ctx, req) {
 		"cookie":            {effect: `{type: "header.patch", remove: ["Cookie"]}`, message: "is protected"},
 		"credential header": {effect: `{type: "header.patch", set: {"X-Account": "other"}}`, message: "is protected"},
 		"failed test":       {effect: `{type: "json.patch", ops: [{op: "test", path: "/model", value: "other"}]}, {type: "header.patch", set: {"X-Beta": "1"}}`, message: "test failed"},
-		"unknown effect":    {effect: `{type: "body.replace", body: "x"}`, message: "is not supported"},
+		"unknown effect":    {effect: `{type: "body.replace", body: "x"}`, message: "目前不支援"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			harness := newRelayHarness(t)
@@ -1144,7 +1144,7 @@ func TestPluginConverterMapsVendorErrors(t *testing.T) {
 			outcome := harness.post(t, protocol.path, protocol.body)
 
 			assert.Equal(t, http.StatusTooManyRequests, outcome.status, outcome.body)
-			assert.Contains(t, outcome.body, "too many requests")
+			assert.Contains(t, outcome.body, "請求過於頻繁")
 			assert.Contains(t, outcome.body, protocol.format, "the error comes in the client's protocol")
 			assert.Len(t, harness.upstream.captured(), 1)
 			assert.Zero(t, outcome.quota, "an error reply is refunded")

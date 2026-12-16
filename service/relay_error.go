@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
@@ -17,6 +18,7 @@ import (
 
 	"github.com/bytedance/gopkg/util/gopool"
 	"github.com/gin-gonic/gin"
+	"github.com/tidwall/gjson"
 )
 
 func IsFirstStreamOutputTimeout(err *types.NewAPIError) bool {
@@ -41,6 +43,61 @@ func IsUpstreamFirstStreamTimeoutMessage(message string) bool {
 // IsUpstreamStreamDisconnectCode matches transport failures reported by the provider.
 func IsUpstreamStreamDisconnectCode(code string) bool {
 	return strings.EqualFold(code, "scanner_error") || strings.EqualFold(code, "client_gone")
+}
+
+// IsUpstreamStreamDisconnectPayload reads provider error fields before any output is sent.
+// Generated content is never searched for transport error names.
+func IsUpstreamStreamDisconnectPayload(event, data string) bool {
+	chunk := gjson.Parse(data)
+	errorEvent := event == "error"
+	if kind := chunk.Get("type").Str; kind != "" {
+		event = kind
+	}
+	if IsUpstreamStreamDisconnectCode(event) {
+		return true
+	}
+	for _, path := range []string{"error.code", "error.type", "response.error.code", "response.error.type"} {
+		if IsUpstreamStreamDisconnectCode(chunk.Get(path).Str) {
+			return true
+		}
+	}
+	paths := []string{"error.message", "error", "error_msg", "response.error.message"}
+	switch event {
+	case "error", "response.error", "response.failed", "response.incomplete":
+		errorEvent = true
+	}
+	if errorEvent {
+		if IsUpstreamStreamDisconnectCode(chunk.Get("code").Str) {
+			return true
+		}
+		paths = append(paths, "message")
+	}
+	for _, path := range paths {
+		if IsUpstreamStreamDisconnectMessage(chunk.Get(path).Str) {
+			return true
+		}
+	}
+	if errorEvent {
+		if chunk.Type == gjson.String {
+			return IsUpstreamStreamDisconnectMessage(chunk.Str)
+		}
+		if !gjson.Valid(data) {
+			return IsUpstreamStreamDisconnectMessage(data)
+		}
+	}
+	return false
+}
+
+// IsUpstreamStreamDisconnectMessage matches complete error names in provider diagnostics.
+func IsUpstreamStreamDisconnectMessage(message string) bool {
+	for token := range strings.FieldsFuncSeq(message, func(r rune) bool {
+		return !unicode.IsLetter(r) && !unicode.IsDigit(r) && r != '_'
+	}) {
+		if IsUpstreamStreamDisconnectCode(token) {
+			return true
+		}
+	}
+	return false
 }
 
 // DecideStreamFailover 僅處理尚未寫出業務回應的串流請求。

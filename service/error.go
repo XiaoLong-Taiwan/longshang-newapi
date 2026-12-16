@@ -95,6 +95,9 @@ func RelayErrorHandler(ctx context.Context, resp *http.Response, showBodyWhenFai
 	}
 	var errResponse dto.GeneralErrorResponse
 	responseBodyText := string(responseBody)
+	if resp.StatusCode >= http.StatusBadRequest && IsUpstreamStreamDisconnectPayload("error", responseBodyText) {
+		return types.NewErrorWithStatusCode(errors.New("upstream stream disconnected before output"), types.ErrorCodeFirstStreamOutputMissing, http.StatusBadGateway)
+	}
 	responseBodyPreview := common.LocalLogPreview(responseBodyText)
 	buildErrWithBody := func(message string) error {
 		if message == "" {
