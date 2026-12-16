@@ -19,7 +19,6 @@ For commercial licensing, please contact support@quantumnous.com
 import { useQuery } from '@tanstack/react-query'
 import { getRouteApi } from '@tanstack/react-router'
 import { flexRender, type Table as TanstackTable } from '@tanstack/react-table'
-import { Database } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -30,14 +29,8 @@ import {
   useDebouncedColumnFilter,
   useDataTable,
 } from '@/components/data-table'
+import { EmptyState } from '@/components/empty-state'
 import { StatusBadge } from '@/components/status-badge'
-import {
-  Empty,
-  EmptyDescription,
-  EmptyHeader,
-  EmptyMedia,
-  EmptyTitle,
-} from '@/components/ui/empty'
 import { Input } from '@/components/ui/input'
 import { Skeleton } from '@/components/ui/skeleton'
 import { useTableUrlState } from '@/hooks/use-table-url-state'
@@ -81,7 +74,7 @@ function ApiKeysMobileSkeleton() {
       {API_KEYS_MOBILE_SKELETON_IDS.map((id) => (
         <div
           key={id}
-          className='border-border/60 bg-card space-y-2 rounded-xl border p-3.5'
+          className='border-border/60 bg-card space-y-3 rounded-xl border p-4 shadow-[var(--surface-shadow)] sm:p-5'
         >
           <div className='flex items-center justify-between'>
             <Skeleton className='h-4 w-32' />
@@ -114,21 +107,13 @@ function ApiKeysMobileList({
 
   if (!rows.length) {
     return (
-      <div className='rounded-lg border p-8'>
-        <Empty className='border-none p-0'>
-          <EmptyHeader>
-            <EmptyMedia variant='icon'>
-              <Database className='size-6' />
-            </EmptyMedia>
-            <EmptyTitle>{t('No API Keys Found')}</EmptyTitle>
-            <EmptyDescription>
-              {t(
-                'No API keys available. Create your first API key to get started.'
-              )}
-            </EmptyDescription>
-          </EmptyHeader>
-        </Empty>
-      </div>
+      <EmptyState
+        bordered
+        title={t('No API Keys Found')}
+        description={t(
+          'No API keys available. Create your first API key to get started.'
+        )}
+      />
     )
   }
 
@@ -148,7 +133,7 @@ function ApiKeysMobileList({
           <div
             key={row.id}
             className={cn(
-              'border-border/60 bg-card min-w-0 space-y-2 rounded-xl border p-3.5 text-xs leading-4',
+              'border-border/60 bg-card min-w-0 space-y-3 rounded-xl border p-4 shadow-[var(--surface-shadow)] sm:p-5 text-xs leading-4',
               isDisabledApiKeyRow(apiKey) && DISABLED_ROW_MOBILE
             )}
           >
@@ -191,7 +176,7 @@ function ApiKeysMobileList({
               <IpRestrictionsCell apiKey={apiKey} detailsTrigger='click' />
             </div>
 
-            <div className='grid grid-cols-3 items-start gap-3 border-t pt-2'>
+            <div className='border-border/70 grid grid-cols-3 items-start gap-3 border-t pt-3'>
               <div className='col-span-2 min-w-0'>
                 <ApiKeyActivityCell
                   apiKey={apiKey}
@@ -340,6 +325,8 @@ export function ApiKeysTable() {
 
   return (
     <DataTablePage
+      className='gap-4 sm:gap-4'
+      tableClassName='bg-card rounded-xl border-border/80 shadow-[var(--surface-shadow)]'
       table={table}
       columns={columns}
       isLoading={isLoading}
@@ -351,6 +338,7 @@ export function ApiKeysTable() {
       skeletonKeyPrefix='api-keys-skeleton'
       applyHeaderSize
       toolbarProps={{
+        className: 'bg-card rounded-xl border border-border/70 p-3 sm:p-4',
         searchPlaceholder: t('Filter by name...'),
         searchDebounceMs: 500,
         additionalSearch: (

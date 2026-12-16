@@ -58,7 +58,6 @@ import {
   THEME_PRESETS,
   type ThemeFont,
   type ThemePreset,
-  type ThemeRadius,
   type ThemeScale,
 } from '@/lib/theme-customization'
 import { cn } from '@/lib/utils'
@@ -379,70 +378,18 @@ function FontConfig() {
   )
 }
 
-const RADIUS_OPTIONS: {
-  value: ThemeRadius
-  label: string
-  // CSS border-radius value used to render the visual preview corner.
-  preview: string
-}[] = [
-  { value: 'default', label: 'Auto', preview: '1rem' },
-  { value: 'none', label: '0', preview: '0' },
-  { value: 'sm', label: '0.3', preview: '0.3rem' },
-  { value: 'md', label: '0.5', preview: '0.5rem' },
-  { value: 'lg', label: '0.75', preview: '0.75rem' },
-  { value: 'xl', label: '1.0', preview: '1rem' },
-]
-
 function RadiusConfig() {
   const { t } = useTranslation()
-  const { defaults, customization, setRadius } = useThemeCustomization()
   return (
     <div>
-      <SectionTitle
-        title={t('Border radius')}
-        showReset={customization.radius !== defaults.radius}
-        onReset={() => setRadius(defaults.radius)}
-      />
-      <Radio
-        value={customization.radius}
-        onValueChange={(v) => setRadius(v as ThemeRadius)}
-        className='grid w-full grid-cols-6 gap-2'
-        aria-label={t('Select border radius')}
-      >
-        {RADIUS_OPTIONS.map((option) => (
-          <Item
-            key={option.value}
-            value={option.value}
-            className='group flex flex-col items-stretch outline-none'
-            aria-label={
-              option.value === 'default' ? t('System default') : option.label
-            }
-          >
-            <div
-              className={cn(
-                'ring-border relative h-12 rounded-md ring-[1px] transition',
-                'group-data-checked:ring-primary group-data-checked:shadow-md',
-                'group-focus-visible:ring-2',
-                'group-hover:ring-primary/60'
-              )}
-            >
-              <CircleCheck
-                className={cn(
-                  'fill-primary absolute top-0 right-0 z-10 size-5 translate-x-1/2 -translate-y-1/2 stroke-white',
-                  'group-data-unchecked:hidden'
-                )}
-                aria-hidden='true'
-              />
-              <span
-                aria-hidden='true'
-                className='border-foreground/70 absolute top-2.5 left-2.5 size-3.5 border-t-[1.5px] border-l-[1.5px]'
-                style={{ borderTopLeftRadius: option.preview }}
-              />
-            </div>
-            <div className='mt-1.5 text-center text-xs'>{option.label}</div>
-          </Item>
-        ))}
-      </Radio>
+      <SectionTitle title={t('Border radius')} />
+      <div className='bg-muted text-foreground inline-flex items-center gap-3 rounded-lg border px-4 py-3'>
+        <span
+          aria-hidden='true'
+          className='size-5 rounded-tl-lg border-t-2 border-l-2 border-current'
+        />
+        <span className='text-sm font-medium'>18px</span>
+      </div>
     </div>
   )
 }

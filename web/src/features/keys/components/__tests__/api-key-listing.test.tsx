@@ -83,6 +83,8 @@ function QuotaTable(props: { apiKey: ApiKey }) {
   const columns = useApiKeysColumns(now).filter(
     (column) => column.id === 'quota'
   )
+  // This test fixture renders TanStack Table directly without React Compiler.
+  // eslint-disable-next-line react/incompatible-library
   const table = useReactTable({
     columns,
     data: [props.apiKey],
@@ -715,4 +717,21 @@ it('keeps mobile quota readable and opens complete model and IP restrictions by 
   details = await screen.findByRole('dialog')
   expect(within(details).getByText('192.0.2.1')).toBeVisible()
   expect(within(details).getByText('2001:db8::1')).toBeVisible()
+})
+
+it('keeps a long key name and quota details inside the mobile card', async () => {
+  const matchMedia = window.matchMedia.bind(window)
+  vi.spyOn(window, 'matchMedia').mockImplementation((query) => ({
+    ...matchMedia(query),
+    matches: query === '(max-width: 640px)' || matchMedia(query).matches,
+  }))
+  const name = 'production-client-'.repeat(20)
+  await renderKeysPage(1, { name })
+  const title = screen.getByText(name)
+  expect(title).toHaveClass('break-words')
+  expect(title.parentElement).toHaveClass('min-w-0')
+  expect(title.closest('.bg-card')).toHaveClass('rounded-xl', 'min-w-0', 'p-4')
+  expect(screen.getByText('Expires')).toBeInTheDocument()
+  expect(screen.getByRole('progressbar')).toHaveAttribute('aria-valuenow', '40')
+  expect(screen.getByRole('button', { name: 'Disable' })).toBeEnabled()
 })

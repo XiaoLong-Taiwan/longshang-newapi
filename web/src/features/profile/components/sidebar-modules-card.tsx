@@ -229,7 +229,7 @@ export function SidebarModulesCard() {
 
   return (
     <Card data-card-hover='false' className='gap-0 overflow-hidden py-0'>
-      <CardHeader className='border-b p-3 !pb-3 sm:p-5 sm:!pb-5'>
+      <CardHeader className='border-b p-5 !pb-5 sm:p-6 sm:!pb-6'>
         <div className='flex items-center gap-3'>
           <IconBadge tone='info' size='title'>
             <LayoutDashboard />
@@ -244,7 +244,7 @@ export function SidebarModulesCard() {
           </div>
         </div>
       </CardHeader>
-      <CardContent className='space-y-4 p-3 sm:space-y-5 sm:p-5'>
+      <CardContent className='space-y-4 p-5 sm:space-y-5 sm:p-6'>
         {visibleSectionDefs.map((section) => {
           const sectionEnabled = config[section.key]?.enabled !== false
           return (
