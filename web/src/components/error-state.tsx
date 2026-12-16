@@ -47,9 +47,14 @@ export function ErrorState(props: ErrorStateProps) {
 
   return (
     <FadeIn>
-      <Empty className={cn('min-h-[300px]', props.className)}>
+      <Empty
+        className={cn(
+          'bg-card min-h-64 border border-border/70',
+          props.className
+        )}
+      >
         <EmptyHeader>
-          <EmptyMedia variant='icon'>
+          <EmptyMedia variant='icon' className='bg-destructive/10'>
             <Icon className='text-destructive size-6' />
           </EmptyMedia>
           <EmptyTitle>
