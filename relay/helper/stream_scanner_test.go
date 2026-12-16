@@ -635,6 +635,27 @@ func TestStreamScannerHandler_StreamStatus_Timeout(t *testing.T) {
 	assert.False(t, info.StreamStatus.IsNormalEnd())
 }
 
+func TestStreamCancellationEndReasonClassifiesTimeoutRace(t *testing.T) {
+	deadline := time.Unix(100, 0)
+	for _, test := range []struct {
+		name                     string
+		received, receivedBefore int
+		now                      time.Time
+		wantReason               relaycommon.StreamEndReason
+		wantError                error
+	}{
+		{name: "deadline after no output", now: deadline.Add(time.Nanosecond), wantReason: relaycommon.StreamEndReasonTimeout, wantError: context.DeadlineExceeded},
+		{name: "client leaves before deadline", now: deadline.Add(-time.Nanosecond), wantReason: relaycommon.StreamEndReasonClientGone, wantError: context.Canceled},
+		{name: "client leaves after output", received: 1, now: deadline.Add(time.Second), wantReason: relaycommon.StreamEndReasonClientGone, wantError: context.Canceled},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			reason, err := streamCancellationEndReason(test.received, test.receivedBefore, deadline, test.now)
+			assert.Equal(t, test.wantReason, reason)
+			assert.ErrorIs(t, err, test.wantError)
+		})
+	}
+}
+
 func TestStreamScannerHandler_StreamStatus_SoftErrors(t *testing.T) {
 	t.Parallel()
 

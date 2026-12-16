@@ -144,6 +144,13 @@ type streamScannerConfig struct {
 	isFirstResponse func(data string) bool
 }
 
+func streamCancellationEndReason(received, receivedBefore int, deadline, now time.Time) (relaycommon.StreamEndReason, error) {
+	if received == receivedBefore && !now.Before(deadline) {
+		return relaycommon.StreamEndReasonTimeout, context.DeadlineExceeded
+	}
+	return relaycommon.StreamEndReasonClientGone, context.Canceled
+}
+
 // WithFirstResponsePredicate delays info.SetFirstResponseTime until a
 // non-[DONE] SSE data frame satisfies pred. A nil predicate preserves the
 // default behavior of recording the first non-[DONE] data frame.
@@ -184,6 +191,7 @@ func StreamScannerHandler(c *gin.Context, resp *http.Response, info *relaycommon
 	ctx, cancel := context.WithCancel(context.Background())
 
 	streamingTimeout := time.Duration(constant.StreamingTimeout) * time.Second
+	streamDeadline := time.Now().Add(streamingTimeout)
 
 	var (
 		stopChan    = make(chan bool, 3) // 增加缓冲区避免阻塞
@@ -400,13 +408,21 @@ func StreamScannerHandler(c *gin.Context, resp *http.Response, info *relaycommon
 	// 主循环等待完成或超时
 	select {
 	case <-ticker.C:
-		info.StreamStatus.SetEndReason(relaycommon.StreamEndReasonTimeout, nil)
+		info.StreamStatus.SetEndReason(relaycommon.StreamEndReasonTimeout, context.DeadlineExceeded)
 	case <-stopChan:
 		// EndReason already set by the goroutine that triggered stopChan
 	case <-c.Request.Context().Done():
-		// 客户端断开：立即 cleanup 关闭上游 resp.Body，解除 scanner 阻塞并让上游停止生成，
-		// 避免为已放弃的请求继续消费上游 token。
-		info.StreamStatus.SetEndReason(relaycommon.StreamEndReasonClientGone, c.Request.Context().Err())
+		// A client cancellation racing the no-output deadline must remain a
+		// timeout. Reverse proxies and SDKs commonly cancel their request just
+		// after the gateway's first-output budget expires, and classifying that
+		// race as client_gone hides the retryable upstream failure.
+		reason, reasonErr := streamCancellationEndReason(info.ReceivedResponseCount, receivedBefore, streamDeadline, time.Now())
+		if reason == relaycommon.StreamEndReasonClientGone {
+			// 客户端断开：立即 cleanup 关闭上游 resp.Body，解除 scanner 阻塞并让上游停止生成，
+			// 避免为已放弃的请求继续消费上游 token。
+			reasonErr = c.Request.Context().Err()
+		}
+		info.StreamStatus.SetEndReason(reason, reasonErr)
 	}
 
 	cleanup()
@@ -422,10 +438,16 @@ func StreamScannerHandler(c *gin.Context, resp *http.Response, info *relaycommon
 		errors.Is(info.StreamStatus.EndError, context.Canceled) && !info.StreamStatus.HasErrors() {
 		info.StreamStatus.EndReason = relaycommon.StreamEndReasonDone
 		info.StreamStatus.EndError = nil
-	} else if clientErr != nil && (info.StreamStatus.EndReason == relaycommon.StreamEndReasonScannerErr ||
-		info.StreamStatus.EndReason == relaycommon.StreamEndReasonEOF) {
-		info.StreamStatus.EndReason = relaycommon.StreamEndReasonClientGone
-		info.StreamStatus.EndError = clientErr
+	} else if clientErr != nil {
+		reason, reasonErr := streamCancellationEndReason(info.ReceivedResponseCount, receivedBefore, streamDeadline, time.Now())
+		if reason == relaycommon.StreamEndReasonTimeout {
+			info.StreamStatus.EndReason = reason
+			info.StreamStatus.EndError = reasonErr
+		} else if info.StreamStatus.EndReason == relaycommon.StreamEndReasonScannerErr ||
+			info.StreamStatus.EndReason == relaycommon.StreamEndReasonEOF {
+			info.StreamStatus.EndReason = relaycommon.StreamEndReasonClientGone
+			info.StreamStatus.EndError = clientErr
+		}
 	}
 	if info.StreamStatus.EndReason == relaycommon.StreamEndReasonClientGone {
 		logger.LogInfo(c, common.LogText("stream client disconnected: %s, received=%d", info.StreamStatus.Summary(), info.ReceivedResponseCount))
