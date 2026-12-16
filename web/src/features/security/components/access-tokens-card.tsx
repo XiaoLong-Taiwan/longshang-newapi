@@ -17,7 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { KeyRound, Plus } from 'lucide-react'
-import { useMemo, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { ConfirmDialog } from '@/components/confirm-dialog'
@@ -89,7 +89,11 @@ export function AccessTokensCard() {
     [catalog]
   )
   const atLimit = !!list && !!catalog && list.items.length >= catalog.max_tokens
-  const now = Date.now()
+  const [now, setNow] = useState(() => Date.now())
+  useEffect(() => {
+    const intervalId = window.setInterval(() => setNow(Date.now()), 30_000)
+    return () => window.clearInterval(intervalId)
+  }, [])
 
   const confirmRevoke = async () => {
     const target = revokeTarget
@@ -101,20 +105,14 @@ export function AccessTokensCard() {
 
   let content: ReactNode
   if (access.list.isPending) {
-    content = (
-      <div role='status'>
-        <LoadingState size='sm' className='min-h-24' />
-      </div>
-    )
+    content = <LoadingState size='sm' className='min-h-24' />
   } else if (access.list.isError || !list) {
     content = (
-      <div role='alert'>
-        <ErrorState
-          className='min-h-40'
-          title={t('Failed to load access tokens')}
-          onRetry={() => void access.list.refetch()}
-        />
-      </div>
+      <ErrorState
+        className='min-h-40'
+        title={t('Failed to load access tokens')}
+        onRetry={() => void access.list.refetch()}
+      />
     )
   } else {
     const legacy = list.legacy
