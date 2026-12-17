@@ -38,26 +38,26 @@ type TooltipLineItem = {
 }
 
 const CHART_COLORS = [
-  '#666666',
-  '#aaaaaa',
-  '#858585',
-  '#b8b8b8',
-  '#757575',
-  '#999999',
-  '#5c5c5c',
-  '#adadad',
-  '#8f8f8f',
-  '#7b7b7b',
-  '#a3a3a3',
-  '#626262',
-  '#b3b3b3',
-  '#808080',
-  '#949494',
-  '#6d6d6d',
-  '#a8a8a8',
-  '#898989',
-  '#bdbdbd',
-  '#717171',
+  '#2563eb',
+  '#0f766e',
+  '#d97706',
+  '#16a34a',
+  '#7c3aed',
+  '#ca8a04',
+  '#475569',
+  '#a78bfa',
+  '#0d9488',
+  '#db2777',
+  '#93c5fd',
+  '#2dd4bf',
+  '#fbbf24',
+  '#94a3b8',
+  '#c4b5fd',
+  '#ddd6fe',
+  '#5eead4',
+  '#99f6e4',
+  '#f9a8d4',
+  '#fbcfe8',
 ]
 
 export function getDashboardChartColors(domainLength: number): string[] {
@@ -287,7 +287,7 @@ export function processChartData(
   const modelColorRange = getDashboardChartColors(modelColorDomain.length)
   const otherColor = modelColorRange[modelColorDomain.indexOf(otherLabel)]
   const otherTooltipColor =
-    typeof otherColor === 'string' ? otherColor : '#858585'
+    typeof otherColor === 'string' ? otherColor : '#d97706'
   const modelColor = {
     type: 'ordinal',
     domain: modelColorDomain,

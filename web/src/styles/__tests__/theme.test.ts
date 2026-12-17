@@ -30,6 +30,10 @@ const theme = postcss.parse(
 const presets = postcss.parse(
   readFileSync(resolve('src/styles/theme-presets.css'), 'utf8')
 )
+const neutralHex = /^#([\da-f]{2})\1\1$/i
+const palettes = THEME_PRESETS.flatMap((preset) =>
+  [':root', '.dark'].map((selector) => [selector, preset.value] as const)
+)
 
 function palette(selector: string, preset = 'default'): Map<string, string> {
   const values = new Map<string, string>()
@@ -60,21 +64,45 @@ function luminance(hex: string): number {
 }
 
 describe('shared theme appearance', () => {
-  it('uses neutral colors for every light and dark theme token', () => {
-    for (const stylesheet of [theme, presets]) {
-      stylesheet.walkDecls((declaration) => {
-        for (const match of declaration.value.matchAll(/#([\da-f]{6})\b/gi)) {
-          const [red, green, blue] = match[1].match(/.{2}/g) ?? []
-          expect(red, declaration.prop).toBe(green)
-          expect(green, declaration.prop).toBe(blue)
-        }
-        for (const match of declaration.value.matchAll(
-          /oklch\([^ ]+ ([^ ]+)/g
-        )) {
-          expect(Number(match[1]), declaration.prop).toBe(0)
-        }
-      })
+  it.each(palettes)(
+    'keeps surfaces neutral and action and status colors distinct in the %s %s palette',
+    (selector, preset) => {
+      const values = palette(selector, preset)
+      for (const token of [
+        '--background',
+        '--card',
+        '--popover',
+        '--sidebar',
+        '--muted',
+        '--accent',
+        '--secondary',
+        '--border',
+      ]) {
+        expect(values.get(token), token).toMatch(neutralHex)
+      }
+
+      const colors = [
+        '--primary',
+        '--success',
+        '--warning',
+        '--destructive',
+        '--info',
+      ].map((token) => values.get(token))
+      for (const color of colors) {
+        expect(color).toMatch(/^#[\da-f]{6}$/i)
+        expect(color).not.toMatch(neutralHex)
+      }
+      expect(new Set(colors).size).toBe(colors.length)
     }
+  )
+
+  it('preserves the color utilities used by feature labels and badges', () => {
+    theme.walkDecls(
+      /^--color-(?:red|green|emerald|amber|blue)-\d+$/,
+      (decl) => {
+        expect(decl.value, decl.prop).not.toMatch(/var\(--color-neutral-/)
+      }
+    )
   })
 
   it('offers only neutral color previews in the theme picker', () => {
@@ -85,7 +113,7 @@ describe('shared theme appearance', () => {
     ])
     for (const preset of THEME_PRESETS) {
       for (const color of preset.swatches) {
-        expect(color).toMatch(/^#([\da-f]{2})\1\1$/i)
+        expect(color).toMatch(neutralHex)
       }
     }
   })
@@ -106,28 +134,33 @@ describe('shared theme appearance', () => {
     })
   })
 
-  it.each(
-    THEME_PRESETS.flatMap((preset) =>
-      [':root', '.dark'].map((selector) => [selector, preset.value])
-    )
-  )('maintains readable text in the %s %s palette', (selector, preset) => {
-    const values = palette(selector, preset)
-    for (const [foreground, background] of [
-      ['--foreground', '--background'],
-      ['--card-foreground', '--card'],
-      ['--muted-foreground', '--card'],
-      ['--muted-foreground', '--muted'],
-      ['--primary-foreground', '--primary'],
-      ['--accent-foreground', '--accent'],
-      ['--sidebar-foreground', '--sidebar'],
-      ['--sidebar-accent-foreground', '--sidebar-accent'],
-    ]) {
-      const light = luminance(values.get(foreground) ?? '')
-      const dark = luminance(values.get(background) ?? '')
-      expect(
-        (Math.max(light, dark) + 0.05) / (Math.min(light, dark) + 0.05),
-        `${foreground} on ${background}`
-      ).toBeGreaterThanOrEqual(4.5)
+  it.each(palettes)(
+    'maintains readable text in the %s %s palette',
+    (selector, preset) => {
+      const values = palette(selector, preset)
+      for (const [foreground, background] of [
+        ['--foreground', '--background'],
+        ['--card-foreground', '--card'],
+        ['--muted-foreground', '--card'],
+        ['--muted-foreground', '--muted'],
+        ['--primary-foreground', '--primary'],
+        ['--primary', '--card'],
+        ['--primary', '--background'],
+        ['--success', '--card'],
+        ['--warning', '--card'],
+        ['--destructive', '--card'],
+        ['--info', '--card'],
+        ['--accent-foreground', '--accent'],
+        ['--sidebar-foreground', '--sidebar'],
+        ['--sidebar-accent-foreground', '--sidebar-accent'],
+      ]) {
+        const light = luminance(values.get(foreground) ?? '')
+        const dark = luminance(values.get(background) ?? '')
+        expect(
+          (Math.max(light, dark) + 0.05) / (Math.min(light, dark) + 0.05),
+          `${foreground} on ${background}`
+        ).toBeGreaterThanOrEqual(4.5)
+      }
     }
-  })
+  )
 })

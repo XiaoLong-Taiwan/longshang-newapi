@@ -27,12 +27,13 @@ import {
   processUserChartData,
 } from '../charts'
 
-test('uses a neutral palette for model and user chart series', () => {
+test('uses a distinct colored palette for model and user chart series', () => {
   const colors = getDashboardChartColors(12)
   expect(colors.length).toBeGreaterThanOrEqual(12)
   expect(new Set(colors).size).toBe(colors.length)
   for (const color of colors) {
-    expect(color).toMatch(/^#([\da-f]{2})\1\1$/i)
+    expect(color).toMatch(/^#[\da-f]{6}$/i)
+    expect(color).not.toMatch(/^#([\da-f]{2})\1\1$/i)
   }
   const data = [
     {
