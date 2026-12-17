@@ -1139,7 +1139,6 @@ func TestHTTPRelayRetries502UntilClientDisconnect(t *testing.T) {
 				previousTrust := quotaSetting.TrustQuotaUSD
 				quotaSetting.TrustQuotaUSD = 0
 				t.Cleanup(func() { quotaSetting.TrustQuotaUSD = previousTrust })
-				// Older saved policies inherit the new enabled default.
 				require.NoError(t, model.UpdateOptionsBulk(map[string]string{
 					operation_setting.RelayFirstOutputPolicyKey: `{"enabled":true,"retry_until_client_disconnect":true,"hedge_delay_seconds":0.01,"round_timeout_seconds":2,"request_timeout_seconds":0.1}`,
 				}))
@@ -1153,7 +1152,7 @@ func TestHTTPRelayRetries502UntilClientDisconnect(t *testing.T) {
 					body, err := io.ReadAll(r.Body)
 					assert.NoError(t, err)
 					assert.Equal(t, http.MethodPost, r.Method)
-					assert.NotEmpty(t, r.URL.Path)
+					assert.Equal(t, "/v1/chat/completions", r.URL.Path)
 					assert.Equal(t, "Bearer retry-key", r.Header.Get("Authorization"))
 					assert.Contains(t, string(body), "hello there")
 					if calls.Add(1) < 3 {
@@ -1251,6 +1250,7 @@ func TestParseRelayFirstOutputPolicy(t *testing.T) {
 				require.NoError(t, err)
 				assert.Positive(t, policy.RoundTimeoutSeconds)
 				if tc.name == "defaults" || tc.name == "valid" {
+					assert.Equal(t, tc.name == "defaults", policy.RetryUntilClientDisconnect)
 					assert.Equal(t, 3, policy.MaxParallelAttempts)
 					assert.True(t, policy.RefillOnFailure)
 					assert.Equal(t, 50, policy.CycleDelayMillis)

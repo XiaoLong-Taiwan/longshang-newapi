@@ -86,12 +86,17 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 	var budget *service.HTTPRelayBudget
 	var firstOutputPolicy operation_setting.RelayFirstOutputPolicy
 	var cancelRequestDeadline context.CancelFunc
+	defer func() {
+		if cancelRequestDeadline != nil {
+			cancelRequestDeadline()
+		}
+	}()
+	receivedAt := c.GetTime(middleware.RequestReceivedAtKey)
+	if receivedAt.IsZero() {
+		receivedAt = time.Now()
+	}
 	if relayFormat != types.RelayFormatOpenAIRealtime {
 		c.Set("http_relay", true)
-		receivedAt := c.GetTime(middleware.RequestReceivedAtKey)
-		if receivedAt.IsZero() {
-			receivedAt = time.Now()
-		}
 		firstOutputPolicy = operation_setting.CurrentRelayFirstOutputPolicy()
 		ctx := clientContext
 		if !firstOutputPolicy.Enabled || !firstOutputPolicy.RetryUntilClientDisconnect {
@@ -229,20 +234,14 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 		replaySafe := storageErr == nil && relayHedgeExclusion(c, relayInfo, relayRequestBoundToSource(c.Request, storage, relayInfo.RelayFormat)) == ""
 		if firstOutputPolicy.Enabled && firstOutputPolicy.RetryUntilClientDisconnect && replaySafe {
 			service.RequestPolicy(c).AddEvent(service.PolicyEvent{Decision: service.PolicyDecision{Action: "retry", Reason: "retry_until_client_disconnect", Source: "routing"}})
-		} else if cancelRequestDeadline == nil || !replaySafe {
-			deadline, cancel := context.WithDeadline(clientContext, time.Now().Add(firstOutputPolicy.RequestTimeout()))
+		} else if cancelRequestDeadline == nil {
+			deadline, cancel := context.WithDeadline(clientContext, receivedAt.Add(firstOutputPolicy.RequestTimeout()))
 			cancelRequestDeadline = cancel
 			ctx, state := service.WithHTTPRelayBudget(deadline, min(max(common.RelayMaxUpstreamCalls, 1), maxRelayCandidates))
 			budget = state
 			c.Request = c.Request.WithContext(ctx)
 		}
 	}
-	defer func() {
-		if cancelRequestDeadline != nil {
-			cancelRequestDeadline()
-		}
-	}()
-
 	defer func() {
 		recovered := recover()
 		resultErr := newAPIError
