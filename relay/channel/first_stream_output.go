@@ -55,7 +55,10 @@ func requestWithFirstStreamOutput(clientCtx context.Context, client *http.Client
 		cancel()
 	}
 	deadline := time.Now().Add(timeout)
-	timer := time.AfterFunc(timeout, cancel)
+	var timer *time.Timer
+	if timeout > 0 {
+		timer = time.AfterFunc(timeout, cancel)
+	}
 	resp, err := client.Do(req.WithContext(attempt))
 	var prefix []byte
 	var prefixErr error
@@ -66,7 +69,7 @@ func requestWithFirstStreamOutput(clientCtx context.Context, client *http.Client
 		}
 	}
 	// 回傳主體前先停止計時。若逾時回呼已啟動，仍可能取消同時讀到事件的請求。
-	timedOut := !timer.Stop() || !time.Now().Before(deadline)
+	timedOut := timer != nil && (!timer.Stop() || !time.Now().Before(deadline))
 	switch {
 	case clientCtx.Err() != nil:
 		err = types.NewError(clientCtx.Err(), types.ErrorCodeDoRequestFailed, types.ErrOptionWithSkipRetry())

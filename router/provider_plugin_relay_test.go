@@ -134,6 +134,18 @@ func (h *relayHarness) waitIdle(t *testing.T) {
 func newRelayHarness(t *testing.T) *relayHarness {
 	t.Helper()
 	setupRelayRouterTestDB(t)
+	common.OptionMapRWMutex.Lock()
+	previousHedge := common.OptionMap[operation_setting.RelayFirstOutputPolicyKey]
+	if common.OptionMap == nil {
+		common.OptionMap = make(map[string]string)
+	}
+	common.OptionMap[operation_setting.RelayFirstOutputPolicyKey] = `{"enabled":false}`
+	common.OptionMapRWMutex.Unlock()
+	t.Cleanup(func() {
+		common.OptionMapRWMutex.Lock()
+		common.OptionMap[operation_setting.RelayFirstOutputPolicyKey] = previousHedge
+		common.OptionMapRWMutex.Unlock()
+	})
 	require.NoError(t, i18n.Init())
 	ratio_setting.InitRatioSettings()
 	require.NoError(t, model.DB.AutoMigrate(&model.Channel{}, &model.Log{}, &model.Option{}, &model.Task{}, &model.QuotaData{},

@@ -53,6 +53,9 @@ const MODELS_SECTIONS = [
               '{}'
             ),
           },
+          relay_first_output: parseFirstOutputPolicy(
+            settings.RelayFirstOutputPolicy
+          ),
           general_setting: {
             ping_interval_enabled:
               settings['general_setting.ping_interval_enabled'],
@@ -149,3 +152,17 @@ export const MODELS_DEFAULT_SECTION = modelsRegistry.defaultSection
 export const getModelsSectionNavItems = modelsRegistry.getSectionNavItems
 export const getModelsSectionContent = modelsRegistry.getSectionContent
 export const getModelsSectionMeta = modelsRegistry.getSectionMeta
+
+function parseFirstOutputPolicy(value: string) {
+  const defaults = {
+    enabled: true,
+    hedge_delay_seconds: 15,
+    round_timeout_seconds: 25,
+    request_timeout_seconds: 0,
+  }
+  try {
+    return { ...defaults, ...JSON.parse(value) } as typeof defaults
+  } catch {
+    return defaults
+  }
+}

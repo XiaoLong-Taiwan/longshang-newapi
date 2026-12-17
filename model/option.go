@@ -33,6 +33,7 @@ func AllOption() ([]*Option, error) {
 func InitOptionMap() {
 	common.OptionMapRWMutex.Lock()
 	common.OptionMap = make(map[string]string)
+	common.OptionMap[operation_setting.RelayFirstOutputPolicyKey] = `{"enabled":true,"hedge_delay_seconds":15,"round_timeout_seconds":25,"request_timeout_seconds":0}`
 
 	// 添加原有的系统配置
 	common.OptionMap["FileUploadPermission"] = strconv.Itoa(common.FileUploadPermission)
@@ -237,6 +238,13 @@ func SyncOptions(frequency int) {
 }
 
 func validateOptionValue(key string, value string) error {
+	if key == operation_setting.RelayFirstOutputPolicyKey {
+		_, err := operation_setting.ParseRelayFirstOutputPolicy(value)
+		if err != nil {
+			return common.NewMessage("Invalid first output timing settings")
+		}
+		return nil
+	}
 	if key == legacyAccessTokenRetireAtKey {
 		return errLegacyRetireAtReadOnly
 	}

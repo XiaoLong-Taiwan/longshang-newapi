@@ -7904,6 +7904,16 @@
     "Zhipu": "Zhipu",
     "Zhipu GLM": "Zhipu GLM",
     "Zhipu V4": "Zhipu V4",
-    "Zoom": "Zoom"
+    "Zoom": "Zoom",
+    "First output failover": "First output failover",
+    "Backup delay (seconds)": "Backup delay (seconds)",
+    "Round timeout (seconds)": "Round timeout (seconds)",
+    "Overall relay timeout (seconds)": "Overall relay timeout (seconds)",
+    "The round timeout must exceed the backup delay": "The round timeout must exceed the backup delay",
+    "Invalid first output timing settings": "Invalid first output timing settings",
+    "Start one backup after this delay without valid output.": "Start one backup after this delay without valid output.",
+    "Measured from the primary start. Cancel waiting attempts and continue with other channels when this time expires.": "Measured from the primary start. Cancel waiting attempts and continue with other channels when this time expires.",
+    "Includes all attempts and generation. Set 0 to use RELAY_REQUEST_TIMEOUT, which defaults to 300 seconds.": "Includes all attempts and generation. Set 0 to use RELAY_REQUEST_TIMEOUT, which defaults to 300 seconds.",
+    "Start a compatible backup while the primary is waiting. The first valid output wins and cancels the other attempt. Retry all eligible channels until the overall deadline.": "Start a compatible backup while the primary is waiting. The first valid output wins and cancels the other attempt. Retry all eligible channels until the overall deadline."
   }
 }

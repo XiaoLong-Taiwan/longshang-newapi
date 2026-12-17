@@ -18,7 +18,7 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { zodResolver } from '@hookform/resolvers/zod'
 import { useEffect } from 'react'
-import { useForm } from 'react-hook-form'
+import { useForm, useWatch } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 import * as z from 'zod'
@@ -48,6 +48,7 @@ import {
 import { SettingsPageFormActions } from '../components/settings-page-context'
 import { SettingsSection } from '../components/settings-section'
 import { useUpdateOption } from '../hooks/use-update-option'
+import { safeNumberFieldProps } from '../utils/numeric-field'
 
 const thinkingBlacklistExample = JSON.stringify(
   ['moonshotai/kimi-k2-thinking', 'kimi-k2-thinking', 're:.*@sha256:.*'],
@@ -93,6 +94,20 @@ const schema = z.object({
     thinking_model_blacklist: jsonString,
     chat_completions_to_responses_policy: jsonString,
   }),
+  relay_first_output: z
+    .object({
+      enabled: z.boolean(),
+      hedge_delay_seconds: z.number().positive(),
+      round_timeout_seconds: z.number().positive(),
+      request_timeout_seconds: z.number().nonnegative(),
+    })
+    .refine(
+      (value) => value.round_timeout_seconds > value.hedge_delay_seconds,
+      {
+        message: 'The round timeout must exceed the backup delay',
+        path: ['round_timeout_seconds'],
+      }
+    ),
   general_setting: z.object({
     ping_interval_enabled: z.boolean(),
     ping_interval_seconds: z.coerce.number().min(1),
@@ -103,6 +118,7 @@ type GlobalModelSettingsFormValues = z.output<typeof schema>
 type GlobalModelSettingsFormInput = z.input<typeof schema>
 
 type FlatGlobalModelSettings = {
+  RelayFirstOutputPolicy: string
   'global.pass_through_request_enabled': boolean
   'global.thinking_model_blacklist': string
   'global.chat_completions_to_responses_policy': string
@@ -113,6 +129,7 @@ type FlatGlobalModelSettings = {
 const flattenGlobalValues = (
   values: GlobalModelSettingsFormValues
 ): FlatGlobalModelSettings => ({
+  RelayFirstOutputPolicy: JSON.stringify(values.relay_first_output),
   'global.pass_through_request_enabled':
     values.global.pass_through_request_enabled,
   'global.thinking_model_blacklist': normalizeJsonText(
@@ -155,7 +172,10 @@ export function GlobalSettingsCard({ defaultValues }: GlobalSettingsCardProps) {
     form.reset(defaultValues as GlobalModelSettingsFormInput)
   }, [defaultValues, form])
 
-  const pingEnabled = form.watch('general_setting.ping_interval_enabled')
+  const pingEnabled = useWatch({
+    control: form.control,
+    name: 'general_setting.ping_interval_enabled',
+  })
 
   const onSubmit = async (values: GlobalModelSettingsFormValues) => {
     const flattenedDefaults = flattenGlobalValues(defaultValues)
@@ -316,6 +336,71 @@ export function GlobalSettingsCard({ defaultValues }: GlobalSettingsCardProps) {
             />
           </div>
 
+          <Separator />
+
+          <FormField
+            control={form.control}
+            name='relay_first_output.enabled'
+            render={({ field }) => (
+              <SettingsSwitchItem>
+                <SettingsSwitchContent>
+                  <FormLabel>{t('First output failover')}</FormLabel>
+                  <FormDescription>
+                    {t(
+                      'Start a compatible backup while the primary is waiting. The first valid output wins and cancels the other attempt. Retry all eligible channels until the overall deadline.'
+                    )}
+                  </FormDescription>
+                </SettingsSwitchContent>
+                <FormControl>
+                  <Switch
+                    checked={field.value}
+                    onCheckedChange={field.onChange}
+                  />
+                </FormControl>
+              </SettingsSwitchItem>
+            )}
+          />
+          {(
+            [
+              [
+                'hedge_delay_seconds',
+                'Backup delay (seconds)',
+                'Start one backup after this delay without valid output.',
+              ],
+              [
+                'round_timeout_seconds',
+                'Round timeout (seconds)',
+                'Measured from the primary start. Cancel waiting attempts and continue with other channels when this time expires.',
+              ],
+              [
+                'request_timeout_seconds',
+                'Overall relay timeout (seconds)',
+                'Includes all attempts and generation. Set 0 to use RELAY_REQUEST_TIMEOUT, which defaults to 300 seconds.',
+              ],
+            ] as const
+          ).map(([key, label, description]) => (
+            <FormField
+              key={key}
+              control={form.control}
+              name={`relay_first_output.${key}`}
+              render={({ field }) => (
+                <FormItem>
+                  <FormLabel>{t(label)}</FormLabel>
+                  <FormControl>
+                    <Input
+                      type='number'
+                      min={key === 'request_timeout_seconds' ? 0 : 0.001}
+                      step='any'
+                      className='w-32'
+                      {...safeNumberFieldProps(field)}
+                    />
+                  </FormControl>
+                  <FormDescription>{t(description)}</FormDescription>
+                  <FormMessage />
+                </FormItem>
+              )}
+            />
+          ))}
           <Separator />
 
           <FormField

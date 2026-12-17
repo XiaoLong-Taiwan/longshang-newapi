@@ -84,13 +84,15 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 
 	clientContext := c.Request.Context()
 	var budget *service.HTTPRelayBudget
+	var firstOutputPolicy operation_setting.RelayFirstOutputPolicy
 	if relayFormat != types.RelayFormatOpenAIRealtime {
 		c.Set("http_relay", true)
 		receivedAt := c.GetTime(middleware.RequestReceivedAtKey)
 		if receivedAt.IsZero() {
 			receivedAt = time.Now()
 		}
-		deadline, cancel := context.WithDeadline(clientContext, receivedAt.Add(time.Duration(max(common.RelayRequestTimeout, 1))*time.Second))
+		firstOutputPolicy = operation_setting.CurrentRelayFirstOutputPolicy()
+		deadline, cancel := context.WithDeadline(clientContext, receivedAt.Add(firstOutputPolicy.RequestTimeout()))
 		defer cancel()
 		ctx, state := service.WithHTTPRelayBudget(deadline, min(max(common.RelayMaxUpstreamCalls, 1), maxRelayCandidates))
 		budget = state
@@ -243,7 +245,7 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 	}()
 
 	if budget != nil {
-		newAPIError = relayHTTP(c, relayInfo, budget, pingInterval)
+		newAPIError = relayHTTP(c, relayInfo, budget, pingInterval, firstOutputPolicy)
 		return
 	}
 

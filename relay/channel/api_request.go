@@ -1,6 +1,7 @@
 package channel
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -26,6 +27,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/gorilla/websocket"
+	"github.com/tidwall/gjson"
 )
 
 // ApplyUpstreamBodyMetadata restores metadata that net/http cannot infer from
@@ -625,8 +627,11 @@ func sendRequest(c *gin.Context, req *http.Request, info *common.RelayInfo, outp
 		service.RequestPolicy(c).AddEvent(service.PolicyEvent{ChannelID: info.ChannelId,
 			UpstreamCall: budget.Calls(), Decision: service.PolicyDecision{Action: "send", Reason: "upstream_http_call", Source: "transport"}})
 	}
+	handoff := service.HTTPRelayHandoffFromContext(c.Request.Context())
 	var resp *http.Response
-	if outputTimeout > 0 {
+	if handoff != nil {
+		resp, err = requestWithFirstStreamOutput(c.Request.Context(), &relayClient, req, 0, false)
+	} else if outputTimeout > 0 {
 		// 首字檢查完成前，延後送出下游標頭和心跳，保留重試空間。
 		resp, err = requestWithFirstStreamOutput(c.Request.Context(), &relayClient, req, outputTimeout, info.ChannelType == appconstant.ChannelTypeZhipu)
 	} else {
@@ -664,6 +669,34 @@ func sendRequest(c *gin.Context, req *http.Request, info *common.RelayInfo, outp
 	}
 	if budget != nil {
 		budget.TrackResponse(resp, strings.HasPrefix(resp.Header.Get("Content-Type"), "text/event-stream"))
+	}
+	if handoff != nil && resp.StatusCode == http.StatusOK {
+		// Non-stream candidates must finish reading before winning. The existing
+		// response budget bounds this buffer and the adaptor validates its schema.
+		if !strings.HasPrefix(resp.Header.Get("Content-Type"), "text/event-stream") {
+			data, readErr := io.ReadAll(resp.Body)
+			_ = resp.Body.Close()
+			if readErr != nil {
+				return nil, types.NewErrorWithStatusCode(readErr, types.ErrorCodeReadResponseBodyFailed, http.StatusBadGateway)
+			}
+			if payloadErr := service.HTTPRelayPayloadError("", string(data)); payloadErr != nil {
+				return nil, payloadErr
+			}
+			if !gjson.ValidBytes(data) {
+				return nil, types.NewErrorWithStatusCode(errors.New("invalid upstream JSON"), types.ErrorCodeBadResponseBody, http.StatusBadGateway)
+			}
+			result := gjson.ParseBytes(data)
+			hasResult := len(result.Get("choices").Array()) > 0 || result.Get("output").IsArray() && result.Get("id").Str != "" ||
+				len(result.Get("content").Array()) > 0 && result.Get("type").Str == "message" || len(result.Get("candidates").Array()) > 0 || result.Get("promptFeedback.blockReason").Str != ""
+			if !hasResult || result.Get("status").Str == "failed" || result.Get("status").Str == "cancelled" {
+				return nil, types.NewErrorWithStatusCode(errors.New("upstream response contained no valid result"), types.ErrorCodeEmptyResponse, http.StatusBadGateway)
+			}
+			resp.Body = io.NopCloser(bytes.NewReader(data))
+		}
+		if err := handoff(c.Request.Context()); err != nil {
+			_ = resp.Body.Close()
+			return nil, err
+		}
 	}
 	common2.SetContextKey(c, appconstant.ContextKeyUpstreamResponseStatus, resp.StatusCode)
 	if outputTimeout > 0 && resp.StatusCode == http.StatusOK {

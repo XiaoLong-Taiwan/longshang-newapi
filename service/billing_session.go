@@ -489,3 +489,14 @@ func NewBillingSession(c *gin.Context, relayInfo *relaycommon.RelayInfo, preCons
 		return session, nil
 	}
 }
+
+// AdoptHTTPRelayWinner binds subscription accounting to the delivered attempt.
+// Losing attempts stop before the winner is allowed to settle.
+func AdoptHTTPRelayWinner(info *relaycommon.RelayInfo) {
+	if session, ok := info.Billing.(*BillingSession); ok {
+		session.mu.Lock()
+		defer session.mu.Unlock()
+		session.relayInfo = info
+		session.syncRelayInfo()
+	}
+}

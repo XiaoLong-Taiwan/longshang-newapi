@@ -30,7 +30,7 @@ const maxRelayCandidates = 64
 
 var relayRetryWaiters = make(chan struct{}, 64)
 
-func relayHTTP(c *gin.Context, info *relaycommon.RelayInfo, budget *service.HTTPRelayBudget, pingInterval time.Duration) *types.NewAPIError {
+func relayHTTP(c *gin.Context, info *relaycommon.RelayInfo, budget *service.HTTPRelayBudget, pingInterval time.Duration, policy operation_setting.RelayFirstOutputPolicy) *types.NewAPIError {
 	storage, err := common.GetBodyStorage(c)
 	if err != nil {
 		return types.NewErrorWithStatusCode(err, types.ErrorCodeReadRequestBodyFailed, http.StatusBadRequest, types.ErrOptionWithSkipRetry())
@@ -43,6 +43,9 @@ func relayHTTP(c *gin.Context, info *relaycommon.RelayInfo, budget *service.HTTP
 			return types.NewError(err, types.ErrorCodeCountTokenFailed, types.ErrOptionWithSkipRetry())
 		}
 		requirements.InputTokens = int64(tokens)
+	}
+	if policy.Enabled && relayCanHedge(c, info, bound) {
+		return relayHTTPHedged(c, info, budget, storage, requirements, pingInterval, policy)
 	}
 	baseRequest := c.Request
 	baseContext := baseRequest.Context()

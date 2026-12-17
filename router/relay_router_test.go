@@ -14,6 +14,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -259,6 +260,13 @@ func TestHTTPRelayFailoverRoutes(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			h := newRelayHarness(t)
+			if test.name != "embeddings" {
+				require.NoError(t, model.UpdateOptionsBulk(map[string]string{
+					operation_setting.RelayFirstOutputPolicyKey: `{"enabled":true,"hedge_delay_seconds":0.1,"round_timeout_seconds":2,"request_timeout_seconds":10}`,
+				}))
+				require.NoError(t, model.LoadOptionsFromDatabase())
+				require.Equal(t, 0.1, operation_setting.CurrentRelayFirstOutputPolicy().HedgeDelaySeconds)
+			}
 			backup := newFakeUpstream(t)
 			h.upstream.respond = respondWith(http.StatusTooManyRequests, "application/json", `{"error":{"message":"private-upstream-detail","code":"rate_limit_exceeded"}}`)
 			backup.respond = respondWith(http.StatusOK, "application/json", test.reply)
@@ -916,4 +924,267 @@ func TestHTTPRelayDistributedLeases(t *testing.T) {
 	denied, reason = service.AcquireHTTPRelayChannel(t.Context(), 5, secondSource)
 	require.Nil(t, denied)
 	assert.Equal(t, "channel_coordination_unavailable", reason)
+}
+
+func TestHTTPRelayFirstOutputRace(t *testing.T) {
+	for _, test := range []struct {
+		name                              string
+		primaryWins, stream, cancelClient bool
+	}{
+		{name: "backup wins after heartbeat", stream: true},
+		{name: "primary wins after backup starts", primaryWins: true, stream: true},
+		{name: "nonstream backup wins"},
+		{name: "client cancellation releases both leases", cancelClient: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			h := newRelayHarness(t)
+			quotaSetting := operation_setting.GetQuotaSetting()
+			previousTrust := quotaSetting.TrustQuotaUSD
+			quotaSetting.TrustQuotaUSD = 0
+			t.Cleanup(func() { quotaSetting.TrustQuotaUSD = previousTrust })
+			common.OptionMapRWMutex.Lock()
+			common.OptionMap[operation_setting.RelayFirstOutputPolicyKey] = `{"enabled":true,"hedge_delay_seconds":0.1,"round_timeout_seconds":4,"request_timeout_seconds":10}`
+			common.OptionMapRWMutex.Unlock()
+			backupStarted, primaryStarted := make(chan struct{}), make(chan struct{})
+			canceled := make(chan struct{}, 2)
+			primary := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				close(primaryStarted)
+				_, _ = io.Copy(io.Discard, r.Body)
+				if test.stream {
+					w.Header().Set("Content-Type", "text/event-stream")
+					_, _ = io.WriteString(w, ": heartbeat\n\n")
+					w.(http.Flusher).Flush()
+				}
+				if test.primaryWins {
+					select {
+					case <-backupStarted:
+					case <-r.Context().Done():
+						return
+					}
+					if test.stream {
+						_, _ = io.WriteString(w, chatStream)
+					} else {
+						writeChat(w, capturedRequest{})
+					}
+					return
+				}
+				<-r.Context().Done()
+				canceled <- struct{}{}
+			}))
+			t.Cleanup(primary.Close)
+			backup := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				data, err := io.ReadAll(r.Body)
+				assert.NoError(t, err)
+				assert.Contains(t, string(data), "hello there")
+				assert.Contains(t, string(data), `"model":"backup-model"`)
+				assert.NotContains(t, string(data), "temperature")
+				assert.Equal(t, "Bearer backup-key", r.Header.Get("Authorization"))
+				select {
+				case <-primaryStarted:
+				case <-r.Context().Done():
+					return
+				}
+				close(backupStarted)
+				if test.primaryWins || test.cancelClient {
+					<-r.Context().Done()
+					canceled <- struct{}{}
+					return
+				}
+				if test.stream {
+					w.Header().Set("Content-Type", "text/event-stream")
+					_, _ = io.WriteString(w, chatStream)
+				} else {
+					writeChat(w, capturedRequest{})
+				}
+			}))
+			t.Cleanup(backup.Close)
+			first := h.newChannel(constant.ChannelTypeOpenAI, "primary-key")
+			first.BaseURL = &primary.URL
+			first.Priority = common.GetPointer(int64(10))
+			first.ParamOverride = common.GetPointer(`{"temperature":0.5}`)
+			h.install(t, first)
+			second := h.newChannel(constant.ChannelTypeOpenAI, "backup-key")
+			second.BaseURL = &backup.URL
+			second.ModelMapping = common.GetPointer(`{"gpt-4o-mini":"backup-model"}`)
+			require.NoError(t, second.Insert())
+			model.InitChannelCache()
+			input := relayTestBody
+			if test.stream {
+				input = strings.Replace(input, `"max_tokens"`, `"stream":true,"max_tokens"`, 1)
+			}
+			if test.cancelClient {
+				var before model.Token
+				require.NoError(t, model.DB.First(&before, h.tokenID).Error)
+				previousCapacity := common.RelayChannelConcurrency
+				common.RelayChannelConcurrency = 1
+				t.Cleanup(func() { common.RelayChannelConcurrency = previousCapacity })
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				req, err := http.NewRequestWithContext(ctx, http.MethodPost, h.gateway.URL+"/v1/chat/completions", strings.NewReader(input))
+				require.NoError(t, err)
+				req.Header.Set("Content-Type", "application/json")
+				req.Header.Set("Authorization", "Bearer "+relayTestToken)
+				clientDone := make(chan error, 1)
+				go func() {
+					resp, err := http.DefaultClient.Do(req)
+					if resp != nil {
+						_ = resp.Body.Close()
+					}
+					clientDone <- err
+				}()
+				select {
+				case <-backupStarted:
+				case <-time.After(5 * time.Second):
+					t.Fatal("the second upstream did not start")
+				}
+				cancel()
+				require.ErrorIs(t, <-clientDone, context.Canceled)
+				for range 2 {
+					select {
+					case <-canceled:
+					case <-time.After(5 * time.Second):
+						t.Fatal("upstream did not observe client cancellation")
+					}
+				}
+				h.waitIdle(t)
+				var after model.Token
+				require.NoError(t, model.DB.First(&after, h.tokenID).Error)
+				assert.Equal(t, before.RemainQuota, after.RemainQuota)
+				for _, source := range []struct {
+					id              int
+					url, model, key string
+				}{
+					{first.Id, primary.URL, relayTestModel, "primary-key"},
+					{second.Id, backup.URL, "backup-model", "backup-key"},
+				} {
+					lease, reason := service.AcquireHTTPRelayChannel(t.Context(), source.id, service.HTTPRelaySource(source.url, source.model, source.key))
+					require.NotNil(t, lease, reason)
+					lease.Finish("neutral", time.Time{})
+				}
+				return
+			}
+			out := h.post(t, "/v1/chat/completions", input)
+			require.Equal(t, http.StatusOK, out.status, out.body)
+			assert.Contains(t, out.body, "chatcmpl-1")
+			assert.Positive(t, out.quota)
+			expected := second.Id
+			if test.primaryWins {
+				expected = first.Id
+			}
+			assert.Equal(t, expected, out.log.ChannelId)
+			select {
+			case <-canceled:
+			case <-time.After(time.Second):
+				t.Fatal("losing upstream was not canceled")
+			}
+			var count int64
+			require.NoError(t, model.LOG_DB.Model(&model.Log{}).Where("type = ?", model.LogTypeConsume).Count(&count).Error)
+			assert.Equal(t, int64(1), count)
+		})
+	}
+}
+
+func TestHTTPRelayFirstOutputCycles(t *testing.T) {
+	for _, recover := range []bool{true, false} {
+		t.Run(fmt.Sprintf("recover=%v", recover), func(t *testing.T) {
+			h := newRelayHarness(t)
+			quotaSetting := operation_setting.GetQuotaSetting()
+			previousTrust := quotaSetting.TrustQuotaUSD
+			quotaSetting.TrustQuotaUSD = 0
+			t.Cleanup(func() { quotaSetting.TrustQuotaUSD = previousTrust })
+			common.OptionMapRWMutex.Lock()
+			common.OptionMap[operation_setting.RelayFirstOutputPolicyKey] = `{"enabled":true,"hedge_delay_seconds":0.02,"round_timeout_seconds":0.06,"request_timeout_seconds":3}`
+			common.OptionMapRWMutex.Unlock()
+			previous := common.RelayMaxUpstreamCalls
+			common.RelayMaxUpstreamCalls = 1
+			t.Cleanup(func() { common.RelayMaxUpstreamCalls = previous })
+			var calls, active atomic.Int32
+			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				_, _ = io.Copy(io.Discard, r.Body)
+				count := calls.Add(1)
+				assert.Equal(t, int32(1), active.Add(1))
+				defer active.Add(-1)
+				if recover && count == 2 {
+					writeChat(w, capturedRequest{})
+					return
+				}
+				<-r.Context().Done()
+			}))
+			t.Cleanup(upstream.Close)
+			channel := h.newChannel(constant.ChannelTypeOpenAI, "single-key")
+			channel.BaseURL = &upstream.URL
+			h.install(t, channel)
+			out := h.post(t, "/v1/chat/completions", relayTestBody)
+			assert.GreaterOrEqual(t, calls.Load(), int32(2))
+			assert.Eventually(t, func() bool { return active.Load() == 0 }, time.Second, time.Millisecond)
+			if recover {
+				assert.Equal(t, http.StatusOK, out.status, out.body)
+				assert.Positive(t, out.quota)
+			} else {
+				assert.Equal(t, http.StatusGatewayTimeout, out.status, out.body)
+				assert.Zero(t, out.quota)
+				assert.Contains(t, out.body, out.header.Get(common.RequestIdKey))
+			}
+		})
+	}
+}
+
+func TestParseRelayFirstOutputPolicy(t *testing.T) {
+	cases := []struct {
+		name, value string
+		valid       bool
+	}{
+		{"defaults", "", true},
+		{"valid", `{"enabled":true,"hedge_delay_seconds":15,"round_timeout_seconds":25,"request_timeout_seconds":0}`, true},
+		{"round not after hedge", `{"hedge_delay_seconds":25,"round_timeout_seconds":15}`, false},
+		{"negative total", `{"hedge_delay_seconds":1,"round_timeout_seconds":2,"request_timeout_seconds":-1}`, false},
+		{"malformed", `{"hedge_delay_seconds":`, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			policy, err := operation_setting.ParseRelayFirstOutputPolicy(tc.value)
+			if tc.valid {
+				require.NoError(t, err)
+				assert.Positive(t, policy.HedgeDelaySeconds)
+			} else {
+				require.Error(t, err)
+			}
+		})
+	}
+}
+
+func TestHTTPRelayFirstOutputVisitsRemainingChannelsBeforeRepeating(t *testing.T) {
+	h := newRelayHarness(t)
+	require.NoError(t, model.UpdateOptionsBulk(map[string]string{
+		operation_setting.RelayFirstOutputPolicyKey: `{"enabled":true,"hedge_delay_seconds":0.02,"round_timeout_seconds":0.2,"request_timeout_seconds":8}`,
+	}))
+	var trail []string
+	var mu sync.Mutex
+	for i, key := range []string{"first", "second", "third"} {
+		upstream := newFakeUpstream(t)
+		upstream.respond = func(w http.ResponseWriter, call int, _ capturedRequest) {
+			mu.Lock()
+			trail = append(trail, key)
+			mu.Unlock()
+			if key == "first" && call == 2 {
+				writeChat(w, capturedRequest{})
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusTooManyRequests)
+			_, _ = io.WriteString(w, `{"error":{"code":"rate_limit_exceeded","message":"private detail"}}`)
+		}
+		channel := h.newChannel(constant.ChannelTypeOpenAI, key)
+		channel.BaseURL = &upstream.URL
+		channel.Priority = common.GetPointer(int64(3 - i))
+		require.NoError(t, channel.Insert())
+	}
+	model.InitChannelCache()
+	result := h.post(t, "/v1/chat/completions", relayTestBody)
+	require.Equal(t, http.StatusOK, result.status, result.body)
+	assert.Contains(t, result.body, "chatcmpl-1")
+	mu.Lock()
+	defer mu.Unlock()
+	require.GreaterOrEqual(t, len(trail), 4)
+	assert.Equal(t, []string{"first", "second", "third"}, trail[:3])
 }

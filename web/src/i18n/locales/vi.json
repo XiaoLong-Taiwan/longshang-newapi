@@ -7904,6 +7904,16 @@
     "Zhipu": "Zhipu",
     "Zhipu GLM": "Zhipu GLM",
     "Zhipu V4": "Zhipu V4",
-    "Zoom": "Zoom"
+    "Zoom": "Zoom",
+    "First output failover": "Chuyển nguồn trước đầu ra đầu tiên",
+    "Backup delay (seconds)": "Độ trễ nguồn dự phòng (giây)",
+    "Round timeout (seconds)": "Thời gian chờ mỗi vòng (giây)",
+    "Overall relay timeout (seconds)": "Tổng thời gian chờ chuyển tiếp (giây)",
+    "The round timeout must exceed the backup delay": "Thời gian chờ mỗi vòng phải lớn hơn độ trễ dự phòng",
+    "Invalid first output timing settings": "Cài đặt thời gian đầu ra đầu tiên không hợp lệ",
+    "Start one backup after this delay without valid output.": "Bắt đầu một nguồn dự phòng sau khoảng chờ này nếu chưa có đầu ra hợp lệ.",
+    "Measured from the primary start. Cancel waiting attempts and continue with other channels when this time expires.": "Tính từ lúc nguồn chính bắt đầu. Khi hết hạn, hủy các lần thử đang chờ và tiếp tục nguồn khác.",
+    "Includes all attempts and generation. Set 0 to use RELAY_REQUEST_TIMEOUT, which defaults to 300 seconds.": "Bao gồm mọi lần thử và quá trình tạo. Đặt 0 để dùng RELAY_REQUEST_TIMEOUT, mặc định 300 giây.",
+    "Start a compatible backup while the primary is waiting. The first valid output wins and cancels the other attempt. Retry all eligible channels until the overall deadline.": "Bắt đầu nguồn dự phòng tương thích khi nguồn chính đang chờ. Đầu ra hợp lệ đầu tiên thắng và hủy lần thử kia. Lặp lại các nguồn hợp lệ đến hạn tổng."
   }
 }

@@ -20,15 +20,21 @@ type httpRelayBudgetKey struct{}
 // dispatched through the HTTP adaptor, including provider continuation steps.
 type HTTPRelayBudget struct {
 	limit      int
-	calls      atomic.Int32
+	calls      *atomic.Int32
 	bodies     []io.Closer
 	bytes      int64
 	retryAfter time.Time
 }
 
 func WithHTTPRelayBudget(ctx context.Context, limit int) (context.Context, *HTTPRelayBudget) {
-	budget := &HTTPRelayBudget{limit: limit}
+	budget := &HTTPRelayBudget{limit: limit, calls: new(atomic.Int32)}
 	return context.WithValue(ctx, httpRelayBudgetKey{}, budget), budget
+}
+
+// WithAttempt keeps response ownership local while sharing the real call counter.
+func (b *HTTPRelayBudget) WithAttempt(ctx context.Context) (context.Context, *HTTPRelayBudget) {
+	attempt := &HTTPRelayBudget{calls: b.calls}
+	return context.WithValue(ctx, httpRelayBudgetKey{}, attempt), attempt
 }
 
 func HTTPRelayBudgetFromContext(ctx context.Context) *HTTPRelayBudget {
@@ -51,7 +57,7 @@ func (b *HTTPRelayBudget) StartCall(ctx context.Context) error {
 	}
 	for {
 		calls := b.calls.Load()
-		if int(calls) >= b.limit {
+		if b.limit > 0 && int(calls) >= b.limit {
 			return types.NewErrorWithStatusCode(errors.New("upstream call budget exhausted"),
 				types.ErrorCodeChannelCandidatesExhausted, http.StatusServiceUnavailable, types.ErrOptionWithSkipRetry())
 		}

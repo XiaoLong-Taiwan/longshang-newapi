@@ -7904,6 +7904,16 @@
     "Zhipu": "智譜",
     "Zhipu GLM": "智譜GLM",
     "Zhipu V4": "智譜 V4",
-    "Zoom": "縮放"
+    "Zoom": "縮放",
+    "First output failover": "首字故障切換",
+    "Backup delay (seconds)": "替補啟動延遲（秒）",
+    "Round timeout (seconds)": "每輪逾時（秒）",
+    "Overall relay timeout (seconds)": "中轉整體逾時（秒）",
+    "The round timeout must exceed the backup delay": "每輪逾時必須大於替補啟動延遲",
+    "Invalid first output timing settings": "首字時間設定無效",
+    "Start one backup after this delay without valid output.": "無有效輸出達到此時間後，啟動一個替補渠道。",
+    "Measured from the primary start. Cancel waiting attempts and continue with other channels when this time expires.": "從主渠道開始計時。逾時後取消等待中的嘗試，繼續其他渠道。",
+    "Includes all attempts and generation. Set 0 to use RELAY_REQUEST_TIMEOUT, which defaults to 300 seconds.": "包含所有嘗試與生成。設為 0 時使用 RELAY_REQUEST_TIMEOUT，預設 300 秒。",
+    "Start a compatible backup while the primary is waiting. The first valid output wins and cancels the other attempt. Retry all eligible channels until the overall deadline.": "主渠道等待時啟動相容替補。首個有效輸出勝出並取消另一嘗試。所有合格渠道循環重試至整體逾時。"
   }
 }

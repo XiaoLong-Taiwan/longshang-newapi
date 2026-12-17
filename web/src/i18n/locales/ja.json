@@ -7904,6 +7904,16 @@
     "Zhipu": "Zhipu",
     "Zhipu GLM": "Zhipu GLM",
     "Zhipu V4": "Zhipu V 4",
-    "Zoom": "ズーム"
+    "Zoom": "ズーム",
+    "First output failover": "最初の出力のフェイルオーバー",
+    "Backup delay (seconds)": "予備開始までの遅延（秒）",
+    "Round timeout (seconds)": "ラウンドのタイムアウト（秒）",
+    "Overall relay timeout (seconds)": "中継全体のタイムアウト（秒）",
+    "The round timeout must exceed the backup delay": "ラウンドの制限時間は予備の遅延より長くしてください",
+    "Invalid first output timing settings": "最初の出力の時間設定が無効です",
+    "Start one backup after this delay without valid output.": "有効な出力がないままこの時間が経過すると予備を開始します。",
+    "Measured from the primary start. Cancel waiting attempts and continue with other channels when this time expires.": "主チャネルの開始時から計測します。期限後に待機中の試行を中止し、他のチャネルを試します。",
+    "Includes all attempts and generation. Set 0 to use RELAY_REQUEST_TIMEOUT, which defaults to 300 seconds.": "すべての試行と生成を含みます。0 は RELAY_REQUEST_TIMEOUT（既定300秒）を使用します。",
+    "Start a compatible backup while the primary is waiting. The first valid output wins and cancels the other attempt. Retry all eligible channels until the overall deadline.": "待機中に互換性のある予備を開始します。最初の有効出力が勝ち、他を中止します。全体の期限まで対象チャネルを繰り返します。"
   }
 }
