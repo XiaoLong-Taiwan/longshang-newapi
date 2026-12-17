@@ -256,7 +256,7 @@ function PresetConfig() {
       <Radio
         value={customization.preset}
         onValueChange={(v) => setPreset(v as ThemePreset)}
-        className='grid w-full grid-cols-4 gap-3'
+        className='grid w-full grid-cols-3 gap-3'
         aria-label={t('Select color preset')}
       >
         {THEME_PRESETS.map((preset) => (
@@ -269,7 +269,7 @@ function PresetConfig() {
             <div
               className={cn(
                 'ring-border relative h-12 rounded-md ring-[1px] transition',
-                'group-data-checked:ring-primary group-data-checked:shadow-md',
+                'group-data-checked:ring-primary group-data-checked:ring-2',
                 'group-focus-visible:ring-2',
                 'group-hover:ring-primary/60'
               )}
@@ -278,15 +278,12 @@ function PresetConfig() {
                 aria-hidden='true'
                 className='absolute inset-0 rounded-md'
                 style={{
-                  background:
-                    preset.value === 'default'
-                      ? 'linear-gradient(135deg, oklch(0.68 0.2 25) 0%, oklch(0.8 0.17 85) 25%, oklch(0.72 0.18 155) 50%, oklch(0.66 0.19 245) 75%, oklch(0.68 0.2 315) 100%)'
-                      : `linear-gradient(135deg, ${preset.swatches[0]} 0%, ${preset.swatches[1] ?? preset.swatches[0]} 100%)`,
+                  background: `linear-gradient(90deg, ${preset.swatches[0]} 50%, ${preset.swatches[1]} 50%)`,
                 }}
               />
               <CircleCheck
                 className={cn(
-                  'fill-primary absolute top-0 right-0 z-10 size-5 translate-x-1/2 -translate-y-1/2 stroke-white',
+                  'fill-primary stroke-primary-foreground absolute top-0 right-0 z-10 size-5 translate-x-1/2 -translate-y-1/2',
                   'group-data-unchecked:hidden'
                 )}
                 aria-hidden='true'
@@ -322,7 +319,7 @@ const FONT_OPTIONS: {
 function FontConfig() {
   const { t } = useTranslation()
   const { defaults, customization, setFont } = useThemeCustomization()
-  const autoFont = resolveThemeFont('default', customization.preset)
+  const autoFont = resolveThemeFont('default')
   const autoFontFamily =
     autoFont === 'serif' ? 'var(--font-serif)' : 'sans-serif'
   return (

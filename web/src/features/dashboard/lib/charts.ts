@@ -16,8 +16,6 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { dataScheme as vchartDefaultDataScheme } from '@visactor/vchart/esm/theme/color-scheme/builtin/default'
-
 import { MAX_CHART_TREND_POINTS } from '@/features/dashboard/constants'
 import type {
   QuotaDataItem,
@@ -39,15 +37,31 @@ type TooltipLineItem = {
   shapeSize?: number
 }
 
-export function getDashboardChartColors(domainLength: number): string[] {
-  const scheme =
-    vchartDefaultDataScheme.find(
-      (item) => !item.maxDomainLength || domainLength <= item.maxDomainLength
-    ) ?? vchartDefaultDataScheme.at(-1)
+const CHART_COLORS = [
+  '#666666',
+  '#aaaaaa',
+  '#858585',
+  '#b8b8b8',
+  '#757575',
+  '#999999',
+  '#5c5c5c',
+  '#adadad',
+  '#8f8f8f',
+  '#7b7b7b',
+  '#a3a3a3',
+  '#626262',
+  '#b3b3b3',
+  '#808080',
+  '#949494',
+  '#6d6d6d',
+  '#a8a8a8',
+  '#898989',
+  '#bdbdbd',
+  '#717171',
+]
 
-  return (scheme?.scheme ?? []).filter(
-    (color): color is string => typeof color === 'string'
-  )
+export function getDashboardChartColors(domainLength: number): string[] {
+  return CHART_COLORS.slice(0, domainLength > 10 ? 20 : 10)
 }
 
 function renderQuotaCompat(rawQuota: number, digits = 4): string {
@@ -273,7 +287,7 @@ export function processChartData(
   const modelColorRange = getDashboardChartColors(modelColorDomain.length)
   const otherColor = modelColorRange[modelColorDomain.indexOf(otherLabel)]
   const otherTooltipColor =
-    typeof otherColor === 'string' ? otherColor : '#FF8A00'
+    typeof otherColor === 'string' ? otherColor : '#858585'
   const modelColor = {
     type: 'ordinal',
     domain: modelColorDomain,
@@ -693,18 +707,7 @@ export function processChartData(
   }
 }
 
-const USER_COLORS = [
-  '#5B8FF9',
-  '#5AD8A6',
-  '#F6BD16',
-  '#E8684A',
-  '#6DC8EC',
-  '#9270CA',
-  '#FF9D4D',
-  '#269A99',
-  '#FF99C3',
-  '#5D7092',
-]
+const USER_COLORS = CHART_COLORS.slice(0, 10)
 
 export function processUserChartData(
   data: QuotaDataItem[],

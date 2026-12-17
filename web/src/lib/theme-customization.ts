@@ -27,55 +27,17 @@ export const THEME_PRESETS = [
   {
     value: 'default',
     name: 'Default',
-    swatches: ['#426b59', '#a2c5ac'],
+    swatches: ['#202020', '#f5f5f5'],
   },
   {
-    // Inspired by Anthropic's official brand language: warm cream canvas
-    // (#faf9f5) paired with clay/coral (#d97757) as the single accent.
-    // Swatches preview the canvas → accent gradient that defines the system.
-    value: 'anthropic',
-    name: 'Anthropic',
-    swatches: ['oklch(0.984 0.005 95)', 'oklch(0.685 0.142 38)'],
+    value: 'graphite',
+    name: 'Graphite',
+    swatches: ['#181818', '#707070'],
   },
   {
     value: 'simple-large',
     name: 'Simple Large-font',
-    swatches: ['oklch(0.15 0 0)', 'oklch(0.99 0 0)'],
-  },
-  {
-    value: 'underground',
-    name: 'Underground',
-    swatches: ['oklch(0.5315 0.0694 156.19)', 'oklch(0.5748 0.0862 336.52)'],
-  },
-  {
-    value: 'rose-garden',
-    name: 'Rose Garden',
-    swatches: ['oklch(0.5827 0.2418 12.23)', 'oklch(0.8131 0.1129 5.67)'],
-  },
-  {
-    value: 'lake-view',
-    name: 'Lake View',
-    swatches: ['oklch(0.765 0.177 163.22)', 'oklch(0.551 0.0899 200.52)'],
-  },
-  {
-    value: 'sunset-glow',
-    name: 'Sunset Glow',
-    swatches: ['oklch(0.5591 0.1882 25.33)', 'oklch(0.7938 0.1248 42.42)'],
-  },
-  {
-    value: 'forest-whisper',
-    name: 'Forest Whisper',
-    swatches: ['oklch(0.5276 0.1072 182.22)', 'oklch(0.5236 0.0505 250.18)'],
-  },
-  {
-    value: 'ocean-breeze',
-    name: 'Ocean Breeze',
-    swatches: ['oklch(0.5461 0.2152 262.88)', 'oklch(0.5854 0.2041 277.12)'],
-  },
-  {
-    value: 'lavender-dream',
-    name: 'Lavender Dream',
-    swatches: ['oklch(0.5709 0.1808 306.89)', 'oklch(0.811 0.0589 201.14)'],
+    swatches: ['#171717', '#fafafa'],
   },
 ] as const
 
@@ -87,8 +49,7 @@ export type ContentLayout = 'full' | 'centered'
 /**
  * Font axis for the theme.
  *
- * - `default` — use the browser's sans-serif unless the active preset
- *   specifies its own font (Anthropic uses serif).
+ * - `default` — use the browser's sans-serif by default.
  * - `sans` — explicitly use Public Sans.
  * - `serif` — use Lora + CJK fallbacks. Monospace contexts keep their
  *   own family via Tailwind preflight and `.font-mono`.
@@ -150,31 +111,7 @@ export const CONTENT_LAYOUT_VALUES: ReadonlySet<ContentLayout> = new Set([
   'centered',
 ])
 
-/**
- * Preset → default font mapping. Used by the provider to resolve the user's
- * `font: 'default'` preference against the active preset.
- *
- * Presets without a font override use the browser's sans-serif. Public
- * Sans is reserved for an explicit user choice.
- */
-export const PRESET_DEFAULT_FONT: Partial<
-  Record<ThemePreset, ResolvedThemeFont>
-> = {
-  anthropic: 'serif',
-}
-
-/**
- * Resolve a user font preference + active preset into the concrete font that
- * should drive the DOM. Pure function so it's safe to call inside both the
- * effect that applies the attribute and the UI preview that hints at what
- * `default` will render as.
- */
-export function resolveThemeFont(
-  font: ThemeFont,
-  preset: ThemePreset
-): ResolvedThemeFont {
-  if (font === 'default') {
-    return PRESET_DEFAULT_FONT[preset] ?? 'system'
-  }
-  return font
+/** Resolve Auto to the browser font while preserving explicit font choices. */
+export function resolveThemeFont(font: ThemeFont): ResolvedThemeFont {
+  return font === 'default' ? 'system' : font
 }

@@ -31,6 +31,17 @@ type ModelRequest struct {
 	Group string `json:"group,omitempty"`
 }
 
+type distributedChannel struct {
+	channel *model.Channel
+	err     *types.NewAPIError
+}
+
+func DistributedChannel(c *gin.Context) (*model.Channel, *types.NewAPIError) {
+	value, _ := c.Get("distributed_channel")
+	selected, _ := value.(distributedChannel)
+	return selected.channel, selected.err
+}
+
 func Distribute() func(c *gin.Context) {
 	return func(c *gin.Context) {
 		var channel *model.Channel
@@ -133,9 +144,11 @@ func Distribute() func(c *gin.Context) {
 			}
 		}
 		common.SetContextKey(c, constant.ContextKeyRequestStartTime, time.Now())
-		SetupContextForSelectedChannel(c, channel, modelRequest.Model)
+		setupErr := SetupContextForSelectedChannel(c, channel, modelRequest.Model)
+		c.Set("distributed_channel", distributedChannel{channel, setupErr})
 		c.Next()
-		if channel != nil && c.Writer != nil && c.Writer.Status() < http.StatusBadRequest {
+		if channel != nil && c.Writer != nil && c.Writer.Status() < http.StatusBadRequest &&
+			(!c.GetBool("http_relay") || service.RequestPolicy(c).Successful) {
 			service.RecordChannelAffinity(c, channel.Id)
 		}
 	}
@@ -713,9 +726,13 @@ func SetupContextForSelectedChannel(c *gin.Context, channel *model.Channel, mode
 	}
 	common.SetContextKey(c, constant.ContextKeyChannelParamOverride, paramOverride)
 	common.SetContextKey(c, constant.ContextKeyChannelHeaderOverride, headerOverride)
-	if nil != channel.OpenAIOrganization && *channel.OpenAIOrganization != "" {
-		common.SetContextKey(c, constant.ContextKeyChannelOrganization, *channel.OpenAIOrganization)
+	organization := ""
+	if channel.OpenAIOrganization != nil {
+		organization = *channel.OpenAIOrganization
 	}
+	common.SetContextKey(c, constant.ContextKeyChannelOrganization, organization)
+	common.SetContextKey(c, constant.ContextKeyChannelKey, "")
+	c.Set(common.UpstreamRequestIdKey, "")
 	common.SetContextKey(c, constant.ContextKeyChannelAutoBan, channel.GetAutoBan())
 	common.SetContextKey(c, constant.ContextKeyChannelModelMapping, channel.GetModelMapping())
 	common.SetContextKey(c, constant.ContextKeyChannelStatusCodeMapping, channel.GetStatusCodeMapping())
@@ -737,6 +754,9 @@ func SetupContextForSelectedChannel(c *gin.Context, channel *model.Channel, mode
 	common.SetContextKey(c, constant.ContextKeySystemPromptOverride, false)
 
 	// TODO: api_version统一
+	for _, key := range []string{"api_version", "region", "plugin", "bot_id"} {
+		c.Set(key, "")
+	}
 	switch channel.Type {
 	case constant.ChannelTypeAzure:
 		c.Set("api_version", channel.Other)

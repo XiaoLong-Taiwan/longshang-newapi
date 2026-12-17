@@ -443,5 +443,9 @@ func pinnedChannelUnavailable(pin dto.ChannelPin, statusCode int, messageID stri
 // AppendUsedChannel records an attempted channel in the request's channel
 // trail, which the retry log and the consume log's admin_info both read.
 func AppendUsedChannel(c *gin.Context, channelID int) {
-	c.Set("use_channel", append(c.GetStringSlice("use_channel"), fmt.Sprintf("%d", channelID)))
+	channels := c.GetStringSlice("use_channel")
+	if len(channels) >= 512 {
+		channels = slices.Clone(channels[len(channels)-511:])
+	}
+	c.Set("use_channel", append(channels, fmt.Sprintf("%d", channelID)))
 }

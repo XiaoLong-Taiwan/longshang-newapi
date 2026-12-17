@@ -1,10 +1,12 @@
 package controller
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
 	"log"
+	"mime"
 	"net/http"
 	"strings"
 	"time"
@@ -80,6 +82,37 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 		ws          *websocket.Conn
 	)
 
+	clientContext := c.Request.Context()
+	var budget *service.HTTPRelayBudget
+	var firstOutputPolicy operation_setting.RelayFirstOutputPolicy
+	var cancelRequestDeadline context.CancelFunc
+	defer func() {
+		if cancelRequestDeadline != nil {
+			cancelRequestDeadline()
+		}
+	}()
+	receivedAt := c.GetTime(middleware.RequestReceivedAtKey)
+	if receivedAt.IsZero() {
+		receivedAt = time.Now()
+	}
+	if relayFormat != types.RelayFormatOpenAIRealtime {
+		c.Set("http_relay", true)
+		firstOutputPolicy = operation_setting.CurrentRelayFirstOutputPolicy()
+		ctx := clientContext
+		if !firstOutputPolicy.Enabled || !firstOutputPolicy.RetryUntilClientDisconnect {
+			deadline, cancel := context.WithDeadline(clientContext, receivedAt.Add(firstOutputPolicy.RequestTimeout()))
+			cancelRequestDeadline = cancel
+			ctx = deadline
+		}
+		callLimit := min(max(common.RelayMaxUpstreamCalls, 1), maxRelayCandidates)
+		if firstOutputPolicy.Enabled && firstOutputPolicy.RetryUntilClientDisconnect {
+			callLimit = 0
+		}
+		ctx, state := service.WithHTTPRelayBudget(ctx, callLimit)
+		budget = state
+		c.Request = c.Request.WithContext(ctx)
+	}
+
 	if relayFormat == types.RelayFormatOpenAIRealtime {
 		var err error
 		ws, err = upgrader.Upgrade(c.Writer, c.Request, nil)
@@ -101,20 +134,32 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 	}()
 
 	defer func() {
-		if c.Request.Context().Err() != nil {
-			if newAPIError != nil {
-				service.RecordRequestPolicyTermination(c, newAPIError)
-			}
+		if clientContext.Err() == context.Canceled {
+			service.RecordRequestPolicyTermination(c, newAPIError)
 			return
 		}
 		if newAPIError != nil {
+			helper.StopStreamKeepAlive(c)
+			if budget != nil && errors.Is(c.Request.Context().Err(), context.DeadlineExceeded) {
+				newAPIError = types.NewErrorWithStatusCode(context.DeadlineExceeded, types.ErrorCodeChannelResponseTimeExceeded, http.StatusGatewayTimeout)
+				// The upstream deadline has ended. The downstream still needs
+				// its terminal HTTP or SSE error while the client is connected.
+				if clientContext.Err() == nil {
+					c.Request = c.Request.WithContext(clientContext)
+				}
+			}
+
 			service.RecordRequestPolicyTermination(c, newAPIError)
 			logger.LogError(c, common.LogText("relay error: %s", common.LocalLogPreview(newAPIError.Error())))
+			if budget != nil {
+				newAPIError = publicHTTPRelayError(newAPIError)
+			}
 			newAPIError.SetMessage(common.MessageWithRequestId(newAPIError.Error(), requestId))
 			upstreamURLs := common.UpstreamAddresses(c)
-			if relayFormat != types.RelayFormatOpenAIRealtime && c.Writer.Written() &&
-				strings.HasPrefix(c.Writer.Header().Get("Content-Type"), "text/event-stream") {
-				helper.StreamErrorData(c, relayFormat, newAPIError)
+			if relayFormat != types.RelayFormatOpenAIRealtime && c.Writer.Written() {
+				if strings.HasPrefix(c.Writer.Header().Get("Content-Type"), "text/event-stream") {
+					helper.StreamErrorData(c, relayFormat, newAPIError)
+				}
 				return
 			}
 			if relayFormat != types.RelayFormatOpenAIRealtime {
@@ -140,6 +185,19 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 	// before it is parsed. A Realtime session runs its instances on its
 	// events instead.
 	var ingressSteps []relaycommon.RequestPluginStep
+	if budget != nil {
+		if err := c.Request.Context().Err(); err != nil {
+			newAPIError = types.NewError(err, types.ErrorCodeDoRequestFailed, types.ErrOptionWithSkipRetry())
+			return
+		}
+		mediaType, _, _ := mime.ParseMediaType(c.GetHeader("Content-Type"))
+		switch mediaType {
+		case "application/json", "multipart/form-data", "application/x-www-form-urlencoded":
+		default:
+			newAPIError = types.NewErrorWithStatusCode(errors.New("unsupported request content type"), types.ErrorCodeInvalidRequest, http.StatusBadRequest, types.ErrOptionWithSkipRetry())
+			return
+		}
+	}
 	if relayFormat == types.RelayFormatOpenAIRealtime {
 		requestplugin.StartRealtime(c)
 	} else if ingressSteps, ingressRecord, newAPIError = requestplugin.Ingress(c, relayFormat); newAPIError != nil {
@@ -169,6 +227,21 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 	}
 	relayInfo.SetRequestPluginIngress(ingressSteps, ingressRecord)
 
+	// Replay-safe generations can opt out of the total deadline. Each hedge
+	// round retains its own timeout and the client context still cancels work.
+	if budget != nil && clientContext.Err() == nil {
+		storage, storageErr := common.GetBodyStorage(c)
+		replaySafe := storageErr == nil && relayHedgeExclusion(c, relayInfo, relayRequestBoundToSource(c.Request, storage, relayInfo.RelayFormat)) == ""
+		if firstOutputPolicy.Enabled && firstOutputPolicy.RetryUntilClientDisconnect && replaySafe {
+			service.RequestPolicy(c).AddEvent(service.PolicyEvent{Decision: service.PolicyDecision{Action: "retry", Reason: "retry_until_client_disconnect", Source: "routing"}})
+		} else if cancelRequestDeadline == nil {
+			deadline, cancel := context.WithDeadline(clientContext, receivedAt.Add(firstOutputPolicy.RequestTimeout()))
+			cancelRequestDeadline = cancel
+			ctx, state := service.WithHTTPRelayBudget(deadline, min(max(common.RelayMaxUpstreamCalls, 1), maxRelayCandidates))
+			budget = state
+			c.Request = c.Request.WithContext(ctx)
+		}
+	}
 	defer func() {
 		recovered := recover()
 		resultErr := newAPIError
@@ -183,16 +256,15 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 		}
 	}()
 
-	streamRequest := relayInfo.IsStream && relayFormat != types.RelayFormatOpenAIRealtime
-	keepAlive := streamRequest && !relayInfo.DisablePing
 	pingInterval := helper.DefaultPingInterval
-	if keepAlive {
-		if settings := operation_setting.GetGeneralSetting(); settings.PingIntervalEnabled && settings.PingIntervalSeconds > 0 {
-			pingInterval = min(pingInterval, time.Duration(settings.PingIntervalSeconds)*time.Second)
-		}
+	if settings := operation_setting.GetGeneralSetting(); settings.PingIntervalEnabled && settings.PingIntervalSeconds > 0 {
+		pingInterval = min(pingInterval, time.Duration(settings.PingIntervalSeconds)*time.Second)
+	}
+	if budget != nil && relayInfo.IsStream && !relayInfo.DisablePing {
 		helper.StartStreamKeepAlive(c, pingInterval)
 		defer helper.StopStreamKeepAlive(c)
 	}
+
 	newAPIError = relay.PrepareRequestBilling(c, relayInfo)
 	if newAPIError != nil {
 		return
@@ -201,6 +273,11 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 		newAPIError = relay.RefundFailedRequestBilling(c, relayInfo, newAPIError)
 	}()
 
+	if budget != nil {
+		newAPIError = relayHTTP(c, relayInfo, budget, pingInterval, firstOutputPolicy)
+		return
+	}
+
 	retryParam := &service.RetryParam{
 		Ctx:         c,
 		TokenGroup:  relayInfo.TokenGroup,
@@ -208,112 +285,36 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 		RequestPath: common.NormalizeRelayPath(c.Request.URL.Path),
 		Retry:       common.GetPointer(0),
 	}
-	relayInfo.RetryIndex = 0
-	relayInfo.LastError = nil
-	streamFailover := false
-
-	for ; retryParam.GetRetry() <= common.RetryTimes || streamFailover; retryParam.IncreaseRetry() {
+	for ; retryParam.GetRetry() <= common.RetryTimes; retryParam.IncreaseRetry() {
 		if c.Request.Context().Err() != nil {
-			if newAPIError == nil {
-				newAPIError = types.NewError(c.Request.Context().Err(), types.ErrorCodeDoRequestFailed, types.ErrOptionWithSkipRetry())
-			}
+			newAPIError = types.NewError(c.Request.Context().Err(), types.ErrorCodeDoRequestFailed, types.ErrOptionWithSkipRetry())
 			break
 		}
 		relayInfo.RetryIndex = retryParam.GetRetry()
 		channel, channelErr := getChannel(c, relayInfo, retryParam)
 		if channelErr != nil {
-			if channel != nil && streamRequest && !helper.StreamResponseStarted(c) {
-				if decision, retry := service.DecideStreamFailover(c, channelErr); retry {
-					service.AppendUsedChannel(c, channel.Id)
-					service.RecordPolicyFailure(c, channel.Id, channelErr, decision)
-					service.RecordRelayErrorLog(c, channel.Id, channelErr, nil)
-					newAPIError = channelErr
-					streamFailover = true
-					retryParam.ExcludedChannelIDs = append(retryParam.ExcludedChannelIDs, channel.Id)
-					continue
-				}
-			}
-			if len(retryParam.ExcludedChannelIDs) > 0 {
-				reason := string(channelErr.GetErrorCode())
-				decision := service.PolicyDecision{Action: "stop", Reason: reason, Source: "routing"}
-				service.RequestPolicy(c).AddEvent(service.PolicyEvent{Decision: decision})
-				logger.LogInfo(c, common.LogText("stream failover: %s (%s)", reason, decision.Action))
-				break
-			}
-			if !streamFailover {
-				newAPIError = channelErr
-			}
-			logger.LogError(c, channelErr.Error())
+			newAPIError = channelErr
 			break
 		}
-		relayInfo.StreamStatus = nil
-		relayInfo.PerformanceBusinessRejection = false
-		relayInfo.PerformanceOutputTokens = 0
 		service.AppendUsedChannel(c, channel.Id)
 		if billingErr := service.PrepareTieredBillingForSelectedGroup(c, relayInfo); billingErr != nil {
 			newAPIError = billingErr
 			break
 		}
-
-		bodyStorage, bodyErr := common.GetBodyStorage(c)
-		if bodyErr != nil {
-			// Ensure consistent 413 for oversized bodies even when error occurs later (e.g., retry path)
-			if common.IsRequestBodyTooLargeError(bodyErr) || errors.Is(bodyErr, common.ErrRequestBodyTooLarge) {
-				newAPIError = types.NewErrorWithStatusCode(bodyErr, types.ErrorCodeReadRequestBodyFailed, http.StatusRequestEntityTooLarge, types.ErrOptionWithSkipRetry())
-			} else {
-				newAPIError = types.NewErrorWithStatusCode(bodyErr, types.ErrorCodeReadRequestBodyFailed, http.StatusBadRequest, types.ErrOptionWithSkipRetry())
-			}
-			break
-		}
-		c.Request.Body = io.NopCloser(bodyStorage)
-
-		// The request plugins' reply checks read the answer this attempt
-		// writes; without a reply instance nothing changes.
-		finishReply := requestplugin.Reply(c, relayFormat, relayInfo)
-		switch relayFormat {
-		case types.RelayFormatOpenAIRealtime:
-			newAPIError = relay.WssHelper(c, relayInfo)
-		case types.RelayFormatClaude:
-			newAPIError = relay.ClaudeHelper(c, relayInfo)
-		case types.RelayFormatGemini:
-			newAPIError = geminiRelayHandler(c, relayInfo)
-		default:
-			newAPIError = relayHandler(c, relayInfo)
-		}
-		finishReply()
-
+		newAPIError = relay.WssHelper(c, relayInfo)
 		if newAPIError == nil {
-			helper.StopStreamKeepAlive(c)
 			service.MarkRequestPolicySuccess(c, relayInfo.StreamStatus)
 			relayInfo.LastError = nil
 			return
 		}
-
 		newAPIError = service.NormalizeViolationFeeError(newAPIError)
 		relayInfo.LastError = newAPIError
 		if c.Request.Context().Err() != nil {
 			break
 		}
-
 		decision := service.DecideRelayRetry(c, newAPIError, common.RetryTimes-retryParam.GetRetry())
-		streamFailover = false
-		if streamRequest {
-			if helper.StreamResponseStarted(c) {
-				decision = service.PolicyDecision{Action: "stop", Reason: "stream_response_started", Source: "system"}
-			} else if next, retry := service.DecideStreamFailover(c, newAPIError); retry {
-				decision = next
-				streamFailover = true
-			}
-		}
-		if streamFailover || len(retryParam.ExcludedChannelIDs) > 0 && decision.Action == "retry" {
-			retryParam.ExcludedChannelIDs = append(retryParam.ExcludedChannelIDs, channel.Id)
-		}
-		if keepAlive && decision.Action == "retry" {
-			helper.StartStreamKeepAlive(c, pingInterval)
-		}
 		service.RecordPolicyFailure(c, channel.Id, newAPIError, decision)
 		processChannelError(c, *types.NewChannelError(channel.Id, channel.Type, channel.Name, channel.ChannelInfo.IsMultiKey, common.GetContextKeyString(c, constant.ContextKeyChannelKey), channel.GetAutoBan()), newAPIError, relayInfo)
-
 		if decision.Action != "retry" {
 			break
 		}
@@ -774,7 +775,8 @@ func executeTaskSubmissionWith(
 
 		stage = "submit"
 		result, taskErr = submit(c, relayInfo)
-		if requestErr := c.Request.Context().Err(); requestErr != nil {
+		if requestErr := c.Request.Context().Err(); requestErr != nil &&
+			(taskErr != nil || result == nil || result.UpstreamTaskID == "") {
 			diagnostics.cancelled("after_submit", retryParam.GetRetry()+1)
 			taskErr = service.TaskErrorWrapperLocal(requestErr, "request_cancelled", http.StatusRequestTimeout)
 			break
@@ -822,7 +824,7 @@ func executeTaskSubmissionWith(
 		diagnostics.failed("submit", "missing_result", taskErr, false)
 		return nil, taskErr
 	}
-	if requestErr := c.Request.Context().Err(); requestErr != nil {
+	if requestErr := c.Request.Context().Err(); requestErr != nil && result.UpstreamTaskID == "" {
 		diagnostics.cancelled("before_reserve", retryParam.GetRetry()+1)
 		return nil, service.TaskErrorWrapperLocal(requestErr, "request_cancelled", http.StatusRequestTimeout)
 	}
@@ -846,7 +848,7 @@ func executeTaskSubmissionWith(
 			diagnostics.reserve("reserve_complete", result.Quota)
 		}
 	}
-	if requestErr := c.Request.Context().Err(); requestErr != nil {
+	if requestErr := c.Request.Context().Err(); requestErr != nil && result.UpstreamTaskID == "" {
 		diagnostics.cancelled("before_insert", retryParam.GetRetry()+1)
 		return nil, service.TaskErrorWrapperLocal(requestErr, "request_cancelled", http.StatusRequestTimeout)
 	}
@@ -905,7 +907,15 @@ func executeTaskSubmissionWith(
 		}
 	}
 	diagnostics.insertStart(task)
-	if insertErr := task.InsertWithContext(c.Request.Context(), insertOmits...); insertErr != nil {
+	insertContext := c.Request.Context()
+	if result.UpstreamTaskID != "" {
+		// An accepted submission has an upstream ID to poll even if the
+		// caller disconnected while the provider was acknowledging it.
+		var cancel context.CancelFunc
+		insertContext, cancel = context.WithTimeout(context.WithoutCancel(insertContext), 10*time.Second)
+		defer cancel()
+	}
+	if insertErr := task.InsertWithContext(insertContext, insertOmits...); insertErr != nil {
 		common.SysError(common.LogText("insert task error: %s", insertErr.Error()))
 		taskErr = service.TaskErrorWrapperLocal(errors.New("failed to persist task"), "task_insert_failed", http.StatusInternalServerError)
 		diagnostics.failed("insert", "database_error", taskErr, false)
@@ -1051,6 +1061,8 @@ func decideTaskRetry(c *gin.Context, taskErr *taskdto.TaskError, retryTimes int)
 	switch {
 	case taskErr == nil:
 		stop.Reason = "request_completed"
+	case taskErr.Code == "task_submission_outcome_unknown":
+		stop.Reason = "task_submission_outcome_unknown"
 	case taskErr.NoRetry:
 		stop.Reason = "task_accepted"
 	case requestplugin.Stopped(taskErr):

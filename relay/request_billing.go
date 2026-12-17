@@ -78,6 +78,11 @@ func RefundFailedRequestBilling(c *gin.Context, info *relaycommon.RelayInfo, api
 // channel's answer would arrive after that end, so the attempt is not
 // retried.
 func WaiveEmptyStreamFailure(c *gin.Context, info *relaycommon.RelayInfo) *types.NewAPIError {
+	if !helper.StreamResponseStarted(c) {
+		if err := helper.HTTPStreamFailure(c, info); err != nil {
+			return err
+		}
+	}
 	if !info.ChannelSetting.NoChargeEmptyFailure || !info.StreamStatus.EndedWithoutEvent() {
 		return nil
 	}

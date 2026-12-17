@@ -320,6 +320,10 @@ func (s *Stream) Finish(c *gin.Context, info *relaycommon.RelayInfo, streamErr *
 	if streamErr == nil {
 		streamErr = helper.StreamReadErrorBeforeOutput(c, info)
 	}
+	managed := service.HTTPRelayBudgetFromRequest(c.Request) != nil
+	if streamErr == nil && managed {
+		streamErr = helper.HTTPStreamFailure(c, info)
+	}
 	if streamErr != nil {
 		if !s.started {
 			return nil, streamErr
@@ -329,7 +333,11 @@ func (s *Stream) Finish(c *gin.Context, info *relaycommon.RelayInfo, streamErr *
 			return nil, streamErr
 		}
 		common.SetContextKey(c, constant.ContextKeyResponseStreamStatus, info.StreamStatus)
-		helper.StreamErrorData(c, info.RelayFormat, streamErr)
+		if managed {
+			info.StreamStatus.MarkFailed(string(streamErr.GetErrorCode()), "", streamErr.StatusCode)
+		} else {
+			helper.StreamErrorData(c, info.RelayFormat, streamErr)
+		}
 		completeClaudeStreamUsage(c, info, s.ClaudeResponseInfo)
 		return s.Usage, nil
 	}
@@ -411,6 +419,11 @@ func ClaudeStreamHandler(c *gin.Context, resp *http.Response, info *relaycommon.
 }
 
 func HandleClaudeResponseData(c *gin.Context, info *relaycommon.RelayInfo, claudeInfo *ClaudeResponseInfo, httpResp *http.Response, data []byte) *types.NewAPIError {
+	if service.HTTPRelayBudgetFromRequest(c.Request) != nil {
+		if apiErr := service.HTTPRelayPayloadError("", string(data)); apiErr != nil {
+			return apiErr
+		}
+	}
 	var claudeResponse dto.ClaudeResponse
 	err := common.Unmarshal(data, &claudeResponse)
 	if err != nil {

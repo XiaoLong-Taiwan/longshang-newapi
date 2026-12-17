@@ -1,0 +1,572 @@
+package controller
+
+import (
+	"context"
+	"errors"
+	"maps"
+	"mime"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/constant"
+	taskdto "github.com/QuantumNous/new-api/dto"
+	"github.com/QuantumNous/new-api/logger"
+	"github.com/QuantumNous/new-api/middleware"
+	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/relay"
+	relaycommon "github.com/QuantumNous/new-api/relay/common"
+	"github.com/QuantumNous/new-api/relay/helper"
+	"github.com/QuantumNous/new-api/relay/requestplugin"
+	"github.com/QuantumNous/new-api/relaykit/types"
+	"github.com/QuantumNous/new-api/service"
+	"github.com/QuantumNous/new-api/setting/operation_setting"
+	"github.com/gin-gonic/gin"
+	"github.com/tidwall/gjson"
+)
+
+const maxRelayCandidates = 64
+
+var relayRetryWaiters = make(chan struct{}, 64)
+
+func relayHTTP(c *gin.Context, info *relaycommon.RelayInfo, budget *service.HTTPRelayBudget, pingInterval time.Duration, policy operation_setting.RelayFirstOutputPolicy) *types.NewAPIError {
+	storage, err := common.GetBodyStorage(c)
+	if err != nil {
+		return types.NewErrorWithStatusCode(err, types.ErrorCodeReadRequestBodyFailed, http.StatusBadRequest, types.ErrOptionWithSkipRetry())
+	}
+	bound := relayRequestBoundToSource(c.Request, storage, info.RelayFormat)
+	requirements := relayHTTPRequirements(storage, info, bound)
+	if service.HTTPRelayNeedsContextEstimate() && !constant.CountToken && info.Request != nil {
+		tokens, err := service.CountRequestToken(c, info.Request.GetTokenCountMeta(), info)
+		if err != nil {
+			return types.NewError(err, types.ErrorCodeCountTokenFailed, types.ErrOptionWithSkipRetry())
+		}
+		requirements.InputTokens = int64(tokens)
+	}
+	reason := "first_output_policy_disabled"
+	if policy.Enabled {
+		reason = relayHedgeExclusion(c, info, bound)
+	}
+	if reason == "" {
+		return relayHTTPHedged(c, info, budget, storage, requirements, pingInterval, policy)
+	}
+	service.RequestPolicy(c).AddEvent(service.PolicyEvent{
+		Decision: service.PolicyDecision{Action: "skip", Reason: reason, Source: "routing"},
+	})
+	baseRequest := c.Request
+	baseContext := baseRequest.Context()
+	helper.StopStreamKeepAlive(c)
+	baseHeaders := c.Writer.Header().Clone()
+	initialStream := info.IsStream
+	initialPrice := info.PriceData
+	initialGroup := info.UsingGroup
+	initialRatios := initialPrice.OtherRatios()
+	initialImageCount, initialClamp := info.BillingImageCount, info.QuotaClamp
+
+	channel, setupErr := middleware.DistributedChannel(c)
+	pin, pinned, _ := service.GetChannelConstraints(c).ResolvedPin()
+	strict := pinned || bound || service.RequestPolicy(c).SessionMode == "strict" || service.ShouldSkipRetryAfterChannelAffinityFailure(c)
+	retry := &service.RetryParam{Ctx: c, TokenGroup: info.TokenGroup, ModelName: info.OriginModelName,
+		RequestPath: common.NormalizeRelayPath(c.Request.URL.Path), ExcludedChannelIDs: make([]int, 0, maxRelayCandidates)}
+	sources := make(map[[32]byte]struct{})
+	limit := min(max(common.RelayMaxUpstreamCalls, 1), maxRelayCandidates)
+	var lastErr *types.NewAPIError
+	var revisit *model.Channel
+	var revisitGroup string
+	var revisitAt time.Time
+	revisitDifferentKey := false
+	revisited := false
+	group := info.UsingGroup
+	if auto := common.GetContextKeyString(c, constant.ContextKeyAutoGroup); auto != "" {
+		group = auto
+	}
+	for selection, executions := 0, 0; selection < maxRelayCandidates && executions < limit && budget.Calls() < limit; selection++ {
+		if baseContext.Err() != nil {
+			return types.NewError(baseContext.Err(), types.ErrorCodeDoRequestFailed)
+		}
+		sameSource := false
+		if selection > 0 || channel == nil {
+			channel, setupErr = nil, nil
+			if !strict {
+				var lookupErr error
+				channel, group, lookupErr = service.CacheGetRandomSatisfiedChannel(retry)
+				if lookupErr != nil {
+					logger.LogError(c, "HTTP relay channel lookup failed")
+					break
+				}
+			}
+			if channel == nil {
+				if revisit == nil || revisited || !waitForRelaySource(baseContext, revisitAt) {
+					break
+				}
+				current, err := model.CacheGetChannel(revisit.Id)
+				if err != nil || current == nil || current.Status != common.ChannelStatusEnabled {
+					break
+				}
+				channel, group, revisited = current, revisitGroup, true
+				sameSource = !revisitDifferentKey
+				if retry.TokenGroup == "auto" {
+					common.SetContextKey(c, constant.ContextKeyAutoGroup, group)
+				}
+			}
+			setupErr = middleware.SetupContextForSelectedChannel(c, channel, info.OriginModelName)
+		}
+
+		retry.ExcludedChannelIDs = append(retry.ExcludedChannelIDs, channel.Id)
+		if setupErr != nil {
+			lastErr = setupErr
+			decision := service.PolicyDecision{Action: "skip", Reason: "channel_setup_failed", Source: "channel"}
+			service.RecordPolicyFailure(c, channel.Id, setupErr, decision)
+			processChannelError(c, *types.NewChannelError(channel.Id, channel.Type, channel.Name, channel.ChannelInfo.IsMultiKey, "", channel.GetAutoBan()), setupErr, nil)
+			if strict {
+				break
+			}
+			continue
+		}
+		info.UsingGroup = group
+		groupRatio := helper.HandleGroupRatio(c, info)
+		if info.TieredBillingSnapshot == nil && group != initialGroup && groupRatio.GroupRatio > initialPrice.GroupRatioInfo.GroupRatio {
+			service.RequestPolicy(c).AddEvent(service.PolicyEvent{ChannelID: channel.Id,
+				Decision: service.PolicyDecision{Action: "skip", Reason: "higher_legacy_group_price", Source: "billing"}})
+			continue
+		}
+		key := common.GetContextKeyString(c, constant.ContextKeyChannelKey)
+		info.InitChannelMeta(c)
+		if err := helper.ModelMappedHelper(c, info, nil); err != nil {
+			service.RequestPolicy(c).AddEvent(service.PolicyEvent{ChannelID: channel.Id,
+				Decision: service.PolicyDecision{Action: "skip", Reason: "channel_model_mapping_invalid", Source: "channel"}})
+			continue
+		}
+		mappedModel := info.UpstreamModelName
+		if reason := service.HTTPRelayChannelFormatMismatch(channel.Type, info.RelayFormat); reason != "" {
+			service.RequestPolicy(c).AddEvent(service.PolicyEvent{ChannelID: channel.Id,
+				Decision: service.PolicyDecision{Action: "skip", Reason: reason, Source: "channel"}})
+			continue
+		}
+		if reason := service.HTTPRelayCapabilityMismatch(channel.Id, mappedModel, requirements); reason != "" {
+			service.RequestPolicy(c).AddEvent(service.PolicyEvent{ChannelID: channel.Id,
+				Decision: service.PolicyDecision{Action: "skip", Reason: reason, Source: "channel"}})
+			continue
+		}
+		source := service.HTTPRelaySource(strings.TrimRight(channel.GetBaseURL(), "/"), mappedModel, key)
+		if _, seen := sources[source]; seen && !sameSource {
+			service.RequestPolicy(c).AddEvent(service.PolicyEvent{ChannelID: channel.Id,
+				Decision: service.PolicyDecision{Action: "skip", Reason: "duplicate_upstream", Source: "routing"}})
+			continue
+		}
+		lease, unavailable := service.AcquireHTTPRelayChannel(baseContext, channel.Id, source)
+		if lease == nil {
+			service.RequestPolicy(c).AddEvent(service.PolicyEvent{ChannelID: channel.Id,
+				Decision: service.PolicyDecision{Action: "skip", Reason: unavailable, Source: "routing"}})
+			continue
+		}
+		defer lease.Finish("neutral", time.Time{})
+		if lease.IsProbe() {
+			service.RequestPolicy(c).AddEvent(service.PolicyEvent{ChannelID: channel.Id,
+				Decision: service.PolicyDecision{Action: "probe", Reason: "channel_recovery_generation", Source: "routing"}})
+		}
+
+		newAPIError, retryAfter := func() (resultErr *types.NewAPIError, ready time.Time) {
+			attemptContext := lease.Context()
+			cancel := func() {}
+			if !initialStream && common.RelayAttemptTimeout > 0 {
+				attemptContext, cancel = context.WithTimeout(attemptContext, time.Duration(common.RelayAttemptTimeout)*time.Second)
+			}
+			defer cancel()
+			defer func() {
+				c.Request = baseRequest
+			}()
+
+			body, err := storage.NewReader()
+			if err != nil {
+				return types.NewErrorWithStatusCode(err, types.ErrorCodeReadRequestBodyFailed, http.StatusBadRequest, types.ErrOptionWithSkipRetry()), time.Time{}
+			}
+			defer body.Close()
+			c.Request = baseRequest.Clone(attemptContext)
+			c.Request.Body = body
+
+			info.ResetHTTPAttempt(initialStream, executions)
+			info.HTTPFallback = selection > 0
+			common.SetContextKey(c, constant.ContextKeyResponseStreamStatus, (*relaycommon.StreamStatus)(nil))
+			c.Set("http_relay_stream_error_pending", false)
+			c.Set("http_response_event_sequence", 0)
+			info.LastError = lastErr
+			info.PriceData = initialPrice
+			info.PriceData.ReplaceOtherRatios(initialRatios)
+			info.BillingImageCount, info.QuotaClamp = initialImageCount, initialClamp
+			info.UsingGroup = group
+			info.PriceData.GroupRatioInfo = groupRatio
+			if billingErr := service.PrepareTieredBillingForSelectedGroup(c, info); billingErr != nil {
+				return billingErr, time.Time{}
+			}
+			service.RequestPolicy(c).BeginAttempt(channel, info.UsingGroup)
+			service.AppendUsedChannel(c, channel.Id)
+			executions++
+			sources[source] = struct{}{}
+
+			if initialStream && !info.DisablePing {
+				helper.StartStreamKeepAlive(c, pingInterval)
+			}
+			finishReply := requestplugin.Reply(c, info.RelayFormat, info)
+			defer func() {
+				helper.FinishStreamAttempt(c)
+				if replyErr := finishReply(); replyErr != nil {
+					resultErr = replyErr
+				}
+				helper.StopStreamKeepAlive(c)
+			}()
+			defer func() { ready = budget.FinishAttempt() }()
+
+			var apiErr *types.NewAPIError
+			switch info.RelayFormat {
+			case types.RelayFormatClaude:
+				apiErr = relay.ClaudeHelper(c, info)
+			case types.RelayFormatGemini:
+				apiErr = geminiRelayHandler(c, info)
+			default:
+				apiErr = relayHandler(c, info)
+			}
+			if apiErr != nil && attemptContext.Err() == context.DeadlineExceeded && baseContext.Err() == nil {
+				apiErr = types.NewErrorWithStatusCode(context.DeadlineExceeded, types.ErrorCodeDoRequestFailed, http.StatusGatewayTimeout)
+			}
+			return apiErr, time.Time{}
+		}()
+		if newAPIError == nil {
+			if err := helper.HTTPStreamFailure(c, info); err != nil {
+				// The adaptor settled a partially delivered stream using the
+				// observed usage. Refund is a no-op for the settled session.
+				if baseContext.Err() == nil {
+					lease.Finish("failure", retryAfter)
+				} else {
+					lease.Finish("neutral", time.Time{})
+				}
+				info.LastError = err
+				decision := service.PolicyDecision{Action: "stop", Reason: "stream_incomplete", Source: "upstream"}
+				service.RecordPolicyFailure(c, channel.Id, err, decision)
+				return err
+			}
+			lease.Finish("success", time.Time{})
+			service.MarkRequestPolicySuccess(c, info.StreamStatus)
+			info.LastError = nil
+			return nil
+		}
+
+		lastErr = service.NormalizeViolationFeeError(newAPIError)
+		info.LastError = lastErr
+		decision, transient := classifyHTTPRelayFailure(lastErr)
+		started := helper.StreamResponseStarted(c)
+		switch {
+		case baseContext.Err() != nil:
+			decision = service.PolicyDecision{Action: "stop", Reason: "request_context_done", Source: "system"}
+		case started:
+			decision = service.PolicyDecision{Action: "stop", Reason: "response_committed", Source: "system"}
+		case strict && !(pinned && !bound && pin.RetryMode == taskdto.PinRetrySameChannel && transient && common.RetryTimes > 0 && !revisited):
+			decision = service.PolicyDecision{Action: "stop", Reason: "source_bound", Source: "routing"}
+		}
+		if transient && baseContext.Err() == nil {
+			retryAfter = lease.Finish("failure", retryAfter)
+		}
+		keyFailure := decision.Reason == "upstream_credential_rejected"
+		if decision.Action == "retry" && !revisited && keyFailure && channel.ChannelInfo.IsMultiKey {
+			revisit, revisitGroup, revisitAt, revisitDifferentKey = channel, group, time.Time{}, true
+		} else if decision.Action == "retry" && transient && !revisited && common.RetryTimes > 0 && !revisitDifferentKey {
+			revisit, revisitGroup, revisitAt = channel, group, retryAfter
+		}
+		lease.Finish("neutral", time.Time{})
+		service.RecordPolicyFailure(c, channel.Id, lastErr, decision)
+		if baseContext.Err() == nil {
+			processChannelError(c, *types.NewChannelError(channel.Id, channel.Type, channel.Name, channel.ChannelInfo.IsMultiKey, key, channel.GetAutoBan()), lastErr, info)
+		}
+		if decision.Action != "retry" {
+			return lastErr
+		}
+		// Stop writers tied to this attempt before touching headers. A
+		// previously flushed heartbeat still owns the committed headers.
+		if !c.Writer.Written() {
+			headers := c.Writer.Header()
+			clear(headers)
+			maps.Copy(headers, baseHeaders)
+		}
+	}
+
+	if errors.Is(lastErr, service.ErrHTTPRelayResponseLimit) {
+		return types.NewErrorWithStatusCode(errors.New("The upstream response exceeded the relay buffer limit"),
+			"relay_response_too_large", http.StatusBadGateway)
+	}
+	if lastErr != nil && lastErr.StatusCode == http.StatusBadRequest && !service.IsFirstStreamOutputTimeout(lastErr) {
+		return lastErr
+	}
+	return types.NewErrorWithStatusCode(errors.New("no eligible upstream channel could complete the request"),
+		types.ErrorCodeChannelCandidatesExhausted, http.StatusServiceUnavailable, types.ErrOptionWithSkipRetry())
+}
+
+// classifyHTTPRelayFailure uses protocol codes before HTTP status, and never
+// delegates user/policy errors to the provider retry status configuration.
+func classifyHTTPRelayFailure(err *types.NewAPIError) (service.PolicyDecision, bool) {
+	source := service.RelayErrorSource(err)
+	stop := service.PolicyDecision{Action: "stop", Reason: "non_retryable_error", Source: source}
+	var loss *types.ConversionLossError
+	if errors.As(err, &loss) || err.GetErrorCode() == types.ErrorCodeChannelModelMappedError {
+		return service.PolicyDecision{Action: "retry", Reason: "channel_incompatible", Source: "channel"}, false
+	}
+	switch err.GetErrorCode() {
+	case "content_policy_violation", "content_filter", "prompt_blocked", "safety", "responsible_ai_policy_violation",
+		"invalid_request", "invalid_request_error", "INVALID_ARGUMENT", "missing_required_parameter", "invalid_value", "invalid_json":
+		return stop, false
+	case "context_length_exceeded", "unsupported_value", "unsupported_parameter", "unsupported_tool", "model_not_found":
+		if source != "local" {
+			return service.PolicyDecision{Action: "retry", Reason: "upstream_capability", Source: source}, false
+		}
+	}
+	if err.GetErrorCode() == types.ErrorCodeInvalidApiType || err.GetErrorCode() == "unsupported_operation" {
+		return service.PolicyDecision{Action: "retry", Reason: "channel_incompatible", Source: "channel"}, false
+	}
+	if errors.Is(err, service.ErrPluginCredentialNeedsLogin) {
+		return service.PolicyDecision{Action: "retry", Reason: "upstream_credential_rejected", Source: "channel"}, false
+	}
+	if types.IsSkipRetryError(err) || source == "local" {
+		return stop, false
+	}
+	if service.IsFirstStreamOutputTimeout(err) || err.GetErrorCode() == types.ErrorCodeFirstStreamOutputMissing {
+		return service.PolicyDecision{Action: "retry", Reason: "first_output_failed", Source: source}, true
+	}
+	status := err.UpstreamStatusCode
+	if status < 300 {
+		status = err.StatusCode
+	}
+	if status < 300 {
+		// Some adaptors surface a structured failure carried by HTTP 200.
+		status = http.StatusBadGateway
+	}
+	switch status {
+	case http.StatusForbidden:
+		// A bare 403 can be a provider policy decision. A credential-specific
+		// code gives routing enough information to use another credential.
+		switch err.GetErrorCode() {
+		case "invalid_api_key", "authentication_error", "permission_error", "PERMISSION_DENIED", "account_deactivated":
+			if operation_setting.ShouldRetryByStatusCode(status) {
+				return service.PolicyDecision{Action: "retry", Reason: "upstream_credential_rejected", Source: source}, false
+			}
+		}
+	case http.StatusUnauthorized, http.StatusPaymentRequired:
+		if operation_setting.ShouldRetryByStatusCode(status) {
+			return service.PolicyDecision{Action: "retry", Reason: "upstream_credential_rejected", Source: source}, false
+		}
+	case http.StatusNotFound:
+		if operation_setting.ShouldRetryByStatusCode(status) {
+			return service.PolicyDecision{Action: "retry", Reason: "upstream_unavailable", Source: source}, false
+		}
+	case http.StatusRequestTimeout:
+		return service.PolicyDecision{Action: "retry", Reason: "upstream_timeout", Source: source}, true
+	}
+	if operation_setting.ShouldRetryByStatusCode(status) && (status == http.StatusTooManyRequests || status == 499 || status >= 500 && status <= 599) {
+		return service.PolicyDecision{Action: "retry", Reason: "transient_upstream_failure", Source: source}, true
+	}
+	return stop, false
+}
+
+func waitForRelaySource(ctx context.Context, ready time.Time) bool {
+	wait := time.Until(ready)
+	if wait <= 0 {
+		return ctx.Err() == nil
+	}
+	if deadline, ok := ctx.Deadline(); wait > 2*time.Second || ok && !ready.Before(deadline) {
+		return false
+	}
+	select {
+	case relayRetryWaiters <- struct{}{}:
+		defer func() { <-relayRetryWaiters }()
+	default:
+		return false
+	}
+	timer := time.NewTimer(wait)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return false
+	case <-timer.C:
+		return true
+	}
+}
+
+func relayRequestBoundToSource(request *http.Request, body common.BodyStorage, format types.RelayFormat) bool {
+	if request.Header.Get("X-Codex-Turn-State") != "" || request.Header.Get("Idempotency-Key") != "" {
+		return true
+	}
+	mediaType, _, _ := mime.ParseMediaType(request.Header.Get("Content-Type"))
+	if mediaType != "application/json" {
+		// Existing multipart adaptors can own temporary form files or rewrite
+		// the inbound boundary. Send those through the selected channel once.
+		return true
+	}
+	fields, err := common.ReadBodyJSONFields(body, "previous_response_id", "conversation", "background", "include",
+		"tools", "web_search_options", "cachedContent", "cached_content", "input", "messages", "contents")
+	if err != nil {
+		return true
+	}
+	for _, i := range []int{0, 1, 5, 6, 7} {
+		value := gjson.Parse(fields[i].Raw)
+		if value.Exists() && value.Type != gjson.Null && value.Raw != `""` {
+			return true
+		}
+	}
+	if gjson.Parse(fields[2].Raw).Bool() || strings.Contains(fields[3].Raw, "reasoning.encrypted_content") {
+		return true
+	}
+	for _, tool := range gjson.Parse(fields[4].Raw).Array() {
+		switch format {
+		case types.RelayFormatGemini:
+			portable := tool.IsObject()
+			tool.ForEach(func(key, _ gjson.Result) bool {
+				portable = key.Str == "functionDeclarations" || key.Str == "function_declarations"
+				return portable
+			})
+			if !portable {
+				return true
+			}
+		case types.RelayFormatClaude:
+			if tool.Get("type").Str != "" && tool.Get("type").Str != "custom" {
+				return true
+			}
+		default:
+			if typ := tool.Get("type").Str; typ != "function" && typ != "custom" && typ != "" {
+				return true
+			}
+		}
+	}
+	for _, i := range []int{8, 9} {
+		for _, item := range gjson.Parse(fields[i].Raw).Array() {
+			if item.Get("encrypted_content").Exists() || item.Get("type").Str == "item_reference" ||
+				item.Get("file_id").Exists() || item.Get("audio.id").Exists() {
+				return true
+			}
+			for _, part := range item.Get("content").Array() {
+				if part.Get("encrypted_content").Exists() || part.Get("type").Str == "redacted_thinking" ||
+					part.Get("signature").Exists() || part.Get("file_id").Exists() {
+					return true
+				}
+			}
+		}
+	}
+	for _, content := range gjson.Parse(fields[10].Raw).Array() {
+		for _, part := range content.Get("parts").Array() {
+			if part.Get("thoughtSignature").Exists() || part.Get("thought_signature").Exists() ||
+				part.Get("fileData").Exists() || part.Get("file_data").Exists() {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func publicHTTPRelayError(err *types.NewAPIError) *types.NewAPIError {
+	source := service.RelayErrorSource(err)
+	if source == "local" {
+		if err.StatusCode >= 500 && err.GetErrorCode() != types.ErrorCodeChannelCandidatesExhausted &&
+			err.GetErrorCode() != "relay_response_too_large" && err.GetErrorCode() != types.ErrorCodeChannelResponseTimeExceeded {
+			return types.NewErrorWithStatusCode(errors.New("The gateway could not process the request"), err.GetErrorCode(), err.StatusCode)
+		}
+		return err
+	}
+	status := err.StatusCode
+	var code types.ErrorCode
+	var message string
+	switch err.GetErrorCode() {
+	case "context_length_exceeded", "unsupported_value", "unsupported_parameter", "unsupported_tool",
+		"invalid_request", "invalid_request_error", "INVALID_ARGUMENT", "missing_required_parameter", "invalid_value", "invalid_json",
+		"content_policy_violation", "content_filter", "prompt_blocked", "safety", "responsible_ai_policy_violation":
+		code, message = err.GetErrorCode(), "The upstream rejected this request"
+		if status < 400 || status >= 500 {
+			status = http.StatusBadRequest
+		}
+	case types.ErrorCodeFirstStreamOutputMissing:
+		status, code, message = http.StatusBadGateway, err.GetErrorCode(), "The upstream stream did not complete"
+	default:
+		switch status {
+		case http.StatusBadRequest, http.StatusUnprocessableEntity, http.StatusRequestEntityTooLarge:
+			code, message = types.ErrorCodeInvalidRequest, "The upstream rejected this request"
+		case http.StatusRequestTimeout, http.StatusGatewayTimeout:
+			status, code, message = http.StatusGatewayTimeout, types.ErrorCodeChannelResponseTimeExceeded, "The upstream request timed out"
+		default:
+			status, code, message = http.StatusServiceUnavailable, types.ErrorCodeChannelCandidatesExhausted, "No eligible upstream channel could complete the request"
+		}
+	}
+	return types.NewErrorWithStatusCode(errors.New(message), code, status)
+}
+
+// relayHTTPRequirements reads the immutable client body, before any adapter can
+// rewrite it. Unknown provider fields remain subject to strict conversion.
+func relayHTTPRequirements(storage common.BodyStorage, info *relaycommon.RelayInfo, bound bool) service.HTTPRelayRequirements {
+	req := service.HTTPRelayRequirements{Format: info.RelayFormat, Streaming: info.IsStream,
+		InputTokens: int64(info.GetEstimatePromptTokens()), NativeState: bound, InputModalities: map[string]bool{"text": true}}
+	fields, err := common.ReadBodyJSONFields(storage, "messages", "input", "contents", "tools", "functions", "response_format", "text", "generationConfig", "generation_config", "max_tokens", "max_completion_tokens", "max_output_tokens", "max_tokens_to_sample", "web_search_options")
+	if err != nil {
+		return req
+	}
+	req.Tools = len(gjson.Parse(fields[3].Raw).Array()) > 0 || len(gjson.Parse(fields[4].Raw).Array()) > 0
+	req.HostedTools = gjson.Parse(fields[13].Raw).IsObject()
+	for _, tool := range gjson.Parse(fields[3].Raw).Array() {
+		typ := tool.Get("type").Str
+		if typ != "" && typ != "function" && typ != "custom" {
+			req.HostedTools = true
+		}
+		tool.ForEach(func(key, _ gjson.Result) bool {
+			if info.RelayFormat == types.RelayFormatGemini && key.Str != "functionDeclarations" && key.Str != "function_declarations" {
+				req.HostedTools = true
+			}
+			return true
+		})
+	}
+	req.StructuredOutput = gjson.Parse(fields[5].Raw).Get("type").Str != "" && gjson.Parse(fields[5].Raw).Get("type").Str != "text" || gjson.Parse(fields[6].Raw).Get("format.type").Str == "json_schema"
+	for _, i := range []int{9, 10, 11, 12} {
+		req.OutputTokens = max(req.OutputTokens, gjson.Parse(fields[i].Raw).Int())
+	}
+	for _, i := range []int{7, 8} {
+		config := gjson.Parse(fields[i].Raw)
+		req.OutputTokens = max(req.OutputTokens, config.Get("maxOutputTokens").Int(), config.Get("max_output_tokens").Int())
+		req.StructuredOutput = req.StructuredOutput || config.Get("responseSchema").Exists() || config.Get("response_schema").Exists() || strings.Contains(config.Get("responseMimeType").Str, "json") || strings.Contains(config.Get("response_mime_type").Str, "json")
+	}
+	for _, i := range []int{0, 1, 2} {
+		inspectRelayInput(gjson.Parse(fields[i].Raw), req.InputModalities)
+	}
+	return req
+}
+
+func inspectRelayInput(value gjson.Result, modalities map[string]bool) {
+	if !value.IsArray() && !value.IsObject() {
+		return
+	}
+	typ := value.Get("type").Str
+	switch typ {
+	case "image", "image_url", "input_image":
+		modalities["image"] = true
+	case "audio", "input_audio":
+		modalities["audio"] = true
+	case "video", "video_url", "input_video":
+		modalities["video"] = true
+	case "file", "input_file", "document":
+		modalities["file"] = true
+	}
+	mimeType := value.Get("mimeType").Str
+	if mimeType == "" {
+		mimeType = value.Get("mime_type").Str
+	}
+	if mimeType != "" {
+		modality, _, _ := strings.Cut(mimeType, "/")
+		switch modality {
+		case "image", "audio", "video":
+			modalities[modality] = true
+		default:
+			modalities["file"] = true
+		}
+	}
+	value.ForEach(func(key, child gjson.Result) bool {
+		// Restrict traversal to protocol content containers. Tool schemas and JSON
+		// text can contain arbitrary keys resembling modality descriptions.
+		if value.IsArray() || key.Str == "content" || key.Str == "parts" || key.Str == "inlineData" || key.Str == "inline_data" || key.Str == "fileData" || key.Str == "file_data" {
+			inspectRelayInput(child, modalities)
+		}
+		return true
+	})
+}

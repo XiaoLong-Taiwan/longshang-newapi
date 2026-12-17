@@ -160,6 +160,7 @@ type RelayInfo struct {
 	IsClaudeBetaQuery                     bool // /v1/messages?beta=true
 	IsChannelTest                         bool // channel test request
 	RetryIndex                            int
+	HTTPFallback                          bool
 	LastError                             *types.NewAPIError
 	RuntimeHeadersOverride                map[string]any
 	UseRuntimeHeadersOverride             bool
@@ -1011,6 +1012,9 @@ func (info *RelayInfo) ConvOptions() *convmeta.Options {
 	if info != nil {
 		if info.ChannelMeta != nil {
 			options.ToolLossPolicy = types.ConversionLossPolicy(info.ChannelOtherSettings.ToolLossPolicy)
+			if info.HTTPFallback {
+				options.ToolLossPolicy = types.ConversionLossPolicyStrict
+			}
 		}
 		info.convOptions = options
 	}
@@ -1019,6 +1023,23 @@ func (info *RelayInfo) ConvOptions() *convmeta.Options {
 
 func (info *RelayInfo) IsFirstResponsePending() bool {
 	return info != nil && info.isFirstResponse
+}
+
+// ResetHTTPAttempt clears response and conversion state. Billing and the
+// ingress plugin plan continue to belong to the logical request.
+func (info *RelayInfo) ResetHTTPAttempt(stream bool, index int) {
+	info.RetryIndex = index
+	info.IsStream = stream
+	info.StreamStatus = nil
+	info.ResponseModel = nil
+	info.isFirstResponse = true
+	info.FirstResponseTime = info.StartTime.Add(-time.Second)
+	info.ReceivedResponseCount = 0
+	info.SendResponseCount = 0
+	info.PerformanceBusinessRejection = false
+	info.PerformanceOutputTokens = 0
+	info.FinalRequestRelayFormat = ""
+	info.RequestConversionChain = nil
 }
 
 func (info *RelayInfo) SetFirstResponseTime() {
@@ -1330,4 +1351,32 @@ func RemoveGeminiDisabledFields(jsonData []byte) ([]byte, error) {
 		}
 	}
 	return doc.Bytes(), nil
+}
+
+// CloneHTTPAttempt freezes billing inputs and isolates conversion state.
+// The caller decodes the request independently from the original body.
+func (info *RelayInfo) CloneHTTPAttempt(request dto.Request) *RelayInfo {
+	attempt := *info
+	attempt.Request = request
+	attempt.ChannelMeta = nil
+	attempt.StreamStatus = nil
+	attempt.convOptions = nil
+	attempt.responsesToolState = nil
+	attempt.conversionDiagnostics = nil
+	attempt.conversionDiagnosticKeys = nil
+	attempt.RequestPluginSteps = append([]RequestPluginStep(nil), info.RequestPluginSteps...)
+	attempt.RequestPluginRecord = append([]RequestPluginRecord(nil), info.RequestPluginRecord...)
+	attempt.PriceData.ReplaceOtherRatios(info.PriceData.OtherRatios())
+	if info.TieredBillingSnapshot != nil {
+		snapshot := *info.TieredBillingSnapshot
+		attempt.TieredBillingSnapshot = &snapshot
+	}
+	if info.ClaudeConvertInfo != nil {
+		attempt.ClaudeConvertInfo = &ClaudeConvertInfo{LastMessagesType: LastMessageTypeNone}
+	}
+	if info.ResponsesUsageInfo != nil {
+		attempt.ResponsesUsageInfo = &ResponsesUsageInfo{BuiltInTools: make(map[string]*BuildInToolInfo)}
+	}
+	attempt.ResetHTTPAttempt(info.IsStream, info.RetryIndex)
+	return &attempt
 }

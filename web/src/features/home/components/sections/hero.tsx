@@ -41,7 +41,7 @@ export function Hero(props: HeroProps) {
   return (
     <section
       className={cn(
-        'public-page-glow relative px-4 pt-32 pb-14 sm:px-6 sm:pt-36 sm:pb-20 lg:pt-40 lg:pb-24',
+        'relative px-4 pt-32 pb-14 sm:px-6 sm:pt-36 sm:pb-20 lg:pt-40 lg:pb-24',
         props.className
       )}
     >

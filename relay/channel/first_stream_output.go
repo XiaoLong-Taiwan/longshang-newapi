@@ -55,7 +55,10 @@ func requestWithFirstStreamOutput(clientCtx context.Context, client *http.Client
 		cancel()
 	}
 	deadline := time.Now().Add(timeout)
-	timer := time.AfterFunc(timeout, cancel)
+	var timer *time.Timer
+	if timeout > 0 {
+		timer = time.AfterFunc(timeout, cancel)
+	}
 	resp, err := client.Do(req.WithContext(attempt))
 	var prefix []byte
 	var prefixErr error
@@ -66,7 +69,7 @@ func requestWithFirstStreamOutput(clientCtx context.Context, client *http.Client
 		}
 	}
 	// 回傳主體前先停止計時。若逾時回呼已啟動，仍可能取消同時讀到事件的請求。
-	timedOut := !timer.Stop() || !time.Now().Before(deadline)
+	timedOut := timer != nil && (!timer.Stop() || !time.Now().Before(deadline))
 	switch {
 	case clientCtx.Err() != nil:
 		err = types.NewError(clientCtx.Err(), types.ErrorCodeDoRequestFailed, types.ErrOptionWithSkipRetry())
@@ -118,15 +121,29 @@ func readFirstStreamOutput(ctx context.Context, body io.Reader, legacyText bool)
 	scanner := helper.NewStreamScanner(io.TeeReader(limited, &prefix), helper.DefaultMaxScannerBufferSize)
 	var event string
 	var metadataBytes int
+	var fragments helper.SSEJSONData
+	managed := service.HTTPRelayBudgetFromContext(ctx) != nil
 	for scanner.Scan() {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
 		line := scanner.Text()
-		if data, ok := strings.CutPrefix(line, "data:"); ok {
+		data, hasData := strings.CutPrefix(line, "data:")
+		if managed {
+			data, hasData = fragments.Data(line)
+		}
+		if hasData {
 			data = strings.TrimSpace(data)
 			if startupErr := FirstStreamFrameError(event, data); startupErr != nil {
 				return nil, startupErr
+			}
+			if managed && data != "" {
+				if startupErr := service.HTTPRelayPayloadError(event, data); startupErr != nil {
+					return nil, startupErr
+				}
+			}
+			if managed && data == "[DONE]" {
+				return nil, errors.New("upstream stream ended before output")
 			}
 			if releasesFirstStreamOutput(event, data) || (legacyText && event != "ping" && data != "" && (!strings.HasPrefix(data, "{") || !gjson.Valid(data))) {
 				return prefix.Bytes(), nil
@@ -135,6 +152,8 @@ func readFirstStreamOutput(ctx context.Context, body io.Reader, legacyText bool)
 			event = strings.TrimSpace(name)
 		} else if line == "" {
 			event = ""
+		} else if managed && strings.TrimSpace(line) == "[DONE]" {
+			return nil, errors.New("upstream stream ended before output")
 		} else if strings.TrimSpace(line) == "[DONE]" || (legacyText && strings.HasPrefix(line, "meta:")) {
 			return prefix.Bytes(), nil
 		}
@@ -295,7 +314,7 @@ func hasStreamPayload(chunk gjson.Result, paths ...string) bool {
 		value := chunk.Get(path)
 		switch value.Type {
 		case gjson.String:
-			if value.Str != "" {
+			if strings.TrimSpace(value.Str) != "" {
 				return true
 			}
 		case gjson.JSON:

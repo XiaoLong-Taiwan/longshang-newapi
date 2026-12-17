@@ -80,8 +80,8 @@ func Reply(c *gin.Context, format types.RelayFormat, info *relaycommon.RelayInfo
 	}
 	setting, _ := common.GetContextKeyType[dto.ChannelSettings](c, constant.ContextKeyChannelSetting)
 	group := requestGroup(c)
-	channelType := 0
-	if info.ChannelMeta != nil {
+	channelType := common.GetContextKeyInt(c, constant.ContextKeyChannelType)
+	if channelType == 0 && info.ChannelMeta != nil {
 		channelType = info.ChannelType
 	}
 	// The attempt's channel and settled group may bring report instances.

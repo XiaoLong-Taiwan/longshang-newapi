@@ -1015,7 +1015,25 @@ func TestResponsesWebSocketInitialUpstreamRejectionRefundsReservation(t *testing
 	}
 }
 
+// These contracts exercise the configured fixed retry budget.
+func useSequentialResponsesRelay(t *testing.T) {
+	t.Helper()
+	common.OptionMapRWMutex.Lock()
+	previous := common.OptionMap[operation_setting.RelayFirstOutputPolicyKey]
+	if common.OptionMap == nil {
+		common.OptionMap = make(map[string]string)
+	}
+	common.OptionMap[operation_setting.RelayFirstOutputPolicyKey] = `{"enabled":false}`
+	common.OptionMapRWMutex.Unlock()
+	t.Cleanup(func() {
+		common.OptionMapRWMutex.Lock()
+		common.OptionMap[operation_setting.RelayFirstOutputPolicyKey] = previous
+		common.OptionMapRWMutex.Unlock()
+	})
+}
+
 func TestClaudeResponsesFailureFixedPrice(t *testing.T) {
+	useSequentialResponsesRelay(t)
 	for _, tc := range []struct {
 		name   string
 		output bool
@@ -1050,19 +1068,19 @@ func TestClaudeResponsesFailureFixedPrice(t *testing.T) {
 			body, err := io.ReadAll(response.Body)
 			require.NoError(t, err)
 			require.NoError(t, response.Body.Close())
-			require.Equal(t, http.StatusOK, response.StatusCode, string(body))
 			assert.Equal(t, int32(1), attempts.Load())
-			assert.Equal(t, 1, strings.Count(string(body), "event: error\n"))
-			assert.Equal(t, 1, strings.Count(string(body), "event: response.failed\n"))
-			assert.NotContains(t, string(body), "[DONE]")
 			assert.NotContains(t, string(body), "backend.test")
-			assert.Equal(t, 2, strings.Count(string(body), "網絡連接失敗或伺服器未回應"))
 			if tc.output {
+				require.Equal(t, http.StatusOK, response.StatusCode, string(body))
+				assert.Equal(t, 1, strings.Count(string(body), "event: error\n"))
+				assert.Equal(t, 1, strings.Count(string(body), "event: response.failed\n"))
+				assert.NotContains(t, string(body), "[DONE]")
 				var log model.Log
 				require.NoError(t, model.LOG_DB.Where("token_id = ? AND type = ?", fixture.token.Id, model.LogTypeConsume).Take(&log).Error)
 				assert.NotContains(t, log.Other, "backend.test")
 				assert.Contains(t, log.Other, "Network connection failed or server not responding")
 			} else {
+				require.Equal(t, http.StatusServiceUnavailable, response.StatusCode, string(body))
 				// Refund runs asynchronously and restores the token after the wallet.
 				require.EventuallyWithT(t, func(check *assert.CollectT) {
 					var token model.Token
@@ -1078,6 +1096,8 @@ func TestClaudeResponsesFailureFixedPrice(t *testing.T) {
 // TEST_RESPONSES_SQL_DSN / TEST_RESPONSES_LOG_SQL_DSN optionally run these
 // entry-point regressions against isolated real MySQL/PostgreSQL databases.
 func TestResponsesStreamOutcomesPreserveAccounting(t *testing.T) {
+	useSequentialResponsesRelay(t)
+	require.NoError(t, i18n.Init())
 	for _, transport := range []string{"websocket", "http-sse"} {
 		for _, tc := range []struct {
 			name, expression, terminal string
@@ -1134,6 +1154,7 @@ func TestResponsesStreamOutcomesPreserveAccounting(t *testing.T) {
 				setting.ModelRequestRateLimitDurationMinutes = 1
 				setting.ModelRequestRateLimitSuccessCount = 1
 				setting.ModelRequestRateLimitCount = 0
+				preDeliveryFailure := transport == "http-sse" && tc.failed && !tc.delta
 				if transport == "http-sse" {
 					request, err := http.NewRequest(http.MethodPost, fixture.gatewayURL+"/v1/responses", strings.NewReader(`{"model":"ws-billing","input":"hi","stream":true,"max_output_tokens":1}`))
 					require.NoError(t, err)
@@ -1144,8 +1165,23 @@ func TestResponsesStreamOutcomesPreserveAccounting(t *testing.T) {
 					body, err := io.ReadAll(response.Body)
 					require.NoError(t, err)
 					require.NoError(t, response.Body.Close())
-					assert.Equal(t, http.StatusOK, response.StatusCode)
-					assert.Contains(t, string(body), string(common.ClientErrorJSON([]byte(terminal), 0)))
+					switch {
+					case preDeliveryFailure:
+						expected := http.StatusServiceUnavailable
+						if tc.ignored {
+							expected = http.StatusBadRequest
+						}
+						assert.Equal(t, expected, response.StatusCode, string(body))
+						assert.NotContains(t, string(body), "response.created")
+					case tc.failed:
+						assert.Equal(t, http.StatusOK, response.StatusCode)
+						assert.Contains(t, string(body), "event: error")
+						assert.Contains(t, string(body), "hello")
+					default:
+						assert.Equal(t, http.StatusOK, response.StatusCode)
+						assert.Contains(t, string(body), string(common.ClientErrorJSON([]byte(terminal), 0)))
+					}
+					assert.NotContains(t, string(body), "sensitive upstream detail")
 				} else {
 					require.NoError(t, fixture.client.WriteMessage(websocket.TextMessage, []byte(`{"type":"response.create","stream_id":"planner","model":"ws-billing","input":"hi","max_output_tokens":1}`)))
 					for _, expected := range events {
@@ -1155,6 +1191,9 @@ func TestResponsesStreamOutcomesPreserveAccounting(t *testing.T) {
 					}
 				}
 				quotas := []int{1000}
+				if preDeliveryFailure {
+					quotas = nil
+				}
 				if tc.failed {
 					// The first terminal must complete settlement and middleware before
 					// admitting this immediately following request.
@@ -1164,7 +1203,7 @@ func TestResponsesStreamOutcomesPreserveAccounting(t *testing.T) {
 				}
 				require.NoError(t, fixture.client.WriteMessage(websocket.TextMessage, []byte(`{"type":"response.create","event_id":"limited","stream_id":"planner","model":"ws-billing","input":"limited"}`)))
 				limited := readResponsesWSTestEvent(t, fixture.client)
-				assert.Equal(t, float64(http.StatusTooManyRequests), limited["status"])
+				assert.Equal(t, float64(http.StatusTooManyRequests), limited["status"], "%v", limited)
 				assert.Equal(t, "planner", limited["stream_id"])
 				assert.Equal(t, "limited", limited["event_id"])
 				fixture.closeAndWait(t)
@@ -1175,7 +1214,7 @@ func TestResponsesStreamOutcomesPreserveAccounting(t *testing.T) {
 				var other map[string]any
 				require.NoError(t, common.UnmarshalJsonStr(logs[0].Other, &other))
 				stream := other["stream_status"].(map[string]any)
-				if tc.failed {
+				if tc.failed && !preDeliveryFailure {
 					assert.Equal(t, "error", stream["status"])
 					assert.Equal(t, "failed", stream["response_status"])
 				} else {
@@ -1188,6 +1227,9 @@ func TestResponsesStreamOutcomesPreserveAccounting(t *testing.T) {
 				}
 				assert.NotContains(t, logs[0].Other, "sensitive upstream detail")
 				expectedRequests := int64(len(quotas))
+				if preDeliveryFailure {
+					expectedRequests++
+				}
 				if tc.ignored {
 					expectedRequests--
 				}
@@ -1228,7 +1270,7 @@ func TestResponsesHTTPRetriesGatewayTimeoutStatusesAndReplaysRequest(t *testing.
 					_, _ = fmt.Fprintf(w, `{"error":{"type":"server_error","code":"server_error","message":"retry me"}}`)
 					return
 				}
-				_, _ = fmt.Fprint(w, `{"id":"completed","status":"completed","usage":{"input_tokens":1000,"output_tokens":1,"total_tokens":1001}}`)
+				_, _ = fmt.Fprint(w, `{"id":"completed","status":"completed","output":[{"type":"message","content":[{"type":"output_text","text":"ok"}]}],"usage":{"input_tokens":1000,"output_tokens":1,"total_tokens":1001}}`)
 			}))
 			t.Cleanup(upstream.Close)
 			require.NoError(t, model.DB.Model(fixture.channel).Update("base_url", upstream.URL).Error)
@@ -1262,6 +1304,7 @@ func TestResponsesHTTPRetriesGatewayTimeoutStatusesAndReplaysRequest(t *testing.
 }
 
 func TestResponsesHTTPStreamFailoverWithoutRetryBudget(t *testing.T) {
+	useSequentialResponsesRelay(t)
 	require.NoError(t, i18n.Init())
 	for _, scenario := range []string{"missing first output", "scanner error", "scanner error without SSE content type", "first token HTTP error", "first token SSE error", "client gone SSE type", "client gone SSE message", "client gone HTTP type", "client gone HTTP string", "client gone HTTP text", "partial output client gone", "first token cross group", "cross group disabled", "rate limited", "upstream 403", "upstream 499", "partial output", "timeout candidates exhausted", "missing candidates exhausted", "all candidates rate limited"} {
 		t.Run(scenario, func(t *testing.T) {
@@ -1305,7 +1348,10 @@ func TestResponsesHTTPStreamFailoverWithoutRetryBudget(t *testing.T) {
 				assert.NoError(t, err)
 				assert.Contains(t, string(body), "replayed payload")
 				switch scenario {
-				case "upstream 403", "upstream 499":
+				case "upstream 403":
+					w.WriteHeader(upstreamStatus)
+					_, _ = fmt.Fprint(w, `{"error":{"type":"upstream_error","code":"permission_error","message":"primary rejected request"}}`)
+				case "upstream 499":
 					w.WriteHeader(upstreamStatus)
 					_, _ = fmt.Fprint(w, `{"error":{"type":"upstream_error","message":"primary rejected request"}}`)
 				case "missing first output":
@@ -1406,10 +1452,10 @@ func TestResponsesHTTPStreamFailoverWithoutRetryBudget(t *testing.T) {
 				assert.Contains(t, string(body), "partial")
 				assert.NotContains(t, string(body), "recovered")
 			case "all candidates rate limited", "timeout candidates exhausted", "missing candidates exhausted":
-				assert.Equal(t, http.StatusTooManyRequests, response.StatusCode)
+				assert.Equal(t, http.StatusServiceUnavailable, response.StatusCode)
 			case "cross group disabled":
 				expectedFallback = 0
-				assert.Equal(t, http.StatusBadRequest, response.StatusCode)
+				assert.Equal(t, http.StatusServiceUnavailable, response.StatusCode)
 			default:
 				assert.Equal(t, http.StatusOK, response.StatusCode)
 				assert.Contains(t, string(body), "recovered")
@@ -1456,7 +1502,7 @@ func TestResponsesHTTPHealthCountsFinalResult(t *testing.T) {
 					_, _ = fmt.Fprintf(w, `{"error":{"type":"%s","code":"%s","message":"test rejection"}}`, tc.code, tc.code)
 					return
 				}
-				_, _ = fmt.Fprint(w, `{"id":"completed","status":"completed","usage":{"input_tokens":1000,"output_tokens":1,"total_tokens":1001}}`)
+				_, _ = fmt.Fprint(w, `{"id":"completed","status":"completed","output":[{"type":"message","content":[{"type":"output_text","text":"ok"}]}],"usage":{"input_tokens":1000,"output_tokens":1,"total_tokens":1001}}`)
 			}))
 			t.Cleanup(upstream.Close)
 			require.NoError(t, model.DB.Model(&model.Channel{}).Where("name = ?", "responses-ws-upstream").Update("base_url", upstream.URL).Error)

@@ -66,32 +66,51 @@ func newAwsClient(c *gin.Context, info *relaycommon.RelayInfo) (*bedrockruntime.
 	if err != nil {
 		return nil, fmt.Errorf("new proxy http client failed: %w", err)
 	}
+	options := bedrockruntime.Options{HTTPClient: httpClient}
+	if budget := service.HTTPRelayBudgetFromRequest(c.Request); budget != nil {
+		client := *httpClient
+		client.CheckRedirect = func(_ *http.Request, _ []*http.Request) error { return http.ErrUseLastResponse }
+		options.HTTPClient = awsRelayHTTPClient{client: &client, budget: budget, c: c, channelID: info.ChannelId}
+		options.Retryer = aws.NopRetryer{}
+	}
 
 	awsSecret := strings.Split(info.ApiKey, "|")
-	var client *bedrockruntime.Client
 	switch len(awsSecret) {
 	case 2:
-		apiKey := awsSecret[0]
-		region := awsSecret[1]
-		client = bedrockruntime.New(bedrockruntime.Options{
-			Region:                  region,
-			BearerAuthTokenProvider: bearer.StaticTokenProvider{Token: bearer.Token{Value: apiKey}},
-			HTTPClient:              httpClient,
-		})
+		options.Region = awsSecret[1]
+		options.BearerAuthTokenProvider = bearer.StaticTokenProvider{Token: bearer.Token{Value: awsSecret[0]}}
 	case 3:
-		ak := awsSecret[0]
-		sk := awsSecret[1]
-		region := awsSecret[2]
-		client = bedrockruntime.New(bedrockruntime.Options{
-			Region:      region,
-			Credentials: aws.NewCredentialsCache(credentials.NewStaticCredentialsProvider(ak, sk, "")),
-			HTTPClient:  httpClient,
-		})
+		options.Region = awsSecret[2]
+		options.Credentials = aws.NewCredentialsCache(credentials.NewStaticCredentialsProvider(awsSecret[0], awsSecret[1], ""))
 	default:
 		return nil, errors.New("invalid aws secret key")
 	}
 
-	return client, nil
+	return bedrockruntime.New(options), nil
+}
+
+type awsRelayHTTPClient struct {
+	client    *http.Client
+	budget    *service.HTTPRelayBudget
+	c         *gin.Context
+	channelID int
+}
+
+func (a awsRelayHTTPClient) Do(req *http.Request) (*http.Response, error) {
+	if err := a.budget.StartCall(req.Context()); err != nil {
+		if req.Body != nil {
+			_ = req.Body.Close()
+		}
+		return nil, err
+	}
+	req.GetBody = nil
+	service.RequestPolicy(a.c).AddEvent(service.PolicyEvent{ChannelID: a.channelID, UpstreamCall: a.budget.Calls(),
+		Decision: service.PolicyDecision{Action: "send", Reason: "bedrock_sdk_call", Source: "transport"}})
+	resp, err := a.client.Do(req)
+	if err == nil {
+		a.budget.TrackResponse(resp, strings.HasPrefix(resp.Header.Get("Content-Type"), "application/vnd.amazon.eventstream"))
+	}
+	return resp, err
 }
 
 func doAwsClientRequest(c *gin.Context, info *relaycommon.RelayInfo, a *Adaptor, requestBody io.Reader) (any, error) {
