@@ -20,11 +20,7 @@ For commercial licensing, please contact support@quantumnous.com
 @import 'tw-animate-css';
 @import 'shadcn/tailwind.css';
 @import '@fontsource-variable/public-sans';
-/* Editorial serif (Lora) backing the `serif` font axis and the Anthropic
- * preset's default typography. See `--font-serif` in theme.css for the
- * full Latin + CJK fallback stack and `theme-presets.css` for the cascade
- * that activates it. Loaded globally so font-switching is instantaneous
- * with no FOUT once the variable is fetched. */
+/* Optional serif typography for the font preference. */
 @import '@fontsource-variable/lora';
 
 @import './theme.css';
@@ -694,62 +690,14 @@ For commercial licensing, please contact support@quantumnous.com
   }
 }
 
-/* ── Auto group flowing border ── */
-@property --auto-group-flow-angle {
-  syntax: '<angle>';
-  inherits: false;
-  initial-value: 0deg;
-}
-
-@keyframes auto-group-flow-border-travel {
-  to {
-    --auto-group-flow-angle: 360deg;
-  }
-}
-
-/* Border-only effect: the conic gradient covers the whole layer, but the
- * two-layer mask (content-box XOR full box) keeps only a `padding`-wide
- * ring visible, so the highlight hugs the rounded perimeter. Animating
- * the gradient's start angle makes the bright segment travel around all
- * four edges and corners without touching the interior. */
+/* Static outlines keep automatic group indicators visually restrained. */
 .auto-group-flow-border {
-  padding: 1.5px;
+  border: 1px solid var(--border);
   border-radius: inherit;
-  background: conic-gradient(
-    from var(--auto-group-flow-angle),
-    transparent 0deg,
-    transparent 240deg,
-    color-mix(in oklch, var(--primary) 45%, transparent) 300deg,
-    var(--primary) 342deg,
-    transparent 360deg
-  );
-  mask:
-    linear-gradient(#000 0 0) content-box,
-    linear-gradient(#000 0 0);
-  -webkit-mask:
-    linear-gradient(#000 0 0) content-box,
-    linear-gradient(#000 0 0);
-  -webkit-mask-composite: xor;
-  mask-composite: exclude;
-  animation: auto-group-flow-border-travel 3.2s linear infinite;
 }
 
 .auto-group-flow-border-subtle {
-  padding: 1px;
-  background: conic-gradient(
-    from var(--auto-group-flow-angle),
-    transparent 0deg 300deg,
-    color-mix(in oklch, var(--primary) 30%, transparent) 318deg,
-    var(--primary) 348deg,
-    transparent 360deg
-  );
-  animation-duration: 3s;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .auto-group-flow-border {
-    display: none;
-  }
+  border-color: var(--border);
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -763,13 +711,6 @@ For commercial licensing, please contact support@quantumnous.com
   }
 }
 @layer components {
-  .public-page-glow {
-    background: radial-gradient(
-      ellipse at 70% 0%,
-      color-mix(in oklch, var(--primary) 9%, transparent),
-      transparent 65%
-    );
-  }
   .error-page {
     @apply bg-background flex min-h-svh w-full items-center justify-center overflow-y-auto px-4 py-12;
     padding-top: max(3rem, env(safe-area-inset-top));

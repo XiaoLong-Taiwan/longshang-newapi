@@ -22,6 +22,8 @@ import { resolve } from 'node:path'
 import postcss from 'postcss'
 import { describe, expect, it } from 'vitest'
 
+import { THEME_PRESETS } from '@/lib/theme-customization'
+
 const theme = postcss.parse(
   readFileSync(resolve('src/styles/theme.css'), 'utf8')
 )
@@ -29,9 +31,15 @@ const presets = postcss.parse(
   readFileSync(resolve('src/styles/theme-presets.css'), 'utf8')
 )
 
-function palette(selector: string): Map<string, string> {
+function palette(selector: string, preset = 'default'): Map<string, string> {
   const values = new Map<string, string>()
   theme.walkRules(selector, (rule) => {
+    rule.walkDecls((declaration) => {
+      values.set(declaration.prop, declaration.value)
+    })
+  })
+  const presetSelector = `${selector === '.dark' ? '.dark ' : ''}[data-theme-preset='${preset}']`
+  presets.walkRules(presetSelector, (rule) => {
     rule.walkDecls((declaration) => {
       values.set(declaration.prop, declaration.value)
     })
@@ -52,6 +60,36 @@ function luminance(hex: string): number {
 }
 
 describe('shared theme appearance', () => {
+  it('uses neutral colors for every light and dark theme token', () => {
+    for (const stylesheet of [theme, presets]) {
+      stylesheet.walkDecls((declaration) => {
+        for (const match of declaration.value.matchAll(/#([\da-f]{6})\b/gi)) {
+          const [red, green, blue] = match[1].match(/.{2}/g) ?? []
+          expect(red, declaration.prop).toBe(green)
+          expect(green, declaration.prop).toBe(blue)
+        }
+        for (const match of declaration.value.matchAll(
+          /oklch\([^ ]+ ([^ ]+)/g
+        )) {
+          expect(Number(match[1]), declaration.prop).toBe(0)
+        }
+      })
+    }
+  })
+
+  it('offers only neutral color previews in the theme picker', () => {
+    expect(THEME_PRESETS.map((preset) => preset.value)).toEqual([
+      'default',
+      'graphite',
+      'simple-large',
+    ])
+    for (const preset of THEME_PRESETS) {
+      for (const color of preset.swatches) {
+        expect(color).toMatch(/^#([\da-f]{2})\1\1$/i)
+      }
+    }
+  })
+
   it('keeps surfaces and controls at 18px across presets and legacy radius preferences', () => {
     expect(palette(':root').get('--radius')).toBe('18px')
     const radii = new Map<string, string>()
@@ -68,27 +106,28 @@ describe('shared theme appearance', () => {
     })
   })
 
-  it.each([':root', '.dark'])(
-    'maintains readable text in the %s palette',
-    (selector) => {
-      const values = palette(selector)
-      for (const [foreground, background] of [
-        ['--foreground', '--background'],
-        ['--card-foreground', '--card'],
-        ['--muted-foreground', '--card'],
-        ['--muted-foreground', '--muted'],
-        ['--primary-foreground', '--primary'],
-        ['--accent-foreground', '--accent'],
-        ['--sidebar-foreground', '--sidebar'],
-        ['--sidebar-accent-foreground', '--sidebar-accent'],
-      ]) {
-        const light = luminance(values.get(foreground) ?? '')
-        const dark = luminance(values.get(background) ?? '')
-        expect(
-          (Math.max(light, dark) + 0.05) / (Math.min(light, dark) + 0.05),
-          `${foreground} on ${background}`
-        ).toBeGreaterThanOrEqual(4.5)
-      }
+  it.each(
+    THEME_PRESETS.flatMap((preset) =>
+      [':root', '.dark'].map((selector) => [selector, preset.value])
+    )
+  )('maintains readable text in the %s %s palette', (selector, preset) => {
+    const values = palette(selector, preset)
+    for (const [foreground, background] of [
+      ['--foreground', '--background'],
+      ['--card-foreground', '--card'],
+      ['--muted-foreground', '--card'],
+      ['--muted-foreground', '--muted'],
+      ['--primary-foreground', '--primary'],
+      ['--accent-foreground', '--accent'],
+      ['--sidebar-foreground', '--sidebar'],
+      ['--sidebar-accent-foreground', '--sidebar-accent'],
+    ]) {
+      const light = luminance(values.get(foreground) ?? '')
+      const dark = luminance(values.get(background) ?? '')
+      expect(
+        (Math.max(light, dark) + 0.05) / (Math.min(light, dark) + 0.05),
+        `${foreground} on ${background}`
+      ).toBeGreaterThanOrEqual(4.5)
     }
-  )
+  })
 })

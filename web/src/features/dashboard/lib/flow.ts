@@ -98,11 +98,11 @@ const DEFAULT_FLOW_SANKEY_LABELS: FlowSankeyLabels = {
   share: 'Share',
 }
 
-const DEFAULT_FLOW_CHART_COLOR = '#1664FF'
+const DEFAULT_FLOW_CHART_COLOR = '#858585'
 
 // Fallback when the caller does not pass the theme's text color.
-const DEFAULT_FLOW_LABEL_COLOR = '#475569'
-const DEFAULT_FLOW_ACTIVE_STROKE = 'rgba(15, 23, 42, 0.7)'
+const DEFAULT_FLOW_LABEL_COLOR = '#525252'
+const DEFAULT_FLOW_ACTIVE_STROKE = 'rgba(32, 32, 32, 0.7)'
 
 const FLOW_NODE_KINDS: readonly FlowNodeKind[] = [
   'user',
@@ -1237,7 +1237,7 @@ export function buildFlowSankeySpec(
         stroke: (datum: Record<string, unknown>) =>
           sankeyDatumFlag(datum, 'highlighted')
             ? activeStroke
-            : 'rgba(148, 163, 184, 0.45)',
+            : 'rgba(148, 148, 148, 0.45)',
         lineWidth: (datum: Record<string, unknown>) =>
           sankeyDatumFlag(datum, 'highlighted') ? 1.5 : 1,
         cursor: 'pointer',

@@ -21,7 +21,41 @@ import { describe, expect, test } from 'vitest'
 import type { QuotaDataItem } from '@/features/dashboard/types'
 import type { TimeGranularity } from '@/lib/time'
 
-import { processChartData, processUserChartData } from '../charts'
+import {
+  getDashboardChartColors,
+  processChartData,
+  processUserChartData,
+} from '../charts'
+
+test('uses a neutral palette for model and user chart series', () => {
+  const colors = getDashboardChartColors(12)
+  expect(colors.length).toBeGreaterThanOrEqual(12)
+  expect(new Set(colors).size).toBe(colors.length)
+  for (const color of colors) {
+    expect(color).toMatch(/^#([\da-f]{2})\1\1$/i)
+  }
+  const data = [
+    {
+      created_at: 1767225600,
+      model_name: 'model-a',
+      username: 'alice',
+      quota: 500000,
+      count: 1,
+    },
+  ]
+  const models = processChartData(data)
+  const users = processUserChartData(data)
+  expect(
+    models.spec_line.color.range.every((color: string) =>
+      colors.includes(color)
+    )
+  ).toBe(true)
+  expect(
+    Object.values(users.spec_user_trend.color.specified).every((color) =>
+      colors.includes(String(color))
+    )
+  ).toBe(true)
+})
 
 const cases: Array<{
   granularity: TimeGranularity

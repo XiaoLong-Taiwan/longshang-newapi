@@ -29,7 +29,7 @@ import { initializeFrontendCache } from '@/lib/frontend-cache'
 
 const savedPreferences = {
   'newapi:theme:v1:mode': 'dark',
-  'newapi:theme:v1:preset': 'rose-garden',
+  'newapi:theme:v1:preset': 'graphite',
   'newapi:theme:v1:font': 'serif',
   'newapi:theme:v1:radius': 'lg',
   'newapi:theme:v1:scale': 'sm',
@@ -51,9 +51,9 @@ function ThemeControls() {
       </button>
       <button
         type='button'
-        onClick={() => customization.setPreset('anthropic')}
+        onClick={() => customization.setPreset('simple-large')}
       >
-        Anthropic preset
+        Large preset
       </button>
       <button type='button' onClick={() => customization.setPreset('default')}>
         Default preset
@@ -62,7 +62,7 @@ function ThemeControls() {
         type='button'
         onClick={() => {
           theme.setTheme('dark')
-          customization.setPreset('rose-garden')
+          customization.setPreset('graphite')
           customization.setFont('serif')
           customization.setRadius('lg')
           customization.setScale('sm')
@@ -113,6 +113,16 @@ afterEach(() => {
 })
 
 describe('theme preference persistence', () => {
+  it.each(['rose-garden', 'anthropic', 'ocean-breeze'])(
+    'falls back to the neutral default for the retired %s preset',
+    (preset) => {
+      localStorage.setItem('newapi:theme:v1:preset', preset)
+      render(<ThemeFixture />)
+      expect(document.body).not.toHaveAttribute('data-theme-preset')
+      expect(document.body).toHaveAttribute('data-theme-font', 'system')
+    }
+  )
+
   it('starts with defaults when only shared legacy theme cookies exist', () => {
     document.cookie = 'theme_preset=ocean-breeze; path=/'
     document.cookie = 'vite-ui-theme=dark; path=/'
@@ -142,7 +152,7 @@ describe('theme preference persistence', () => {
 
     expect(screen.getByLabelText('Theme mode')).toHaveTextContent('dark')
     expect(document.documentElement).toHaveClass('dark')
-    expect(document.body).toHaveAttribute('data-theme-preset', 'rose-garden')
+    expect(document.body).toHaveAttribute('data-theme-preset', 'graphite')
     expect(document.body).toHaveAttribute('data-theme-font', 'serif')
     expect(document.body).toHaveAttribute('data-theme-radius', 'lg')
     expect(document.body).toHaveAttribute('data-theme-scale', 'sm')
@@ -225,7 +235,7 @@ describe('theme preference persistence', () => {
     await user.click(screen.getByRole('button', { name: 'Customize' }))
 
     expect(screen.getByLabelText('Theme mode')).toHaveTextContent('dark')
-    expect(document.body).toHaveAttribute('data-theme-preset', 'rose-garden')
+    expect(document.body).toHaveAttribute('data-theme-preset', 'graphite')
 
     await user.click(screen.getByRole('button', { name: 'Reset' }))
 
@@ -244,7 +254,7 @@ describe('theme preference persistence', () => {
     render(<ThemeFixture />)
 
     expect(screen.getByLabelText('Theme mode')).toHaveTextContent('dark')
-    expect(document.body).toHaveAttribute('data-theme-preset', 'rose-garden')
+    expect(document.body).toHaveAttribute('data-theme-preset', 'graphite')
     for (const [key, value] of Object.entries(savedPreferences)) {
       expect(localStorage.getItem(key)).toBe(value)
     }
@@ -264,7 +274,7 @@ describe('theme font selection', () => {
     expect(document.body).toHaveAttribute('data-theme-font', 'sans')
     expect(localStorage.getItem('newapi:theme:v1:font')).toBe('sans')
 
-    await user.click(screen.getByRole('button', { name: 'Anthropic preset' }))
+    await user.click(screen.getByRole('button', { name: 'Large preset' }))
 
     expect(document.body).toHaveAttribute('data-theme-font', 'sans')
   })
@@ -285,13 +295,13 @@ describe('theme font selection', () => {
     expect(document.body).toHaveAttribute('data-theme-font', 'system')
   })
 
-  it('uses the preset font in Auto and restores the browser font on the default preset', async () => {
+  it('uses the browser font in Auto across neutral presets', async () => {
     const user = userEvent.setup()
     render(<ThemeFixture />)
 
-    await user.click(screen.getByRole('button', { name: 'Anthropic preset' }))
+    await user.click(screen.getByRole('button', { name: 'Large preset' }))
 
-    expect(document.body).toHaveAttribute('data-theme-font', 'serif')
+    expect(document.body).toHaveAttribute('data-theme-font', 'system')
 
     await user.click(screen.getByRole('button', { name: 'Default preset' }))
 
