@@ -44,9 +44,16 @@ func relayHTTP(c *gin.Context, info *relaycommon.RelayInfo, budget *service.HTTP
 		}
 		requirements.InputTokens = int64(tokens)
 	}
-	if policy.Enabled && relayCanHedge(c, info, bound) {
+	reason := "first_output_policy_disabled"
+	if policy.Enabled {
+		reason = relayHedgeExclusion(c, info, bound)
+	}
+	if reason == "" {
 		return relayHTTPHedged(c, info, budget, storage, requirements, pingInterval, policy)
 	}
+	service.RequestPolicy(c).AddEvent(service.PolicyEvent{
+		Decision: service.PolicyDecision{Action: "skip", Reason: reason, Source: "routing"},
+	})
 	baseRequest := c.Request
 	baseContext := baseRequest.Context()
 	helper.StopStreamKeepAlive(c)

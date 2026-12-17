@@ -97,9 +97,18 @@ const schema = z.object({
   relay_first_output: z
     .object({
       enabled: z.boolean(),
-      hedge_delay_seconds: z.number().positive(),
-      round_timeout_seconds: z.number().positive(),
-      request_timeout_seconds: z.number().nonnegative(),
+      hedge_delay_seconds: z
+        .number()
+        .nonnegative()
+        .refine((value) => value === 0 || value >= 0.001),
+      round_timeout_seconds: z.number().min(0.001),
+      request_timeout_seconds: z
+        .number()
+        .nonnegative()
+        .refine((value) => value === 0 || value >= 0.001),
+      max_parallel_attempts: z.number().int().min(1).max(4),
+      refill_on_failure: z.boolean(),
+      cycle_delay_millis: z.number().int().min(25).max(2000),
     })
     .refine(
       (value) => value.round_timeout_seconds > value.hedge_delay_seconds,
@@ -347,7 +356,7 @@ export function GlobalSettingsCard({ defaultValues }: GlobalSettingsCardProps) {
                   <FormLabel>{t('First output failover')}</FormLabel>
                   <FormDescription>
                     {t(
-                      'Start a compatible backup while the primary is waiting. The first valid output wins and cancels the other attempt. Retry all eligible channels until the overall deadline.'
+                      'Start compatible backups while the primary is waiting. The first valid output wins and cancels pending attempts. Retry eligible channels until the overall deadline.'
                     )}
                   </FormDescription>
                 </SettingsSwitchContent>
@@ -362,45 +371,97 @@ export function GlobalSettingsCard({ defaultValues }: GlobalSettingsCardProps) {
           />
           {(
             [
-              [
-                'hedge_delay_seconds',
-                'Backup delay (seconds)',
-                'Start one backup after this delay without valid output.',
-              ],
-              [
-                'round_timeout_seconds',
-                'Round timeout (seconds)',
-                'Measured from the primary start. Cancel waiting attempts and continue with other channels when this time expires.',
-              ],
-              [
-                'request_timeout_seconds',
-                'Overall relay timeout (seconds)',
-                'Includes all attempts and generation. Set 0 to use RELAY_REQUEST_TIMEOUT, which defaults to 300 seconds.',
-              ],
+              {
+                key: 'hedge_delay_seconds',
+                label: t('Backup delay (seconds)'),
+                description: t(
+                  'Start backups after this delay without valid output. Set 0 to start immediately.'
+                ),
+                min: 0,
+              },
+              {
+                key: 'round_timeout_seconds',
+                label: t('Round timeout (seconds)'),
+                description: t(
+                  'Measured from the primary start. Cancel waiting attempts and continue with other channels when this time expires.'
+                ),
+                min: 0.001,
+              },
+              {
+                key: 'request_timeout_seconds',
+                label: t('Overall relay timeout (seconds)'),
+                description: t(
+                  'Includes all attempts and generation. Set 0 to use RELAY_REQUEST_TIMEOUT, which defaults to 300 seconds.'
+                ),
+                min: 0,
+              },
+              {
+                key: 'max_parallel_attempts',
+                label: t('Maximum parallel attempts'),
+                description: t(
+                  'Includes the primary channel. Set 1 to retry channels sequentially until the deadline.'
+                ),
+                min: 1,
+                max: 4,
+              },
+              {
+                key: 'cycle_delay_millis',
+                label: t('Retry cycle delay (milliseconds)'),
+                description: t(
+                  'Wait this long before checking tried channels again. Channel cooldowns and Retry-After still apply.'
+                ),
+                min: 25,
+                max: 2000,
+              },
             ] as const
-          ).map(([key, label, description]) => (
+          ).map((setting) => (
             <FormField
-              key={key}
+              key={setting.key}
               control={form.control}
-              name={`relay_first_output.${key}`}
+              name={`relay_first_output.${setting.key}`}
               render={({ field }) => (
                 <FormItem>
-                  <FormLabel>{t(label)}</FormLabel>
+                  <FormLabel>{setting.label}</FormLabel>
                   <FormControl>
                     <Input
                       type='number'
-                      min={key === 'request_timeout_seconds' ? 0 : 0.001}
-                      step='any'
+                      min={setting.min}
+                      max={'max' in setting ? setting.max : undefined}
+                      step={'max' in setting ? 1 : 'any'}
                       className='w-32'
                       {...safeNumberFieldProps(field)}
                     />
                   </FormControl>
-                  <FormDescription>{t(description)}</FormDescription>
+                  <FormDescription>{setting.description}</FormDescription>
                   <FormMessage />
                 </FormItem>
               )}
             />
           ))}
+          <FormField
+            control={form.control}
+            name='relay_first_output.refill_on_failure'
+            render={({ field }) => (
+              <SettingsSwitchItem>
+                <SettingsSwitchContent>
+                  <FormLabel>
+                    {t('Replace failed attempts immediately')}
+                  </FormLabel>
+                  <FormDescription>
+                    {t(
+                      'After backups start, give a freed slot to the next eligible channel when an attempt fails.'
+                    )}
+                  </FormDescription>
+                </SettingsSwitchContent>
+                <FormControl>
+                  <Switch
+                    checked={field.value}
+                    onCheckedChange={field.onChange}
+                  />
+                </FormControl>
+              </SettingsSwitchItem>
+            )}
+          />
           <Separator />
 
           <FormField

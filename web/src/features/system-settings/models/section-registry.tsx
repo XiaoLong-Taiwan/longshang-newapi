@@ -159,6 +159,9 @@ function parseFirstOutputPolicy(value: string) {
     hedge_delay_seconds: 15,
     round_timeout_seconds: 25,
     request_timeout_seconds: 0,
+    max_parallel_attempts: 3,
+    refill_on_failure: true,
+    cycle_delay_millis: 50,
   }
   try {
     return { ...defaults, ...JSON.parse(value) } as typeof defaults

@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -1138,6 +1139,9 @@ func TestParseRelayFirstOutputPolicy(t *testing.T) {
 		{"valid", `{"enabled":true,"hedge_delay_seconds":15,"round_timeout_seconds":25,"request_timeout_seconds":0}`, true},
 		{"round not after hedge", `{"hedge_delay_seconds":25,"round_timeout_seconds":15}`, false},
 		{"negative total", `{"hedge_delay_seconds":1,"round_timeout_seconds":2,"request_timeout_seconds":-1}`, false},
+		{"immediate backups", `{"hedge_delay_seconds":0,"max_parallel_attempts":4,"refill_on_failure":false,"cycle_delay_millis":25}`, true},
+		{"too many concurrent attempts", `{"max_parallel_attempts":5}`, false},
+		{"cycle delay too short", `{"cycle_delay_millis":0}`, false},
 		{"malformed", `{"hedge_delay_seconds":`, false},
 	}
 	for _, tc := range cases {
@@ -1145,7 +1149,12 @@ func TestParseRelayFirstOutputPolicy(t *testing.T) {
 			policy, err := operation_setting.ParseRelayFirstOutputPolicy(tc.value)
 			if tc.valid {
 				require.NoError(t, err)
-				assert.Positive(t, policy.HedgeDelaySeconds)
+				assert.Positive(t, policy.RoundTimeoutSeconds)
+				if tc.name == "defaults" || tc.name == "valid" {
+					assert.Equal(t, 3, policy.MaxParallelAttempts)
+					assert.True(t, policy.RefillOnFailure)
+					assert.Equal(t, 50, policy.CycleDelayMillis)
+				}
 			} else {
 				require.Error(t, err)
 			}
@@ -1156,7 +1165,7 @@ func TestParseRelayFirstOutputPolicy(t *testing.T) {
 func TestHTTPRelayFirstOutputVisitsRemainingChannelsBeforeRepeating(t *testing.T) {
 	h := newRelayHarness(t)
 	require.NoError(t, model.UpdateOptionsBulk(map[string]string{
-		operation_setting.RelayFirstOutputPolicyKey: `{"enabled":true,"hedge_delay_seconds":0.02,"round_timeout_seconds":0.2,"request_timeout_seconds":8}`,
+		operation_setting.RelayFirstOutputPolicyKey: `{"enabled":true,"hedge_delay_seconds":0.5,"round_timeout_seconds":2,"request_timeout_seconds":8}`,
 	}))
 	var trail []string
 	var mu sync.Mutex
@@ -1187,4 +1196,72 @@ func TestHTTPRelayFirstOutputVisitsRemainingChannelsBeforeRepeating(t *testing.T
 	defer mu.Unlock()
 	require.GreaterOrEqual(t, len(trail), 4)
 	assert.Equal(t, []string{"first", "second", "third"}, trail[:3])
+}
+
+func TestHTTPRelayFirstOutputRefillsConcurrentAttempts(t *testing.T) {
+	h := newRelayHarness(t)
+	require.NoError(t, model.UpdateOptionsBulk(map[string]string{
+		operation_setting.RelayFirstOutputPolicyKey: `{"enabled":true,"hedge_delay_seconds":0.1,"round_timeout_seconds":3,"request_timeout_seconds":8,"max_parallel_attempts":3,"refill_on_failure":true}`,
+	}))
+	primaryStarted, backupStarted := make(chan struct{}), make(chan struct{})
+	primaryCanceled, backupCanceled := make(chan struct{}), make(chan struct{})
+	primary := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+		close(primaryStarted)
+		<-r.Context().Done()
+		close(primaryCanceled)
+	}))
+	t.Cleanup(primary.Close)
+	slowBackup := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+		close(backupStarted)
+		<-r.Context().Done()
+		close(backupCanceled)
+	}))
+	t.Cleanup(slowBackup.Close)
+	failed := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+		select {
+		case <-backupStarted:
+			w.WriteHeader(http.StatusBadGateway)
+			_, _ = io.WriteString(w, "<html>upstream failure</html>")
+		case <-r.Context().Done():
+		}
+	}))
+	t.Cleanup(failed.Close)
+	replacement := newFakeUpstream(t)
+	replacement.respond = func(w http.ResponseWriter, _ int, request capturedRequest) {
+		for _, done := range []chan struct{}{primaryCanceled, backupCanceled} {
+			select {
+			case <-done:
+				t.Error("the pending candidate was canceled before a replacement started")
+			default:
+			}
+		}
+		select {
+		case <-primaryStarted:
+			writeChat(w, request)
+		default:
+			t.Error("the primary never reached the upstream")
+		}
+	}
+	for index, endpoint := range []string{primary.URL, failed.URL, slowBackup.URL, replacement.URL} {
+		channel := h.newChannel(constant.ChannelTypeOpenAI, "key-"+strconv.Itoa(index))
+		channel.Priority = common.GetPointer(int64(4 - index))
+		channel.BaseURL = &endpoint
+		require.NoError(t, channel.Insert())
+	}
+	model.InitChannelCache()
+
+	out := h.post(t, "/v1/chat/completions", relayTestBody)
+	require.Equal(t, http.StatusOK, out.status, out.body)
+	assert.Contains(t, out.body, "chatcmpl-1")
+	assert.Len(t, replacement.captured(), 1)
+	for _, done := range []chan struct{}{primaryCanceled, backupCanceled} {
+		select {
+		case <-done:
+		case <-time.After(2 * time.Second):
+			t.Fatal("the pending candidate did not observe cancellation")
+		}
+	}
 }

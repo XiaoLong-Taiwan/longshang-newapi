@@ -30,26 +30,34 @@ func relayHedgeChannel(channelType int) bool {
 	return slices.Contains([]int{constant.ChannelTypeOpenAI, constant.ChannelTypeAzure, constant.ChannelTypeAnthropic, constant.ChannelTypeGemini}, channelType)
 }
 
-func relayCanHedge(c *gin.Context, info *relaycommon.RelayInfo, bound bool) bool {
-	if bound || !relayHedgeChannel(common.GetContextKeyInt(c, constant.ContextKeyChannelType)) {
-		return false
+func relayHedgeExclusion(c *gin.Context, info *relaycommon.RelayInfo, bound bool) string {
+	if bound {
+		return "source_bound"
+	}
+	if !relayHedgeChannel(common.GetContextKeyInt(c, constant.ContextKeyChannelType)) {
+		return "first_output_channel_unsupported"
 	}
 	if _, exists := c.Get("request_plugin_plan"); exists {
-		return false
+		return "first_output_request_plugin_plan"
 	}
 	if _, pinned, _ := service.GetChannelConstraints(c).ResolvedPin(); pinned {
-		return false
+		return "pinned_channel"
 	}
 	if service.RequestPolicy(c).SessionMode == "strict" || service.ShouldSkipRetryAfterChannelAffinityFailure(c) {
-		return false
+		return "strict_session"
 	}
 	switch info.RelayMode {
 	case relayconstant.RelayModeGemini:
-		return strings.HasSuffix(c.Request.URL.Path, ":generateContent") || strings.HasSuffix(c.Request.URL.Path, ":streamGenerateContent")
+		if strings.HasSuffix(c.Request.URL.Path, ":generateContent") || strings.HasSuffix(c.Request.URL.Path, ":streamGenerateContent") {
+			return ""
+		}
 	case relayconstant.RelayModeChatCompletions, relayconstant.RelayModeCompletions, relayconstant.RelayModeResponses:
-		return true
+		return ""
 	}
-	return info.RelayFormat == types.RelayFormatClaude
+	if info.RelayFormat == types.RelayFormatClaude {
+		return ""
+	}
+	return "first_output_relay_mode_unsupported"
 }
 
 type relayHedgeAttempt struct {
@@ -247,8 +255,25 @@ func relayHTTPHedged(c *gin.Context, info *relaycommon.RelayInfo, budget *servic
 	primary, primaryErr := middleware.DistributedChannel(c)
 	frozenInfo := info.CloneHTTPAttempt(info.Request)
 	selection := &relayHedgeSelection{c: c, template: template, info: frozenInfo, budget: budget, storage: storage, headers: baseHeaders, requirements: requirements, initial: primary, initialErr: primaryErr, sources: make(map[[32]byte]bool), rejected: make(map[[32]byte]bool), retry: &service.RetryParam{Ctx: c, TokenGroup: info.TokenGroup, ModelName: info.OriginModelName, RequestPath: common.NormalizeRelayPath(c.Request.URL.Path), ExcludedChannelIDs: []int{}}}
-	ready, finished := make(chan *relayHedgeAttempt, 2), make(chan *relayHedgeAttempt, 2)
-	active := make(map[*relayHedgeAttempt]bool)
+	ready := make(chan *relayHedgeAttempt, policy.MaxParallelAttempts)
+	finished := make(chan *relayHedgeAttempt, policy.MaxParallelAttempts)
+	active := make(map[*relayHedgeAttempt]bool, policy.MaxParallelAttempts)
+	start := func(attempt *relayHedgeAttempt) {
+		active[attempt] = true
+		go attempt.run(ready, finished)
+	}
+	fillBackups := func() *types.NewAPIError {
+		for len(active) < policy.MaxParallelAttempts {
+			backup, err := selection.next()
+			info.Billing = frozenInfo.Billing
+			if err != nil || backup == nil {
+				return err
+			}
+			start(backup)
+		}
+		return nil
+	}
+	cycleDelay := time.Duration(policy.CycleDelayMillis) * time.Millisecond
 	defer func() {
 		for attempt := range active {
 			attempt.cancel()
@@ -271,7 +296,7 @@ func relayHTTPHedged(c *gin.Context, info *relaycommon.RelayInfo, budget *servic
 				}
 				return types.NewErrorWithStatusCode(errors.New("no eligible upstream channel"), types.ErrorCodeChannelCandidatesExhausted, http.StatusServiceUnavailable)
 			}
-			if !waitForRelaySource(c.Request.Context(), time.Now().Add(100*time.Millisecond)) {
+			if !waitForRelaySource(c.Request.Context(), time.Now().Add(cycleDelay)) {
 				break
 			}
 			selection.retry.ExcludedChannelIDs = []int{}
@@ -279,10 +304,10 @@ func relayHTTPHedged(c *gin.Context, info *relaycommon.RelayInfo, budget *servic
 			selection.retryable = false
 			continue
 		}
-		active[first] = true
-		go first.run(ready, finished)
+		start(first)
 		hedge := time.NewTimer(time.Duration(policy.HedgeDelaySeconds * float64(time.Second)))
 		round := time.NewTimer(time.Duration(policy.RoundTimeoutSeconds * float64(time.Second)))
+		backupsStarted := false
 		racing := true
 		for racing {
 			select {
@@ -307,6 +332,9 @@ func relayHTTPHedged(c *gin.Context, info *relaycommon.RelayInfo, budget *servic
 				// Drain notifications from canceled candidates before starting another round.
 				for len(finished) > 0 {
 					<-finished
+				}
+				for len(ready) > 0 {
+					<-ready
 				}
 				helper.StopStreamKeepAlive(c)
 				maps.Copy(c.Writer.Header(), winner.c.Writer.Header())
@@ -408,18 +436,17 @@ func relayHTTPHedged(c *gin.Context, info *relaycommon.RelayInfo, budget *servic
 				}
 				if len(active) == 0 {
 					racing = false
+				} else if backupsStarted && policy.RefillOnFailure {
+					if err := fillBackups(); err != nil {
+						round.Stop()
+						return err
+					}
 				}
 			case <-hedge.C:
-				backup, err := selection.next()
-				info.Billing = frozenInfo.Billing
-				if err != nil {
-					hedge.Stop()
+				backupsStarted = true
+				if err := fillBackups(); err != nil {
 					round.Stop()
 					return err
-				}
-				if backup != nil {
-					active[backup] = true
-					go backup.run(ready, finished)
 				}
 			case <-round.C:
 				selection.retryable = true

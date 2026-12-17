@@ -48,6 +48,9 @@ function Fixture() {
               hedge_delay_seconds: 15,
               round_timeout_seconds: 25,
               request_timeout_seconds: 0,
+              max_parallel_attempts: 3,
+              refill_on_failure: true,
+              cycle_delay_millis: 50,
             },
           }}
         />
@@ -71,7 +74,7 @@ function renderSettings() {
   )
 }
 
-test('saving changed timing fields sends one atomic policy option', async () => {
+test('saving first output settings sends one atomic policy option', async () => {
   renderSettings()
   expect(
     screen.getByRole('spinbutton', { name: 'Backup delay (seconds)' })
@@ -87,6 +90,19 @@ test('saving changed timing fields sends one atomic policy option', async () => 
     screen.getByRole('spinbutton', { name: 'Overall relay timeout (seconds)' }),
     { target: { value: '120' } }
   )
+  fireEvent.change(
+    screen.getByRole('spinbutton', { name: 'Maximum parallel attempts' }),
+    { target: { value: '4' } }
+  )
+  fireEvent.change(
+    screen.getByRole('spinbutton', {
+      name: 'Retry cycle delay (milliseconds)',
+    }),
+    { target: { value: '75' } }
+  )
+  fireEvent.click(
+    screen.getByRole('switch', { name: 'Replace failed attempts immediately' })
+  )
   fireEvent.click(screen.getByRole('button', { name: 'Save Changes' }))
   await waitFor(() => expect(api.put).toHaveBeenCalledTimes(1))
   expect(api.put).toHaveBeenCalledWith('/api/option/', {
@@ -96,6 +112,9 @@ test('saving changed timing fields sends one atomic policy option', async () => 
       hedge_delay_seconds: 10,
       round_timeout_seconds: 25,
       request_timeout_seconds: 120,
+      max_parallel_attempts: 4,
+      refill_on_failure: false,
+      cycle_delay_millis: 75,
     }),
   })
 })

@@ -33,7 +33,8 @@ func AllOption() ([]*Option, error) {
 func InitOptionMap() {
 	common.OptionMapRWMutex.Lock()
 	common.OptionMap = make(map[string]string)
-	common.OptionMap[operation_setting.RelayFirstOutputPolicyKey] = `{"enabled":true,"hedge_delay_seconds":15,"round_timeout_seconds":25,"request_timeout_seconds":0}`
+	firstOutputPolicy, _ := common.Marshal(operation_setting.DefaultRelayFirstOutputPolicy())
+	common.OptionMap[operation_setting.RelayFirstOutputPolicyKey] = string(firstOutputPolicy)
 
 	// 添加原有的系统配置
 	common.OptionMap["FileUploadPermission"] = strconv.Itoa(common.FileUploadPermission)
