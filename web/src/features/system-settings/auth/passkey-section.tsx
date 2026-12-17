@@ -87,6 +87,7 @@ const passkeySchema = z.object({
     rp_id: z.string(),
     legacy_rp_ids: z.string(),
     origins: z.string(),
+    related_origins_enabled: z.boolean(),
     allow_insecure_origin: z.boolean(),
     user_verification: z.enum(['required', 'preferred', 'discouraged']),
     attachment_preference: z.enum(['none', 'platform', 'cross-platform']),
@@ -102,6 +103,7 @@ type FlatPasskeyDefaults = {
   'passkey.rp_id': string
   'passkey.legacy_rp_ids': string
   'passkey.origins': string
+  'passkey.related_origins_enabled': boolean
   'passkey.allow_insecure_origin': boolean
   'passkey.user_verification': 'required' | 'preferred' | 'discouraged'
   'passkey.attachment_preference': AttachmentPreference
@@ -132,6 +134,8 @@ const buildFormDefaults = (
       .map((origin) => origin.trim())
       .filter(Boolean)
       .join('\n'),
+    related_origins_enabled:
+      defaults['passkey.related_origins_enabled'] ?? false,
     allow_insecure_origin: defaults['passkey.allow_insecure_origin'],
     user_verification: defaults['passkey.user_verification'],
     attachment_preference: toAttachmentSelectValue(
@@ -160,6 +164,7 @@ const normalizeFormValues = (
     .filter(Boolean)
     .join(','),
   'passkey.allow_insecure_origin': values.passkey.allow_insecure_origin,
+  'passkey.related_origins_enabled': values.passkey.related_origins_enabled,
   'passkey.user_verification': values.passkey.user_verification,
   'passkey.attachment_preference': fromAttachmentSelectValue(
     values.passkey.attachment_preference
@@ -203,6 +208,10 @@ export function PasskeySection(props: PasskeySectionProps) {
   })
   const rpId = useWatch({ control: form.control, name: 'passkey.rp_id' })
   const origins = useWatch({ control: form.control, name: 'passkey.origins' })
+  const relatedOriginsEnabled = useWatch({
+    control: form.control,
+    name: 'passkey.related_origins_enabled',
+  })
   const currentHostname = window.location.hostname
   const currentOrigin = window.location.origin
   const canUseCurrentSite =
@@ -220,7 +229,14 @@ export function PasskeySection(props: PasskeySectionProps) {
   const domainMismatch =
     previewRPID !== '' &&
     currentHostname !== previewRPID &&
-    !currentHostname.endsWith(`.${previewRPID}`)
+    !currentHostname.endsWith(`.${previewRPID}`) &&
+    !(
+      relatedOriginsEnabled &&
+      window.location.protocol === 'https:' &&
+      origins
+        .split(/[,\n]/)
+        .some((origin) => origin.trim().replace(/\/$/, '') === currentOrigin)
+    )
   const hasDomainWarning = previewRPID === '' || domainMismatch
   const currentOriginMissing =
     origins.trim() !== '' &&
@@ -334,9 +350,9 @@ export function PasskeySection(props: PasskeySectionProps) {
   return (
     <SettingsSection title={t('Passkey Authentication')}>
       <Form {...form}>
-        <SettingsForm onSubmit={form.handleSubmit(onSubmit)}>
+        <SettingsForm onSubmit={(event) => form.handleSubmit(onSubmit)(event)}>
           <SettingsPageFormActions
-            onSave={form.handleSubmit(onSubmit)}
+            onSave={() => form.handleSubmit(onSubmit)()}
             isSaving={isSaving}
           />
           <FormField
@@ -704,6 +720,31 @@ export function PasskeySection(props: PasskeySectionProps) {
                 </FormDescription>
                 <FormMessage />
               </FormItem>
+            )}
+          />
+
+          <FormField
+            control={form.control}
+            name='passkey.related_origins_enabled'
+            render={({ field }) => (
+              <SettingsSwitchItem>
+                <SettingsSwitchContent>
+                  <FormLabel>
+                    {t('Allow Passkeys across related websites')}
+                  </FormLabel>
+                  <FormDescription>
+                    {t(
+                      'Use the same RP ID on the HTTPS websites listed below. Each RP domain must serve /.well-known/webauthn from this installation. Requires a browser with related origin support.'
+                    )}
+                  </FormDescription>
+                </SettingsSwitchContent>
+                <FormControl>
+                  <Switch
+                    checked={field.value}
+                    onCheckedChange={field.onChange}
+                  />
+                </FormControl>
+              </SettingsSwitchItem>
             )}
           />
 

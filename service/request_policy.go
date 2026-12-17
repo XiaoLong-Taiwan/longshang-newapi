@@ -161,7 +161,20 @@ func MarkRequestPolicySuccess(c *gin.Context, stream *relaycommon.StreamStatus) 
 	state.Successful = stream == nil || stream.IsNormalEnd() && !stream.HasErrors() && (stream.ResponseOutcome() == "" || stream.ResponseOutcome() == "completed")
 	decision := PolicyDecision{Action: "success", Reason: "request_completed", Source: "upstream"}
 	if !state.Successful {
-		decision = PolicyDecision{Action: "stop", Reason: "stream_not_successful", Source: "system"}
+		decision = PolicyDecision{Action: "stop", Reason: "stream_not_successful", Source: "upstream"}
+		outcome := stream.OutcomeSnapshot()
+		switch {
+		case outcome.EndReason == relaycommon.StreamEndReasonTimeout:
+			decision.Reason, decision.Source = "stream_timeout", "transport"
+		case outcome.EndReason == relaycommon.StreamEndReasonClientGone:
+			decision.Reason, decision.Source = "stream_client_disconnected", "client"
+		case outcome.EndReason == relaycommon.StreamEndReasonPingFail || outcome.EndReason == relaycommon.StreamEndReasonScannerErr:
+			decision.Reason, decision.Source = "stream_transport_error", "transport"
+		case outcome.Response == relaycommon.ResponseOutcomeFailed:
+			decision.Reason = "stream_upstream_error"
+		case outcome.Response == relaycommon.ResponseOutcomeIncomplete:
+			decision.Reason = "stream_incomplete"
+		}
 	}
 	channelID := 0
 	if c != nil {

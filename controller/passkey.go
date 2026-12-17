@@ -5,7 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
+	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
@@ -23,6 +26,22 @@ import (
 type passkeyFinishRequest struct {
 	FlowToken  string          `json:"flow_token"`
 	Credential json.RawMessage `json:"credential"`
+}
+
+// PasskeyRelatedOrigins is the WebAuthn Level 3 association resource. It must
+// be hosted on the RP ID itself and be reachable without a login or redirect.
+func PasskeyRelatedOrigins(c *gin.Context) {
+	settings := system_setting.PasskeySettingsSnapshot()
+	origins := settings.RelatedOrigins()
+	requestURL := url.URL{Host: c.Request.Host}
+	if len(origins) == 0 || !slices.ContainsFunc(settings.RelyingPartyIDs(), func(id string) bool {
+		return strings.EqualFold(id, requestURL.Hostname())
+	}) {
+		c.Status(http.StatusNotFound)
+		return
+	}
+	c.Header("Cache-Control", "no-store")
+	c.JSON(http.StatusOK, gin.H{"origins": origins})
 }
 
 type passkeyVerifyBeginRequest struct {

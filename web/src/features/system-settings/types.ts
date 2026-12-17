@@ -200,6 +200,7 @@ export type AuthSettings = {
   'passkey.rp_id': string
   'passkey.legacy_rp_ids': string
   'passkey.origins': string
+  'passkey.related_origins_enabled': boolean
   'passkey.allow_insecure_origin': boolean
   'passkey.user_verification': 'required' | 'preferred' | 'discouraged'
   'passkey.attachment_preference': '' | 'platform' | 'cross-platform'

@@ -19,6 +19,10 @@ For commercial licensing, please contact support@quantumnous.com
 // Static translation keys that don't get picked up by the t('...') regex.
 // These cover dynamic labels (e.g. constants, configs) that are passed into t at runtime.
 export const STATIC_I18N_KEYS = [
+  'Passkey requires a secure HTTPS connection.',
+  'This browser cannot use Passkeys across these websites. Open the original Passkey website or use a browser with related origin support.',
+  'The browser rejected this Passkey website. Check HTTPS, the allowed websites and the RP domain association file.',
+  'Passkey verification was cancelled or timed out. Unlock your authenticator and check that this Passkey belongs to the selected website, then try again.',
   'Generic / Gemini',
   'GPT',
   'Cache reads',

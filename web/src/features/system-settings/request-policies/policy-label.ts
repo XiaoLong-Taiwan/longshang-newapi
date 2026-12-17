@@ -40,6 +40,18 @@ export function policyLabel(t: TFunction, value: string): string {
       return t('Request completed')
     case 'stream_not_successful':
       return t('Stream did not complete successfully')
+    case 'stream_timeout':
+      return t('Stream idle timeout')
+    case 'stream_client_disconnected':
+      return t('Client disconnected from the stream')
+    case 'stream_transport_error':
+      return t('Stream connection or delivery failed')
+    case 'stream_upstream_error':
+      return t('Upstream reported a stream failure')
+    case 'stream_incomplete':
+      return t('Upstream returned an incomplete response')
+    case 'client':
+      return t('Client')
     case 'channel':
       return t('Channel')
     case 'global':

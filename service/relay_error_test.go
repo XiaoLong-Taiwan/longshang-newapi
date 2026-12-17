@@ -14,6 +14,7 @@ import (
 	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/dto"
 	"github.com/QuantumNous/new-api/model"
+	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	kitdto "github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/relaykit/types"
 	"github.com/QuantumNous/new-api/setting/system_setting"
@@ -308,6 +309,37 @@ func TestDecideStreamFailover(t *testing.T) {
 			decision, failover := DecideStreamFailover(c, tc.err)
 			assert.Equal(t, tc.want, decision)
 			assert.Equal(t, tc.want.Action == "retry", failover)
+		})
+	}
+}
+
+func TestStreamPolicyReportsActualTerminationSource(t *testing.T) {
+	for _, test := range []struct {
+		end            relaycommon.StreamEndReason
+		outcome        relaycommon.ResponseOutcome
+		reason, source string
+	}{
+		{relaycommon.StreamEndReasonTimeout, "", "stream_timeout", "transport"},
+		{relaycommon.StreamEndReasonClientGone, "", "stream_client_disconnected", "client"},
+		{relaycommon.StreamEndReasonScannerErr, "", "stream_transport_error", "transport"},
+		{relaycommon.StreamEndReasonDone, relaycommon.ResponseOutcomeIncomplete, "stream_incomplete", "upstream"},
+		{relaycommon.StreamEndReasonDone, relaycommon.ResponseOutcomeFailed, "stream_upstream_error", "upstream"},
+	} {
+		t.Run(test.reason, func(t *testing.T) {
+			c, _ := gin.CreateTestContext(httptest.NewRecorder())
+			stream := relaycommon.NewStreamStatus()
+			stream.SetEndReason(test.end, nil)
+			if test.outcome == relaycommon.ResponseOutcomeIncomplete {
+				stream.MarkIncomplete("max_output_tokens")
+			}
+			if test.outcome == relaycommon.ResponseOutcomeFailed {
+				stream.MarkFailed("upstream_error", "", http.StatusBadGateway)
+			}
+			MarkRequestPolicySuccess(c, stream)
+			events := RequestPolicy(c).Events()
+			require.Len(t, events, 1)
+			assert.Equal(t, PolicyDecision{Action: "stop", Reason: test.reason, Source: test.source}, events[0].Decision)
+			assert.False(t, RequestPolicy(c).Successful)
 		})
 	}
 }

@@ -848,6 +848,13 @@ func TestSetEventStreamHeadersBoundsStreamWritesByBudget(t *testing.T) {
 	require.NotEmpty(t, recorder.deadlines)
 	assert.False(t, recorder.deadlines[0].Before(before.Add(streamWriteTimeout+450*time.Second)))
 	assert.Contains(t, recorder.Body.String(), "data: AAAA")
+	assert.True(t, recorder.deadlines[len(recorder.deadlines)-1].IsZero(), "a flushed event must not leave a deadline running while upstream is idle")
+
+	recorder.deadlines = nil
+	require.NoError(t, StringData(c, "next"))
+	require.NotEmpty(t, recorder.deadlines)
+	assert.False(t, recorder.deadlines[0].IsZero(), "each subsequent write must restore its write deadline")
+	assert.True(t, recorder.deadlines[len(recorder.deadlines)-1].IsZero())
 }
 
 func TestStreamScannerHandler_WithFirstResponsePredicate(t *testing.T) {

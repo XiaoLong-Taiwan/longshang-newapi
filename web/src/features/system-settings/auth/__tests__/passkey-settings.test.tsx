@@ -51,6 +51,7 @@ const defaults = {
   'passkey.rp_id': '',
   'passkey.origins': 'https://example.com,https://api.example.com',
   'passkey.allow_insecure_origin': false,
+  'passkey.related_origins_enabled': false,
   'passkey.user_verification': 'preferred' as const,
   'passkey.attachment_preference': '' as const,
 }

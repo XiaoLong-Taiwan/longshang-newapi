@@ -51,11 +51,13 @@ export function PasskeyDomainSelector(props: PasskeyDomainSelectorProps) {
       )
     : []
   const candidates = props.domains?.rpIDs ?? configured
+  const relatedOriginsEnabled = status?.passkey_related_origins_enabled === true
   const available = candidates.filter((rpID) => {
     const domain = rpID.toLowerCase()
     return (
       window.location.hostname === domain ||
-      window.location.hostname.endsWith(`.${domain}`)
+      window.location.hostname.endsWith(`.${domain}`) ||
+      (relatedOriginsEnabled && window.location.protocol === 'https:')
     )
   })
   if (available.length < 2) return null

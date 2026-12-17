@@ -49,7 +49,7 @@ func BuildWebAuthnForRPID(r *http.Request, selectedRPID string) (*webauthn.WebAu
 		}
 		rpID = selectedRPID
 	}
-	origins = originsForRPID(origins, rpID)
+	origins = originsForRPID(origins, rpID, settings.RelatedOrigins())
 	if len(origins) == 0 {
 		return nil, ErrRPIDUnavailable
 	}
@@ -110,7 +110,7 @@ func BuildLoginWebAuthn(r *http.Request, hint, credentialRPID string) (*webauthn
 		if credentialRPID != "" && id != credentialRPID {
 			continue
 		}
-		allowedOrigins := originsForRPID(origins, id)
+		allowedOrigins := originsForRPID(origins, id, settings.RelatedOrigins())
 		if len(allowedOrigins) == 0 || (r.Header.Get("Origin") != "" && !protocol.IsOriginInHaystack(r.Header.Get("Origin"), allowedOrigins)) {
 			continue
 		}
@@ -135,11 +135,12 @@ func BuildLoginWebAuthn(r *http.Request, hint, credentialRPID string) (*webauthn
 	return wa, available, err
 }
 
-func originsForRPID(origins []string, rpID string) []string {
+func originsForRPID(origins []string, rpID string, relatedOrigins []string) []string {
 	allowed := []string{}
 	for _, origin := range origins {
 		parsed, err := url.Parse(origin)
-		if err != nil || (parsed.Scheme != "https" && parsed.Scheme != "http") || parsed.User != nil {
+		if err != nil || (parsed.Scheme != "https" && parsed.Scheme != "http") || parsed.User != nil ||
+			(parsed.Path != "" && parsed.Path != "/") || parsed.RawQuery != "" || parsed.ForceQuery || parsed.Fragment != "" {
 			continue
 		}
 		host := strings.ToLower(parsed.Hostname())
@@ -150,7 +151,7 @@ func originsForRPID(origins []string, rpID string) []string {
 			}
 			continue
 		}
-		if host == domain || strings.HasSuffix(host, "."+domain) {
+		if host == domain || strings.HasSuffix(host, "."+domain) || protocol.IsOriginInHaystack(origin, relatedOrigins) {
 			allowed = append(allowed, origin)
 		}
 	}

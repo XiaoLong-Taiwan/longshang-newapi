@@ -131,7 +131,7 @@ func passkeyDomainAssertion(t *testing.T, key *ecdsa.PrivateKey, challenge, rpID
 }
 
 func TestPasskeyDomainsPreserveCredentialsAcrossVerificationFlows(t *testing.T) {
-	for _, kind := range []string{"direct", "login factor", "sensitive action", "historical mixed case"} {
+	for _, kind := range []string{"direct", "login factor", "sensitive action", "historical mixed case", "related direct", "related login factor", "related sensitive action"} {
 		t.Run(kind, func(t *testing.T) {
 			user, identity := setupSecurityEnrollmentTest(t)
 			key := newSecurityLoginPasskey(t, user.Id)
@@ -142,6 +142,13 @@ func TestPasskeyDomainsPreserveCredentialsAcrossVerificationFlows(t *testing.T) 
 			}
 			settings.LegacyRPIDs = legacyRPID
 			settings.Origins = "https://example.com,https://www.example.com"
+			origin := "https://www.example.com"
+			if strings.HasPrefix(kind, "related ") {
+				settings.RelatedOriginsEnabled = true
+				origin = "https://console.example.net"
+				settings.Origins += "," + origin
+				kind = strings.TrimPrefix(kind, "related ")
+			}
 			beginPath, finishPath := "/api/user/passkey/login/begin", "/api/user/passkey/login/finish"
 			beginHandler, finishHandler := PasskeyLoginBegin, PasskeyLoginFinish
 			request := map[string]any{"rp_id": legacyRPID}
@@ -157,17 +164,17 @@ func TestPasskeyDomainsPreserveCredentialsAcrossVerificationFlows(t *testing.T) 
 				beginPath, finishPath = "/api/user/passkey/verify/begin", "/api/user/passkey/verify/finish"
 				beginHandler, finishHandler = PasskeyVerifyBegin, PasskeyVerifyFinish
 			}
-			begin := decodePasskeyDomainBegin(t, passkeyDomainRequest(t, beginPath, request, identity, "https://www.example.com", beginHandler))
+			begin := decodePasskeyDomainBegin(t, passkeyDomainRequest(t, beginPath, request, identity, origin, beginHandler))
 			assert.Equal(t, legacyRPID, begin.Options.PublicKey.RPID)
 			assert.Equal(t, []string{"example.com", legacyRPID}, begin.RPIDs)
 			before, err := model.GetPasskeyByUserID(user.Id)
 			require.NoError(t, err)
 			require.Nil(t, before.RPID)
-			finish := map[string]any{"flow_token": begin.FlowToken, "credential": passkeyDomainAssertion(t, key, begin.Options.PublicKey.Challenge, legacyRPID, "https://www.example.com", user.Id, true)}
+			finish := map[string]any{"flow_token": begin.FlowToken, "credential": passkeyDomainAssertion(t, key, begin.Options.PublicKey.Challenge, legacyRPID, origin, user.Id, true)}
 			if kind == "login factor" {
 				finish["flow_token"], finish["passkey_flow_token"] = request["flow_token"], begin.FlowToken
 			}
-			response := passkeyDomainRequest(t, finishPath, finish, identity, "https://www.example.com", finishHandler)
+			response := passkeyDomainRequest(t, finishPath, finish, identity, origin, finishHandler)
 			var result securityEnrollmentResponse
 			require.NoError(t, common.Unmarshal(response.Body.Bytes(), &result))
 			require.True(t, result.Success, response.Body.String())
@@ -184,7 +191,7 @@ func TestPasskeyDomainsPreserveCredentialsAcrossVerificationFlows(t *testing.T) 
 			}
 			count, err := model.CountActiveUserSessions(user.Id, time.Now().Unix())
 			require.NoError(t, err)
-			replay := passkeyDomainRequest(t, finishPath, finish, identity, "https://www.example.com", finishHandler)
+			replay := passkeyDomainRequest(t, finishPath, finish, identity, origin, finishHandler)
 			require.NoError(t, common.Unmarshal(replay.Body.Bytes(), &result))
 			assert.False(t, result.Success)
 			afterCount, err := model.CountActiveUserSessions(user.Id, time.Now().Unix())
@@ -288,6 +295,53 @@ func TestPasskeyDomainChoicesRespectOriginAndConfiguration(t *testing.T) {
 	for _, origin := range []string{"http://localhost:3000", "http://localhost:3001"} {
 		begin := decodePasskeyDomainBegin(t, passkeyDomainRequest(t, "/api/user/passkey/login/begin", nil, identity, origin, PasskeyLoginBegin))
 		assert.Equal(t, "localhost", begin.Options.PublicKey.RPID)
+	}
+}
+
+func TestPasskeyRelatedOriginsRequireExplicitTrust(t *testing.T) {
+	user, identity := setupSecurityEnrollmentTest(t)
+	key := newSecurityLoginPasskey(t, user.Id)
+	settings := system_setting.GetPasskeySettings()
+	settings.Origins = "https://example.com,https://console.example.net,http://unsafe.example.net,https://bad.example.net/path,https://user@private.example.net"
+	request := httptest.NewRequest(http.MethodPost, "https://console.example.net/api/user/passkey/login/begin", nil)
+	request.Header.Set("Origin", "https://console.example.net")
+	_, _, err := passkeysvc.BuildLoginWebAuthn(request, "", "")
+	require.Error(t, err)
+	settings.RelatedOriginsEnabled = true
+	settings.AllowInsecureOrigin = true
+	for _, origin := range []string{"https://attacker.test", "http://unsafe.example.net", "https://bad.example.net", "https://private.example.net"} {
+		request.Header.Set("Origin", origin)
+		_, _, err = passkeysvc.BuildLoginWebAuthn(request, "", "")
+		assert.ErrorIs(t, err, passkeysvc.ErrRPIDUnavailable, origin)
+	}
+	begin := decodePasskeyDomainBegin(t, passkeyDomainRequest(t, "/api/user/passkey/login/begin", nil, identity, "https://console.example.net", PasskeyLoginBegin))
+	assert.Equal(t, "example.com", begin.Options.PublicKey.RPID)
+	finish := map[string]any{"flow_token": begin.FlowToken, "credential": passkeyDomainAssertion(t, key, begin.Options.PublicKey.Challenge, "example.com", "https://console.example.net", user.Id, true)}
+	response := passkeyDomainRequest(t, "/api/user/passkey/login/finish", finish, identity, "https://console.example.net", PasskeyLoginFinish)
+	var result securityEnrollmentResponse
+	require.NoError(t, common.Unmarshal(response.Body.Bytes(), &result))
+	require.True(t, result.Success, response.Body.String())
+	response = passkeyDomainRequest(t, "/api/user/passkey/login/finish", finish, identity, "https://console.example.net", PasskeyLoginFinish)
+	require.NoError(t, common.Unmarshal(response.Body.Bytes(), &result))
+	assert.False(t, result.Success, "cross-site assertions remain single use")
+
+	for _, test := range []struct {
+		host string
+		code int
+	}{{"example.com", http.StatusOK}, {"attacker.test", http.StatusNotFound}, {"console.example.net", http.StatusNotFound}} {
+		recorder := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(recorder)
+		c.Request = httptest.NewRequest(http.MethodGet, "https://"+test.host+"/.well-known/webauthn", nil)
+		PasskeyRelatedOrigins(c)
+		c.Writer.WriteHeaderNow()
+		assert.Equal(t, test.code, recorder.Code)
+		if test.code == http.StatusOK {
+			var association struct {
+				Origins []string `json:"origins"`
+			}
+			require.NoError(t, common.Unmarshal(recorder.Body.Bytes(), &association))
+			assert.Equal(t, []string{"https://example.com", "https://console.example.net"}, association.Origins)
+		}
 	}
 }
 

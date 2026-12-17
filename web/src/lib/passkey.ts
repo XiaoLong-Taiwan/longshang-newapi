@@ -24,6 +24,57 @@ For commercial licensing, please contact support@quantumnous.com
  */
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
+import { AuthOperationError } from './secure-verification'
+
+// Related origins are authorized by the browser through the RP ID's HTTPS
+// association file. Client capability checks only improve failure messages.
+export async function checkPasskeyOrigin(rpID?: string) {
+  if (window.isSecureContext === false) {
+    throw new AuthOperationError(
+      'Passkey requires a secure HTTPS connection.',
+      'PASSKEY_INSECURE_ORIGIN'
+    )
+  }
+  const domain = rpID?.toLowerCase()
+  const host = window.location.hostname.toLowerCase()
+  if (!domain || host === domain || host.endsWith(`.${domain}`)) return
+  const credentialAPI =
+    window.PublicKeyCredential as typeof PublicKeyCredential & {
+      getClientCapabilities?: () => Promise<Record<string, boolean>>
+    }
+  if (typeof credentialAPI?.getClientCapabilities !== 'function') return
+  let capabilities: Record<string, boolean>
+  try {
+    capabilities = await credentialAPI.getClientCapabilities()
+  } catch {
+    // Older clients can still attempt the standards-based browser validation.
+    return
+  }
+  if (capabilities.relatedOrigins === false) {
+    throw new AuthOperationError(
+      'This browser cannot use Passkeys across these websites. Open the original Passkey website or use a browser with related origin support.',
+      'PASSKEY_RELATED_ORIGIN_UNSUPPORTED'
+    )
+  }
+}
+
+export function passkeyBrowserError(error: unknown): AuthOperationError {
+  if (error instanceof DOMException && error.name === 'SecurityError') {
+    return new AuthOperationError(
+      'The browser rejected this Passkey website. Check HTTPS, the allowed websites and the RP domain association file.',
+      'PASSKEY_ORIGIN_REJECTED',
+      { cause: error }
+    )
+  }
+  if (error instanceof DOMException && error.name === 'NotAllowedError') {
+    return new AuthOperationError(
+      'Passkey verification was cancelled or timed out. Unlock your authenticator and check that this Passkey belongs to the selected website, then try again.',
+      'PASSKEY_NOT_ALLOWED',
+      { cause: error }
+    )
+  }
+  return AuthOperationError.from(error)
+}
 
 /**
  * Convert a base64url string to an ArrayBuffer.
@@ -242,7 +293,11 @@ export function buildAssertionResult(
 export async function isPasskeySupported(): Promise<boolean> {
   // A missing platform authenticator does not exclude USB/NFC security keys or
   // cross-device Passkeys. Let the browser select an eligible authenticator.
-  return typeof window !== 'undefined' && Boolean(window.PublicKeyCredential)
+  return (
+    typeof window !== 'undefined' &&
+    window.isSecureContext !== false &&
+    Boolean(window.PublicKeyCredential)
+  )
 }
 
 /**
@@ -252,7 +307,13 @@ export async function createCredential(
   options: PublicKeyCredentialCreationOptions,
   signal?: AbortSignal
 ) {
-  return navigator.credentials.create({ publicKey: options, signal })
+  await checkPasskeyOrigin(options.rp.id)
+  signal?.throwIfAborted()
+  try {
+    return await navigator.credentials.create({ publicKey: options, signal })
+  } catch (error) {
+    throw passkeyBrowserError(error)
+  }
 }
 
 /**

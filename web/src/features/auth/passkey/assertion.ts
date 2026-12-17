@@ -18,6 +18,8 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import {
   buildAssertionResult,
+  checkPasskeyOrigin,
+  passkeyBrowserError,
   prepareCredentialRequestOptions,
 } from '@/lib/passkey'
 import { AuthOperationError } from '@/lib/secure-verification'
@@ -94,6 +96,8 @@ export async function requestPasskeyAssertion(
     rpIDs = payload.rp_ids.filter((id): id is string => typeof id === 'string')
   }
   selection.onDomains?.({ rpID: publicKey.rpId, rpIDs })
+  await checkPasskeyOrigin(publicKey.rpId)
+  signal?.throwIfAborted()
   let credential: PublicKeyCredential | null
   try {
     credential = (await navigator.credentials.get({
@@ -101,12 +105,7 @@ export async function requestPasskeyAssertion(
       signal,
     })) as PublicKeyCredential | null
   } catch (error) {
-    if (error instanceof DOMException && error.name === 'NotAllowedError') {
-      throw new AuthOperationError(
-        'Passkey verification was cancelled or timed out'
-      )
-    }
-    throw error
+    throw passkeyBrowserError(error)
   }
   signal?.throwIfAborted()
   if (!credential) {

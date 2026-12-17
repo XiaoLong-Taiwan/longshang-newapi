@@ -14,14 +14,15 @@ import (
 )
 
 type PasskeySettings struct {
-	Enabled              bool   `json:"enabled"`
-	RPDisplayName        string `json:"rp_display_name"`
-	RPID                 string `json:"rp_id"`
-	LegacyRPIDs          string `json:"legacy_rp_ids"`
-	Origins              string `json:"origins"`
-	AllowInsecureOrigin  bool   `json:"allow_insecure_origin"`
-	UserVerification     string `json:"user_verification"`
-	AttachmentPreference string `json:"attachment_preference"`
+	Enabled               bool   `json:"enabled"`
+	RPDisplayName         string `json:"rp_display_name"`
+	RPID                  string `json:"rp_id"`
+	LegacyRPIDs           string `json:"legacy_rp_ids"`
+	Origins               string `json:"origins"`
+	AllowInsecureOrigin   bool   `json:"allow_insecure_origin"`
+	RelatedOriginsEnabled bool   `json:"related_origins_enabled"`
+	UserVerification      string `json:"user_verification"`
+	AttachmentPreference  string `json:"attachment_preference"`
 }
 
 var ErrPasskeyRPIDInvalid = errors.New("Invalid Passkey domain. Enter a domain without a scheme, port, path or wildcard.")
@@ -131,6 +132,29 @@ func (s PasskeySettings) RelyingPartyIDs() []string {
 		}
 	}
 	return ids
+}
+
+// RelatedOrigins publishes only exact HTTPS origins explicitly trusted by an
+// administrator. The browser independently checks the RP's association file.
+func (s PasskeySettings) RelatedOrigins() []string {
+	origins := []string{}
+	if !s.Enabled || !s.RelatedOriginsEnabled {
+		return origins
+	}
+	for _, value := range strings.FieldsFunc(s.Origins, func(c rune) bool { return c == ',' || c == '\n' || c == '\r' }) {
+		parsed, err := url.Parse(strings.TrimSpace(value))
+		if err != nil || parsed.Scheme != "https" || parsed.Host == "" || parsed.User != nil || parsed.Path != "" && parsed.Path != "/" || parsed.RawQuery != "" || parsed.ForceQuery || parsed.Fragment != "" {
+			continue
+		}
+		if _, err := NormalizePasskeyRPID(parsed.Hostname()); err != nil {
+			continue
+		}
+		origin := "https://" + strings.ToLower(parsed.Host)
+		if !slices.Contains(origins, origin) {
+			origins = append(origins, origin)
+		}
+	}
+	return origins
 }
 
 var defaultPasskeySettings = PasskeySettings{

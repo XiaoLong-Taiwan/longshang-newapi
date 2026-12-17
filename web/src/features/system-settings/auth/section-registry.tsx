@@ -90,6 +90,8 @@ const AUTH_SECTIONS = [
           'passkey.rp_id': settings['passkey.rp_id'],
           'passkey.legacy_rp_ids': settings['passkey.legacy_rp_ids'],
           'passkey.origins': settings['passkey.origins'],
+          'passkey.related_origins_enabled':
+            settings['passkey.related_origins_enabled'],
           'passkey.allow_insecure_origin':
             settings['passkey.allow_insecure_origin'],
           'passkey.user_verification': settings['passkey.user_verification'] as

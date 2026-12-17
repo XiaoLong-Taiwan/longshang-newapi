@@ -215,6 +215,13 @@ func FlushWriter(c *gin.Context) (err error) {
 		return errors.New("streaming error: flusher not found")
 	}
 
+	// Bound blocked writes and flushes, then allow the upstream to remain idle
+	// without a stale socket deadline cancelling an otherwise healthy stream.
+	defer func() {
+		if err == nil {
+			_ = http.NewResponseController(c.Writer).SetWriteDeadline(time.Time{})
+		}
+	}()
 	flusher.Flush()
 	// Gin's http.Flusher wrapper discards the underlying FlushError result.
 	// Flush wrappers first so their buffers are preserved, then surface any

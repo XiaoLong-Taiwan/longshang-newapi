@@ -68,6 +68,7 @@ const defaultAuthSettings: AuthSettings = {
   'passkey.rp_id': '',
   'passkey.legacy_rp_ids': '',
   'passkey.origins': '',
+  'passkey.related_origins_enabled': false,
   'passkey.allow_insecure_origin': false,
   'passkey.user_verification': 'preferred',
   'passkey.attachment_preference': '',

@@ -30,6 +30,7 @@ import { verify, verifyLogin } from '../../secure-verification/api'
 import { SecureVerificationDialog } from '../../secure-verification/components/secure-verification-dialog'
 import { useSecureVerification } from '../../secure-verification/hooks/use-secure-verification'
 import type { SecurityProof } from '../../secure-verification/types'
+import { requestPasskeyAssertion } from '../assertion'
 import { PasskeyDomainSelector } from '../components/passkey-domain-selector'
 
 const storageKey = 'passkey:last-successful-rp-id'
@@ -130,6 +131,47 @@ afterEach(() => {
 })
 
 describe('Passkey domain compatibility', () => {
+  it('rejects an unsupported related origin before opening a doomed browser prompt', async () => {
+    const { get } = setupPasskeyNetwork()
+    vi.stubGlobal('PublicKeyCredential', {
+      getClientCapabilities: async () => ({ relatedOrigins: false }),
+    })
+    await expect(
+      requestPasskeyAssertion(async () => ({
+        flow_token: 'related-flow',
+        options: { publicKey: { challenge: 'AQID', rpId: 'example.net' } },
+      }))
+    ).rejects.toMatchObject({ code: 'PASSKEY_RELATED_ORIGIN_UNSUPPORTED' })
+    expect(get).not.toHaveBeenCalled()
+  })
+
+  it('allows a supported related origin to use the server-selected RP ID', async () => {
+    const { get } = setupPasskeyNetwork()
+    vi.stubGlobal('PublicKeyCredential', {
+      getClientCapabilities: async () => ({ relatedOrigins: true }),
+    })
+    await expect(
+      requestPasskeyAssertion(async () => ({
+        flow_token: 'related-flow',
+        options: { publicKey: { challenge: 'AQID', rpId: 'example.net' } },
+      }))
+    ).resolves.toMatchObject({ flowToken: 'related-flow', rpID: 'example.net' })
+    expect(get).toHaveBeenCalledOnce()
+  })
+
+  it('explains browser origin-policy errors without reporting a timeout', async () => {
+    const { get } = setupPasskeyNetwork()
+    get.mockRejectedValueOnce(
+      new DOMException('RP not allowed', 'SecurityError')
+    )
+    await expect(
+      requestPasskeyAssertion(async () => ({
+        flow_token: 'flow',
+        options: { publicKey: { challenge: 'AQID', rpId: 'example.com' } },
+      }))
+    ).rejects.toMatchObject({ code: 'PASSKEY_ORIGIN_REJECTED' })
+  })
+
   it('binds a login factor to its pending login and the selected domain challenge', async () => {
     const { get, post } = setupPasskeyNetwork()
     const bundle: AuthBundle = {
@@ -315,7 +357,7 @@ describe('Passkey domain compatibility', () => {
     await user.click(screen.getByRole('button', { name: 'Protected action' }))
     await user.click(await screen.findByRole('button', { name: 'Verify' }))
     expect(await screen.findByRole('alert')).toHaveTextContent(
-      'Passkey verification was cancelled or timed out'
+      'Passkey verification was cancelled or timed out. Unlock your authenticator and check that this Passkey belongs to the selected website, then try again.'
     )
     expect(get).toHaveBeenCalledOnce()
     expect(post).toHaveBeenCalledTimes(1)
@@ -418,6 +460,7 @@ it('keeps case-sensitive historical domains selectable and labels the distinctio
 })
 
 it.each([
+  { rpIDs: ['example.com', 'example.net'], canSwitch: true, related: true },
   { rpIDs: ['api.example.com'], canSwitch: false },
   { rpIDs: ['example.com'], canSwitch: false },
   { rpIDs: ['example.com', 'www.example.com'], canSwitch: true },
@@ -427,6 +470,7 @@ it.each([
   })
   client.setQueryData(STATUS_QUERY_KEY, {
     passkey_rp_ids: test.rpIDs,
+    passkey_related_origins_enabled: 'related' in test && test.related,
     passkey_origins: 'https://www.example.com,https://api.example.com',
   })
   const user = userEvent.setup()

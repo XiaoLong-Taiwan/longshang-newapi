@@ -68,7 +68,11 @@ export function UserAuthForm({
   const { t } = useTranslation()
   const [isLoading, setIsLoading] = useState(false)
   const [wechatCode, setWeChatCode] = useState('')
-  const [agreedToLegal, setAgreedToLegal] = useState(false)
+  const [legalConsent, setLegalConsent] = useState({
+    agreed: false,
+    agreement: false,
+    privacy: false,
+  })
   const [passkeySupported, setPasskeySupported] = useState(false)
   const [isPasskeyLoading, setIsPasskeyLoading] = useState(false)
   const [passkeyDomains, setPasskeyDomains] = useState<PasskeyDomains | null>(
@@ -105,6 +109,10 @@ export function UserAuthForm({
   const hasUserAgreement = Boolean(status?.user_agreement_enabled)
   const hasPrivacyPolicy = Boolean(status?.privacy_policy_enabled)
   const requiresLegalConsent = hasUserAgreement || hasPrivacyPolicy
+  const agreedToLegal =
+    legalConsent.agreed &&
+    legalConsent.agreement === hasUserAgreement &&
+    legalConsent.privacy === hasPrivacyPolicy
   const passkeyButtonDisabled =
     isPasskeyLoading ||
     !passkeySupported ||
@@ -120,14 +128,6 @@ export function UserAuthForm({
   )
   const hasAlternativeLogin =
     passkeyLoginEnabled || hasWeChatLogin || hasOAuthLogin
-
-  useEffect(() => {
-    if (requiresLegalConsent) {
-      setAgreedToLegal(false)
-    } else {
-      setAgreedToLegal(true)
-    }
-  }, [requiresLegalConsent])
 
   useEffect(() => {
     detectPasskeySupport()
@@ -275,8 +275,11 @@ export function UserAuthForm({
       }
     } catch (error: unknown) {
       if (controller.signal.aborted) return
-      if (error instanceof DOMException && error.name === 'NotAllowedError') {
-        toast.info(t('Passkey login was cancelled or timed out'))
+      if (
+        error instanceof AuthOperationError &&
+        error.code === 'PASSKEY_NOT_ALLOWED'
+      ) {
+        toast.info(t(error.message))
       } else if (error instanceof Error) {
         handleServerError(AuthOperationError.from(error))
       } else {
@@ -410,7 +413,13 @@ export function UserAuthForm({
         <LegalConsent
           status={status}
           checked={agreedToLegal}
-          onCheckedChange={setAgreedToLegal}
+          onCheckedChange={(agreed) =>
+            setLegalConsent({
+              agreed,
+              agreement: hasUserAgreement,
+              privacy: hasPrivacyPolicy,
+            })
+          }
           className='mt-1'
         />
 
