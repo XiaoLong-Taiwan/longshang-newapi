@@ -1015,7 +1015,25 @@ func TestResponsesWebSocketInitialUpstreamRejectionRefundsReservation(t *testing
 	}
 }
 
+// These contracts exercise the configured fixed retry budget.
+func useSequentialResponsesRelay(t *testing.T) {
+	t.Helper()
+	common.OptionMapRWMutex.Lock()
+	previous := common.OptionMap[operation_setting.RelayFirstOutputPolicyKey]
+	if common.OptionMap == nil {
+		common.OptionMap = make(map[string]string)
+	}
+	common.OptionMap[operation_setting.RelayFirstOutputPolicyKey] = `{"enabled":false}`
+	common.OptionMapRWMutex.Unlock()
+	t.Cleanup(func() {
+		common.OptionMapRWMutex.Lock()
+		common.OptionMap[operation_setting.RelayFirstOutputPolicyKey] = previous
+		common.OptionMapRWMutex.Unlock()
+	})
+}
+
 func TestClaudeResponsesFailureFixedPrice(t *testing.T) {
+	useSequentialResponsesRelay(t)
 	for _, tc := range []struct {
 		name   string
 		output bool
@@ -1078,6 +1096,7 @@ func TestClaudeResponsesFailureFixedPrice(t *testing.T) {
 // TEST_RESPONSES_SQL_DSN / TEST_RESPONSES_LOG_SQL_DSN optionally run these
 // entry-point regressions against isolated real MySQL/PostgreSQL databases.
 func TestResponsesStreamOutcomesPreserveAccounting(t *testing.T) {
+	useSequentialResponsesRelay(t)
 	require.NoError(t, i18n.Init())
 	for _, transport := range []string{"websocket", "http-sse"} {
 		for _, tc := range []struct {
@@ -1285,6 +1304,7 @@ func TestResponsesHTTPRetriesGatewayTimeoutStatusesAndReplaysRequest(t *testing.
 }
 
 func TestResponsesHTTPStreamFailoverWithoutRetryBudget(t *testing.T) {
+	useSequentialResponsesRelay(t)
 	require.NoError(t, i18n.Init())
 	for _, scenario := range []string{"missing first output", "scanner error", "scanner error without SSE content type", "first token HTTP error", "first token SSE error", "client gone SSE type", "client gone SSE message", "client gone HTTP type", "client gone HTTP string", "client gone HTTP text", "partial output client gone", "first token cross group", "cross group disabled", "rate limited", "upstream 403", "upstream 499", "partial output", "timeout candidates exhausted", "missing candidates exhausted", "all candidates rate limited"} {
 		t.Run(scenario, func(t *testing.T) {

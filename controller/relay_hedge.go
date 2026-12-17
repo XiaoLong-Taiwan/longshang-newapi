@@ -56,6 +56,7 @@ type relayHedgeAttempt struct {
 	c          *gin.Context
 	info       *relaycommon.RelayInfo
 	channel    *model.Channel
+	source     [32]byte
 	lease      *service.HTTPRelayLease
 	budget     *service.HTTPRelayBudget
 	cancel     context.CancelFunc
@@ -66,19 +67,21 @@ type relayHedgeAttempt struct {
 }
 
 type relayHedgeSelection struct {
-	c            *gin.Context
-	template     *gin.Context
-	info         *relaycommon.RelayInfo
-	budget       *service.HTTPRelayBudget
-	storage      common.BodyStorage
-	headers      http.Header
-	requirements service.HTTPRelayRequirements
-	retry        *service.RetryParam
-	initial      *model.Channel
-	initialErr   *types.NewAPIError
-	sources      map[[32]byte]bool
-	attempts     int
-	retryable    bool
+	c             *gin.Context
+	template      *gin.Context
+	info          *relaycommon.RelayInfo
+	budget        *service.HTTPRelayBudget
+	storage       common.BodyStorage
+	headers       http.Header
+	requirements  service.HTTPRelayRequirements
+	retry         *service.RetryParam
+	initial       *model.Channel
+	initialErr    *types.NewAPIError
+	sources       map[[32]byte]bool
+	rejected      map[[32]byte]bool
+	lastRejection *types.NewAPIError
+	attempts      int
+	retryable     bool
 }
 
 func (selection *relayHedgeSelection) next() (*relayHedgeAttempt, *types.NewAPIError) {
@@ -137,7 +140,7 @@ func (selection *relayHedgeSelection) next() (*relayHedgeAttempt, *types.NewAPIE
 			continue
 		}
 		source := service.HTTPRelaySource(strings.TrimRight(channel.GetBaseURL(), "/"), info.UpstreamModelName, info.ApiKey)
-		if selection.sources[source] {
+		if selection.sources[source] || selection.rejected[source] {
 			continue
 		}
 		lease, unavailable := service.AcquireHTTPRelayChannel(selection.c.Request.Context(), channel.Id, source)
@@ -174,9 +177,19 @@ func (selection *relayHedgeSelection) next() (*relayHedgeAttempt, *types.NewAPIE
 		service.AppendUsedChannel(selection.c, channel.Id)
 		service.RequestPolicy(selection.c).Attempts = selection.attempts
 		service.RequestPolicy(selection.c).AddEvent(service.PolicyEvent{Attempt: selection.attempts, ChannelID: channel.Id, Group: group, Decision: service.PolicyDecision{Action: "attempt", Reason: "first_output_race", Source: "routing"}})
-		return &relayHedgeAttempt{c: attemptContext, info: info, channel: channel, lease: lease, budget: budget, cancel: cancel, permit: make(chan struct{}), done: make(chan struct{})}, nil
+		return &relayHedgeAttempt{c: attemptContext, info: info, channel: channel, source: source, lease: lease, budget: budget, cancel: cancel, permit: make(chan struct{}), done: make(chan struct{})}, nil
 	}
 	return nil, nil
+}
+
+// Only temporary failures are candidates for recovery in a later pass.
+func (selection *relayHedgeSelection) recordRetry(attempt *relayHedgeAttempt, transient bool) {
+	if transient {
+		selection.retryable = true
+		return
+	}
+	selection.rejected[attempt.source] = true
+	selection.lastRejection = attempt.err
 }
 
 func (attempt *relayHedgeAttempt) run(ready chan<- *relayHedgeAttempt, finished chan<- *relayHedgeAttempt) {
@@ -233,7 +246,7 @@ func relayHTTPHedged(c *gin.Context, info *relaycommon.RelayInfo, budget *servic
 	defer helper.StopStreamKeepAlive(c)
 	primary, primaryErr := middleware.DistributedChannel(c)
 	frozenInfo := info.CloneHTTPAttempt(info.Request)
-	selection := &relayHedgeSelection{c: c, template: template, info: frozenInfo, budget: budget, storage: storage, headers: baseHeaders, requirements: requirements, initial: primary, initialErr: primaryErr, sources: make(map[[32]byte]bool), retry: &service.RetryParam{Ctx: c, TokenGroup: info.TokenGroup, ModelName: info.OriginModelName, RequestPath: common.NormalizeRelayPath(c.Request.URL.Path), ExcludedChannelIDs: []int{}}}
+	selection := &relayHedgeSelection{c: c, template: template, info: frozenInfo, budget: budget, storage: storage, headers: baseHeaders, requirements: requirements, initial: primary, initialErr: primaryErr, sources: make(map[[32]byte]bool), rejected: make(map[[32]byte]bool), retry: &service.RetryParam{Ctx: c, TokenGroup: info.TokenGroup, ModelName: info.OriginModelName, RequestPath: common.NormalizeRelayPath(c.Request.URL.Path), ExcludedChannelIDs: []int{}}}
 	ready, finished := make(chan *relayHedgeAttempt, 2), make(chan *relayHedgeAttempt, 2)
 	active := make(map[*relayHedgeAttempt]bool)
 	defer func() {
@@ -252,7 +265,10 @@ func relayHTTPHedged(c *gin.Context, info *relaycommon.RelayInfo, budget *servic
 			return err
 		}
 		if first == nil {
-			if selection.attempts == 0 && !selection.retryable {
+			if !selection.retryable {
+				if selection.lastRejection != nil && selection.lastRejection.StatusCode == http.StatusBadRequest {
+					return selection.lastRejection
+				}
 				return types.NewErrorWithStatusCode(errors.New("no eligible upstream channel"), types.ErrorCodeChannelCandidatesExhausted, http.StatusServiceUnavailable)
 			}
 			if !waitForRelaySource(c.Request.Context(), time.Now().Add(100*time.Millisecond)) {
@@ -260,6 +276,7 @@ func relayHTTPHedged(c *gin.Context, info *relaycommon.RelayInfo, budget *servic
 			}
 			selection.retry.ExcludedChannelIDs = []int{}
 			clear(selection.sources)
+			selection.retryable = false
 			continue
 		}
 		active[first] = true
@@ -335,10 +352,11 @@ func relayHTTPHedged(c *gin.Context, info *relaycommon.RelayInfo, budget *servic
 					return nil
 				}
 				winner.err = service.NormalizeViolationFeeError(winner.err)
-				decision, _ := classifyHTTPRelayFailure(winner.err)
+				decision, transient := classifyHTTPRelayFailure(winner.err)
 				if decision.Action != "retry" || helper.StreamResponseStarted(c) {
 					return winner.err
 				}
+				selection.recordRetry(winner, transient)
 				if !c.Writer.Written() {
 					clear(c.Writer.Header())
 					maps.Copy(c.Writer.Header(), baseHeaders)
@@ -383,6 +401,11 @@ func relayHTTPHedged(c *gin.Context, info *relaycommon.RelayInfo, budget *servic
 					round.Stop()
 					return attempt.err
 				}
+				if decision.Reason == "channel_lease_lost" {
+					selection.retryable = true
+				} else {
+					selection.recordRetry(attempt, transient)
+				}
 				if len(active) == 0 {
 					racing = false
 				}
@@ -399,6 +422,7 @@ func relayHTTPHedged(c *gin.Context, info *relaycommon.RelayInfo, budget *servic
 					go backup.run(ready, finished)
 				}
 			case <-round.C:
+				selection.retryable = true
 				timedOutAttempts := make([]*relayHedgeAttempt, 0, len(active))
 				for attempt := range active {
 					timedOutAttempts = append(timedOutAttempts, attempt)
