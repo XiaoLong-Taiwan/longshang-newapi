@@ -87,7 +87,7 @@ describe('section page layout', () => {
     )
     const selected = screen.getByRole('button', { name: 'API Keys' })
     expect(selected).toHaveAttribute('data-active')
-    expect(selected).toHaveClass('h-10')
+    expect(selected).toHaveClass('h-9')
     await userEvent.tab()
     expect(screen.getByRole('button', { name: 'Toggle Sidebar' })).toHaveFocus()
     await userEvent.keyboard('{Enter}')
