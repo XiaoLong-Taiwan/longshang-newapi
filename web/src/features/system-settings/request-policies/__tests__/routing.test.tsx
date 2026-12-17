@@ -50,6 +50,16 @@ const options = {
     },
   ]),
   AutomaticRetryStatusCodes: '429,500-503',
+  RelayFirstOutputPolicy: JSON.stringify({
+    enabled: true,
+    retry_until_client_disconnect: true,
+    hedge_delay_seconds: 15,
+    round_timeout_seconds: 25,
+    request_timeout_seconds: 0,
+    max_parallel_attempts: 3,
+    refill_on_failure: true,
+    cycle_delay_millis: 50,
+  }),
 }
 let currentOptions: Record<string, string>
 let client: QueryClient
@@ -178,6 +188,34 @@ it('opens global affinity settings and the complete rules table without switchin
   expect(
     screen.queryByRole('button', { name: 'Manage all session rules' })
   ).not.toBeInTheDocument()
+})
+
+it('moves first output failover settings into the request policy save', async () => {
+  show()
+  expect(
+    await screen.findByRole('switch', { name: 'First output failover' })
+  ).toBeChecked()
+  await userEvent.click(
+    screen.getByRole('switch', { name: 'Retry until client disconnects' })
+  )
+  fireEvent.change(
+    screen.getByRole('spinbutton', { name: 'Backup delay (seconds)' }),
+    { target: { value: '10' } }
+  )
+  fireEvent.change(
+    screen.getByRole('spinbutton', { name: 'Overall relay timeout (seconds)' }),
+    { target: { value: '120' } }
+  )
+  await userEvent.click(screen.getByRole('button', { name: 'Save Changes' }))
+  await waitFor(() => expect(api.patch).toHaveBeenCalledTimes(1))
+  const request = vi.mocked(api.patch).mock.calls[0][1] as {
+    options: Record<string, string>
+  }
+  expect(JSON.parse(request.options.RelayFirstOutputPolicy)).toMatchObject({
+    retry_until_client_disconnect: false,
+    hedge_delay_seconds: 10,
+    request_timeout_seconds: 120,
+  })
 })
 it('session rules sit between the session defaults and the retry budget', async () => {
   show()

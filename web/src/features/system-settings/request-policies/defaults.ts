@@ -21,6 +21,7 @@ import type { ChannelAffinitySettings } from '../general/channel-affinity/types'
 export type RetrySettings = {
   RetryTimes: number
   AutomaticRetryStatusCodes: string
+  RelayFirstOutputPolicy: string
 }
 export type HealthSettings = {
   ChannelDisableThreshold: string
@@ -42,8 +43,8 @@ export type RequestPolicySettings = RetrySettings &
 
 export const defaultRequestPolicySettings: RequestPolicySettings = {
   RetryTimes: 0,
-  AutomaticRetryStatusCodes:
-    '100-199,300-399,401-407,409-499,500-599',
+  AutomaticRetryStatusCodes: '100-199,300-399,401-407,409-499,500-599',
+  RelayFirstOutputPolicy: '',
   ChannelDisableThreshold: '',
   AutomaticDisableChannelEnabled: false,
   AutomaticEnableChannelEnabled: false,

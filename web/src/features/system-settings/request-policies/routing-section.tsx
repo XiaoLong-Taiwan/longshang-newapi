@@ -92,6 +92,27 @@ function RoutingPolicyEditor(props: { config: PolicyConfig }) {
     const delta = Object.fromEntries(
       Object.entries(next).filter(([key, value]) => {
         const previous = props.config.options[key]
+        if (key === 'RelayFirstOutputPolicy') {
+          const defaultPolicy = JSON.stringify({
+            enabled: true,
+            retry_until_client_disconnect: true,
+            hedge_delay_seconds: 15,
+            round_timeout_seconds: 25,
+            request_timeout_seconds: 0,
+            max_parallel_attempts: 3,
+            refill_on_failure: true,
+            cycle_delay_millis: 50,
+          })
+          if (!previous && value === defaultPolicy) return false
+          try {
+            return (
+              JSON.stringify(JSON.parse(value)) !==
+              JSON.stringify(JSON.parse(previous || '{}'))
+            )
+          } catch {
+            return value !== previous
+          }
+        }
         if (key === 'channel_affinity_setting.rules') {
           return (
             JSON.stringify(JSON.parse(value)) !==

@@ -48,7 +48,6 @@ import {
 import { SettingsPageFormActions } from '../components/settings-page-context'
 import { SettingsSection } from '../components/settings-section'
 import { useUpdateOption } from '../hooks/use-update-option'
-import { safeNumberFieldProps } from '../utils/numeric-field'
 
 const thinkingBlacklistExample = JSON.stringify(
   ['moonshotai/kimi-k2-thinking', 'kimi-k2-thinking', 're:.*@sha256:.*'],
@@ -94,30 +93,6 @@ const schema = z.object({
     thinking_model_blacklist: jsonString,
     chat_completions_to_responses_policy: jsonString,
   }),
-  relay_first_output: z
-    .object({
-      enabled: z.boolean(),
-      retry_until_client_disconnect: z.boolean(),
-      hedge_delay_seconds: z
-        .number()
-        .nonnegative()
-        .refine((value) => value === 0 || value >= 0.001),
-      round_timeout_seconds: z.number().min(0.001),
-      request_timeout_seconds: z
-        .number()
-        .nonnegative()
-        .refine((value) => value === 0 || value >= 0.001),
-      max_parallel_attempts: z.number().int().min(1).max(4),
-      refill_on_failure: z.boolean(),
-      cycle_delay_millis: z.number().int().min(25).max(2000),
-    })
-    .refine(
-      (value) => value.round_timeout_seconds > value.hedge_delay_seconds,
-      {
-        message: 'The round timeout must exceed the backup delay',
-        path: ['round_timeout_seconds'],
-      }
-    ),
   general_setting: z.object({
     ping_interval_enabled: z.boolean(),
     ping_interval_seconds: z.coerce.number().min(1),
@@ -128,7 +103,6 @@ type GlobalModelSettingsFormValues = z.output<typeof schema>
 type GlobalModelSettingsFormInput = z.input<typeof schema>
 
 type FlatGlobalModelSettings = {
-  RelayFirstOutputPolicy: string
   'global.pass_through_request_enabled': boolean
   'global.thinking_model_blacklist': string
   'global.chat_completions_to_responses_policy': string
@@ -139,7 +113,6 @@ type FlatGlobalModelSettings = {
 const flattenGlobalValues = (
   values: GlobalModelSettingsFormValues
 ): FlatGlobalModelSettings => ({
-  RelayFirstOutputPolicy: JSON.stringify(values.relay_first_output),
   'global.pass_through_request_enabled':
     values.global.pass_through_request_enabled,
   'global.thinking_model_blacklist': normalizeJsonText(
@@ -185,11 +158,6 @@ export function GlobalSettingsCard({ defaultValues }: GlobalSettingsCardProps) {
   const pingEnabled = useWatch({
     control: form.control,
     name: 'general_setting.ping_interval_enabled',
-  })
-
-  const retryUntilDisconnect = useWatch({
-    control: form.control,
-    name: 'relay_first_output.retry_until_client_disconnect',
   })
 
   const onSubmit = async (values: GlobalModelSettingsFormValues) => {
@@ -351,149 +319,6 @@ export function GlobalSettingsCard({ defaultValues }: GlobalSettingsCardProps) {
             />
           </div>
 
-          <Separator />
-
-          <FormField
-            control={form.control}
-            name='relay_first_output.enabled'
-            render={({ field }) => (
-              <SettingsSwitchItem>
-                <SettingsSwitchContent>
-                  <FormLabel>{t('First output failover')}</FormLabel>
-                  <FormDescription>
-                    {t(
-                      'Start compatible backups while the primary is waiting. The first valid output wins and cancels pending attempts. Retry eligible channels until the overall deadline.'
-                    )}
-                  </FormDescription>
-                </SettingsSwitchContent>
-                <FormControl>
-                  <Switch
-                    checked={field.value}
-                    onCheckedChange={field.onChange}
-                  />
-                </FormControl>
-              </SettingsSwitchItem>
-            )}
-          />
-          {(
-            [
-              {
-                key: 'hedge_delay_seconds',
-                label: t('Backup delay (seconds)'),
-                description: t(
-                  'Start backups after this delay without valid output. Set 0 to start immediately.'
-                ),
-                min: 0,
-              },
-              {
-                key: 'round_timeout_seconds',
-                label: t('Round timeout (seconds)'),
-                description: t(
-                  'Measured from the primary start. Cancel waiting attempts and continue with other channels when this time expires.'
-                ),
-                min: 0.001,
-              },
-              {
-                key: 'request_timeout_seconds',
-                label: t('Overall relay timeout (seconds)'),
-                description: t(
-                  'Applies when retry until client disconnects is disabled. Set 0 to use RELAY_REQUEST_TIMEOUT, which defaults to 300 seconds.'
-                ),
-                min: 0,
-              },
-              {
-                key: 'max_parallel_attempts',
-                label: t('Maximum parallel attempts'),
-                description: t(
-                  'Includes the primary channel. Set 1 to retry channels sequentially until the deadline.'
-                ),
-                min: 1,
-                max: 4,
-              },
-              {
-                key: 'cycle_delay_millis',
-                label: t('Retry cycle delay (milliseconds)'),
-                description: t(
-                  'Wait this long before checking tried channels again. Channel cooldowns and Retry-After still apply.'
-                ),
-                min: 25,
-                max: 2000,
-              },
-            ] as const
-          ).map((setting) => (
-            <FormField
-              key={setting.key}
-              control={form.control}
-              name={`relay_first_output.${setting.key}`}
-              render={({ field }) => (
-                <FormItem>
-                  <FormLabel>{setting.label}</FormLabel>
-                  <FormControl>
-                    <Input
-                      type='number'
-                      disabled={
-                        setting.key === 'request_timeout_seconds' &&
-                        retryUntilDisconnect
-                      }
-                      min={setting.min}
-                      max={'max' in setting ? setting.max : undefined}
-                      step={'max' in setting ? 1 : 'any'}
-                      className='w-32'
-                      {...safeNumberFieldProps(field)}
-                    />
-                  </FormControl>
-                  <FormDescription>{setting.description}</FormDescription>
-                  <FormMessage />
-                </FormItem>
-              )}
-            />
-          ))}
-          <FormField
-            control={form.control}
-            name='relay_first_output.retry_until_client_disconnect'
-            render={({ field }) => (
-              <SettingsSwitchItem>
-                <SettingsSwitchContent>
-                  <FormLabel>{t('Retry until client disconnects')}</FormLabel>
-                  <FormDescription>
-                    {t(
-                      'Retry temporary upstream failures without an overall relay deadline for replayable generation requests. Stop on client cancellation or after output starts.'
-                    )}
-                  </FormDescription>
-                </SettingsSwitchContent>
-                <FormControl>
-                  <Switch
-                    checked={field.value}
-                    onCheckedChange={field.onChange}
-                  />
-                </FormControl>
-              </SettingsSwitchItem>
-            )}
-          />
-          <FormField
-            control={form.control}
-            name='relay_first_output.refill_on_failure'
-            render={({ field }) => (
-              <SettingsSwitchItem>
-                <SettingsSwitchContent>
-                  <FormLabel>
-                    {t('Replace failed attempts immediately')}
-                  </FormLabel>
-                  <FormDescription>
-                    {t(
-                      'After backups start, give a freed slot to the next eligible channel when an attempt fails.'
-                    )}
-                  </FormDescription>
-                </SettingsSwitchContent>
-                <FormControl>
-                  <Switch
-                    checked={field.value}
-                    onCheckedChange={field.onChange}
-                  />
-                </FormControl>
-              </SettingsSwitchItem>
-            )}
-          />
           <Separator />
 
           <FormField
