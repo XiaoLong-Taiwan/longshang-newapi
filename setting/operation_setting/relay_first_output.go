@@ -12,18 +12,19 @@ const RelayFirstOutputPolicyKey = "RelayFirstOutputPolicy"
 
 // RelayFirstOutputPolicy is saved atomically so delay and window cannot disagree.
 type RelayFirstOutputPolicy struct {
-	Enabled               bool    `json:"enabled"`
-	HedgeDelaySeconds     float64 `json:"hedge_delay_seconds"`
-	RoundTimeoutSeconds   float64 `json:"round_timeout_seconds"`
-	RequestTimeoutSeconds float64 `json:"request_timeout_seconds"`
-	MaxParallelAttempts   int     `json:"max_parallel_attempts"`
-	RefillOnFailure       bool    `json:"refill_on_failure"`
-	CycleDelayMillis      int     `json:"cycle_delay_millis"`
+	RetryUntilClientDisconnect bool    `json:"retry_until_client_disconnect"`
+	Enabled                    bool    `json:"enabled"`
+	HedgeDelaySeconds          float64 `json:"hedge_delay_seconds"`
+	RoundTimeoutSeconds        float64 `json:"round_timeout_seconds"`
+	RequestTimeoutSeconds      float64 `json:"request_timeout_seconds"`
+	MaxParallelAttempts        int     `json:"max_parallel_attempts"`
+	RefillOnFailure            bool    `json:"refill_on_failure"`
+	CycleDelayMillis           int     `json:"cycle_delay_millis"`
 }
 
 func DefaultRelayFirstOutputPolicy() RelayFirstOutputPolicy {
 	return RelayFirstOutputPolicy{
-		Enabled: true, HedgeDelaySeconds: 15, RoundTimeoutSeconds: 25,
+		Enabled: true, RetryUntilClientDisconnect: true, HedgeDelaySeconds: 15, RoundTimeoutSeconds: 25,
 		MaxParallelAttempts: 3, RefillOnFailure: true, CycleDelayMillis: 50,
 	}
 }

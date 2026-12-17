@@ -85,6 +85,7 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 	clientContext := c.Request.Context()
 	var budget *service.HTTPRelayBudget
 	var firstOutputPolicy operation_setting.RelayFirstOutputPolicy
+	var cancelRequestDeadline context.CancelFunc
 	if relayFormat != types.RelayFormatOpenAIRealtime {
 		c.Set("http_relay", true)
 		receivedAt := c.GetTime(middleware.RequestReceivedAtKey)
@@ -92,9 +93,17 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 			receivedAt = time.Now()
 		}
 		firstOutputPolicy = operation_setting.CurrentRelayFirstOutputPolicy()
-		deadline, cancel := context.WithDeadline(clientContext, receivedAt.Add(firstOutputPolicy.RequestTimeout()))
-		defer cancel()
-		ctx, state := service.WithHTTPRelayBudget(deadline, min(max(common.RelayMaxUpstreamCalls, 1), maxRelayCandidates))
+		ctx := clientContext
+		if !firstOutputPolicy.Enabled || !firstOutputPolicy.RetryUntilClientDisconnect {
+			deadline, cancel := context.WithDeadline(clientContext, receivedAt.Add(firstOutputPolicy.RequestTimeout()))
+			cancelRequestDeadline = cancel
+			ctx = deadline
+		}
+		callLimit := min(max(common.RelayMaxUpstreamCalls, 1), maxRelayCandidates)
+		if firstOutputPolicy.Enabled && firstOutputPolicy.RetryUntilClientDisconnect {
+			callLimit = 0
+		}
+		ctx, state := service.WithHTTPRelayBudget(ctx, callLimit)
 		budget = state
 		c.Request = c.Request.WithContext(ctx)
 	}
@@ -212,6 +221,27 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 		return
 	}
 	relayInfo.SetRequestPluginIngress(ingressSteps, ingressRecord)
+
+	// Replay-safe generations can opt out of the total deadline. Each hedge
+	// round retains its own timeout and the client context still cancels work.
+	if budget != nil && clientContext.Err() == nil {
+		storage, storageErr := common.GetBodyStorage(c)
+		replaySafe := storageErr == nil && relayHedgeExclusion(c, relayInfo, relayRequestBoundToSource(c.Request, storage, relayInfo.RelayFormat)) == ""
+		if firstOutputPolicy.Enabled && firstOutputPolicy.RetryUntilClientDisconnect && replaySafe {
+			service.RequestPolicy(c).AddEvent(service.PolicyEvent{Decision: service.PolicyDecision{Action: "retry", Reason: "retry_until_client_disconnect", Source: "routing"}})
+		} else if cancelRequestDeadline == nil || !replaySafe {
+			deadline, cancel := context.WithDeadline(clientContext, time.Now().Add(firstOutputPolicy.RequestTimeout()))
+			cancelRequestDeadline = cancel
+			ctx, state := service.WithHTTPRelayBudget(deadline, min(max(common.RelayMaxUpstreamCalls, 1), maxRelayCandidates))
+			budget = state
+			c.Request = c.Request.WithContext(ctx)
+		}
+	}
+	defer func() {
+		if cancelRequestDeadline != nil {
+			cancelRequestDeadline()
+		}
+	}()
 
 	defer func() {
 		recovered := recover()

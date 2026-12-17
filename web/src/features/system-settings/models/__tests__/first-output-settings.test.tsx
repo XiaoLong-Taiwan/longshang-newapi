@@ -45,6 +45,7 @@ function Fixture() {
             },
             relay_first_output: {
               enabled: true,
+              retry_until_client_disconnect: true,
               hedge_delay_seconds: 15,
               round_timeout_seconds: 25,
               request_timeout_seconds: 0,
@@ -86,6 +87,15 @@ test('saving first output settings sends one atomic policy option', async () => 
     screen.getByRole('spinbutton', { name: 'Backup delay (seconds)' }),
     { target: { value: '10' } }
   )
+  expect(
+    screen.getByRole('spinbutton', { name: 'Overall relay timeout (seconds)' })
+  ).toBeDisabled()
+  fireEvent.click(
+    screen.getByRole('switch', { name: 'Retry until client disconnects' })
+  )
+  expect(
+    screen.getByRole('spinbutton', { name: 'Overall relay timeout (seconds)' })
+  ).toBeEnabled()
   fireEvent.change(
     screen.getByRole('spinbutton', { name: 'Overall relay timeout (seconds)' }),
     { target: { value: '120' } }
@@ -109,6 +119,7 @@ test('saving first output settings sends one atomic policy option', async () => 
     key: 'RelayFirstOutputPolicy',
     value: JSON.stringify({
       enabled: true,
+      retry_until_client_disconnect: false,
       hedge_delay_seconds: 10,
       round_timeout_seconds: 25,
       request_timeout_seconds: 120,

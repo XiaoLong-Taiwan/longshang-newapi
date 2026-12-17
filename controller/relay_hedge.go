@@ -27,7 +27,18 @@ import (
 // SDK transports and plugin plans own their response and retry lifecycles.
 // Hedge only adapters whose shared sender can pause before response handling.
 func relayHedgeChannel(channelType int) bool {
-	return slices.Contains([]int{constant.ChannelTypeOpenAI, constant.ChannelTypeAzure, constant.ChannelTypeAnthropic, constant.ChannelTypeGemini}, channelType)
+	apiType, _ := common.ChannelType2APIType(channelType)
+	if slices.Contains([]int{constant.ChannelTypeTaskPlugin, constant.ChannelTypeCodex, constant.ChannelTypeVertexAi, constant.ChannelTypeAws,
+		constant.ChannelTypeBaidu, constant.ChannelTypeZhipu, constant.ChannelTypeAli, constant.ChannelTypeTencent,
+		constant.ChannelTypeCoze, constant.ChannelTypeJimeng, constant.ChannelTypeReplicate}, channelType) {
+		return false
+	}
+	return slices.Contains([]int{
+		constant.APITypeOpenAI, constant.APITypeAnthropic, constant.APITypeGemini,
+		constant.APITypeOpenRouter, constant.APITypeXinference,
+		constant.APITypeNewAPI, constant.APITypeSub2API, constant.APITypeAdvancedCustom,
+		constant.APITypeDeepSeek, constant.APITypeXai, constant.APITypeMoonshot, constant.APITypeMistral,
+	}, apiType)
 }
 
 func relayHedgeExclusion(c *gin.Context, info *relaycommon.RelayInfo, bound bool) string {
@@ -351,6 +362,7 @@ func relayHTTPHedged(c *gin.Context, info *relaycommon.RelayInfo, budget *servic
 				service.AdoptHTTPRelayWinner(winner.info)
 				close(winner.permit)
 				<-winner.done
+				winner.cancel()
 				delete(active, winner)
 				for len(finished) > 0 {
 					<-finished
@@ -395,6 +407,7 @@ func relayHTTPHedged(c *gin.Context, info *relaycommon.RelayInfo, budget *servic
 				racing = false
 			case attempt := <-finished:
 				<-attempt.done
+				attempt.cancel()
 				if !active[attempt] {
 					continue
 				}

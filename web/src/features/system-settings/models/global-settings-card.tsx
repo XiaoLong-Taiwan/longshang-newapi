@@ -97,6 +97,7 @@ const schema = z.object({
   relay_first_output: z
     .object({
       enabled: z.boolean(),
+      retry_until_client_disconnect: z.boolean(),
       hedge_delay_seconds: z
         .number()
         .nonnegative()
@@ -184,6 +185,11 @@ export function GlobalSettingsCard({ defaultValues }: GlobalSettingsCardProps) {
   const pingEnabled = useWatch({
     control: form.control,
     name: 'general_setting.ping_interval_enabled',
+  })
+
+  const retryUntilDisconnect = useWatch({
+    control: form.control,
+    name: 'relay_first_output.retry_until_client_disconnect',
   })
 
   const onSubmit = async (values: GlobalModelSettingsFormValues) => {
@@ -391,7 +397,7 @@ export function GlobalSettingsCard({ defaultValues }: GlobalSettingsCardProps) {
                 key: 'request_timeout_seconds',
                 label: t('Overall relay timeout (seconds)'),
                 description: t(
-                  'Includes all attempts and generation. Set 0 to use RELAY_REQUEST_TIMEOUT, which defaults to 300 seconds.'
+                  'Applies when retry until client disconnects is disabled. Set 0 to use RELAY_REQUEST_TIMEOUT, which defaults to 300 seconds.'
                 ),
                 min: 0,
               },
@@ -425,6 +431,10 @@ export function GlobalSettingsCard({ defaultValues }: GlobalSettingsCardProps) {
                   <FormControl>
                     <Input
                       type='number'
+                      disabled={
+                        setting.key === 'request_timeout_seconds' &&
+                        retryUntilDisconnect
+                      }
                       min={setting.min}
                       max={'max' in setting ? setting.max : undefined}
                       step={'max' in setting ? 1 : 'any'}
@@ -438,6 +448,28 @@ export function GlobalSettingsCard({ defaultValues }: GlobalSettingsCardProps) {
               )}
             />
           ))}
+          <FormField
+            control={form.control}
+            name='relay_first_output.retry_until_client_disconnect'
+            render={({ field }) => (
+              <SettingsSwitchItem>
+                <SettingsSwitchContent>
+                  <FormLabel>{t('Retry until client disconnects')}</FormLabel>
+                  <FormDescription>
+                    {t(
+                      'Retry temporary upstream failures without an overall relay deadline for replayable generation requests. Stop on client cancellation or after output starts.'
+                    )}
+                  </FormDescription>
+                </SettingsSwitchContent>
+                <FormControl>
+                  <Switch
+                    checked={field.value}
+                    onCheckedChange={field.onChange}
+                  />
+                </FormControl>
+              </SettingsSwitchItem>
+            )}
+          />
           <FormField
             control={form.control}
             name='relay_first_output.refill_on_failure'

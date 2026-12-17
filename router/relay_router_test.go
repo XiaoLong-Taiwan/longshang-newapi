@@ -263,7 +263,7 @@ func TestHTTPRelayFailoverRoutes(t *testing.T) {
 			h := newRelayHarness(t)
 			if test.name != "embeddings" {
 				require.NoError(t, model.UpdateOptionsBulk(map[string]string{
-					operation_setting.RelayFirstOutputPolicyKey: `{"enabled":true,"hedge_delay_seconds":0.1,"round_timeout_seconds":2,"request_timeout_seconds":10}`,
+					operation_setting.RelayFirstOutputPolicyKey: `{"enabled":true,"hedge_delay_seconds":0.1,"round_timeout_seconds":2,"retry_until_client_disconnect":false,"request_timeout_seconds":10}`,
 				}))
 				require.NoError(t, model.LoadOptionsFromDatabase())
 				require.Equal(t, 0.1, operation_setting.CurrentRelayFirstOutputPolicy().HedgeDelaySeconds)
@@ -944,7 +944,7 @@ func TestHTTPRelayFirstOutputRace(t *testing.T) {
 			quotaSetting.TrustQuotaUSD = 0
 			t.Cleanup(func() { quotaSetting.TrustQuotaUSD = previousTrust })
 			common.OptionMapRWMutex.Lock()
-			common.OptionMap[operation_setting.RelayFirstOutputPolicyKey] = `{"enabled":true,"hedge_delay_seconds":0.1,"round_timeout_seconds":4,"request_timeout_seconds":10}`
+			common.OptionMap[operation_setting.RelayFirstOutputPolicyKey] = `{"enabled":true,"hedge_delay_seconds":0.1,"round_timeout_seconds":4,"retry_until_client_disconnect":false,"request_timeout_seconds":10}`
 			common.OptionMapRWMutex.Unlock()
 			backupStarted, primaryStarted := make(chan struct{}), make(chan struct{})
 			canceled := make(chan struct{}, 2)
@@ -1094,7 +1094,7 @@ func TestHTTPRelayFirstOutputCycles(t *testing.T) {
 			quotaSetting.TrustQuotaUSD = 0
 			t.Cleanup(func() { quotaSetting.TrustQuotaUSD = previousTrust })
 			common.OptionMapRWMutex.Lock()
-			common.OptionMap[operation_setting.RelayFirstOutputPolicyKey] = `{"enabled":true,"hedge_delay_seconds":0.02,"round_timeout_seconds":0.06,"request_timeout_seconds":3}`
+			common.OptionMap[operation_setting.RelayFirstOutputPolicyKey] = `{"enabled":true,"hedge_delay_seconds":0.02,"round_timeout_seconds":0.06,"retry_until_client_disconnect":false,"request_timeout_seconds":3}`
 			common.OptionMapRWMutex.Unlock()
 			previous := common.RelayMaxUpstreamCalls
 			common.RelayMaxUpstreamCalls = 1
@@ -1130,15 +1130,115 @@ func TestHTTPRelayFirstOutputCycles(t *testing.T) {
 	}
 }
 
+func TestHTTPRelayRetries502UntilClientDisconnect(t *testing.T) {
+	for _, channelType := range []int{constant.ChannelTypeOpenAI, constant.ChannelTypeAIProxy, constant.ChannelTypeNewAPI, constant.ChannelTypeSub2API} {
+		for _, cancelClient := range []bool{false, true} {
+			t.Run(fmt.Sprintf("type=%d/cancel=%v", channelType, cancelClient), func(t *testing.T) {
+				h := newRelayHarness(t)
+				quotaSetting := operation_setting.GetQuotaSetting()
+				previousTrust := quotaSetting.TrustQuotaUSD
+				quotaSetting.TrustQuotaUSD = 0
+				t.Cleanup(func() { quotaSetting.TrustQuotaUSD = previousTrust })
+				// Older saved policies inherit the new enabled default.
+				require.NoError(t, model.UpdateOptionsBulk(map[string]string{
+					operation_setting.RelayFirstOutputPolicyKey: `{"enabled":true,"retry_until_client_disconnect":true,"hedge_delay_seconds":0.01,"round_timeout_seconds":2,"request_timeout_seconds":0.1}`,
+				}))
+				previousCalls := common.RelayMaxUpstreamCalls
+				common.RelayMaxUpstreamCalls = 1
+				t.Cleanup(func() { common.RelayMaxUpstreamCalls = previousCalls })
+				started := time.Now()
+				var calls atomic.Int32
+				thirdStarted, canceled := make(chan struct{}), make(chan struct{})
+				upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					body, err := io.ReadAll(r.Body)
+					assert.NoError(t, err)
+					assert.Equal(t, http.MethodPost, r.Method)
+					assert.NotEmpty(t, r.URL.Path)
+					assert.Equal(t, "Bearer retry-key", r.Header.Get("Authorization"))
+					assert.Contains(t, string(body), "hello there")
+					if calls.Add(1) < 3 {
+						w.WriteHeader(http.StatusBadGateway)
+						_, _ = io.WriteString(w, `{"error":{"message":"private-upstream-detail"}}`)
+						return
+					}
+					assert.Greater(t, time.Since(started), 100*time.Millisecond)
+					close(thirdStarted)
+					if cancelClient {
+						<-r.Context().Done()
+						close(canceled)
+						return
+					}
+					writeChat(w, capturedRequest{})
+				}))
+				t.Cleanup(upstream.Close)
+				channel := h.newChannel(channelType, "retry-key")
+				channel.BaseURL = &upstream.URL
+				h.install(t, channel)
+				var before model.Token
+				require.NoError(t, model.DB.First(&before, h.tokenID).Error)
+				if cancelClient {
+					ctx, cancel := context.WithCancel(t.Context())
+					defer cancel()
+					req, err := http.NewRequestWithContext(ctx, http.MethodPost, h.gateway.URL+"/v1/chat/completions", strings.NewReader(relayTestBody))
+					require.NoError(t, err)
+					req.Header.Set("Content-Type", "application/json")
+					req.Header.Set("Authorization", "Bearer "+relayTestToken)
+					done := make(chan error, 1)
+					go func() {
+						resp, err := http.DefaultClient.Do(req)
+						if resp != nil {
+							_ = resp.Body.Close()
+						}
+						done <- err
+					}()
+					select {
+					case <-thirdStarted:
+					case <-time.After(10 * time.Second):
+						t.Fatal("request did not retry past its configured deadline")
+					}
+					cancel()
+					require.ErrorIs(t, <-done, context.Canceled)
+					select {
+					case <-canceled:
+					case <-time.After(5 * time.Second):
+						t.Fatal("upstream did not observe client cancellation")
+					}
+					h.waitIdle(t)
+					var after model.Token
+					require.NoError(t, model.DB.First(&after, h.tokenID).Error)
+					assert.Equal(t, before.RemainQuota, after.RemainQuota)
+					lease, reason := service.AcquireHTTPRelayChannel(t.Context(), channel.Id, service.HTTPRelaySource(upstream.URL, relayTestModel, "retry-key"))
+					require.NotNil(t, lease, reason)
+					lease.Finish("neutral", time.Time{})
+				} else {
+					out := h.post(t, "/v1/chat/completions", relayTestBody)
+					require.Equal(t, http.StatusOK, out.status, out.body)
+					assert.Contains(t, out.body, "chatcmpl-1")
+					assert.NotContains(t, out.body, "private-upstream-detail")
+					assert.Positive(t, out.quota)
+				}
+				assert.Equal(t, int32(3), calls.Load())
+				var count int64
+				require.NoError(t, model.LOG_DB.Model(&model.Log{}).Where("type = ?", model.LogTypeConsume).Count(&count).Error)
+				expected := int64(1)
+				if cancelClient {
+					expected = 0
+				}
+				assert.Equal(t, expected, count)
+			})
+		}
+	}
+}
+
 func TestParseRelayFirstOutputPolicy(t *testing.T) {
 	cases := []struct {
 		name, value string
 		valid       bool
 	}{
 		{"defaults", "", true},
-		{"valid", `{"enabled":true,"hedge_delay_seconds":15,"round_timeout_seconds":25,"request_timeout_seconds":0}`, true},
+		{"valid", `{"enabled":true,"hedge_delay_seconds":15,"round_timeout_seconds":25,"retry_until_client_disconnect":false,"request_timeout_seconds":0}`, true},
 		{"round not after hedge", `{"hedge_delay_seconds":25,"round_timeout_seconds":15}`, false},
-		{"negative total", `{"hedge_delay_seconds":1,"round_timeout_seconds":2,"request_timeout_seconds":-1}`, false},
+		{"negative total", `{"hedge_delay_seconds":1,"round_timeout_seconds":2,"retry_until_client_disconnect":false,"request_timeout_seconds":-1}`, false},
 		{"immediate backups", `{"hedge_delay_seconds":0,"max_parallel_attempts":4,"refill_on_failure":false,"cycle_delay_millis":25}`, true},
 		{"too many concurrent attempts", `{"max_parallel_attempts":5}`, false},
 		{"cycle delay too short", `{"cycle_delay_millis":0}`, false},
@@ -1165,7 +1265,7 @@ func TestParseRelayFirstOutputPolicy(t *testing.T) {
 func TestHTTPRelayFirstOutputVisitsRemainingChannelsBeforeRepeating(t *testing.T) {
 	h := newRelayHarness(t)
 	require.NoError(t, model.UpdateOptionsBulk(map[string]string{
-		operation_setting.RelayFirstOutputPolicyKey: `{"enabled":true,"hedge_delay_seconds":0.5,"round_timeout_seconds":2,"request_timeout_seconds":8}`,
+		operation_setting.RelayFirstOutputPolicyKey: `{"enabled":true,"hedge_delay_seconds":0.5,"round_timeout_seconds":2,"retry_until_client_disconnect":false,"request_timeout_seconds":8}`,
 	}))
 	var trail []string
 	var mu sync.Mutex
@@ -1201,7 +1301,7 @@ func TestHTTPRelayFirstOutputVisitsRemainingChannelsBeforeRepeating(t *testing.T
 func TestHTTPRelayFirstOutputRefillsConcurrentAttempts(t *testing.T) {
 	h := newRelayHarness(t)
 	require.NoError(t, model.UpdateOptionsBulk(map[string]string{
-		operation_setting.RelayFirstOutputPolicyKey: `{"enabled":true,"hedge_delay_seconds":0.1,"round_timeout_seconds":3,"request_timeout_seconds":8,"max_parallel_attempts":3,"refill_on_failure":true}`,
+		operation_setting.RelayFirstOutputPolicyKey: `{"enabled":true,"hedge_delay_seconds":0.1,"round_timeout_seconds":3,"retry_until_client_disconnect":false,"request_timeout_seconds":8,"max_parallel_attempts":3,"refill_on_failure":true}`,
 	}))
 	primaryStarted, backupStarted := make(chan struct{}), make(chan struct{})
 	primaryCanceled, backupCanceled := make(chan struct{}), make(chan struct{})

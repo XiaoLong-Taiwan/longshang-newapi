@@ -156,6 +156,7 @@ export const getModelsSectionMeta = modelsRegistry.getSectionMeta
 function parseFirstOutputPolicy(value: string) {
   const defaults = {
     enabled: true,
+    retry_until_client_disconnect: true,
     hedge_delay_seconds: 15,
     round_timeout_seconds: 25,
     request_timeout_seconds: 0,
