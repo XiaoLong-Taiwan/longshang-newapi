@@ -2047,7 +2047,10 @@ func TestServeTaskPluginImageProtocolWaitsForAsynchronousTask(t *testing.T) {
 			common.SetContextKey(c, constant.ContextKeyChannelBaseUrl, "https://private.example.com")
 			deps := pluginProtocolTestDeps()
 			deps.imagePollInterval = time.Millisecond
-			deps.submissionTimeout = 50 * time.Millisecond
+			deps.submissionTimeout = 5 * time.Second
+			if tc.terminal == "" {
+				deps.submissionTimeout = 50 * time.Millisecond
+			}
 			polls := 0
 			deps.pollTask = func(_ context.Context, task *model.Task) error {
 				polls++

@@ -894,12 +894,14 @@ func TestStructuredSubmitPreservesRetryPolicy(t *testing.T) {
 		status int
 		want   string
 	}{
-		{400, "stop"}, {408, "stop"}, {504, "stop"}, {524, "stop"},
-		{401, "retry"}, {403, "retry"}, {429, "retry"}, {503, "retry"},
+		{400, "stop"}, {408, "stop"},
+		{401, "retry"}, {403, "retry"}, {429, "retry"}, {503, "retry"}, {504, "retry"}, {524, "retry"},
 	} {
 		taskErr := &dto.TaskError{StatusCode: tc.status, Upstream: &dto.TaskUpstreamError{Status: tc.status}}
 		assert.Equal(t, tc.want, decideTaskRetry(c, taskErr, 1).Action, tc.status)
 		assert.Equal(t, "stop", decideTaskRetry(c, taskErr, 0).Action, tc.status)
+		taskErr.Code = "task_submission_outcome_unknown"
+		assert.Equal(t, "stop", decideTaskRetry(c, taskErr, 1).Action, tc.status)
 	}
 }
 

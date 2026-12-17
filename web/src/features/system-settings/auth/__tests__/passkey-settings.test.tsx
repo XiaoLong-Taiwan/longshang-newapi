@@ -131,6 +131,28 @@ beforeEach(async () => {
 })
 
 describe('Passkey website guidance', () => {
+  it('saves permission to use Passkeys across related websites', async () => {
+    const put = vi.spyOn(api, 'put').mockResolvedValue({
+      data: { success: true },
+    })
+    const user = userEvent.setup()
+    render(<Fixture />)
+
+    await user.click(
+      screen.getByRole('switch', {
+        name: 'Allow Passkeys across related websites',
+      })
+    )
+    await user.click(screen.getByRole('button', { name: 'Save Changes' }))
+
+    await waitFor(() =>
+      expect(put).toHaveBeenCalledWith('/api/option/', {
+        key: 'passkey.related_origins_enabled',
+        value: true,
+      })
+    )
+  })
+
   it.each([
     ['', ''],
     ['www.nekoapi.com', 'www.nekoapi.com'],
