@@ -169,7 +169,14 @@ var SyncFrequency int // unit is second
 var BatchUpdateEnabled = false
 var BatchUpdateInterval int
 
-var RelayTimeout int // unit is second
+var RelayTimeout int             // unit is second
+var RelayRequestTimeout = 300    // total HTTP relay time, in seconds
+var RelayFirstOutputTimeout = 30 // HTTP relay first SSE output, in seconds
+var RelayAttemptTimeout int      // optional non-stream candidate timeout, in seconds
+var RelayMaxUpstreamCalls = 4
+var RelayChannelConcurrency = 64 // shared through Redis when enabled; zero disables the limit
+var RelayCapacityLeaseSeconds = 15
+var RelayRecoveryConcurrency = 4
 
 var RelayIdleConnTimeout int // unit is second
 

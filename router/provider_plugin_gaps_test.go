@@ -120,6 +120,9 @@ func TestGapsChainedRequests(t *testing.T) {
 	})
 
 	t.Run("too many follow-ups fail the call", func(t *testing.T) {
+		previous := common.RelayMaxUpstreamCalls
+		common.RelayMaxUpstreamCalls = 2 + providerplugin.MaxFollowUps
+		t.Cleanup(func() { common.RelayMaxUpstreamCalls = previous })
 		harness := newRelayHarness(t)
 		registerRelayPlugin(t, jobPlugin)
 		harness.upstream.respond = jobVendor(1000)
@@ -128,7 +131,8 @@ func TestGapsChainedRequests(t *testing.T) {
 		outcome := harness.post(t, "/v1/chat/completions", relayTestBody)
 
 		assert.GreaterOrEqual(t, outcome.status, http.StatusBadRequest, outcome.body)
-		assert.Contains(t, outcome.body, fmt.Sprintf("chained more than %d requests", providerplugin.MaxFollowUps))
+		assert.Contains(t, outcome.body, "channel_candidates_exhausted")
+		assert.NotContains(t, outcome.body, fmt.Sprintf("chained more than %d requests", providerplugin.MaxFollowUps))
 		assert.Len(t, harness.upstream.captured(), 1+providerplugin.MaxFollowUps)
 		assert.Zero(t, outcome.quota)
 		assert.Zero(t, consumeLogCount(t))
@@ -433,9 +437,9 @@ func TestGapsKeyExchange(t *testing.T) {
 	}{
 		"a token serves many requests":        {posts: 2, status: http.StatusOK, exchanges: 1, sends: 2},
 		"a rejected token is exchanged again": {rejected: func(bearer string) bool { return bearer == "Bearer tok-1" }, posts: 1, status: http.StatusOK, exchanges: 2, sends: 2},
-		"a second rejection is an error":      {rejected: func(string) bool { return true }, posts: 1, status: http.StatusUnauthorized, exchanges: 2, sends: 2, disabled: true},
-		"a returned error is a channel error": {tokenStatus: http.StatusForbidden, posts: 1, status: http.StatusUnauthorized, exchanges: 1, disabled: true},
-		"a throw keeps the channel":           {tokenStatus: http.StatusBadGateway, posts: 1, status: http.StatusInternalServerError, exchanges: 1},
+		"a second rejection is an error":      {rejected: func(string) bool { return true }, posts: 1, status: http.StatusServiceUnavailable, exchanges: 2, sends: 2, disabled: true},
+		"a returned error is a channel error": {tokenStatus: http.StatusForbidden, posts: 1, status: http.StatusServiceUnavailable, exchanges: 1, disabled: true},
+		"a throw keeps the channel":           {tokenStatus: http.StatusBadGateway, posts: 1, status: http.StatusServiceUnavailable, exchanges: 1},
 	} {
 		t.Run(name, func(t *testing.T) {
 			harness := newRelayHarness(t)
@@ -630,8 +634,8 @@ export function convertStreamEvent(ctx, input) {
 	t.Run("an exception is a plugin error", func(t *testing.T) {
 		outcome := newVendor(t, eventStreamFrame("exception", "throttlingException", `{"message":"slow down"}`))
 
-		assert.Equal(t, http.StatusTooManyRequests, outcome.status, outcome.body)
-		assert.Contains(t, outcome.body, "slow down")
+		assert.Equal(t, http.StatusServiceUnavailable, outcome.status, outcome.body)
+		assert.NotContains(t, outcome.body, "slow down")
 		assert.Zero(t, outcome.quota)
 	})
 

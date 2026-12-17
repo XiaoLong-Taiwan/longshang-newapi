@@ -169,6 +169,10 @@ func applyHeaderOverridePlaceholders(template string, c *gin.Context, apiKey str
 		if c == nil || c.Request == nil {
 			return "", false, fmt.Errorf("missing request context for client_header placeholder")
 		}
+		if service.HTTPRelayBudgetFromRequest(c.Request) != nil &&
+			(shouldSkipPassthroughHeader(name) || service.IsConnectionHeader(c.Request.Header, name)) {
+			return "", false, nil
+		}
 		clientHeaderValue := c.Request.Header.Get(name)
 		if strings.TrimSpace(clientHeaderValue) == "" {
 			return "", false, nil
@@ -242,7 +246,7 @@ func processHeaderOverride(info *common.RelayInfo, c *gin.Context) (map[string]s
 
 	if passAll || len(passthroughRegex) > 0 {
 		for name := range c.Request.Header {
-			if shouldSkipPassthroughHeader(name) {
+			if shouldSkipPassthroughHeader(name) || service.IsConnectionHeader(c.Request.Header, name) {
 				continue
 			}
 			if !passAll {
@@ -552,6 +556,9 @@ func doRequest(c *gin.Context, req *http.Request, info *common.RelayInfo) (*http
 	var outputTimeout time.Duration
 	if waitsForFirstStreamOutput(info) {
 		outputTimeout = firstStreamOutputTimeout
+		if service.HTTPRelayBudgetFromRequest(c.Request) != nil {
+			outputTimeout = time.Duration(max(common2.RelayFirstOutputTimeout, 1)) * time.Second
+		}
 	}
 	return sendRequest(c, req, info, outputTimeout)
 }
@@ -592,6 +599,32 @@ func sendRequest(c *gin.Context, req *http.Request, info *common.RelayInfo, outp
 
 	common2.SetContextKey(c, appconstant.ContextKeyUpstreamRequestOrigin, req.URL.Scheme+"://"+req.URL.Host)
 	common2.SetContextKey(c, appconstant.ContextKeyUpstreamRequestModel, info.UpstreamModelName)
+	budget := service.HTTPRelayBudgetFromRequest(c.Request)
+	if budget != nil {
+		req = req.WithContext(c.Request.Context())
+		for _, name := range []string{"Keep-Alive", "Proxy-Authenticate", "Proxy-Authorization", "Te", "Trailer", "Transfer-Encoding", "Upgrade"} {
+			req.Header.Del(name)
+		}
+		for _, value := range req.Header.Values("Connection") {
+			for name := range strings.SplitSeq(value, ",") {
+				req.Header.Del(strings.TrimSpace(name))
+			}
+		}
+		req.Header.Del("Connection")
+		if err := budget.StartCall(req.Context()); err != nil {
+			if req.Body != nil {
+				_ = req.Body.Close()
+			}
+			return nil, err
+		}
+		// The gateway rebuilds requests between attempts. Disable body replay
+		// by the transport for POSTs, including provider-supplied idempotency keys.
+		if req.Body != nil && req.Body != http.NoBody {
+			req.GetBody = nil
+		}
+		service.RequestPolicy(c).AddEvent(service.PolicyEvent{ChannelID: info.ChannelId,
+			UpstreamCall: budget.Calls(), Decision: service.PolicyDecision{Action: "send", Reason: "upstream_http_call", Source: "transport"}})
+	}
 	var resp *http.Response
 	if outputTimeout > 0 {
 		// 首字檢查完成前，延後送出下游標頭和心跳，保留重試空間。
@@ -628,6 +661,9 @@ func sendRequest(c *gin.Context, req *http.Request, info *common.RelayInfo, outp
 	}
 	if resp == nil {
 		return nil, errors.New("resp is nil")
+	}
+	if budget != nil {
+		budget.TrackResponse(resp, strings.HasPrefix(resp.Header.Get("Content-Type"), "text/event-stream"))
 	}
 	common2.SetContextKey(c, appconstant.ContextKeyUpstreamResponseStatus, resp.StatusCode)
 	if outputTimeout > 0 && resp.StatusCode == http.StatusOK {

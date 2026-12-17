@@ -334,9 +334,12 @@ func TestExecuteTaskSubmissionHonorsRouteRetainResult(t *testing.T) {
 	}
 }
 
-func TestExecuteTaskSubmissionRefundsCancellationBeforeDurableBarrier(t *testing.T) {
-	events := make([]string, 0, 2)
-	setupTaskSubmissionDatabase(t, true, &events)
+func TestExecuteTaskSubmissionPersistsAcceptedTaskAfterCancellation(t *testing.T) {
+	events := make([]string, 0, 3)
+	database := setupTaskSubmissionDatabase(t, true, &events)
+	previousLogConsumeEnabled := common.LogConsumeEnabled
+	common.LogConsumeEnabled = false
+	t.Cleanup(func() { common.LogConsumeEnabled = previousLogConsumeEnabled })
 	billing := &taskSubmissionTestBilling{events: &events}
 	c := taskSubmissionTestContext()
 	requestContext, cancel := context.WithCancel(c.Request.Context())
@@ -351,11 +354,13 @@ func TestExecuteTaskSubmissionRefundsCancellationBeforeDurableBarrier(t *testing
 		}, nil
 	})
 
-	assert.Nil(t, outcome)
-	require.NotNil(t, taskErr)
-	assert.Equal(t, "request_cancelled", taskErr.Code)
-	assert.Equal(t, []string{"refund"}, events)
-	assert.Equal(t, 1, billing.refunds)
+	require.Nil(t, taskErr)
+	require.NotNil(t, outcome)
+	assert.Equal(t, []string{"reserve", "insert", "settle"}, events)
+	assert.Zero(t, billing.refunds)
+	var stored model.Task
+	require.NoError(t, database.Where("task_id = ?", "task_public").First(&stored).Error)
+	assert.Equal(t, "upstream_private", stored.PrivateData.UpstreamTaskID)
 	assert.False(t, c.Writer.Written())
 }
 

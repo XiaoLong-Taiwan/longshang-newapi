@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"net/http"
 	"sync"
 	"time"
@@ -238,7 +239,7 @@ func requestContextDone(c *gin.Context) bool {
 
 func SetEventStreamHeaders(c *gin.Context) {
 	// 检查是否已经设置过头部
-	if _, exists := c.Get("event_stream_headers_set"); exists {
+	if c.GetBool("event_stream_headers_set") {
 		return
 	}
 
@@ -248,6 +249,13 @@ func SetEventStreamHeaders(c *gin.Context) {
 		setEventStreamHeaders(c.Writer.Header())
 	}
 	c.Writer = &streamResponseWriter{ResponseWriter: c.Writer}
+}
+
+func FinishStreamAttempt(c *gin.Context) {
+	if writer, ok := c.Writer.(*streamResponseWriter); ok {
+		c.Writer = writer.ResponseWriter
+	}
+	c.Set("event_stream_headers_set", false)
 }
 
 func setEventStreamHeaders(header http.Header) {
@@ -277,7 +285,17 @@ func ClaudeChunkData(c *gin.Context, resp dto.ClaudeResponse, data string) error
 }
 
 func ResponseChunkData(c *gin.Context, resp dto.ResponsesStreamResponse, data string) error {
-	return writeStreamEvent(c, resp.Type, data)
+	if err := writeStreamEvent(c, resp.Type, data); err != nil {
+		return err
+	}
+	if c.GetBool("http_relay") {
+		next := c.GetInt("http_response_event_sequence")
+		if resp.SequenceNumber != nil {
+			next = max(next, *resp.SequenceNumber)
+		}
+		c.Set("http_response_event_sequence", min(next, math.MaxInt-1)+1)
+	}
+	return nil
 }
 
 func writeStreamEvent(c *gin.Context, eventType, data string) error {
@@ -346,7 +364,7 @@ func StreamErrorData(c *gin.Context, format types.RelayFormat, apiError *types.N
 	status, _ := common.GetContextKeyType[*relaycommon.StreamStatus](c, constant.ContextKeyResponseStreamStatus)
 	// An adaptor can return an error for a refund after it has already sent
 	// response.failed. Appending a Chat error and [DONE] corrupts that stream.
-	if format == types.RelayFormatOpenAIResponses && status.ResponseFailed() {
+	if format == types.RelayFormatOpenAIResponses && status.ResponseFailed() && !c.GetBool("http_relay_stream_error_pending") {
 		return
 	}
 	if status == nil {
@@ -359,8 +377,23 @@ func StreamErrorData(c *gin.Context, format types.RelayFormat, apiError *types.N
 		_ = ClaudeData(c, dto.ClaudeResponse{Type: "error", Error: apiError.ToClaudeError(upstreamURLs...)})
 		return
 	}
+	if format == types.RelayFormatOpenAIResponses {
+		payload := apiError.ToOpenAIError(upstreamURLs...)
+		sequence := c.GetInt("http_response_event_sequence")
+		event := gin.H{"type": "error", "code": payload.Code, "message": payload.Message, "param": nil, "sequence_number": sequence}
+		if payload.Param != "" {
+			event["param"] = payload.Param
+		}
+		data, err := common.Marshal(event)
+		if err == nil {
+			_ = ResponseChunkData(c, dto.ResponsesStreamResponse{Type: "error", SequenceNumber: &sequence}, string(data))
+		}
+		return
+	}
 	_ = ObjectData(c, gin.H{"error": apiError.ToOpenAIError(upstreamURLs...)})
-	Done(c)
+	if format != types.RelayFormatGemini {
+		Done(c)
+	}
 }
 
 func WssString(c *gin.Context, ws *websocket.Conn, str string) error {

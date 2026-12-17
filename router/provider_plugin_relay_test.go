@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/textproto"
+	"os"
 	"slices"
 	"strconv"
 	"strings"
@@ -25,6 +26,7 @@ import (
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/i18n"
+	"github.com/QuantumNous/new-api/middleware"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/pkg/jsplugin"
 	"github.com/QuantumNous/new-api/relaykit/dto"
@@ -138,6 +140,9 @@ func newRelayHarness(t *testing.T) *relayHarness {
 		&model.UserSubscription{}, &model.SubscriptionPreConsumeRecord{}, &model.UserAccessToken{}))
 	previousMemory, previousLog, previousBatch, previousTimeout := common.MemoryCacheEnabled, common.LogConsumeEnabled, common.BatchUpdateEnabled, constant.StreamingTimeout
 	common.MemoryCacheEnabled, common.LogConsumeEnabled, common.BatchUpdateEnabled, constant.StreamingTimeout = true, true, false, 30
+	if os.Getenv("TEST_RELAY_DB_DSN") != "" {
+		common.MemoryCacheEnabled = false
+	}
 	t.Cleanup(func() {
 		common.MemoryCacheEnabled, common.LogConsumeEnabled, common.BatchUpdateEnabled, constant.StreamingTimeout = previousMemory, previousLog, previousBatch, previousTimeout
 	})
@@ -147,6 +152,7 @@ func newRelayHarness(t *testing.T) *relayHarness {
 	token := model.Token{UserId: user.Id, Key: relayTestToken, Status: common.TokenStatusEnabled, ExpiredTime: -1, RemainQuota: 100_000_000, Group: "default"}
 	require.NoError(t, model.DB.Create(&token).Error)
 	engine := gin.New()
+	engine.Use(middleware.RequestId())
 	SetRelayRouter(engine)
 	SetTaskPluginProtocolRouter(engine)
 	harness := &relayHarness{upstream: newFakeUpstream(t), userID: user.Id, tokenID: token.Id}
@@ -515,7 +521,7 @@ func TestSecondRejectionTakesTheUsualErrorPath(t *testing.T) {
 
 	outcome := harness.post(t, "/v1/chat/completions", relayTestBody)
 
-	assert.Equal(t, http.StatusUnauthorized, outcome.status, outcome.body)
+	assert.Equal(t, http.StatusServiceUnavailable, outcome.status, outcome.body)
 	requests := harness.upstream.captured()
 	assert.Len(t, requestsTo(requests, "/oauth/token"), 1)
 	assert.Len(t, requests, 3, "one send, one refresh, one resend")
@@ -535,7 +541,7 @@ func TestRejectionWithoutRefreshIsAnOrdinaryError(t *testing.T) {
 
 	outcome := harness.post(t, "/v1/chat/completions", relayTestBody)
 
-	assert.Equal(t, http.StatusUnauthorized, outcome.status, outcome.body)
+	assert.Equal(t, http.StatusServiceUnavailable, outcome.status, outcome.body)
 	assert.Len(t, harness.upstream.captured(), 1)
 }
 
@@ -700,7 +706,8 @@ export function prepareRequest(ctx, req) {
 				return
 			}
 			assert.GreaterOrEqual(t, outcome.status, http.StatusBadRequest)
-			assert.Contains(t, outcome.body, tc.message)
+			assert.Contains(t, outcome.body, "convert_request_failed")
+			assert.NotContains(t, outcome.body, tc.message)
 			assert.Empty(t, requests, "a failed prepareRequest applies nothing and sends nothing")
 			assert.Zero(t, outcome.quota)
 		})
@@ -946,7 +953,8 @@ func TestPluginConverterLeavesErrorsToTheHost(t *testing.T) {
 	outcome := harness.post(t, "/v1/chat/completions", relayTestBody)
 
 	assert.Equal(t, http.StatusBadRequest, outcome.status, outcome.body)
-	assert.Contains(t, outcome.body, "bad prompt")
+	assert.NotContains(t, outcome.body, "bad prompt")
+	assert.Contains(t, outcome.body, "invalid_request")
 	assert.Zero(t, outcome.quota)
 }
 
@@ -1035,8 +1043,8 @@ export function convertStreamEvent() { throw new Error("a native response skips 
 		_, _ = io.WriteString(w, `{"message":"slow down"}`)
 	}
 	outcome := harness.post(t, "/v1/chat/completions", relayTestBody)
-	assert.Equal(t, http.StatusTooManyRequests, outcome.status, outcome.body)
-	assert.Contains(t, outcome.body, "vendor said slow down")
+	assert.Equal(t, http.StatusServiceUnavailable, outcome.status, outcome.body)
+	assert.NotContains(t, outcome.body, "vendor said slow down")
 	assert.Zero(t, outcome.quota)
 }
 
@@ -1129,10 +1137,10 @@ func respondWith(status int, contentType, body string) func(w http.ResponseWrite
 func TestPluginConverterMapsVendorErrors(t *testing.T) {
 	const rateLimited = `{"code":1302,"msg":"too many requests"}`
 	protocols := map[string]struct{ path, body, format string }{
-		"chat":      {path: "/v1/chat/completions", body: relayTestBody, format: `"code":"1302"`},
-		"responses": {path: "/v1/responses", body: `{"model":"` + relayTestModel + `","input":"hello there"}`, format: `"code":"1302"`},
+		"chat":      {path: "/v1/chat/completions", body: relayTestBody, format: `"code":"channel_candidates_exhausted"`},
+		"responses": {path: "/v1/responses", body: `{"model":"` + relayTestModel + `","input":"hello there"}`, format: `"code":"channel_candidates_exhausted"`},
 		"messages":  {path: "/v1/messages", body: `{"model":"` + relayTestModel + `","max_tokens":32,"messages":[{"role":"user","content":"hello there"}]}`, format: `"type":"error"`},
-		"gemini":    {path: "/v1beta/models/" + relayTestModel + ":generateContent", body: `{"contents":[{"role":"user","parts":[{"text":"hello there"}]}]}`, format: `"code":"1302"`},
+		"gemini":    {path: "/v1beta/models/" + relayTestModel + ":generateContent", body: `{"contents":[{"role":"user","parts":[{"text":"hello there"}]}]}`, format: `"code":"channel_candidates_exhausted"`},
 	}
 	for name, protocol := range protocols {
 		t.Run("200 with an error code on "+name, func(t *testing.T) {
@@ -1143,8 +1151,8 @@ func TestPluginConverterMapsVendorErrors(t *testing.T) {
 
 			outcome := harness.post(t, protocol.path, protocol.body)
 
-			assert.Equal(t, http.StatusTooManyRequests, outcome.status, outcome.body)
-			assert.Contains(t, outcome.body, "請求過於頻繁")
+			assert.Equal(t, http.StatusServiceUnavailable, outcome.status, outcome.body)
+			assert.NotContains(t, outcome.body, "too many requests")
 			assert.Contains(t, outcome.body, protocol.format, "the error comes in the client's protocol")
 			assert.Len(t, harness.upstream.captured(), 1)
 			assert.Zero(t, outcome.quota, "an error reply is refunded")
@@ -1159,8 +1167,8 @@ func TestPluginConverterMapsVendorErrors(t *testing.T) {
 		outcome := harness.post(t, "/v1/chat/completions", relayTestBody)
 
 		assert.Equal(t, http.StatusBadRequest, outcome.status, outcome.body)
-		assert.Contains(t, outcome.body, "prompt too long")
-		assert.Contains(t, outcome.body, `"code":"1214"`)
+		assert.NotContains(t, outcome.body, "prompt too long")
+		assert.Contains(t, outcome.body, `"code":"invalid_request"`)
 		assert.Zero(t, outcome.quota)
 	})
 	for name, tc := range map[string]struct {
@@ -1203,9 +1211,9 @@ func TestPluginStreamErrors(t *testing.T) {
 
 		outcome := harness.post(t, "/v1/chat/completions", streamBody)
 
-		assert.Equal(t, http.StatusTooManyRequests, outcome.status, outcome.body)
+		assert.Equal(t, http.StatusServiceUnavailable, outcome.status, outcome.body)
 		assert.False(t, strings.HasPrefix(outcome.header.Get("Content-Type"), "text/event-stream"))
-		assert.Contains(t, outcome.body, "busy")
+		assert.NotContains(t, outcome.body, "busy")
 		assert.Zero(t, outcome.quota)
 	})
 
@@ -1333,6 +1341,10 @@ func TestPluginStreamErrors(t *testing.T) {
 				_ = conn.Close()
 			}
 		}
+		// Compare independent sources. The first failure leaves its source in
+		// cooldown, which must not suppress this separate transport fixture.
+		require.NoError(t, model.DB.Model(&model.Channel{}).Where("id = ?", 1).Update("key", "read-error-key").Error)
+		model.InitChannelCache()
 		readError := harness.post(t, "/v1/chat/completions", streamBody)
 
 		require.Equal(t, http.StatusOK, pluginError.status, pluginError.body)
@@ -1340,7 +1352,8 @@ func TestPluginStreamErrors(t *testing.T) {
 		assert.NotContains(t, pluginError.body, `"content":"two"`)
 		assert.NotContains(t, pluginError.body, "busy")
 		assert.Equal(t, readError.status, pluginError.status)
-		assert.Equal(t, readError.body, pluginError.body)
+		assert.Contains(t, readError.body, "first_stream_output_missing")
+		assert.Contains(t, pluginError.body, "first_stream_output_missing")
 		assert.Equal(t, readError.quota, pluginError.quota)
 		assert.Equal(t, readError.log.CompletionTokens, pluginError.log.CompletionTokens)
 	})
@@ -1465,7 +1478,8 @@ export function signRequest(ctx, req) {
 			outcome := harness.post(t, "/v1/chat/completions", relayTestBody)
 
 			assert.GreaterOrEqual(t, outcome.status, http.StatusBadRequest, outcome.body)
-			assert.Contains(t, outcome.body, "path must start with a single /")
+			assert.Contains(t, outcome.body, "convert_request_failed")
+			assert.NotContains(t, outcome.body, "path must start with a single /")
 			assert.Empty(t, harness.upstream.captured())
 			assert.Zero(t, outcome.quota)
 		})
@@ -1902,7 +1916,8 @@ func TestPluginConverterRequestFailures(t *testing.T) {
 				Error struct{ Message string } `json:"error"`
 			}
 			require.NoError(t, json.Unmarshal([]byte(outcome.body), &reply))
-			assert.Contains(t, reply.Error.Message, message)
+			assert.Contains(t, outcome.body, "convert_request_failed")
+			assert.NotContains(t, reply.Error.Message, message)
 			assert.Empty(t, harness.upstream.captured())
 			assert.Zero(t, outcome.quota)
 		})
@@ -1913,7 +1928,8 @@ func TestPluginConverterRequestFailures(t *testing.T) {
 		outcome := harness.post(t, "/v1/embeddings", `{"model":"`+relayTestModel+`","input":"hello there"}`)
 
 		assert.GreaterOrEqual(t, outcome.status, http.StatusBadRequest, outcome.body)
-		assert.Contains(t, outcome.body, "$file markers need a multipart client request")
+		assert.Contains(t, outcome.body, "convert_request_failed")
+		assert.NotContains(t, outcome.body, "$file markers need a multipart client request")
 		assert.Empty(t, harness.upstream.captured())
 		assert.Zero(t, outcome.quota)
 	})

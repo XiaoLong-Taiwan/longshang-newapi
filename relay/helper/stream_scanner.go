@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
@@ -22,6 +23,7 @@ import (
 	"github.com/bytedance/gopkg/util/gopool"
 
 	"github.com/gin-gonic/gin"
+	"github.com/tidwall/gjson"
 )
 
 const (
@@ -56,6 +58,61 @@ func StreamReadErrorBeforeOutput(c *gin.Context, info *relaycommon.RelayInfo) *t
 	return nil
 }
 
+// SSEJSONData joins a JSON event spanning multiple data lines. Complete
+// single-line frames are accepted immediately for compatible providers that
+// omit the blank separator between frames.
+type SSEJSONData struct {
+	pending strings.Builder
+}
+
+func (s *SSEJSONData) Data(line string) (string, bool) {
+	if value, ok := strings.CutPrefix(line, "data:"); ok {
+		value = strings.TrimSpace(value)
+		if s.pending.Len() > 0 {
+			s.pending.WriteByte('\n')
+			s.pending.WriteString(value)
+			if gjson.Valid(s.pending.String()) || s.pending.Len() >= getScannerBufferSize() {
+				data := s.pending.String()
+				s.pending.Reset()
+				return data, true
+			}
+			return "", true
+		}
+		if (strings.HasPrefix(value, "{") || strings.HasPrefix(value, "[")) && value != "[DONE]" && !gjson.Valid(value) {
+			s.pending.WriteString(value)
+			return "", true
+		}
+		return value, true
+	}
+	if line == "" && s.pending.Len() > 0 {
+		data := s.pending.String()
+		s.pending.Reset()
+		return data, true
+	}
+	return "", false
+}
+
+// HTTPStreamFailure keeps the adaptor's terminal semantics and reports
+// incomplete transport separately from provider-declared terminal outcomes.
+func HTTPStreamFailure(c *gin.Context, info *relaycommon.RelayInfo) *types.NewAPIError {
+	if service.HTTPRelayBudgetFromRequest(c.Request) == nil || info.StreamStatus == nil || info.PerformanceBusinessRejection {
+		return nil
+	}
+	outcome := info.StreamStatus.OutcomeSnapshot()
+	if (outcome.Response == relaycommon.ResponseOutcomeCompleted || outcome.Response == relaycommon.ResponseOutcomeIncomplete) &&
+		!outcome.HasErrors && info.StreamStatus.IsNormalEnd() {
+		return nil
+	}
+	if outcome.EndReason == relaycommon.StreamEndReasonTimeout {
+		return types.NewErrorWithStatusCode(context.DeadlineExceeded, types.ErrorCodeChannelResponseTimeExceeded, http.StatusGatewayTimeout)
+	}
+	if outcome.HasErrors || (outcome.ExpectsTerminal && outcome.Response == relaycommon.ResponseOutcomeUnknown) ||
+		!info.StreamStatus.IsNormalEnd() || outcome.Response == relaycommon.ResponseOutcomeFailed || outcome.Response == relaycommon.ResponseOutcomeCancelled {
+		return types.NewErrorWithStatusCode(errors.New("upstream stream did not complete"), types.ErrorCodeFirstStreamOutputMissing, http.StatusBadGateway)
+	}
+	return nil
+}
+
 func getScannerBufferSize() int {
 	if constant.StreamScannerMaxBufferMB > 0 {
 		return constant.StreamScannerMaxBufferMB << 20
@@ -82,7 +139,7 @@ func copyCodexSSEHeaders(c *gin.Context, resp *http.Response) {
 	// codex
 	for _, name := range []string{"X-Reasoning-Included", "X-Codex-Turn-State"} {
 		values := resp.Header.Values(name)
-		if !service.ShouldCopyUpstreamHeader(c, name, values) {
+		if service.IsConnectionHeader(resp.Header, name) || !service.ShouldCopyUpstreamHeader(c, name, values) {
 			continue
 		}
 		for _, value := range values {
@@ -186,7 +243,9 @@ func StreamScannerHandler(c *gin.Context, resp *http.Response, info *relaycommon
 	// never produces one. Only the scanner goroutine writes it, and it is read
 	// after that goroutine has exited.
 	receivedBefore := info.ReceivedResponseCount
+	var received atomic.Int64
 	var nonEventText strings.Builder
+	managed := service.HTTPRelayBudgetFromRequest(c.Request) != nil
 
 	ctx, cancel := context.WithCancel(context.Background())
 
@@ -278,6 +337,12 @@ func StreamScannerHandler(c *gin.Context, resp *http.Response, info *relaycommon
 					func() {
 						writeMutex.Lock()
 						defer writeMutex.Unlock()
+						if managed && !StreamResponseStarted(c) {
+							if writer := keepAliveWriter(c); writer != nil {
+								err = writer.ping()
+								return
+							}
+						}
 						err = PingData(c)
 					}()
 					if err != nil {
@@ -341,6 +406,7 @@ func StreamScannerHandler(c *gin.Context, resp *http.Response, info *relaycommon
 			wg.Done()
 		}()
 
+		var fragments SSEJSONData
 		for scanner.Scan() {
 			// 检查是否需要停止
 			select {
@@ -356,11 +422,17 @@ func StreamScannerHandler(c *gin.Context, resp *http.Response, info *relaycommon
 			logger.LogDebug(c, "stream scanner data: %s", data)
 
 			data, hasDataPrefix := strings.CutPrefix(data, "data:")
+			if managed {
+				data, hasDataPrefix = fragments.Data(scanner.Text())
+				if !hasDataPrefix {
+					data = scanner.Text()
+				}
+			}
 			data = strings.TrimSpace(data)
 			if !hasDataPrefix && data != "[DONE]" {
 				field, _, _ := strings.Cut(data, ":")
 				sseField := field == "" || field == "event" || field == "id" || field == "retry"
-				if info.ReceivedResponseCount == receivedBefore && !sseField && nonEventText.Len() < maxNonEventText {
+				if received.Load() == 0 && !sseField && nonEventText.Len() < maxNonEventText {
 					if nonEventText.Len() > 0 {
 						nonEventText.WriteByte('\n')
 					}
@@ -375,7 +447,7 @@ func StreamScannerHandler(c *gin.Context, resp *http.Response, info *relaycommon
 				if info.IsFirstResponsePending() && (cfg.isFirstResponse == nil || cfg.isFirstResponse(data)) {
 					info.SetFirstResponseTime()
 				}
-				info.ReceivedResponseCount++
+				received.Add(1)
 
 				select {
 				case dataChan <- data:
@@ -416,7 +488,7 @@ func StreamScannerHandler(c *gin.Context, resp *http.Response, info *relaycommon
 		// timeout. Reverse proxies and SDKs commonly cancel their request just
 		// after the gateway's first-output budget expires, and classifying that
 		// race as client_gone hides the retryable upstream failure.
-		reason, reasonErr := streamCancellationEndReason(info.ReceivedResponseCount, receivedBefore, streamDeadline, time.Now())
+		reason, reasonErr := streamCancellationEndReason(int(received.Load()), 0, streamDeadline, time.Now())
 		if reason == relaycommon.StreamEndReasonClientGone {
 			// 客户端断开：立即 cleanup 关闭上游 resp.Body，解除 scanner 阻塞并让上游停止生成，
 			// 避免为已放弃的请求继续消费上游 token。
@@ -426,6 +498,7 @@ func StreamScannerHandler(c *gin.Context, resp *http.Response, info *relaycommon
 	}
 
 	cleanup()
+	info.ReceivedResponseCount = receivedBefore + int(received.Load())
 	if info.ReceivedResponseCount == receivedBefore {
 		info.StreamStatus.MarkNoEvent(strings.ToValidUTF8(nonEventText.String(), ""), c.Writer.Size())
 	}

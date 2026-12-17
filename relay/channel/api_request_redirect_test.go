@@ -321,7 +321,8 @@ func TestFirstStreamOutputProtocolFrames(t *testing.T) {
 	}{
 		{name: "OpenAI role", data: `{"choices":[{"delta":{"role":"assistant","content":""}}]}`},
 		{name: "OpenAI usage", data: `{"choices":[],"usage":{"total_tokens":42}}`},
-		{name: "OpenAI text", data: `{"choices":[{"text":" "}]}`, ready: true},
+		{name: "OpenAI whitespace", data: `{"choices":[{"text":" "}]}`},
+		{name: "OpenAI text", data: `{"choices":[{"text":"hello"}]}`, ready: true},
 		{name: "OpenAI reasoning", data: `{"choices":[{"delta":{"reasoning_content":"step"}}]}`, ready: true},
 		{name: "OpenAI tool call", data: `{"choices":[{"delta":{"tool_calls":[{"function":{"name":"search"}}]}}]}`, ready: true},
 		{name: "OpenAI final choice", data: `{"choices":[{"delta":{},"finish_reason":"stop"}]}`, ready: true},

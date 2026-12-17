@@ -19,6 +19,7 @@ import (
 
 	"github.com/MoeForge/moego/ojson"
 	"github.com/gin-gonic/gin"
+	"github.com/tidwall/gjson"
 )
 
 func sendStreamData(c *gin.Context, info *relaycommon.RelayInfo, data string, forceFormat bool, thinkToContent bool) error {
@@ -122,20 +123,67 @@ func OaiStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http.Re
 	var secondLastStreamData string // 保留倒数第二个stream data；部分兼容网关把完整usage放在倒数第二个事件
 	seenStreamToolCalls := make(map[string]struct{})
 	var streamFunctionCallNames []string
+	managed := service.HTTPRelayBudgetFromRequest(c.Request) != nil
+	var streamErr *types.NewAPIError
+	hasOutput := false
+	var pendingFrames []string
+	pendingBytes := 0
+	var pendingTools chatStreamToolArguments
+	lastSent := false
 
 	helper.StreamScannerHandler(c, resp, info, func(data string, sr *helper.StreamResult) {
-		if lastStreamData != "" {
-			if err := HandleStreamFormat(c, info, lastStreamData, info.ChannelSetting.ForceFormat, info.ChannelSetting.ThinkingToContent); err != nil {
-				common.SysLog(common.LogText("error handling stream format: %s", err.Error()))
-				sr.Error(err)
+		if managed {
+			streamErr = service.HTTPRelayPayloadError("", data)
+			if streamErr == nil && !gjson.Valid(data) {
+				streamErr = types.NewErrorWithStatusCode(fmt.Errorf("invalid upstream stream frame"), types.ErrorCodeBadResponseBody, http.StatusBadGateway)
+			}
+			if streamErr != nil {
+				sr.Stop(streamErr)
+				return
+			}
+			hasOutput = hasOutput || hasOpenAIStreamOutput(data)
+		}
+		if lastStreamData != "" && !lastSent {
+			if managed && info.RelayFormat == types.RelayFormatOpenAI &&
+				(len(pendingTools) > 0 || !helper.StreamResponseStarted(c) && !hasOpenAIStreamOutput(lastStreamData)) {
+				pendingBytes += len(lastStreamData)
+				if pendingBytes > 1<<20 {
+					streamErr = types.NewErrorWithStatusCode(fmt.Errorf("upstream stream prefix exceeds relay buffer limit"), types.ErrorCodeBadResponseBody, http.StatusBadGateway)
+					sr.Stop(streamErr)
+					return
+				}
+				pendingFrames = append(pendingFrames, lastStreamData)
+			} else {
+				for _, frame := range pendingFrames {
+					sr.Error(HandleStreamFormat(c, info, frame, info.ChannelSetting.ForceFormat, info.ChannelSetting.ThinkingToContent))
+				}
+				pendingFrames, pendingBytes = nil, 0
+				sr.Error(HandleStreamFormat(c, info, lastStreamData, info.ChannelSetting.ForceFormat, info.ChannelSetting.ThinkingToContent))
 			}
 		}
 		if len(data) > 0 {
+			if managed && info.RelayFormat == types.RelayFormatOpenAI {
+				if !pendingTools.observe(data) {
+					streamErr = types.NewErrorWithStatusCode(fmt.Errorf("invalid upstream tool arguments"), types.ErrorCodeBadResponseBody, http.StatusBadGateway)
+					sr.Stop(streamErr)
+					return
+				}
+			}
 			if lastStreamData != "" {
 				secondLastStreamData = lastStreamData
 			}
 
 			lastStreamData = data
+			lastSent = false
+			if managed && info.RelayFormat == types.RelayFormatOpenAI && len(pendingTools) == 0 &&
+				!helper.StreamResponseStarted(c) && hasOpenAIStreamOutput(data) {
+				for _, frame := range pendingFrames {
+					sr.Error(HandleStreamFormat(c, info, frame, info.ChannelSetting.ForceFormat, info.ChannelSetting.ThinkingToContent))
+				}
+				pendingFrames, pendingBytes = nil, 0
+				sr.Error(HandleStreamFormat(c, info, data, info.ChannelSetting.ForceFormat, info.ChannelSetting.ThinkingToContent))
+				lastSent = true
+			}
 			observeStreamChoices(info, data, seenStreamToolCalls, &streamFunctionCallNames)
 			if err := processTokenData(info, data, &responseTextBuilder, &toolCount); err != nil {
 				logger.LogError(c, common.LogText("error processing stream token data: %s", err.Error()))
@@ -145,6 +193,29 @@ func OaiStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http.Re
 	}, helper.WithFirstResponsePredicate(hasOpenAIStreamOutput))
 
 	info.StreamStatus.RequireTerminal()
+	if managed {
+		switch {
+		case streamErr != nil:
+		case info.StreamStatus.EndReason != relaycommon.StreamEndReasonDone:
+			streamErr = helper.HTTPStreamFailure(c, info)
+			if streamErr == nil {
+				streamErr = types.NewErrorWithStatusCode(fmt.Errorf("upstream stream ended without [DONE]"), types.ErrorCodeFirstStreamOutputMissing, http.StatusBadGateway)
+			}
+		case !hasOutput && !info.PerformanceBusinessRejection:
+			streamErr = types.NewErrorWithStatusCode(fmt.Errorf("upstream stream contained no result"), types.ErrorCodeEmptyResponse, http.StatusBadGateway)
+		case !pendingTools.valid():
+			streamErr = types.NewErrorWithStatusCode(fmt.Errorf("incomplete upstream tool arguments"), types.ErrorCodeBadResponseBody, http.StatusBadGateway)
+		default:
+			info.StreamStatus.MarkCompleted()
+			streamErr = helper.HTTPStreamFailure(c, info)
+		}
+		if streamErr != nil {
+			if !helper.StreamResponseStarted(c) {
+				return nil, streamErr
+			}
+			info.StreamStatus.MarkFailed(string(streamErr.GetErrorCode()), "", streamErr.StatusCode)
+		}
+	}
 	// The last chunk is held for usage processing but may already contain generated output.
 	if err := helper.StreamReadErrorBeforeOutput(c, info); err != nil && !hasOpenAIStreamOutput(lastStreamData) {
 		return nil, err
@@ -180,8 +251,11 @@ func OaiStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http.Re
 		}
 	}
 
-	if info.RelayFormat == types.RelayFormatOpenAI {
-		if shouldSendLastResp {
+	if info.RelayFormat == types.RelayFormatOpenAI && streamErr == nil {
+		for _, frame := range pendingFrames {
+			_ = HandleStreamFormat(c, info, frame, info.ChannelSetting.ForceFormat, info.ChannelSetting.ThinkingToContent)
+		}
+		if shouldSendLastResp && !lastSent {
 			_ = sendStreamData(c, info, lastStreamData, info.ChannelSetting.ForceFormat, info.ChannelSetting.ThinkingToContent)
 		}
 	}
@@ -197,9 +271,68 @@ func OaiStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http.Re
 		info.CountBillableToolCall(dto.BuildInCallFunctionCall, name)
 	}
 
-	HandleFinalResponse(c, info, lastStreamData, responseId, createAt, model, systemFingerprint, usage, containStreamUsage)
+	if streamErr == nil {
+		HandleFinalResponse(c, info, lastStreamData, responseId, createAt, model, systemFingerprint, usage, containStreamUsage)
+	}
 
 	return usage, nil
+}
+
+type chatStreamToolArguments map[[2]int64]*strings.Builder
+
+func (tools *chatStreamToolArguments) observe(data string) bool {
+	for _, choice := range gjson.Get(data, "choices").Array() {
+		delta := choice.Get("delta")
+		choiceIndex := choice.Get("index").Int()
+		if legacy := delta.Get("function_call"); legacy.IsObject() {
+			if !tools.append([2]int64{choiceIndex, -1}, legacy.Get("arguments")) {
+				return false
+			}
+		}
+		for pos, tool := range delta.Get("tool_calls").Array() {
+			if function := tool.Get("function"); function.IsObject() {
+				index := int64(pos)
+				if value := tool.Get("index"); value.Exists() {
+					index = value.Int()
+				}
+				if !tools.append([2]int64{choiceIndex, index}, function.Get("arguments")) {
+					return false
+				}
+			}
+		}
+	}
+	return true
+}
+
+func (tools *chatStreamToolArguments) append(index [2]int64, value gjson.Result) bool {
+	if *tools == nil {
+		*tools = make(chatStreamToolArguments)
+	}
+	args := (*tools)[index]
+	if args == nil {
+		if len(*tools) >= 128 {
+			return false
+		}
+		args = &strings.Builder{}
+		(*tools)[index] = args
+	}
+	if !value.Exists() || value.Type == gjson.Null {
+		return true
+	}
+	if value.Type != gjson.String || len(value.Str) > (1<<20)-args.Len() {
+		return false
+	}
+	args.WriteString(value.Str)
+	return true
+}
+
+func (tools chatStreamToolArguments) valid() bool {
+	for _, args := range tools {
+		if !gjson.Valid(args.String()) || !gjson.Parse(args.String()).IsObject() {
+			return false
+		}
+	}
+	return true
 }
 
 // observeStreamChoices collects billable function call names and records the
@@ -282,6 +415,14 @@ func OpenaiHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http.Respo
 	err = common.Unmarshal(responseBody, &simpleResponse)
 	if err != nil {
 		return nil, types.NewOpenAIError(err, types.ErrorCodeBadResponseBody, http.StatusInternalServerError)
+	}
+	if service.HTTPRelayBudgetFromRequest(c.Request) != nil {
+		if payloadErr := service.HTTPRelayPayloadError("", string(responseBody)); payloadErr != nil {
+			return nil, payloadErr
+		}
+		if len(simpleResponse.Choices) == 0 && !gjson.GetBytes(responseBody, "data.0").Exists() && !gjson.GetBytes(responseBody, "results.0").Exists() {
+			return nil, types.NewErrorWithStatusCode(fmt.Errorf("upstream response contained no result"), types.ErrorCodeEmptyResponse, http.StatusBadGateway)
+		}
 	}
 
 	if oaiError := simpleResponse.GetOpenAIError(); oaiError != nil && oaiError.Type != "" {

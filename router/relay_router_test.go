@@ -1,18 +1,30 @@
 package router
 
 import (
+	"cmp"
+	"context"
 	"fmt"
+	"github.com/QuantumNous/new-api/relaykit/types"
+	"github.com/QuantumNous/new-api/service"
+	"github.com/go-redis/redis/v8"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/i18n"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/pkg/jsplugin"
 	"github.com/QuantumNous/new-api/plugins"
+	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -161,11 +173,10 @@ func setupRelayRouterTestDB(t *testing.T) {
 	common.RedisEnabled = false
 	common.SQLitePath = fmt.Sprintf("file:%s?mode=memory&cache=shared", strings.ReplaceAll(t.Name(), "/", "_"))
 	common.SetDatabaseTypes(common.DatabaseTypeSQLite, common.DatabaseTypeSQLite)
-	require.NoError(t, os.Setenv("SQL_DSN", "local"))
+	dsn := cmp.Or(os.Getenv("TEST_RELAY_DB_DSN"), "local")
+	require.NoError(t, os.Setenv("SQL_DSN", dsn))
 	require.NoError(t, model.InitDB())
 	model.LOG_DB = model.DB
-	require.NoError(t, model.DB.AutoMigrate(&model.User{}, &model.Token{}, &model.Ability{}))
-
 	t.Cleanup(func() {
 		if sqlDB, err := model.DB.DB(); err == nil {
 			_ = sqlDB.Close()
@@ -180,6 +191,18 @@ func setupRelayRouterTestDB(t *testing.T) {
 			require.NoError(t, os.Unsetenv("SQL_DSN"))
 		}
 	})
+	if dsn != "local" {
+		db := model.DB
+		tables, err := db.Migrator().GetTables()
+		require.NoError(t, err)
+		require.Empty(t, tables, "TEST_RELAY_DB_DSN must name a disposable empty database")
+		t.Cleanup(func() {
+			require.NoError(t, db.Migrator().DropTable(&model.UserAccessToken{}, &model.SubscriptionPreConsumeRecord{},
+				&model.UserSubscription{}, &model.QuotaData{}, &model.Task{}, &model.Option{}, &model.Log{},
+				&model.Channel{}, &model.Ability{}, &model.Token{}, &model.User{}))
+		})
+	}
+	require.NoError(t, model.DB.AutoMigrate(&model.User{}, &model.Token{}, &model.Ability{}))
 }
 
 func TestUtilityEndpointsAuthenticateAndUnsupportedRoutesDoNotRequireModel(t *testing.T) {
@@ -217,4 +240,680 @@ func TestUtilityEndpointsAuthenticateAndUnsupportedRoutesDoNotRequireModel(t *te
 			}
 		})
 	}
+}
+
+func TestHTTPRelayFailoverRoutes(t *testing.T) {
+	for _, test := range []struct {
+		name, route, body, upstreamPath, reply, result string
+		channelType                                    int
+	}{
+		{"chat", "/v1/chat/completions", relayTestBody, "/v1/chat/completions", chatReply, "chatcmpl-1", constant.ChannelTypeOpenAI},
+		{"responses", "/v1/responses", `{"model":"gpt-4o-mini","input":"hello"}`, "/v1/responses",
+			`{"id":"resp_backup","object":"response","status":"completed","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"backup"}]}],"usage":{"input_tokens":1000,"output_tokens":2000,"total_tokens":3000}}`, "resp_backup", constant.ChannelTypeOpenAI},
+		{"messages", "/v1/messages", `{"model":"gpt-4o-mini","max_tokens":32,"messages":[{"role":"user","content":"hello"}]}`, "/v1/messages",
+			`{"id":"msg_backup","type":"message","role":"assistant","model":"gpt-4o-mini","content":[{"type":"text","text":"backup"}],"stop_reason":"end_turn","usage":{"input_tokens":1000,"output_tokens":2000}}`, "msg_backup", constant.ChannelTypeAnthropic},
+		{"gemini", "/v1beta/models/gpt-4o-mini:generateContent", `{"contents":[{"role":"user","parts":[{"text":"hello"}]}]}`, "/v1beta/models/gpt-4o-mini:generateContent",
+			`{"candidates":[{"content":{"role":"model","parts":[{"text":"backup"}]},"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":1000,"candidatesTokenCount":2000,"totalTokenCount":3000}}`, "backup", constant.ChannelTypeGemini},
+		{"embeddings", "/v1/embeddings", `{"model":"gpt-4o-mini","input":"hello"}`, "/v1/embeddings",
+			`{"object":"list","data":[{"object":"embedding","index":0,"embedding":[0.5]}],"model":"gpt-4o-mini","usage":{"prompt_tokens":1000,"total_tokens":1000}}`, "embedding", constant.ChannelTypeOpenAI},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			h := newRelayHarness(t)
+			backup := newFakeUpstream(t)
+			h.upstream.respond = respondWith(http.StatusTooManyRequests, "application/json", `{"error":{"message":"private-upstream-detail","code":"rate_limit_exceeded"}}`)
+			backup.respond = respondWith(http.StatusOK, "application/json", test.reply)
+			primaryChannel := h.newChannel(test.channelType, "primary-key")
+			primaryChannel.Priority = common.GetPointer(int64(10))
+			h.install(t, primaryChannel)
+			backupChannel := h.newChannel(test.channelType, "backup-key")
+			backupChannel.BaseURL = &backup.URL
+			require.NoError(t, backupChannel.Insert())
+			model.InitChannelCache()
+
+			result := h.post(t, test.route, test.body)
+			require.Equal(t, http.StatusOK, result.status, result.body)
+			assert.Contains(t, result.body, test.result)
+			assert.NotContains(t, result.body, "private-upstream-detail")
+			assert.Equal(t, backupChannel.Id, result.log.ChannelId)
+			assert.Positive(t, result.quota)
+			require.Len(t, h.upstream.captured(), 1)
+			requests := backup.captured()
+			require.Len(t, requests, 1)
+			assert.Equal(t, http.MethodPost, requests[0].Method)
+			assert.Equal(t, test.upstreamPath, strings.SplitN(requests[0].URL, "?", 2)[0])
+			assert.NotContains(t, requests[0].Header.Get("Authorization"), relayTestToken)
+			assert.NotContains(t, requests[0].Header.Get("X-Api-Key"), relayTestToken)
+			assert.NotContains(t, requests[0].Header.Get("X-Goog-Api-Key"), relayTestToken)
+		})
+	}
+}
+
+func TestHTTPRelayFailoverDelivery(t *testing.T) {
+	for _, test := range []struct {
+		name, primaryBody string
+		primaryStatus     int
+		stream, failBoth  bool
+		backupCalls       int
+	}{
+		{name: "body reconstructed", primaryStatus: http.StatusServiceUnavailable, primaryBody: `{"error":{"message":"secret-upstream-detail"}}`, backupCalls: 1},
+		{name: "JSON error in 200", primaryStatus: http.StatusOK, primaryBody: `{"error":{"type":"overloaded_error","message":"secret-upstream-detail"}}`, backupCalls: 1},
+		{name: "empty JSON in 200", primaryStatus: http.StatusOK, primaryBody: `{}`, backupCalls: 1},
+		{name: "all unavailable", primaryStatus: http.StatusServiceUnavailable, failBoth: true, backupCalls: 1},
+		{name: "split error after SSE heartbeat", primaryStatus: http.StatusOK, stream: true, primaryBody: ": upstream keepalive\n\nevent: error\ndata: {\ndata: \"error\":{\"code\":\"overloaded_error\",\"message\":\"secret-upstream-detail\"}}\n\n", backupCalls: 1},
+		{name: "metadata then EOF", primaryStatus: http.StatusOK, stream: true, primaryBody: ": tick\n\ndata: {\"choices\":[{\"delta\":{\"role\":\"assistant\",\"content\":\"\"}}]}\n\n", backupCalls: 1},
+		{name: "tool arguments truncated", primaryStatus: http.StatusOK, stream: true,
+			primaryBody: "data: {\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"call_unfinished\",\"type\":\"function\",\"function\":{\"name\":\"external_action\",\"arguments\":\"{\"}}]}}]}\n\n" +
+				"data: {\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"tool_calls\"}]}\n\ndata: [DONE]\n\n", backupCalls: 1},
+		{name: "already delivered before EOF", primaryStatus: http.StatusOK, stream: true, primaryBody: strings.Split(chatStream, "data: [DONE]")[0], backupCalls: 0},
+		{name: "policy failure", primaryStatus: http.StatusBadRequest, primaryBody: `{"error":{"code":"content_policy_violation","message":"secret-upstream-detail"}}`, backupCalls: 0},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			h := newRelayHarness(t)
+			backup := newFakeUpstream(t)
+			primary := h.newChannel(constant.ChannelTypeOpenAI, "primary-key")
+			primary.Priority = common.GetPointer(int64(10))
+			primary.ModelMapping = common.GetPointer(`{"gpt-4o-mini":"primary-model"}`)
+			primary.ParamOverride = common.GetPointer(`{"temperature":0.5}`)
+			h.install(t, primary)
+			secondary := h.newChannel(constant.ChannelTypeOpenAI, "backup-key")
+			secondary.BaseURL = &backup.URL
+			secondary.ModelMapping = common.GetPointer(`{"gpt-4o-mini":"backup-model"}`)
+			require.NoError(t, secondary.Insert())
+			model.InitChannelCache()
+			contentType, input := "application/json", relayTestBody
+			if test.stream {
+				contentType = "text/event-stream"
+				input = strings.Replace(input, `"max_tokens"`, `"stream":true,"max_tokens"`, 1)
+			}
+			h.upstream.respond = respondWith(test.primaryStatus, contentType, test.primaryBody)
+			if test.failBoth {
+				backup.respond = respondWith(http.StatusServiceUnavailable, "application/json", `{"error":{"message":"secret-upstream-detail"}}`)
+			}
+
+			result := h.post(t, "/v1/chat/completions", input)
+			assert.NotContains(t, result.body, "secret-upstream-detail")
+			assert.NotContains(t, result.body, "call_unfinished")
+			assert.NotEmpty(t, result.header.Get(common.RequestIdKey))
+			assert.Len(t, h.upstream.captured(), 1)
+			assert.Len(t, backup.captured(), test.backupCalls)
+			switch {
+			case test.failBoth:
+				assert.Equal(t, http.StatusServiceUnavailable, result.status)
+				assert.Contains(t, result.body, "channel_candidates_exhausted")
+				assert.Zero(t, result.quota)
+			case test.primaryStatus == http.StatusBadRequest:
+				assert.Equal(t, http.StatusBadRequest, result.status)
+				assert.Contains(t, result.body, "content_policy_violation")
+				assert.Zero(t, result.quota)
+			case test.backupCalls == 0:
+				assert.Equal(t, http.StatusOK, result.status)
+				assert.Contains(t, result.body, "first_stream_output_missing")
+				assert.Positive(t, result.quota)
+			default:
+				require.Equal(t, http.StatusOK, result.status, result.body)
+				assert.Contains(t, result.body, "chatcmpl-1")
+				assert.Positive(t, result.quota)
+				request := backup.captured()[0]
+				assert.Equal(t, "Bearer backup-key", request.Header.Get("Authorization"))
+				assert.Contains(t, request.Body, `"model":"backup-model"`)
+				assert.Contains(t, request.Body, "hello there")
+				assert.NotContains(t, request.Body, "temperature")
+				assert.Contains(t, h.upstream.captured()[0].Body, `"temperature":0.5`)
+			}
+		})
+	}
+}
+
+func TestHTTPRelayFailoverBudgets(t *testing.T) {
+	t.Run("SSE heartbeat permits first output failover", func(t *testing.T) {
+		h := newRelayHarness(t)
+		settings := operation_setting.GetGeneralSetting()
+		previous := *settings
+		previousFirst := common.RelayFirstOutputTimeout
+		settings.PingIntervalEnabled, settings.PingIntervalSeconds = true, 1
+		common.RelayFirstOutputTimeout = 2
+		t.Cleanup(func() {
+			*settings = previous
+			common.RelayFirstOutputTimeout = previousFirst
+		})
+		upstreamStopped := make(chan struct{})
+		stop := make(chan struct{})
+		upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			_, _ = io.Copy(io.Discard, r.Body)
+			w.Header().Set("Content-Type", "text/event-stream")
+			_, _ = io.WriteString(w, ": upstream heartbeat\n\n")
+			w.(http.Flusher).Flush()
+			select {
+			case <-r.Context().Done():
+				close(upstreamStopped)
+			case <-stop:
+			}
+		}))
+		t.Cleanup(func() { close(stop); upstream.Close() })
+		primary := h.newChannel(constant.ChannelTypeOpenAI, "primary-key")
+		primary.BaseURL = &upstream.URL
+		primary.Priority = common.GetPointer(int64(10))
+		h.install(t, primary)
+		require.NoError(t, h.newChannel(constant.ChannelTypeOpenAI, "backup-key").Insert())
+		model.InitChannelCache()
+
+		input := strings.Replace(relayTestBody, `"max_tokens"`, `"stream":true,"max_tokens"`, 1)
+		out := h.post(t, "/v1/chat/completions", input)
+		require.Equal(t, http.StatusOK, out.status, out.body)
+		assert.Contains(t, out.body, ": PING")
+		assert.Contains(t, out.body, "chatcmpl-1")
+		assert.Contains(t, out.body, "[DONE]")
+		require.Len(t, h.upstream.captured(), 1)
+		select {
+		case <-upstreamStopped:
+		case <-time.After(3 * time.Second):
+			t.Fatal("primary request was not canceled")
+		}
+	})
+
+	t.Run("capacity and client cancellation release the primary", func(t *testing.T) {
+		h := newRelayHarness(t)
+		previousLimit := common.RelayChannelConcurrency
+		common.RelayChannelConcurrency = 1
+		t.Cleanup(func() { common.RelayChannelConcurrency = previousLimit })
+		var upstreamCalls atomic.Int32
+		upstreamStarted := make(chan struct{})
+		upstreamStopped := make(chan struct{})
+		stop := make(chan struct{})
+		upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			_, _ = io.Copy(io.Discard, r.Body)
+			if upstreamCalls.Add(1) == 1 {
+				close(upstreamStarted)
+				select {
+				case <-r.Context().Done():
+					close(upstreamStopped)
+				case <-stop:
+				}
+				return
+			}
+			writeChat(w, capturedRequest{})
+		}))
+		t.Cleanup(func() { close(stop); upstream.Close() })
+		primary := h.newChannel(constant.ChannelTypeOpenAI, "primary-key")
+		primary.BaseURL = &upstream.URL
+		primary.Priority = common.GetPointer(int64(10))
+		h.install(t, primary)
+		backup := h.newChannel(constant.ChannelTypeOpenAI, "backup-key")
+		require.NoError(t, backup.Insert())
+		model.InitChannelCache()
+
+		request := func(ctx context.Context) (*http.Response, error) {
+			req, err := http.NewRequestWithContext(ctx, http.MethodPost, h.gateway.URL+"/v1/chat/completions", strings.NewReader(relayTestBody))
+			if err != nil {
+				return nil, err
+			}
+			req.Header.Set("Content-Type", "application/json")
+			req.Header.Set("Authorization", "Bearer "+relayTestToken)
+			return http.DefaultClient.Do(req)
+		}
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		firstDone := make(chan error, 1)
+		go func() {
+			res, err := request(ctx)
+			if res != nil {
+				_ = res.Body.Close()
+			}
+			firstDone <- err
+		}()
+		select {
+		case <-upstreamStarted:
+		case err := <-firstDone:
+			t.Fatalf("primary returned before the concurrent request: %v", err)
+		case <-time.After(3 * time.Second):
+			t.Fatal("primary never received a request")
+		}
+
+		second, err := request(t.Context())
+		require.NoError(t, err)
+		_, err = io.Copy(io.Discard, second.Body)
+		_ = second.Body.Close()
+		require.NoError(t, err)
+		require.Equal(t, http.StatusOK, second.StatusCode)
+		require.Len(t, h.upstream.captured(), 1)
+		require.Equal(t, int32(1), upstreamCalls.Load())
+		cancel()
+		select {
+		case <-upstreamStopped:
+		case <-time.After(3 * time.Second):
+			t.Fatal("client cancellation did not stop the primary")
+		}
+		require.ErrorIs(t, <-firstDone, context.Canceled)
+		h.waitIdle(t)
+
+		var consumeLogs int64
+		require.NoError(t, model.LOG_DB.Model(&model.Log{}).Where("type = ?", model.LogTypeConsume).Count(&consumeLogs).Error)
+		assert.Equal(t, int64(1), consumeLogs)
+		result := h.post(t, "/v1/chat/completions", relayTestBody)
+		require.Equal(t, http.StatusOK, result.status, result.body)
+		assert.Equal(t, primary.Id, result.log.ChannelId)
+		assert.Equal(t, int32(2), upstreamCalls.Load())
+	})
+
+	t.Run("call cap and native response state", func(t *testing.T) {
+		for _, bound := range []bool{false, true} {
+			t.Run(fmt.Sprintf("bound=%v", bound), func(t *testing.T) {
+				h := newRelayHarness(t)
+				previous := common.RelayMaxUpstreamCalls
+				if !bound {
+					common.RelayMaxUpstreamCalls = 1
+				}
+				t.Cleanup(func() { common.RelayMaxUpstreamCalls = previous })
+				backup := newFakeUpstream(t)
+				primary := h.newChannel(constant.ChannelTypeOpenAI, "primary-key")
+				primary.Priority = common.GetPointer(int64(10))
+				h.install(t, primary)
+				secondary := h.newChannel(constant.ChannelTypeOpenAI, "backup-key")
+				secondary.BaseURL = &backup.URL
+				require.NoError(t, secondary.Insert())
+				model.InitChannelCache()
+				h.upstream.respond = respondWith(http.StatusServiceUnavailable, "application/json", `{"error":{"message":"unavailable"}}`)
+				var result relayOutcome
+				if bound {
+					result = h.post(t, "/v1/responses", `{"model":"gpt-4o-mini","input":"hello","previous_response_id":"resp_primary"}`)
+				} else {
+					result = h.post(t, "/v1/chat/completions", relayTestBody)
+				}
+				assert.Equal(t, http.StatusServiceUnavailable, result.status, result.body)
+				assert.Zero(t, result.quota)
+				assert.Len(t, h.upstream.captured(), 1)
+				assert.Empty(t, backup.captured())
+			})
+		}
+	})
+
+	t.Run("total deadline cancels the active call", func(t *testing.T) {
+		h := newRelayHarness(t)
+		previous := common.RelayRequestTimeout
+		common.RelayRequestTimeout = 1
+		t.Cleanup(func() { common.RelayRequestTimeout = previous })
+		stopped := make(chan struct{})
+		stop := make(chan struct{})
+		upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			_, _ = io.Copy(io.Discard, r.Body)
+			select {
+			case <-r.Context().Done():
+				close(stopped)
+			case <-stop:
+			}
+		}))
+		t.Cleanup(func() { close(stop); upstream.Close() })
+		primary := h.newChannel(constant.ChannelTypeOpenAI, "primary-key")
+		primary.Priority = common.GetPointer(int64(10))
+		primary.BaseURL = &upstream.URL
+		h.install(t, primary)
+		require.NoError(t, h.newChannel(constant.ChannelTypeOpenAI, "backup-key").Insert())
+		model.InitChannelCache()
+
+		out := h.post(t, "/v1/chat/completions", relayTestBody)
+		assert.Equal(t, http.StatusGatewayTimeout, out.status, out.body)
+		assert.Zero(t, out.quota)
+		assert.Empty(t, h.upstream.captured())
+		select {
+		case <-stopped:
+		case <-time.After(3 * time.Second):
+			t.Fatal("upstream call survived the relay deadline")
+		}
+	})
+}
+
+func TestHTTPRelayCapabilityAdmission(t *testing.T) {
+	for _, tc := range []struct{ name, profile, body string }{
+		{"tools", `{"tools":false}`, `{"model":"gpt-4o-mini","messages":[{"role":"user","content":"hi"}],"tools":[{"type":"function","function":{"name":"lookup","parameters":{"type":"object"}}}]}`},
+		{"image", `{"input_modalities":["text"]}`, `{"model":"gpt-4o-mini","messages":[{"role":"user","content":[{"type":"text","text":"describe"},{"type":"image_url","image_url":{"url":"https://example.com/image.png"}}]}]}`},
+		{"output limit", `{"max_output_tokens":1}`, relayTestBody},
+		{"context limit", `{"max_context_tokens":1}`, relayTestBody},
+		{"format", `{"formats":["claude"]}`, relayTestBody},
+		{"structured output", `{"structured_output":false}`, `{"model":"gpt-4o-mini","messages":[{"role":"user","content":"hi"}],"response_format":{"type":"json_schema","json_schema":{"name":"answer","schema":{"type":"object"}}}}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newRelayHarness(t)
+			primary := h.newChannel(constant.ChannelTypeOpenAI, "primary-key")
+			primary.Priority = common.GetPointer(int64(10))
+			primary.ModelMapping = common.GetPointer(`{"gpt-4o-mini":"intermediate","intermediate":"mapped-model"}`)
+			h.install(t, primary)
+			backup := newFakeUpstream(t)
+			secondary := h.newChannel(constant.ChannelTypeOpenAI, "backup-key")
+			secondary.BaseURL = &backup.URL
+			require.NoError(t, secondary.Insert())
+			model.InitChannelCache()
+			require.NoError(t, service.ConfigureHTTPRelayCapabilities(fmt.Sprintf(`{"%d":{"mapped-model":%s}}`, primary.Id, tc.profile)))
+			t.Cleanup(func() { require.NoError(t, service.ConfigureHTTPRelayCapabilities("")) })
+			result := h.post(t, "/v1/chat/completions", tc.body)
+			require.Equal(t, http.StatusOK, result.status, result.body)
+			assert.Empty(t, h.upstream.captured())
+			require.Len(t, backup.captured(), 1)
+			assert.Equal(t, secondary.Id, result.log.ChannelId)
+		})
+	}
+	t.Run("invalid configuration preserves last valid snapshot", func(t *testing.T) {
+		require.NoError(t, service.ConfigureHTTPRelayCapabilities(`{"1":{"*":{"tools":false}}}`))
+		t.Cleanup(func() { require.NoError(t, service.ConfigureHTTPRelayCapabilities("")) })
+		for _, config := range []string{`{"1":{"*":{"typo":true}}}`, `{"1":{"*":{"tools":null}}}`, `{"1":{"*":{"max_context_tokens":-1}}}`, `{"1":{"*":{"formats":["unknown"]}}}`} {
+			require.Error(t, service.ConfigureHTTPRelayCapabilities(config))
+			assert.Equal(t, "channel_tools_unsupported", service.HTTPRelayCapabilityMismatch(1, "m", service.HTTPRelayRequirements{Tools: true}))
+		}
+	})
+}
+
+// This helper runs as a separate OS process, with its own DB and Go globals.
+// Only the real Redis service and fake upstreams are shared between nodes.
+func TestHTTPRelayNode(t *testing.T) {
+	if os.Getenv("TEST_RELAY_NODE_FILE") == "" {
+		t.Skip("subprocess helper")
+	}
+	h := newRelayHarness(t)
+	primary := h.newChannel(constant.ChannelTypeOpenAI, "primary-key")
+	primaryURL := os.Getenv("TEST_RELAY_NODE_PRIMARY")
+	primary.BaseURL = &primaryURL
+	primary.Priority = common.GetPointer(int64(10))
+	h.install(t, primary)
+	backup := h.newChannel(constant.ChannelTypeOpenAI, "backup-key")
+	backupURL := os.Getenv("TEST_RELAY_NODE_BACKUP")
+	backup.BaseURL = &backupURL
+	require.NoError(t, backup.Insert())
+	model.InitChannelCache()
+	common.RelayChannelConcurrency = 1
+	common.RelayCapacityLeaseSeconds = 3
+	common.RelayRecoveryConcurrency = 1
+	common.RelayMaxUpstreamCalls = 2
+	common.RetryTimes = 0
+	common.RedisEnabled = true
+	common.RDB = redis.NewClient(&redis.Options{Addr: os.Getenv("TEST_RELAY_REDIS_ADDR"), MaxRetries: -1})
+	defer common.RDB.Close()
+	require.NoError(t, common.RDB.Ping(t.Context()).Err())
+	require.NoError(t, os.WriteFile(os.Getenv("TEST_RELAY_NODE_FILE"), []byte(h.gateway.URL), 0600))
+	<-t.Context().Done()
+}
+
+func startHTTPRelayNode(t *testing.T, primary, backup string) (string, *exec.Cmd) {
+	t.Helper()
+	executable, err := os.Executable()
+	require.NoError(t, err)
+	dir := t.TempDir()
+	ready := filepath.Join(dir, "ready")
+	log, err := os.Create(filepath.Join(dir, "node.log"))
+	require.NoError(t, err)
+	cmd := exec.Command(executable, "-test.run=^TestHTTPRelayNode$", "-test.timeout=90s")
+	cmd.Env = append(os.Environ(), "TEST_RELAY_NODE_FILE="+ready, "TEST_RELAY_NODE_PRIMARY="+primary, "TEST_RELAY_NODE_BACKUP="+backup, "TEST_RELAY_DB_DSN=")
+	cmd.Stdout, cmd.Stderr = log, log
+	require.NoError(t, cmd.Start())
+	t.Cleanup(func() { _ = cmd.Process.Kill(); _ = cmd.Wait(); _ = log.Close() })
+	var url []byte
+	require.Eventually(t, func() bool { url, err = os.ReadFile(ready); return err == nil }, 30*time.Second, 20*time.Millisecond)
+	return string(url), cmd
+}
+
+func TestHTTPRelayCrossNodeRecovery(t *testing.T) {
+	addr := os.Getenv("TEST_RELAY_REDIS_ADDR")
+	if addr == "" {
+		t.Skip("requires disposable Redis via TEST_RELAY_REDIS_ADDR")
+	}
+	client := redis.NewClient(&redis.Options{Addr: addr, MaxRetries: -1})
+	defer client.Close()
+	require.NoError(t, client.FlushDB(t.Context()).Err())
+	defer client.FlushDB(context.Background())
+	var mode atomic.Int32
+	var calls atomic.Int32
+	entered := make(chan struct{}, 8)
+	release := make(chan struct{}, 8)
+	primary := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+		calls.Add(1)
+		if mode.Load() == 1 {
+			w.Header().Set("Retry-After", "1")
+			w.WriteHeader(503)
+			_, _ = io.WriteString(w, `{"error":{"message":"private endpoint failure"}}`)
+			return
+		}
+		if mode.Load() == 2 {
+			entered <- struct{}{}
+			select {
+			case <-release:
+			case <-r.Context().Done():
+				return
+			}
+		}
+		writeChat(w, capturedRequest{})
+	}))
+	t.Cleanup(primary.Close)
+	backup := newFakeUpstream(t)
+	nodeA, processA := startHTTPRelayNode(t, primary.URL, backup.URL)
+	nodeB, _ := startHTTPRelayNode(t, primary.URL, backup.URL)
+	send := func(ctx context.Context, node string) (int, string, error) {
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, node+"/v1/chat/completions", strings.NewReader(relayTestBody))
+		if err != nil {
+			return 0, "", err
+		}
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Authorization", "Bearer "+relayTestToken)
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			return 0, "", err
+		}
+		defer res.Body.Close()
+		body, err := io.ReadAll(res.Body)
+		if err == nil {
+			deadline := time.Now().Add(3 * time.Second)
+			for client.ZCard(ctx, "relay:{http-relay}:channel:2").Val() > 0 && time.Now().Before(deadline) {
+				select {
+				case <-ctx.Done():
+					return res.StatusCode, string(body), ctx.Err()
+				case <-time.After(10 * time.Millisecond):
+				}
+			}
+		}
+		return res.StatusCode, string(body), err
+	}
+	// A holds its slot beyond one lease period. B must use backup while A renews.
+	mode.Store(2)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	first := make(chan error, 1)
+	go func() { _, _, err := send(ctx, nodeA); first <- err }()
+	select {
+	case <-entered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("primary not entered")
+	}
+	initialScores, err := client.ZRangeWithScores(t.Context(), "relay:{http-relay}:channel:1", 0, -1).Result()
+	require.NoError(t, err)
+	require.Len(t, initialScores, 1)
+	require.Eventually(t, func() bool {
+		scores, err := client.ZRangeWithScores(t.Context(), "relay:{http-relay}:channel:1", 0, -1).Result()
+		return err == nil && len(scores) == 1 && scores[0].Score > initialScores[0].Score+2000
+	}, 4*time.Second, 20*time.Millisecond, "active lease must be renewed")
+	status, body, err := send(t.Context(), nodeB)
+	require.NoError(t, err)
+	require.Equal(t, 200, status, body)
+	assert.Equal(t, int32(1), calls.Load())
+	cancel()
+	require.ErrorIs(t, <-first, context.Canceled)
+	require.Eventually(t, func() bool { return client.ZCard(t.Context(), "relay:{http-relay}:channel:1").Val() == 0 }, 3*time.Second, 10*time.Millisecond)
+	// Failure on A opens the same source circuit seen by B.
+	mode.Store(1)
+	status, body, err = send(t.Context(), nodeA)
+	require.NoError(t, err)
+	require.Equal(t, 200, status, body)
+	before := calls.Load()
+	status, body, err = send(t.Context(), nodeB)
+	require.NoError(t, err)
+	require.Equal(t, 200, status, body)
+	assert.Equal(t, before, calls.Load())
+	source := service.HTTPRelaySource(primary.URL, relayTestModel, "primary-key")
+	health := fmt.Sprintf("relay:{http-relay}:source:%x", source)
+	until, err := client.HGet(t.Context(), health, "until").Int64()
+	require.NoError(t, err)
+	require.Eventually(t, func() bool { return time.Now().UnixMilli() > until }, 3*time.Second, 10*time.Millisecond)
+	// Only one node owns the half-open generation. Other requests use backup.
+	mode.Store(2)
+	recovered := make(chan error, 1)
+	go func() {
+		status, _, err := send(t.Context(), nodeA)
+		if err == nil && status != 200 {
+			err = fmt.Errorf("status %d", status)
+		}
+		recovered <- err
+	}()
+	select {
+	case <-entered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("recovery not entered")
+	}
+	before = calls.Load()
+	status, body, err = send(t.Context(), nodeB)
+	require.NoError(t, err)
+	require.Equal(t, 200, status, body)
+	assert.Equal(t, before, calls.Load())
+	release <- struct{}{}
+	require.NoError(t, <-recovered)
+	require.Eventually(t, func() bool { return client.Exists(t.Context(), health).Val() == 0 }, 3*time.Second, 10*time.Millisecond)
+	mode.Store(0)
+	status, body, err = send(t.Context(), nodeB)
+	require.NoError(t, err)
+	require.Equal(t, 200, status, body)
+	assert.Equal(t, before+1, calls.Load())
+	require.Eventually(t, func() bool { return client.ZCard(t.Context(), "relay:{http-relay}:channel:1").Val() == 0 }, 3*time.Second, 10*time.Millisecond)
+	// Kill an actual node with an outstanding lease. Its reservation expires and
+	// the surviving node can return to the primary without external cleanup.
+	mode.Store(2)
+	crashed := make(chan error, 1)
+	go func() { _, _, err := send(t.Context(), nodeA); crashed <- err }()
+	select {
+	case <-entered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("crash request not entered")
+	}
+	require.NoError(t, processA.Process.Kill())
+	require.Error(t, <-crashed)
+	mode.Store(0)
+	before = calls.Load()
+	status, body, err = send(t.Context(), nodeB)
+	require.NoError(t, err)
+	require.Equal(t, 200, status, body)
+	assert.Equal(t, before, calls.Load())
+	require.Eventually(t, func() bool {
+		scores, err := client.ZRangeWithScores(t.Context(), "relay:{http-relay}:channel:1", 0, -1).Result()
+		return err == nil && (len(scores) == 0 || len(scores) == 1 && scores[0].Score <= float64(time.Now().UnixMilli()))
+	}, 5*time.Second, 10*time.Millisecond)
+	status, body, err = send(t.Context(), nodeB)
+	require.NoError(t, err)
+	require.Equal(t, 200, status, body)
+	assert.Equal(t, before+1, calls.Load())
+}
+
+func TestHTTPRelayDistributedLeases(t *testing.T) {
+	addr := os.Getenv("TEST_RELAY_REDIS_ADDR")
+	if addr == "" {
+		t.Skip("requires disposable Redis via TEST_RELAY_REDIS_ADDR")
+	}
+	previousRedis, previousClient := common.RedisEnabled, common.RDB
+	previousCapacity, previousTTL, previousProbes := common.RelayChannelConcurrency, common.RelayCapacityLeaseSeconds, common.RelayRecoveryConcurrency
+	client := redis.NewClient(&redis.Options{Addr: addr, MaxRetries: -1})
+	common.RedisEnabled, common.RDB = true, client
+	common.RelayChannelConcurrency, common.RelayCapacityLeaseSeconds, common.RelayRecoveryConcurrency = 2, 3, 1
+	t.Cleanup(func() {
+		_ = client.FlushDB(context.Background()).Err()
+		_ = client.Close()
+		common.RedisEnabled, common.RDB = previousRedis, previousClient
+		common.RelayChannelConcurrency, common.RelayCapacityLeaseSeconds, common.RelayRecoveryConcurrency = previousCapacity, previousTTL, previousProbes
+	})
+	require.NoError(t, client.FlushDB(t.Context()).Err())
+	firstSource := service.HTTPRelaySource("one", "model", "secret")
+	secondSource := service.HTTPRelaySource("two", "model", "secret")
+	acquire := func(id int, source [32]byte) *service.HTTPRelayLease {
+		lease, reason := service.AcquireHTTPRelayChannel(t.Context(), id, source)
+		require.NotNil(t, lease, reason)
+		t.Cleanup(func() { lease.Finish("neutral", time.Time{}) })
+		return lease
+	}
+	// Recovery stays closed while cold. Two sources becoming ready share one
+	// global probe slot, and failed generations increase cooldown across nodes.
+	for i, source := range [][32]byte{firstSource, secondSource} {
+		lease := acquire(i+1, source)
+		ready := lease.Finish("failure", time.Time{})
+		assert.True(t, ready.After(time.Now()))
+		denied, reason := service.AcquireHTTPRelayChannel(t.Context(), i+1, source)
+		require.Nil(t, denied)
+		assert.Equal(t, "channel_cooling_down", reason)
+		require.NoError(t, client.HSet(t.Context(), fmt.Sprintf("relay:{http-relay}:source:%x", source), "until", 0).Err())
+	}
+	probe := acquire(1, firstSource)
+	assert.True(t, probe.IsProbe())
+	denied, reason := service.AcquireHTTPRelayChannel(t.Context(), 1, firstSource)
+	require.Nil(t, denied)
+	assert.Equal(t, "channel_recovery_in_progress", reason)
+	denied, reason = service.AcquireHTTPRelayChannel(t.Context(), 2, secondSource)
+	require.Nil(t, denied)
+	assert.Equal(t, "channel_recovery_at_capacity", reason)
+	probe.Finish("failure", time.Time{})
+	health := fmt.Sprintf("relay:{http-relay}:source:%x", firstSource)
+	assert.Equal(t, "2", client.HGet(t.Context(), health, "failures").Val())
+	secondProbe := acquire(2, secondSource)
+	secondProbe.Finish("neutral", time.Time{})
+	assert.Equal(t, int64(1), client.Exists(t.Context(), fmt.Sprintf("relay:{http-relay}:source:%x", secondSource)).Val())
+	secondProbe = acquire(2, secondSource)
+	secondProbe.Finish("success", time.Time{})
+	assert.Zero(t, client.Exists(t.Context(), fmt.Sprintf("relay:{http-relay}:source:%x", secondSource)).Val())
+	// Lost ownership cancels the in-flight attempt. An old owner cannot close a
+	// later circuit, even if it eventually reports success.
+	require.NoError(t, client.HSet(t.Context(), health, "until", 0).Err())
+	stale := acquire(1, firstSource)
+	require.NoError(t, client.Del(t.Context(), "relay:{http-relay}:channel:1").Err())
+	select {
+	case <-stale.Context().Done():
+	case <-time.After(2 * time.Second):
+		t.Fatal("lost lease did not cancel generation")
+	}
+	require.NoError(t, client.HSet(t.Context(), health, "probe_until", 0).Err())
+	require.NoError(t, client.Del(t.Context(), "relay:{http-relay}:probes").Err())
+	current := acquire(1, firstSource)
+	stale.Finish("success", time.Time{})
+	assert.Equal(t, int64(1), client.Exists(t.Context(), health).Val())
+	current.Finish("success", time.Time{})
+	assert.Zero(t, client.Exists(t.Context(), health).Val())
+	// A crashed owner leaves no permanent capacity reservation. Expiry prunes its
+	// slot, independently of process cleanup or a successful Redis release.
+	require.NoError(t, client.ZAdd(t.Context(), "relay:{http-relay}:channel:3", &redis.Z{Score: float64(time.Now().Add(-time.Second).UnixMilli()), Member: "crashed-node"}).Err())
+	restored := acquire(3, secondSource)
+	assert.Equal(t, int64(1), client.ZCard(t.Context(), "relay:{http-relay}:channel:3").Val())
+	restored.Finish("neutral", time.Time{})
+	// Configured coordination failure rejects admission with a stable reason.
+	common.RDB = nil
+	denied, reason = service.AcquireHTTPRelayChannel(t.Context(), 1, firstSource)
+	require.Nil(t, denied)
+	assert.Equal(t, "channel_coordination_unavailable", reason)
+	common.RDB = client
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	denied, reason = service.AcquireHTTPRelayChannel(ctx, 1, firstSource)
+	require.Nil(t, denied)
+	assert.Equal(t, "request_context_done", reason)
+	assert.Equal(t, "channel_format_unsupported", service.HTTPRelayChannelFormatMismatch(constant.ChannelTypeCodex, types.RelayFormatOpenAI))
+	// A failure observed during a recovery generation survives its later success.
+	ordinary := acquire(6, secondSource)
+	failed := acquire(6, secondSource)
+	failed.Finish("failure", time.Time{})
+	secondHealth := fmt.Sprintf("relay:{http-relay}:source:%x", secondSource)
+	require.NoError(t, client.HSet(t.Context(), secondHealth, "until", 0).Err())
+	generation := acquire(7, secondSource)
+	ordinary.Finish("failure", time.Time{})
+	generation.Finish("success", time.Time{})
+	assert.Equal(t, int64(1), client.Exists(t.Context(), secondHealth).Val())
+	// A real connection failure cancels renewals and rejects fresh admission.
+	disconnected := acquire(4, service.HTTPRelaySource("redis-disconnect", "model", "secret"))
+	require.NoError(t, client.Close())
+	select {
+	case <-disconnected.Context().Done():
+	case <-time.After(2 * time.Second):
+		t.Fatal("Redis failure did not cancel generation")
+	}
+	denied, reason = service.AcquireHTTPRelayChannel(t.Context(), 5, secondSource)
+	require.Nil(t, denied)
+	assert.Equal(t, "channel_coordination_unavailable", reason)
 }

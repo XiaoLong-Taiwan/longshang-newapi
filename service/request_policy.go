@@ -26,6 +26,7 @@ type PolicyDecision struct {
 
 type PolicyEvent struct {
 	Attempt        int            `json:"attempt"`
+	UpstreamCall   int            `json:"upstream_call,omitempty"`
 	ChannelID      int            `json:"channel_id,omitempty"`
 	Group          string         `json:"group,omitempty"`
 	Rule           string         `json:"rule,omitempty"`

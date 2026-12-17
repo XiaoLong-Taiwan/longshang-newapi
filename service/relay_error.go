@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 	"time"
@@ -20,6 +21,56 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/tidwall/gjson"
 )
+
+// HTTPRelayPayloadError recognizes error envelopes carried inside a successful
+// HTTP status. The adaptor still owns the successful response schema.
+func HTTPRelayPayloadError(event, payload string) *types.NewAPIError {
+	chunk := gjson.Parse(payload)
+	if kind := chunk.Get("type").Str; kind != "" {
+		event = kind
+	}
+	value := chunk.Get("error")
+	if nested := chunk.Get("response.error"); nested.Exists() {
+		value = nested
+	}
+	if (!value.Exists() || value.Type == gjson.Null) && event != "error" && event != "response.error" && event != "response.failed" && event != "response.cancelled" {
+		return nil
+	}
+	if !value.Exists() || value.Type == gjson.Null {
+		value = chunk
+	}
+	code := value.Get("code").String()
+	kind := value.Get("type").Str
+	if code == "" {
+		code = kind
+	}
+	status := http.StatusBadGateway
+	if n := value.Get("status").Int(); n >= 400 && n <= 599 {
+		status = int(n)
+	} else if n := value.Get("code").Int(); n >= 400 && n <= 599 {
+		status = int(n)
+	}
+	switch code {
+	case "rate_limit_error", "rate_limit_exceeded", "RESOURCE_EXHAUSTED", "insufficient_quota":
+		status = http.StatusTooManyRequests
+	case "invalid_request_error", "INVALID_ARGUMENT", "context_length_exceeded", "content_policy_violation", "safety", "content_filter":
+		status = http.StatusBadRequest
+	case "overloaded_error", "UNAVAILABLE":
+		status = http.StatusServiceUnavailable
+	case "authentication_error", "invalid_api_key", "UNAUTHENTICATED":
+		status = http.StatusUnauthorized
+	case "permission_error", "PERMISSION_DENIED":
+		status = http.StatusForbidden
+	}
+	message := value.Get("message").Str
+	if message == "" {
+		message = fmt.Sprintf("upstream returned a protocol error (%s)", event)
+	}
+	if code == "" {
+		code = string(types.ErrorCodeBadResponseStatusCode)
+	}
+	return types.WithOpenAIError(types.OpenAIError{Message: message, Type: kind, Code: code}, status)
+}
 
 func IsFirstStreamOutputTimeout(err *types.NewAPIError) bool {
 	if err == nil {

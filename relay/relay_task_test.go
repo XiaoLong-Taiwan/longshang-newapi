@@ -747,7 +747,7 @@ export function parseTaskResult() { return {status:"SUCCESS"}; }
 		{status: http.StatusCreated},
 		{status: http.StatusAccepted},
 		{status: http.StatusBadRequest, wantCode: "fail_to_fetch_task"},
-		{status: http.StatusBadGateway, wantCode: "fail_to_fetch_task"},
+		{status: http.StatusBadGateway, wantCode: "task_submission_outcome_unknown"},
 	} {
 		t.Run(strconv.Itoa(tc.status), func(t *testing.T) {
 			saveBillingConfig(t)
@@ -776,7 +776,13 @@ export function parseTaskResult() { return {status:"SUCCESS"}; }
 				require.NotNil(t, taskErr)
 				assert.Equal(t, tc.wantCode, taskErr.Code)
 				assert.Equal(t, tc.status, taskErr.StatusCode)
-				assert.Contains(t, taskErr.Message, "upstream body")
+				if tc.status == http.StatusBadGateway {
+					assert.True(t, taskErr.NoRetry)
+					assert.NotContains(t, taskErr.Message, "upstream body")
+					assert.ErrorContains(t, taskErr.Error, "upstream body")
+				} else {
+					assert.Contains(t, taskErr.Message, "upstream body")
+				}
 				assert.Nil(t, result)
 				return
 			}
@@ -842,7 +848,7 @@ export function extractUsage() { return {seconds:2}; }
 				heldAtSubmit = append(heldAtSubmit, billing.held)
 				w.Header().Set("Content-Type", "application/json")
 				if attempt == "a" {
-					w.WriteHeader(http.StatusInternalServerError)
+					w.WriteHeader(http.StatusTooManyRequests)
 				}
 				_, _ = w.Write([]byte(`{"id":"job-` + attempt + `"}`))
 			}))
@@ -863,7 +869,7 @@ export function extractUsage() { return {seconds:2}; }
 				result, taskErr = RelayTaskSubmit(c, info)
 				if attempt == "a" {
 					require.NotNil(t, taskErr)
-					require.Equal(t, http.StatusInternalServerError, taskErr.StatusCode, "the first attempt fails upstream and is retried")
+					require.Equal(t, http.StatusTooManyRequests, taskErr.StatusCode, "the first attempt fails upstream and is retried")
 				}
 			}
 

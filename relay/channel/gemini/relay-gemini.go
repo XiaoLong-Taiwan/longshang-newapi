@@ -550,6 +550,11 @@ func GeminiChatHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http.R
 	}
 	service.CloseResponseBodyGracefully(resp)
 	logger.LogDebug(c, "Gemini response body: %s", responseBody)
+	if service.HTTPRelayBudgetFromRequest(c.Request) != nil {
+		if apiErr := service.HTTPRelayPayloadError("", string(responseBody)); apiErr != nil {
+			return nil, apiErr
+		}
+	}
 	var geminiResponse dto.GeminiChatResponse
 	err = common.Unmarshal(responseBody, &geminiResponse)
 	if err != nil {

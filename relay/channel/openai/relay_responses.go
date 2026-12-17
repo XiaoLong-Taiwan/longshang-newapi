@@ -16,6 +16,7 @@ import (
 
 	"github.com/MoeForge/moego/ojson"
 	"github.com/gin-gonic/gin"
+	"github.com/tidwall/gjson"
 )
 
 func OaiResponsesHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http.Response) (*dto.Usage, *types.NewAPIError) {
@@ -30,6 +31,18 @@ func OaiResponsesHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http
 	err = common.Unmarshal(responseBody, &responsesResponse)
 	if err != nil {
 		return nil, types.NewOpenAIError(err, types.ErrorCodeBadResponseBody, http.StatusInternalServerError)
+	}
+	if service.HTTPRelayBudgetFromRequest(c.Request) != nil {
+		if payloadErr := service.HTTPRelayPayloadError("", string(responseBody)); payloadErr != nil {
+			return nil, payloadErr
+		}
+		if responsesResponse.ID == "" || !gjson.GetBytes(responseBody, "output").IsArray() {
+			return nil, types.NewErrorWithStatusCode(fmt.Errorf("invalid upstream Responses result"), types.ErrorCodeBadResponseBody, http.StatusBadGateway)
+		}
+		switch gjson.GetBytes(responseBody, "status").Str {
+		case "failed", "cancelled":
+			return nil, types.NewErrorWithStatusCode(fmt.Errorf("upstream Responses result failed"), types.ErrorCodeBadResponse, http.StatusBadGateway)
+		}
 	}
 	if oaiError := responsesResponse.GetOpenAIError(); oaiError != nil && oaiError.Type != "" {
 		return nil, types.WithOpenAIError(*oaiError, resp.StatusCode)
@@ -75,9 +88,10 @@ func OaiResponsesStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp
 	defer service.CloseResponseBodyGracefully(resp)
 
 	accumulator := service.NewResponsesUsageAccumulator(info)
+	managed := service.HTTPRelayBudgetFromRequest(c.Request) != nil
+	var upstreamErr *types.NewAPIError
 
 	helper.StreamScannerHandler(c, resp, info, func(data string, sr *helper.StreamResult) {
-
 		// 检查当前数据是否包含 completed 状态和 usage 信息
 		var streamResponse dto.ResponsesStreamResponse
 		if err := common.UnmarshalJsonStr(data, &streamResponse); err != nil {
@@ -89,6 +103,13 @@ func OaiResponsesStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp
 			data = string(rewriteSGLangResponsesCreatedAt(info, []byte(data), "response.created_at", streamResponse.Response.CreatedAt))
 		}
 		accumulator.Observe(&streamResponse, common.StringToByteSlice(data))
+		if managed {
+			if err := service.HTTPRelayPayloadError("", data); err != nil {
+				upstreamErr = err
+				sr.Stop(err)
+				return
+			}
+		}
 		if err := helper.ResponseChunkData(c, streamResponse, data); err != nil {
 			sr.Stop(err)
 			return
@@ -101,6 +122,12 @@ func OaiResponsesStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp
 
 	common.SetContextKey(c, constant.ContextKeyResponseStreamStatus, info.StreamStatus)
 	info.StreamStatus.RequireTerminal()
+	if upstreamErr != nil {
+		if !helper.StreamResponseStarted(c) {
+			return nil, upstreamErr
+		}
+		c.Set("http_relay_stream_error_pending", true)
+	}
 	if err := helper.StreamReadErrorBeforeOutput(c, info); err != nil {
 		return nil, err
 	}
