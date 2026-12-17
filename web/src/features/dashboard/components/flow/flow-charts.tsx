@@ -287,17 +287,21 @@ export function FlowCharts(props: FlowChartsProps) {
     () => stages.filter((stage) => !hiddenStages.includes(stage)),
     [stages, hiddenStages]
   )
+  // Keep selected nodes aligned with the visible graph stages.
   useEffect(() => {
     const visible = new Set(visibleStages)
+    // eslint-disable-next-line react/set-state-in-effect
     setSelectedNodes((prev) => {
       const next = prev.filter((filter) => visible.has(filter.kind))
       return next.length === prev.length ? prev : next
     })
+    // eslint-disable-next-line react/set-state-in-effect
     setActiveFlowNode((prev) =>
       prev && visible.has(prev.kind) ? prev : undefined
     )
     // The graph reshapes when columns are toggled, so any highlighted edge may
     // no longer exist. Drop the link selection rather than leave it dangling.
+    // eslint-disable-next-line react/set-state-in-effect
     setActiveFlowLink(undefined)
   }, [visibleStages])
   const toggleStage = (stage: FlowNodeKind) => {
@@ -674,7 +678,7 @@ export function FlowCharts(props: FlowChartsProps) {
         </div>
       </div>
 
-      <div className='bg-card border-border/70 min-w-0 overflow-hidden rounded-xl border shadow-[var(--surface-shadow)]'>
+      <div className='bg-card border-border/70 min-w-0 overflow-hidden rounded-lg border shadow-[var(--surface-shadow)]'>
         <div className='bg-muted/25 flex w-full flex-col gap-2 border-b px-4 py-3 sm:px-5 sm:py-3 lg:flex-row lg:items-center lg:justify-between'>
           <div className='flex min-w-0 items-center gap-2'>
             <IconBadge tone='info' size='sm'>

@@ -122,7 +122,7 @@ export function ModelCharts(props: ModelChartsProps) {
   ].join('-')
 
   return (
-    <div className='bg-card border-border/70 min-w-0 overflow-hidden rounded-xl border shadow-[var(--surface-shadow)]'>
+    <div className='bg-card border-border/70 min-w-0 overflow-hidden rounded-lg border shadow-[var(--surface-shadow)]'>
       <div className='bg-muted/25 flex w-full flex-col gap-1.5 border-b px-4 py-3 sm:gap-3 sm:px-5 sm:py-3 lg:flex-row lg:items-center lg:justify-between'>
         <div className='flex items-center gap-2'>
           <IconBadge tone='chart-4' size='sm'>

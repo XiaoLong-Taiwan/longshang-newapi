@@ -42,6 +42,64 @@ For commercial licensing, please contact support@quantumnous.com
   --spacing: 0.3rem;
 }
 
+/* Radius choices stay intentionally compact so panels keep a clear, square
+ * silhouette at every density. */
+[data-theme-radius='none'] {
+  --radius: 0px;
+  --ui-radius-xs: 0px;
+  --ui-radius-sm: 0px;
+  --ui-radius-md: 0px;
+  --ui-radius-lg: 0px;
+  --ui-radius-xl: 0px;
+  --ui-radius-2xl: 0px;
+  --ui-radius-3xl: 0px;
+  --ui-radius-4xl: 0px;
+}
+[data-theme-radius='sm'] {
+  --radius: 6px;
+  --ui-radius-xs: 2px;
+  --ui-radius-sm: 3px;
+  --ui-radius-md: 4px;
+  --ui-radius-lg: 5px;
+  --ui-radius-xl: 6px;
+  --ui-radius-2xl: 7px;
+  --ui-radius-3xl: 8px;
+  --ui-radius-4xl: 9px;
+}
+[data-theme-radius='md'] {
+  --radius: 10px;
+  --ui-radius-xs: 3px;
+  --ui-radius-sm: 5px;
+  --ui-radius-md: 7px;
+  --ui-radius-lg: 9px;
+  --ui-radius-xl: 11px;
+  --ui-radius-2xl: 13px;
+  --ui-radius-3xl: 15px;
+  --ui-radius-4xl: 17px;
+}
+[data-theme-radius='lg'] {
+  --radius: 14px;
+  --ui-radius-xs: 4px;
+  --ui-radius-sm: 6px;
+  --ui-radius-md: 9px;
+  --ui-radius-lg: 12px;
+  --ui-radius-xl: 14px;
+  --ui-radius-2xl: 16px;
+  --ui-radius-3xl: 18px;
+  --ui-radius-4xl: 20px;
+}
+[data-theme-radius='xl'] {
+  --radius: 18px;
+  --ui-radius-xs: 5px;
+  --ui-radius-sm: 8px;
+  --ui-radius-md: 11px;
+  --ui-radius-lg: 15px;
+  --ui-radius-xl: 18px;
+  --ui-radius-2xl: 21px;
+  --ui-radius-3xl: 24px;
+  --ui-radius-4xl: 27px;
+}
+
 /* Explicit typography preferences apply across color presets. */
 [data-theme-font='system'] {
   --font-body: var(--font-ui-sans);

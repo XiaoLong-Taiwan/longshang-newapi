@@ -65,8 +65,8 @@ export function NavGroup({ title, items }: NavGroupProps) {
   const href = useLocation({ select: (location) => location.href })
 
   return (
-    <SidebarGroup className='px-3 py-1'>
-      <SidebarGroupLabel className='text-muted-foreground px-3 text-[11px] font-medium tracking-wider uppercase'>
+    <SidebarGroup className='px-2.5 py-1.5'>
+      <SidebarGroupLabel className='text-muted-foreground px-2.5 text-[10px] font-semibold tracking-wide uppercase'>
         {title}
       </SidebarGroupLabel>
       <SidebarMenu className='gap-1'>

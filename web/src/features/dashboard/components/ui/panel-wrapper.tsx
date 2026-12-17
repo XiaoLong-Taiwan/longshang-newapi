@@ -52,7 +52,7 @@ function PanelHeader(props: {
   )
 
   return (
-    <div className='bg-muted/25 border-b px-4 py-4 sm:px-5'>
+    <div className='bg-muted/20 border-b px-4 py-3.5 sm:px-5'>
       {props.actions != null ? (
         <div className='flex items-start justify-between gap-2'>
           {heading}
@@ -70,7 +70,7 @@ export function PanelWrapper(props: PanelWrapperProps) {
   const resolvedEmptyMessage = props.emptyMessage ?? t('No data available')
   const height = props.height ?? 'h-64'
   const frameClassName = cn(
-    'min-w-0 overflow-hidden rounded-xl border border-border/70 bg-card shadow-[var(--surface-shadow)]',
+    'min-w-0 overflow-hidden rounded-lg border border-border/70 bg-card shadow-[var(--surface-shadow)]',
     props.className
   )
 

@@ -264,10 +264,11 @@ it('keeps webhook verification distinct from pending settlement and paginates ev
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   })
+  const onViewOrder = vi.fn()
   const view = render(
     <I18nextProvider i18n={i18n}>
       <QueryClientProvider client={client}>
-        <PaymentWebhookHistory />
+        <PaymentWebhookHistory onViewOrder={onViewOrder} />
       </QueryClientProvider>
     </I18nextProvider>
   )
@@ -281,6 +282,8 @@ it('keeps webhook verification distinct from pending settlement and paginates ev
   expect(get).toHaveBeenLastCalledWith('/api/user/topup/webhooks', {
     params: { p: 2, page_size: 20 },
   })
+  await user.click(await screen.findByRole('button', { name: 'pending-order' }))
+  expect(onViewOrder).toHaveBeenCalledWith('pending-order')
   view.unmount()
   client.clear()
 })

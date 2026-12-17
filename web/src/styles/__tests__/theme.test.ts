@@ -118,8 +118,8 @@ describe('shared theme appearance', () => {
     }
   })
 
-  it('keeps surfaces and controls at 18px across presets and legacy radius preferences', () => {
-    expect(palette(':root').get('--radius')).toBe('18px')
+  it('keeps compact default corners and exposes separate radius scales', () => {
+    expect(palette(':root').get('--radius')).toBe('10px')
     const radii = new Map<string, string>()
     theme.walkAtRules('theme', (rule) => {
       rule.walkDecls(/^--radius-/, (declaration) => {
@@ -127,10 +127,10 @@ describe('shared theme appearance', () => {
       })
     })
     for (const size of ['xs', 'sm', 'md', 'lg', 'xl', '2xl', '3xl', '4xl']) {
-      expect(radii.get(`--radius-${size}`)).toBe('var(--radius)')
+      expect(radii.get(`--radius-${size}`)).toMatch(/^var\(--ui-radius-/)
     }
     presets.walkDecls(/^--radius/, (declaration) => {
-      expect(declaration.value).toBe('18px')
+      expect(declaration.value).toMatch(/^(?:0|[\d.]+px)$/)
     })
   })
 

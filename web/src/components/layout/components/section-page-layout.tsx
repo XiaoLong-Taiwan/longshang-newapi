@@ -81,7 +81,7 @@ export function SectionPageLayout(props: SectionPageLayoutProps) {
   return (
     <PageFooterProvider container={footerContainer}>
       <Main className='bg-background'>
-        <div className='shrink-0 px-4 pt-5 pb-4 sm:px-6 sm:pt-7 sm:pb-5 lg:px-8'>
+        <div className='border-border/50 bg-card/35 shrink-0 border-b px-4 pt-4 pb-3 sm:px-6 sm:pt-5 sm:pb-4 lg:px-8'>
           {breadcrumb != null && (
             <div className='mb-2 sm:mb-3'>{breadcrumb}</div>
           )}

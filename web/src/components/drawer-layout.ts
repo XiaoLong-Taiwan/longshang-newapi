@@ -23,7 +23,7 @@ import { cn } from '@/lib/utils'
 
 export const sideDrawerContentClassName = (className?: string) =>
   cn(
-    'bg-background text-foreground flex h-dvh w-full flex-col gap-0 overflow-hidden rounded-l-xl p-0 shadow-xl',
+    'bg-background text-foreground flex h-dvh w-full flex-col gap-0 overflow-hidden rounded-l-lg p-0 shadow-xl',
     className
   )
 

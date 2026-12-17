@@ -29,7 +29,8 @@ export function resolveThemeRadiusPx(
   probe.style.position = 'absolute'
   probe.style.visibility = 'hidden'
 
-  document.documentElement.appendChild(probe)
+  const probeParent = document.body ?? document.documentElement
+  probeParent.appendChild(probe)
   const resolvedRadius = getComputedStyle(probe).borderTopLeftRadius
   probe.remove()
 
@@ -44,6 +45,7 @@ export function useThemeRadiusPx(
   const [radius, setRadius] = useState<number | undefined>()
 
   useEffect(() => {
+    // oxlint-disable-next-line react/set-state-in-effect
     setRadius(resolveThemeRadiusPx(cssVariable))
   }, [cssVariable, refreshKey])
 

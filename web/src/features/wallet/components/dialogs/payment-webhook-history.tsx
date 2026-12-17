@@ -48,7 +48,13 @@ type WebhookEvent = {
   }
 }
 
-export function PaymentWebhookHistory() {
+interface PaymentWebhookHistoryProps {
+  onViewOrder: (tradeNo: string) => void
+}
+
+export function PaymentWebhookHistory({
+  onViewOrder,
+}: PaymentWebhookHistoryProps) {
   const { t } = useTranslation()
   const [open, setOpen] = useState(false)
   const [page, setPage] = useState(1)
@@ -109,7 +115,23 @@ export function PaymentWebhookHistory() {
                 {
                   id: 'order',
                   header: t('Order number'),
-                  cell: (row) => row.other?.op?.params?.trade_no ?? '—',
+                  cell: (row) => {
+                    const tradeNo = row.other?.op?.params?.trade_no
+                    if (!tradeNo) return '—'
+                    return (
+                      <Button
+                        variant='link'
+                        size='sm'
+                        className='h-auto max-w-40 justify-start truncate p-0 font-mono text-xs'
+                        onClick={() => {
+                          setOpen(false)
+                          onViewOrder(tradeNo)
+                        }}
+                      >
+                        {tradeNo}
+                      </Button>
+                    )
+                  },
                 },
                 {
                   id: 'verified',

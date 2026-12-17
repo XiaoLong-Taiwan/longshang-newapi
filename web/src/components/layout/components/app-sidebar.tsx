@@ -52,7 +52,7 @@ export function AppSidebar() {
     <Sidebar collapsible={collapsible} variant={variant}>
       {view && <SidebarViewHeader view={view} />}
 
-      <SidebarContent className='gap-3 py-4'>
+      <SidebarContent className='gap-2 py-3'>
         <AnimatePresence mode='wait' initial={false}>
           <motion.div
             key={key}

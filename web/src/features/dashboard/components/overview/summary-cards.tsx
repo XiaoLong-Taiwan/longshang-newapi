@@ -253,7 +253,7 @@ export function SummaryCards() {
   })
 
   return (
-    <div className='bg-card border-border/70 overflow-hidden rounded-xl border shadow-[var(--surface-shadow)]'>
+    <div className='bg-card border-border/70 overflow-hidden rounded-lg border shadow-[var(--surface-shadow)]'>
       <div className='grid xl:grid-cols-[minmax(0,1fr)_19rem]'>
         <div className='flex flex-col gap-2.5 p-3 sm:gap-3 sm:p-5'>
           <div className='flex flex-wrap items-start justify-between gap-3'>
@@ -270,7 +270,7 @@ export function SummaryCards() {
             {items.map((it) => (
               <StaggerItem
                 key={it.key}
-                className='bg-background/60 border-border/70 rounded-xl border p-4'
+                className='bg-background/60 border-border/70 rounded-md border p-4'
               >
                 <StatCard
                   title={it.title}

@@ -185,7 +185,7 @@ export function BillingHistoryDialog({
               >
                 {t('Pending over one hour')}
               </Button>
-              <PaymentWebhookHistory />
+              <PaymentWebhookHistory onViewOrder={handleSearch} />
             </div>
           )}
           <div className='max-h-[min(54vh,520px)] overflow-y-auto pr-1'>

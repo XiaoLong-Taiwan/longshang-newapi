@@ -58,6 +58,7 @@ import {
   THEME_PRESETS,
   type ThemeFont,
   type ThemePreset,
+  type ThemeRadius,
   type ThemeScale,
 } from '@/lib/theme-customization'
 import { cn } from '@/lib/utils'
@@ -377,16 +378,49 @@ function FontConfig() {
 
 function RadiusConfig() {
   const { t } = useTranslation()
+  const { defaults, customization, setRadius } = useThemeCustomization()
+  const radiusOptions: {
+    value: ThemeRadius
+    label: string
+    preview: string
+  }[] = [
+    { value: 'default', label: t('Default'), preview: '10px' },
+    { value: 'none', label: t('None'), preview: '0px' },
+    { value: 'sm', label: t('Small'), preview: '6px' },
+    { value: 'md', label: t('Medium'), preview: '10px' },
+    { value: 'lg', label: t('Large'), preview: '14px' },
+    { value: 'xl', label: t('Super Large'), preview: '18px' },
+  ]
   return (
     <div>
-      <SectionTitle title={t('Border radius')} />
-      <div className='bg-muted text-foreground inline-flex items-center gap-3 rounded-lg border px-4 py-3'>
-        <span
-          aria-hidden='true'
-          className='size-5 rounded-tl-lg border-t-2 border-l-2 border-current'
-        />
-        <span className='text-sm font-medium'>18px</span>
-      </div>
+      <SectionTitle
+        title={t('Border radius')}
+        showReset={customization.radius !== defaults.radius}
+        onReset={() => setRadius(defaults.radius)}
+      />
+      <Radio
+        value={customization.radius}
+        onValueChange={(value) => setRadius(value as ThemeRadius)}
+        className='grid w-full grid-cols-3 gap-3 sm:grid-cols-6'
+        aria-label={t('Select border radius')}
+      >
+        {radiusOptions.map((option) => (
+          <Item
+            key={option.value}
+            value={option.value}
+            className='group text-center outline-none'
+          >
+            <span
+              aria-hidden='true'
+              className='bg-muted group-data-checked:border-primary mx-auto block size-9 border-2 border-current transition group-data-checked:shadow-md'
+              style={{ borderRadius: option.preview }}
+            />
+            <span className='mt-1 block truncate text-[11px]'>
+              {option.label}
+            </span>
+          </Item>
+        ))}
+      </Radio>
     </div>
   )
 }
