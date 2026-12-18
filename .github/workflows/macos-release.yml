@@ -1,0 +1,61 @@
+name: Build macOS release on Linux
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Existing release tag with a GitHub-built frontend package'
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  macos:
+    runs-on: ubuntu-latest
+    env:
+      GOWORK: 'off'
+      CGO_ENABLED: '0'
+      GOOS: darwin
+      GOARCH: arm64
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      GH_REPO: ${{ github.repository }}
+      RELEASE_TAG: ${{ inputs.tag }}
+    steps:
+      - name: Validate tag
+        run: |
+          if [[ ! $RELEASE_TAG =~ ^v[1-9][0-9]*.[0-9]+.[0-9]+(-(alpha|beta|rc|patch).[0-9]+)?.[0-9]+$ ]]; then
+            echo '::error::Expected a personal release tag'
+            exit 1
+          fi
+      - name: Checkout release source
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          ref: ${{ inputs.tag }}
+      - name: Download GitHub-built frontend
+        run: |
+          gh release download "$RELEASE_TAG" --pattern "new-api-web-$RELEASE_TAG.tar.gz"
+          tar -xzf "new-api-web-$RELEASE_TAG.tar.gz" -C web dist
+      - name: Set up Go
+        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        with:
+          go-version-file: go.mod
+      - name: Build macOS arm64 backend
+        run: |
+          go build -pgo="$(go list -m -f '{{.Dir}}' github.com/MoeForge/moejs)/default.pgo" -ldflags "-X github.com/QuantumNous/new-api/common.Version=$RELEASE_TAG" -o "new-api-macos-$RELEASE_TAG"
+          sha256sum "new-api-macos-$RELEASE_TAG" > checksums-macos.txt
+      - name: Upload build artifact
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: macos-build
+          if-no-files-found: error
+          path: |
+            new-api-macos-*
+            checksums-macos.txt
+            LICENSE
+            NOTICE
+            THIRD-PARTY-LICENSES.md
+      - name: Upload release files
+        run: |
+          gh release upload "$RELEASE_TAG" "new-api-macos-$RELEASE_TAG" checksums-macos.txt --clobber
