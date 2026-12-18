@@ -78,7 +78,7 @@ export function AuthLayout({ children }: AuthLayoutProps) {
           </div>
           <Button variant='link' className='mt-8 px-0' render={<Link to='/pricing' />}>{t('View Pricing')}<ArrowUpRight aria-hidden='true' className='size-4' /></Button>
         </aside>
-        <section aria-label={t('Account access')} className='auth-access-panel bg-card border-border/70 mx-auto w-full max-w-[500px] rounded-[18px] border px-6 py-8 shadow-[var(--surface-shadow)] sm:p-10 [&_button[type=submit]]:min-h-14 [&_button[type=submit]]:rounded-[18px] [&_input[data-slot=input]]:h-14 [&_input[data-slot=input]]:rounded-[18px] [&_input[data-slot=input]]:px-4 [&_input[data-slot=input]]:text-base'>
+        <section aria-label={t('Account access')} className='auth-access-panel bg-card border-border/70 mx-auto w-full max-w-[500px] rounded-[18px] border px-6 py-8 shadow-[var(--surface-shadow)] sm:p-10'>
           {children}
         </section>
       </main>

@@ -147,7 +147,7 @@ export function ResetPasswordConfirm({
           {newPassword && (
             <div className='space-y-2'>
               <Label htmlFor='password'>{t('New password')}</Label>
-              <div className='flex gap-2'>
+              <div className='auth-verification-controls'>
                 <Input
                   id='password'
                   value={newPassword}
@@ -156,8 +156,9 @@ export function ResetPasswordConfirm({
                 />
                 <Button
                   type='button'
-                  size='icon'
                   variant='outline'
+                  className='auth-control'
+                  aria-label={t('Copy')}
                   onClick={handleCopy}
                 >
                   {copied ? (
@@ -174,7 +175,7 @@ export function ResetPasswordConfirm({
           )}
 
           <Button
-            className='w-full'
+            className='auth-control w-full'
             onClick={
               newPassword
                 ? () => navigate({ to: '/sign-in', replace: true })

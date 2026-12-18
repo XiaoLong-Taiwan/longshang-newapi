@@ -1,0 +1,71 @@
+/*
+Copyright (C) 2023-2026 QuantumNous
+
+This program is free software: you can redistribute it and/or modify
+it under the terms of the GNU Affero General Public License as
+published by the Free Software Foundation, either version 3 of the
+License, or (at your option) any later version.
+
+This program is distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+GNU Affero General Public License for more details.
+
+You should have received a copy of the GNU Affero General Public License
+along with this program. If not, see <https://www.gnu.org/licenses/>.
+
+For commercial licensing, please contact support@quantumnous.com
+*/
+/* FormControl replaces data-slot, so match the shared input by element and
+   exclude checkbox, hidden and segmented OTP inputs. */
+.auth-access-panel
+  input:not([type='checkbox']):not([type='hidden']):not(
+    [data-slot='input-otp']
+  ),
+.auth-access-panel .auth-control {
+  box-sizing: border-box;
+  width: 100%;
+  height: 56px;
+  min-height: 56px;
+  border-radius: 18px;
+}
+
+.auth-access-panel
+  input:not([type='checkbox']):not([type='hidden']):not(
+    [data-slot='input-otp']
+  ) {
+  padding-inline: 16px;
+  font-size: 16px;
+}
+
+.auth-access-panel [data-slot='password-input'] {
+  width: 100%;
+  min-width: 0;
+  border-radius: 18px;
+}
+
+.auth-access-panel [data-slot='password-input'] input {
+  padding-inline-end: 56px;
+}
+
+.auth-access-panel [data-slot='password-input'] button {
+  inset-inline-end: 6px;
+  width: 44px;
+  height: 44px;
+  border-radius: 18px;
+}
+
+.auth-access-panel .auth-control {
+  padding-inline: 16px;
+  gap: 8px;
+  font-size: 16px;
+  line-height: 24px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.auth-access-panel .auth-verification-controls {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+}

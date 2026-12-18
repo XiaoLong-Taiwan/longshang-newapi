@@ -104,7 +104,7 @@ export function SignUpForm({
     name: 'confirmPassword',
   })
 
-  const emailValue = form.watch('email')
+  const emailValue = useWatch({ control: form.control, name: 'email' })
   const registrationEnabled =
     status?.register_enabled ?? status?.data?.register_enabled ?? true
   const passwordRegisterEnabled =
@@ -138,6 +138,8 @@ export function SignUpForm({
 
   useEffect(() => {
     if (requiresLegalConsent) {
+      // Legal consent resets when asynchronously loaded policy settings change.
+      // eslint-disable-next-line react/set-state-in-effect
       setAgreedToLegal(false)
     } else {
       setAgreedToLegal(true)
@@ -360,28 +362,33 @@ export function SignUpForm({
             />
 
             {/* Verification Code Field */}
-            <div className='flex items-end gap-2'>
-              <div className='flex-1'>
+            <div className='grid gap-2'>
+              <Label htmlFor='verification-code'>
+                {t('Verification code')}
+              </Label>
+              <div className='auth-verification-controls'>
                 <Input
+                  id='verification-code'
                   placeholder={t('Verification code')}
                   value={verificationCode}
                   onChange={(e) => setVerificationCode(e.target.value)}
                 />
+                <Button
+                  variant='outline'
+                  type='button'
+                  className='auth-control'
+                  disabled={
+                    isLoading ||
+                    isSendingCode ||
+                    isActive ||
+                    !emailValue ||
+                    !turnstileReady
+                  }
+                  onClick={() => void sendCode(emailValue || '')}
+                >
+                  {verificationCodeAction}
+                </Button>
               </div>
-              <Button
-                variant='outline'
-                type='button'
-                disabled={
-                  isLoading ||
-                  isSendingCode ||
-                  isActive ||
-                  !emailValue ||
-                  !turnstileReady
-                }
-                onClick={() => void sendCode(emailValue || '')}
-              >
-                {verificationCodeAction}
-              </Button>
             </div>
           </>
         )}
@@ -425,7 +432,7 @@ export function SignUpForm({
         {passwordRegisterEnabled && (
           <Button
             type='submit'
-            className='mt-2 w-full justify-center gap-2'
+            className='auth-control mt-2 w-full justify-center gap-2'
             disabled={
               isLoading ||
               isSendingCode ||

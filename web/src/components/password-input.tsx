@@ -43,7 +43,10 @@ export function PasswordInput({
   const visibilityLabel = showPassword ? t('Hide password') : t('Show password')
 
   return (
-    <div className={cn('relative rounded-md', className)}>
+    <div
+      data-slot='password-input'
+      className={cn('relative rounded-md', className)}
+    >
       <Input
         type={showPassword ? 'text' : 'password'}
         ref={ref}
