@@ -405,8 +405,7 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
           <Button
             variant='ghost'
             size='sm'
-            className='justify-self-center @min-[22rem]/model-card:justify-self-end'
-            className='rounded-[18px]'
+            className='justify-self-center rounded-[18px] @min-[22rem]/model-card:justify-self-end'
             onClick={() => props.onClick(props.model.model_name || '')}
           >
             {t('Details')}

@@ -59,16 +59,24 @@ var accessTokenExemptRoutes = []string{
 	"POST /api/user/auth/logout",
 
 	// Payment callbacks.
+	"POST /api/paypal/webhook",
+	"GET /api/user/paypal/return",
 	"POST /api/stripe/webhook",
 	"POST /api/creem/webhook",
 	"POST /api/waffo/webhook",
 	"POST /api/waffo-pancake/webhook/:env",
 	"GET /api/user/epay/notify",
 	"POST /api/user/epay/notify",
+	"GET /api/user/epay/notify/:gateway",
+	"POST /api/user/epay/notify/:gateway",
 	"GET /api/subscription/epay/notify",
 	"POST /api/subscription/epay/notify",
 	"GET /api/subscription/epay/return",
 	"POST /api/subscription/epay/return",
+	"GET /api/subscription/epay/notify/:gateway",
+	"POST /api/subscription/epay/notify/:gateway",
+	"GET /api/subscription/epay/return/:gateway",
+	"POST /api/subscription/epay/return/:gateway",
 
 	// API key authentication (TokenAuthReadOnly).
 	"GET /api/usage/token/",
@@ -143,6 +151,23 @@ func TestAccessTokenRouteRulesCoverEveryDashboardRoute(t *testing.T) {
 		require.True(t, ok, key)
 		assert.Equal(t, "scope", rule.Kind(), key)
 		assert.Equal(t, service.AccessTokenScopeOf(permission), rule.Scope(), key)
+	}
+}
+
+func TestPayPalRoutesRequireWalletAccessTokenScopes(t *testing.T) {
+	for _, tc := range []struct {
+		route string
+		scope string
+	}{
+		{"POST /api/user/paypal/pay", "wallet:write"},
+		{"POST /api/user/paypal/amount", "wallet:read"},
+	} {
+		t.Run(tc.route, func(t *testing.T) {
+			rule, ok := middleware.AccessTokenRouteRule(tc.route)
+			require.True(t, ok)
+			assert.Equal(t, "scope", rule.Kind())
+			assert.Equal(t, tc.scope, rule.Scope())
+		})
 	}
 }
 

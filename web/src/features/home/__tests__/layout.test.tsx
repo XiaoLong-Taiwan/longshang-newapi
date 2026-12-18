@@ -34,7 +34,7 @@ import { HowItWorks } from '../components/sections/how-it-works'
 it('keeps API example tabs, method badge and panel at an 18px radius', () => {
   render(<HeroTerminalDemo />)
   for (const name of ['Chat', 'Responses', 'Claude', 'Gemini']) {
-    expect(screen.getByRole('button', { name, exact: true })).toHaveClass(
+    expect(screen.getByRole('button', { name })).toHaveClass(
       'rounded-[18px]'
     )
   }
