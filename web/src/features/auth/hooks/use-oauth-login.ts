@@ -31,7 +31,6 @@ import {
   buildDiscordOAuthUrl,
   buildOIDCOAuthUrl,
   buildLinuxDOOAuthUrl,
-  buildGoogleOAuthUrl,
 } from '../lib/oauth'
 import { rememberOAuthLoginRedirect } from '../lib/oauth-callback-mode'
 import type { SystemStatus, CustomOAuthProviderInfo } from '../types'
@@ -50,14 +49,12 @@ export function useOAuthLogin(
   const githubTimeoutRef = useRef<NodeJS.Timeout | null>(null)
 
   useEffect(() => {
-    setGithubButtonText(t('Continue with GitHub'))
-
     return () => {
       if (githubTimeoutRef.current) {
         clearTimeout(githubTimeoutRef.current)
       }
     }
-  }, [t])
+  }, [])
 
   const resetSession = async () => {
     const response = await logout()
@@ -177,12 +174,11 @@ export function useOAuthLogin(
     try {
       await resetSession()
       const authorization = await createOAuthAuthorization('google', 'login')
+      if (!authorization.authorizationUrl) {
+        throw new AuthOperationError('Failed to initialize OAuth')
+      }
       rememberOAuthLoginRedirect(authorization.state, redirectTo)
-      window.open(
-        authorization.authorizationUrl ||
-          buildGoogleOAuthUrl(status.google_client_id, authorization.state),
-        '_self'
-      )
+      window.open(authorization.authorizationUrl, '_self')
     } catch (error) {
       handleServerError(AuthOperationError.from(error, t('Failed to start Google login')))
     } finally {
@@ -249,7 +245,7 @@ export function useOAuthLogin(
 
   return {
     isLoading,
-    githubButtonText,
+    githubButtonText: githubButtonText || t('Continue with GitHub'),
     githubButtonDisabled,
     handleGitHubLogin,
     handleDiscordLogin,

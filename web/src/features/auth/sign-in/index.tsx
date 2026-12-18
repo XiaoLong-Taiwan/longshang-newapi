@@ -16,6 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import { LogIn } from 'lucide-react'
 import { Link, useSearch } from '@tanstack/react-router'
 import { useTranslation } from 'react-i18next'
 
@@ -34,7 +35,8 @@ export function SignIn() {
     <AuthLayout>
       <div className='w-full space-y-6'>
         <div className='space-y-2'>
-          <h2 className='text-left text-2xl font-semibold tracking-tight'>
+          <div className='bg-primary/10 text-primary mb-5 flex size-12 items-center justify-center rounded-[18px]'><LogIn aria-hidden='true' className='size-5' /></div>
+          <h2 className='text-left text-3xl font-semibold tracking-tight'>
             {t('Sign in')}
           </h2>
           {!status?.self_use_mode_enabled &&

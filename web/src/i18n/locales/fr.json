@@ -7939,11 +7939,12 @@
     "Zhipu": "Zhipu",
     "Zhipu GLM": "Zhipu GLM",
     "Zhipu V4": "Zhipu V4",
-    "Zoom": "Zoom"
-  },
-  "Continue with Google": "Continuer avec Google",
-  "Enable Google OAuth": "Activer Google OAuth",
-  "Allow users to sign in with Google": "Autoriser la connexion avec Google",
-  "Google OAuth Client ID": "ID client Google OAuth",
-  "Google OAuth Client Secret": "Secret client Google OAuth"
+    "Zoom": "Zoom",
+    "Continue with Google": "Continuer avec Google",
+    "Enable Google OAuth": "Activer Google OAuth",
+    "Allow users to sign in with Google": "Autoriser la connexion avec Google",
+    "Google OAuth Client ID": "ID client Google OAuth",
+    "Google OAuth Client Secret": "Secret client Google OAuth",
+    "Account access": "Accès au compte"
+  }
 }

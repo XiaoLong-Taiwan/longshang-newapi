@@ -16,11 +16,13 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import { ArrowUpRight, Code2, Layers3, ShieldCheck } from 'lucide-react'
 import { Link } from '@tanstack/react-router'
 import { useTranslation } from 'react-i18next'
 
 import { LanguageSwitcher } from '@/components/language-switcher'
 import { ThemeSwitch } from '@/components/theme-switch'
+import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import { useSystemConfig } from '@/hooks/use-system-config'
 
@@ -33,7 +35,8 @@ export function AuthLayout({ children }: AuthLayoutProps) {
   const { systemName, logo, loading } = useSystemConfig()
 
   return (
-    <div className='public-page-glow relative flex min-h-svh max-w-none flex-col bg-[radial-gradient(circle_at_top,hsl(var(--primary)/.12),transparent_42%)] px-4'>
+    <div className='relative isolate flex min-h-svh flex-col bg-background px-4 sm:px-8'>
+      <div aria-hidden='true' className='pointer-events-none absolute inset-0 -z-10 bg-[radial-gradient(ellipse_at_top_left,color-mix(in_srgb,var(--primary)_9%,transparent),transparent_60%)]' />
       <header className='mx-auto flex w-full max-w-7xl items-center justify-between gap-3 pt-[max(1rem,env(safe-area-inset-top))] sm:pt-6'>
         <Link
           to='/'
@@ -61,10 +64,23 @@ export function AuthLayout({ children }: AuthLayoutProps) {
           <ThemeSwitch />
         </div>
       </header>
-      <main className='flex flex-1 items-center justify-center py-8 pb-[max(2rem,env(safe-area-inset-bottom))] sm:py-12'>
-        <div className='bg-card/95 border-border/70 flex w-full max-w-[480px] flex-col justify-center space-y-4 rounded-[18px] border px-5 py-8 shadow-[var(--surface-shadow),0_24px_80px_hsl(var(--primary)/.08)] backdrop-blur sm:p-10 [&_button[type=submit]]:min-h-12 [&_input]:min-h-12 [&_input]:rounded-[18px]'>
+      <main className='mx-auto grid w-full max-w-6xl flex-1 items-center gap-14 py-10 pb-[max(2.5rem,env(safe-area-inset-bottom))] lg:grid-cols-[1.05fr_1fr] lg:py-16'>
+        <aside className='hidden min-w-0 lg:block'>
+          <p className='text-primary mb-6 text-sm font-medium'>{t('AI Application Infrastructure Foundation')}</p>
+          <h1 className='max-w-lg text-5xl leading-[1.15] font-semibold tracking-tight'>
+            {t('Unified API Gateway for')}<br /><span className='text-primary'>{t('Vast Range of AI Models')}</span>
+          </h1>
+          <p className='text-muted-foreground mt-6 max-w-md text-base leading-8'>{t('Access a vast selection of models via a standard, unified API protocol. Power AI applications, manage digital assets, and connect the Future.')}</p>
+          <div className='mt-10 space-y-5'>
+            <div className='flex items-center gap-4'><div className='bg-primary/10 text-primary flex size-12 shrink-0 items-center justify-center rounded-[18px]'><Layers3 aria-hidden='true' className='size-5' /></div><p className='text-sm font-medium'>{t('Multi-protocol Compatible')}</p></div>
+            <div className='flex items-center gap-4'><div className='bg-primary/10 text-primary flex size-12 shrink-0 items-center justify-center rounded-[18px]'><ShieldCheck aria-hidden='true' className='size-5' /></div><p className='text-sm font-medium'>{t('Secure & Reliable')}</p></div>
+            <div className='flex items-center gap-4'><div className='bg-primary/10 text-primary flex size-12 shrink-0 items-center justify-center rounded-[18px]'><Code2 aria-hidden='true' className='size-5' /></div><p className='text-sm font-medium'>{t('Developer Friendly')}</p></div>
+          </div>
+          <Button variant='link' className='mt-8 px-0' render={<Link to='/pricing' />}>{t('View Pricing')}<ArrowUpRight aria-hidden='true' className='size-4' /></Button>
+        </aside>
+        <section aria-label={t('Account access')} className='auth-access-panel bg-card border-border/70 mx-auto w-full max-w-[500px] rounded-[18px] border px-6 py-8 shadow-[var(--surface-shadow)] sm:p-10 [&_button[type=submit]]:min-h-14 [&_button[type=submit]]:rounded-[18px] [&_input[data-slot=input]]:h-14 [&_input[data-slot=input]]:rounded-[18px] [&_input[data-slot=input]]:px-4 [&_input[data-slot=input]]:text-base'>
           {children}
-        </div>
+        </section>
       </main>
     </div>
   )

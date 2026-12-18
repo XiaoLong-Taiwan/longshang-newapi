@@ -18,7 +18,7 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { CherryStudio } from '@lobehub/icons'
 import { Link } from '@tanstack/react-router'
-import { ArrowRight, BookOpen, Check, Sparkles } from 'lucide-react'
+import { ArrowRight, BookOpen } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 
 import { Button } from '@/components/ui/button'
@@ -48,10 +48,7 @@ export function Hero(props: HeroProps) {
       <div aria-hidden='true' className='bg-primary/10 pointer-events-none absolute -top-32 left-1/2 size-[32rem] -translate-x-1/2 rounded-full blur-3xl' />
       <div className='mx-auto grid max-w-6xl items-center gap-12 lg:grid-cols-[1.05fr_.95fr] lg:gap-16'>
         <div className='min-w-0'>
-          <div className='border-primary/20 bg-primary/5 text-primary mb-6 inline-flex items-center gap-2 rounded-full border px-3 py-1.5 text-xs font-medium'>
-            <Sparkles aria-hidden='true' className='size-3.5' />
-            {t('AI Application Infrastructure Foundation')}
-          </div>
+          <p className='text-primary mb-6 text-sm font-medium'>{t('AI Application Infrastructure Foundation')}</p>
           <h1 className='text-[clamp(2.5rem,5vw,4.5rem)] leading-[1.05] font-semibold tracking-[-0.04em] [text-wrap:balance]'>
             {t('Unified API Gateway for')}
             <br />
@@ -135,11 +132,6 @@ export function Hero(props: HeroProps) {
           </div>
         </div>
         <div className='relative min-w-0'>
-          <div className='border-border/60 bg-card/80 absolute -top-4 right-4 z-10 flex items-center gap-2 rounded-[18px] border px-3 py-2 text-xs shadow-lg backdrop-blur sm:right-8'>
-            <span className='bg-primary size-2 rounded-full' />
-            <span className='text-muted-foreground'>{t('All systems operational')}</span>
-            <Check aria-hidden='true' className='text-primary size-3.5' />
-          </div>
           <HeroTerminalDemo />
         </div>
       </div>

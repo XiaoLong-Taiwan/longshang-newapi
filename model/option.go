@@ -138,9 +138,6 @@ func InitOptionMap() {
 	common.OptionMap["PayMethods"] = operation_setting.PayMethods2JsonString()
 	common.OptionMap["GitHubClientId"] = ""
 	common.OptionMap["GitHubClientSecret"] = ""
-	common.OptionMap["google.enabled"] = strconv.FormatBool(system_setting.GetGoogleSettings().Enabled)
-	common.OptionMap["google.client_id"] = system_setting.GetGoogleSettings().ClientId
-	common.OptionMap["google.client_secret"] = system_setting.GetGoogleSettings().ClientSecret
 	common.OptionMap["TelegramBotToken"] = ""
 	common.OptionMap["TelegramBotName"] = ""
 	common.OptionMap["WeChatServerAddress"] = ""

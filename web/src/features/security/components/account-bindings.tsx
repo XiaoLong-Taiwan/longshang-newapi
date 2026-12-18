@@ -27,6 +27,7 @@ import {
   IconLinuxDo,
   IconDiscord,
 } from '@/assets/brand-icons'
+import { Google } from '@lobehub/icons'
 import { ConfirmDialog } from '@/components/confirm-dialog'
 import { StatusBadge } from '@/components/status-badge'
 import { Button } from '@/components/ui/button'
@@ -275,6 +276,15 @@ export function AccountBindings({ profile, onUpdate }: AccountBindingsProps) {
       ),
       isEnabled: status?.discord_oauth || false,
       onBind: () => void startOAuthBinding('discord'),
+    },
+    {
+      id: 'google',
+      label: 'Google',
+      icon: Google.Color,
+      value: profile.google_id,
+      isBound: Boolean(profile.google_id),
+      isEnabled: status.google_oauth || false,
+      onBind: () => void startOAuthBinding('google'),
     },
     {
       id: 'oidc',

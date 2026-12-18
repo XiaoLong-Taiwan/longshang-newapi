@@ -372,6 +372,14 @@ export function OAuthSection(props: OAuthSectionProps) {
       Object.keys(normalized) as Array<keyof FlatOAuthDefaults>
     ).filter((key) => normalized[key] !== baselineRef.current[key])
 
+    if (normalized['google.enabled']) {
+      const enableIndex = changedKeys.indexOf('google.enabled')
+      if (enableIndex >= 0) {
+        changedKeys.splice(enableIndex, 1)
+        changedKeys.push('google.enabled')
+      }
+    }
+
     if (changedKeys.length === 0) {
       toast.info(t('No changes to save'))
       return
@@ -410,7 +418,7 @@ export function OAuthSection(props: OAuthSectionProps) {
             <FormDirtyIndicator isDirty={form.formState.isDirty} />
 
             <Tabs value={activeTab} onValueChange={setActiveTab}>
-              <TabsList className='grid w-full grid-cols-7'>
+              <TabsList className='flex h-auto w-full flex-wrap justify-start gap-1'>
                 <TabsTrigger value='github'>{t('GitHub')}</TabsTrigger>
                 <TabsTrigger value='discord'>{t('Discord')}</TabsTrigger>
                 <TabsTrigger value='google'>{t('Google')}</TabsTrigger>

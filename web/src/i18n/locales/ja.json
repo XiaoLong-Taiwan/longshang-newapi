@@ -7939,11 +7939,12 @@
     "Zhipu": "Zhipu",
     "Zhipu GLM": "Zhipu GLM",
     "Zhipu V4": "Zhipu V 4",
-    "Zoom": "ズーム"
-  },
-  "Continue with Google": "Google で続行",
-  "Enable Google OAuth": "Google OAuth を有効化",
-  "Allow users to sign in with Google": "Google でのログインを許可",
-  "Google OAuth Client ID": "Google OAuth クライアント ID",
-  "Google OAuth Client Secret": "Google OAuth クライアントシークレット"
+    "Zoom": "ズーム",
+    "Continue with Google": "Google で続行",
+    "Enable Google OAuth": "Google OAuth を有効化",
+    "Allow users to sign in with Google": "Google でのログインを許可",
+    "Google OAuth Client ID": "Google OAuth クライアント ID",
+    "Google OAuth Client Secret": "Google OAuth クライアントシークレット",
+    "Account access": "アカウントアクセス"
+  }
 }

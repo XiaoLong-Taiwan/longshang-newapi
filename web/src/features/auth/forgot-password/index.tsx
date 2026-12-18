@@ -16,6 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import { KeyRound } from 'lucide-react'
 import { Link } from '@tanstack/react-router'
 import { useTranslation } from 'react-i18next'
 
@@ -39,7 +40,8 @@ export function ForgotPassword() {
     <AuthLayout>
       <div className='w-full space-y-6'>
         <div className='space-y-3'>
-          <h2 className='text-left text-2xl font-semibold tracking-tight'>
+          <div className='bg-primary/10 text-primary mb-5 flex size-12 items-center justify-center rounded-[18px]'><KeyRound aria-hidden='true' className='size-5' /></div>
+          <h2 className='text-left text-3xl font-semibold tracking-tight'>
             {t('Forgot password')}
           </h2>
           <p className='text-muted-foreground text-left text-sm leading-relaxed'>

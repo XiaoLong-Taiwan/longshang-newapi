@@ -177,7 +177,7 @@ export function OAuthProviders({
               type='button'
               disabled={disabled || isLoading || extraDisabled}
               onClick={onClick}
-              className='h-11 w-full justify-center gap-2 rounded-lg'
+              className='h-12 w-full justify-center gap-2 rounded-[18px]'
             >
               {icon}
               {label}

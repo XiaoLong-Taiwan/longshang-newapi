@@ -211,7 +211,7 @@ export function HeroTerminalDemo(props: HeroTerminalDemoProps) {
     <div className={cn('mx-auto w-full max-w-2xl', props.className)}>
       <div
         className={cn(
-          'overflow-hidden rounded-2xl border backdrop-blur-sm',
+          'overflow-hidden rounded-[18px] border backdrop-blur-sm',
           'border-border/70 bg-card shadow-[var(--surface-shadow)]',
           'text-card-foreground'
         )}

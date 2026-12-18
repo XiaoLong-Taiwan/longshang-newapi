@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
@@ -33,12 +34,12 @@ type GoogleOAuthFlow struct {
 
 func NewGoogleOAuthFlow() (*GoogleOAuthFlow, error) {
 	settings := system_setting.GetGoogleSettings()
-	if !settings.Enabled || strings.TrimSpace(settings.ClientId) == "" || strings.TrimSpace(settings.ClientSecret) == "" {
+	if HasCustomProviderConflict("google") || !settings.Enabled || strings.TrimSpace(settings.ClientId) == "" || strings.TrimSpace(settings.ClientSecret) == "" {
 		return nil, ErrGoogleOAuthNotConfigured
 	}
 	redirectURI := strings.TrimRight(system_setting.ServerAddress, "/") + "/oauth/google"
 	parsed, err := url.Parse(redirectURI)
-	if err != nil || parsed.Host == "" || (parsed.Scheme != "https" && parsed.Scheme != "http") {
+	if err != nil || parsed.Host == "" || parsed.User != nil || parsed.RawQuery != "" || parsed.Fragment != "" || (parsed.Scheme != "https" && !(parsed.Scheme == "http" && (parsed.Hostname() == "localhost" || parsed.Hostname() == "127.0.0.1" || parsed.Hostname() == "::1"))) {
 		return nil, ErrGoogleOAuthNotConfigured
 	}
 	nonceBytes := make([]byte, 24)
@@ -54,25 +55,25 @@ func (flow *GoogleOAuthFlow) AuthorizationURL(state string) string {
 }
 
 func init() {
-	Register("google", &GoogleProvider{})
+	Register("google", NewGoogleProvider(&http.Client{Timeout: 10 * time.Second}))
 }
 
 // GoogleProvider implements Google's OpenID Connect authorization-code flow.
 // Google has its own identity column so its subject namespace cannot collide
 // with a separately configured OIDC provider.
-type GoogleProvider struct{ keys oidc.KeySet }
+type GoogleProvider struct {
+	client *http.Client
+	keys   oidc.KeySet
+}
 
-func (p *GoogleProvider) keySet() oidc.KeySet {
-	if p.keys != nil {
-		return p.keys
-	}
-	return oidc.NewRemoteKeySet(context.Background(), "https://www.googleapis.com/oauth2/v3/certs")
+func NewGoogleProvider(client *http.Client) *GoogleProvider {
+	return &GoogleProvider{client: client, keys: oidc.NewRemoteKeySet(oidc.ClientContext(context.Background(), client), "https://www.googleapis.com/oauth2/v3/certs")}
 }
 
 func (p *GoogleProvider) GetName() string { return "Google" }
 func (p *GoogleProvider) IsEnabled() bool {
 	settings := system_setting.GetGoogleSettings()
-	return settings.Enabled && settings.ClientId != "" && settings.ClientSecret != ""
+	return !HasCustomProviderConflict("google") && settings.Enabled && strings.TrimSpace(settings.ClientId) != "" && strings.TrimSpace(settings.ClientSecret) != ""
 }
 func (p *GoogleProvider) ExchangeToken(ctx context.Context, code string, c *gin.Context) (*OAuthToken, error) {
 	if code == "" {
@@ -81,11 +82,11 @@ func (p *GoogleProvider) ExchangeToken(ctx context.Context, code string, c *gin.
 	settings := system_setting.GetGoogleSettings()
 	value, ok := c.Get(GoogleOAuthFlowContextKey)
 	flow, valid := value.(*GoogleOAuthFlow)
-	if !ok || !valid || flow == nil || flow.CodeVerifier == "" || flow.ClientID != strings.TrimSpace(settings.ClientId) {
+	if !p.IsEnabled() || !ok || !valid || flow == nil || flow.CodeVerifier == "" || flow.Nonce == "" || flow.ClientID != strings.TrimSpace(settings.ClientId) || flow.RedirectURI != strings.TrimRight(system_setting.ServerAddress, "/")+"/oauth/google" {
 		return nil, ErrGoogleOAuthFailed
 	}
 	values := url.Values{}
-	values.Set("client_id", settings.ClientId)
+	values.Set("client_id", flow.ClientID)
 	values.Set("client_secret", settings.ClientSecret)
 	values.Set("code", code)
 	values.Set("grant_type", "authorization_code")
@@ -96,7 +97,7 @@ func (p *GoogleProvider) ExchangeToken(ctx context.Context, code string, c *gin.
 		return nil, err
 	}
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	res, err := (&http.Client{Timeout: 10 * time.Second}).Do(req)
+	res, err := p.client.Do(req)
 	if err != nil {
 		return nil, NewOAuthErrorWithRaw(common.NewMessage(msgConnectFailed, map[string]any{"provider": "Google"}), err.Error())
 	}
@@ -119,23 +120,28 @@ func (p *GoogleProvider) ExchangeToken(ctx context.Context, code string, c *gin.
 	return &OAuthToken{AccessToken: response.AccessToken, TokenType: response.TokenType, IDToken: response.IDToken, ExpiresIn: response.ExpiresIn, ClientID: flow.ClientID, Nonce: flow.Nonce}, nil
 }
 func (p *GoogleProvider) GetUserInfo(ctx context.Context, token *OAuthToken) (*OAuthUser, error) {
-	if token == nil || token.IDToken == "" || token.ClientID == "" {
+	if !p.IsEnabled() || token == nil || token.IDToken == "" || token.Nonce == "" || token.ClientID != strings.TrimSpace(system_setting.GetGoogleSettings().ClientId) {
 		return nil, ErrGoogleOAuthFailed
 	}
-	verifier := oidc.NewVerifier("https://accounts.google.com", p.keySet(), &oidc.Config{ClientID: token.ClientID, SupportedSigningAlgs: []string{oidc.RS256}})
+	verifier := oidc.NewVerifier("https://accounts.google.com", p.keys, &oidc.Config{ClientID: token.ClientID, SupportedSigningAlgs: []string{oidc.RS256}})
 	verified, err := verifier.Verify(ctx, token.IDToken)
 	if err != nil {
 		return nil, ErrGoogleOAuthFailed
 	}
+	var rawClaims json.RawMessage
+	if err := verified.Claims(&rawClaims); err != nil {
+		return nil, ErrGoogleOAuthFailed
+	}
 	var claims map[string]any
-	if err := verified.Claims(&claims); err != nil {
+	if err := common.Unmarshal(rawClaims, &claims); err != nil {
 		return nil, ErrGoogleOAuthFailed
 	}
 	subject, _ := claims["sub"].(string)
 	email, _ := claims["email"].(string)
 	emailVerified, _ := claims["email_verified"].(bool)
 	nonce, _ := claims["nonce"].(string)
-	if subject == "" || email == "" || !emailVerified || nonce != token.Nonce {
+	authorizedParty, _ := claims["azp"].(string)
+	if subject == "" || len(subject) > 128 || email == "" || !emailVerified || nonce != token.Nonce || (authorizedParty != "" && authorizedParty != token.ClientID) || (len(verified.Audience) > 1 && authorizedParty != token.ClientID) {
 		return nil, ErrGoogleOAuthFailed
 	}
 	name, _ := claims["name"].(string)

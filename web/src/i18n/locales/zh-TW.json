@@ -7939,11 +7939,12 @@
     "Zhipu": "智譜",
     "Zhipu GLM": "智譜GLM",
     "Zhipu V4": "智譜 V4",
-    "Zoom": "縮放"
-  },
-  "Continue with Google": "使用 Google 繼續",
-  "Enable Google OAuth": "啟用 Google OAuth",
-  "Allow users to sign in with Google": "允許使用者使用 Google 登入",
-  "Google OAuth Client ID": "Google OAuth 用戶端 ID",
-  "Google OAuth Client Secret": "Google OAuth 用戶端密鑰"
+    "Zoom": "縮放",
+    "Continue with Google": "使用 Google 繼續",
+    "Enable Google OAuth": "啟用 Google OAuth",
+    "Allow users to sign in with Google": "允許使用者使用 Google 登入",
+    "Google OAuth Client ID": "Google OAuth 用戶端 ID",
+    "Google OAuth Client Secret": "Google OAuth 用戶端密鑰",
+    "Account access": "帳戶登入"
+  }
 }

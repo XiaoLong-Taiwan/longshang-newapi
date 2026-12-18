@@ -1,8 +1,11 @@
 package controller
 
 import (
+	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"slices"
 	"strconv"
@@ -146,6 +149,9 @@ func GenerateOAuthCode(c *gin.Context) {
 	}
 	if flowPayload.Google != nil {
 		data["authorization_url"] = flowPayload.Google.AuthorizationURL(state)
+		cookieName := fmt.Sprintf("google_oauth_%x", sha256.Sum256([]byte(state)))
+		c.SetSameSite(http.SameSiteLaxMode)
+		c.SetCookie(cookieName, flowPayload.Google.Nonce, int(oauthAuthFlowTTL.Seconds()), "/api/oauth/google", "", strings.HasPrefix(flowPayload.Google.RedirectURI, "https://"), true)
 	}
 	c.JSON(http.StatusOK, gin.H{
 		"success": true,
@@ -245,6 +251,12 @@ func HandleOAuth(c *gin.Context) {
 			writeSecurityOperationError(c, model.ErrAuthFlowInvalid)
 			return
 		}
+		cookieName := fmt.Sprintf("google_oauth_%x", sha256.Sum256([]byte(state)))
+		binding, err := c.Cookie(cookieName)
+		if err != nil || subtle.ConstantTimeCompare([]byte(binding), []byte(googlePayload.Google.Nonce)) != 1 {
+			writeAccountStatusError(c, http.StatusForbidden, "State parameter is empty or mismatched")
+			return
+		}
 		c.Set(oauth.GoogleOAuthFlowContextKey, googlePayload.Google)
 	}
 	if !provider.IsEnabled() {
@@ -273,7 +285,7 @@ func HandleOAuth(c *gin.Context) {
 	code := c.Query("code")
 	token, err := provider.ExchangeToken(c.Request.Context(), code, c)
 	if err != nil {
-		if providerName == "telegram" {
+		if providerName == "telegram" || providerName == "google" {
 			writeSecurityOperationError(c, err)
 			return
 		}
@@ -284,7 +296,7 @@ func HandleOAuth(c *gin.Context) {
 	// 6. Get user info
 	oauthUser, err := provider.GetUserInfo(c.Request.Context(), token)
 	if err != nil {
-		if providerName == "telegram" {
+		if providerName == "telegram" || providerName == "google" {
 			writeSecurityOperationError(c, err)
 			return
 		}
@@ -396,6 +408,11 @@ func handleOAuthBind(c *gin.Context, providerName string, provider oauth.Provide
 		}
 		if custom, ok := provider.(*oauth.GenericOAuthProvider); ok {
 			return model.UpdateUserOAuthBindingForSessionWithTx(tx, identity, custom.GetProviderId(), oauthUser.ProviderUserID)
+		}
+		if providerName == "google" {
+			if err := model.ClaimExternalIdentityWithTx(tx, "google", oauthUser.ProviderUserID, identity.UserID); err != nil {
+				return err
+			}
 		}
 		return model.UpdateUserBindColumnForSessionWithTx(tx, identity, provider.ProviderUserIDColumn(), oauthUser.ProviderUserID)
 	})
@@ -574,6 +591,11 @@ func findOrCreateOAuthUser(c *gin.Context, provider oauth.Provider, oauthUser *o
 			}
 
 			// Set the provider user ID on the user model and update
+			if provider.ProviderUserIDColumn() == "google_id" {
+				if err := model.ClaimExternalIdentityWithTx(tx, "google", oauthUser.ProviderUserID, user.Id); err != nil {
+					return err
+				}
+			}
 			provider.SetProviderUserID(user, oauthUser.ProviderUserID)
 			if err := tx.Model(user).Updates(map[string]any{
 				"github_id":   user.GitHubId,
