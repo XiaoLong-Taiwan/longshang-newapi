@@ -36,7 +36,6 @@ import { ForgotPassword } from '../forgot-password'
 import { UserAuthForm } from '../sign-in/components/user-auth-form'
 import { SignUp } from '../sign-up'
 
-
 const styles = document.createElement('style')
 beforeAll(() => {
   styles.textContent = readFileSync('src/styles/auth-controls.css', 'utf8')
@@ -85,23 +84,26 @@ it.each([
       ...panel.getAllByRole('textbox'),
       panel.getByRole('button', { name: action }),
     ]
-    if (page !== ForgotPassword)
-      {controls.push(
+    if (page !== ForgotPassword) {
+      controls.push(
         panel.getByLabelText('Password', { exact: true }),
         panel.getByRole('button', { name: /Continue with Google/ }),
         panel.getByRole('button', { name: /Continue with GitHub/ })
-      )}
-    if (page === LoginPage)
-      {controls.push(panel.getByRole('button', { name: 'Sign in with Passkey' }))}
-    if (page === SignUp)
-      {controls.push(
+      )
+    }
+    if (page === LoginPage) {
+      controls.push(panel.getByRole('button', { name: 'Sign in with Passkey' }))
+    }
+    if (page === SignUp) {
+      controls.push(
         panel.getByLabelText('Confirm password', { exact: true }),
         panel.getByRole('button', { name: 'Send code' })
-      )}
+      )
+    }
     for (const control of controls) {
       const style = getComputedStyle(control)
       expect(style.width).toBe('100%')
-      expect(style.height).toBe('56px')
+      expect(style.height).toBe('50px')
       expect(style.borderRadius).toBe('18px')
     }
   }
@@ -128,7 +130,7 @@ it('keeps a compact password visibility action inside the full-width field after
   expect(getComputedStyle(toggle).height).toBe('44px')
   await user.click(toggle)
   expect(password).toHaveAttribute('type', 'text')
-  expect(getComputedStyle(password).height).toBe('56px')
+  expect(getComputedStyle(password).height).toBe('50px')
   expect(getComputedStyle(password).paddingInlineEnd).toBe('56px')
   expect(panel.getByRole('button', { name: 'Hide password' })).toBeVisible()
 })

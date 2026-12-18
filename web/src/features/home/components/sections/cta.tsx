@@ -38,7 +38,7 @@ export function CTA(props: CTAProps) {
   return (
     <section className='relative z-10 overflow-hidden px-4 pt-2 pb-16 sm:px-6 md:pb-24'>
       <AnimateInView
-        className='mx-auto max-w-6xl rounded-[18px] border border-primary/15 bg-primary/5 px-6 py-12 text-center sm:py-16'
+        className='border-primary/15 bg-primary/5 mx-auto max-w-6xl rounded-[18px] border px-6 py-12 text-center sm:py-16'
         animation='scale-in'
       >
         <h2 className='text-2xl leading-tight font-bold tracking-tight md:text-4xl'>
@@ -48,11 +48,14 @@ export function CTA(props: CTAProps) {
         </h2>
         <p className='text-muted-foreground/80 mx-auto mt-5 max-w-md text-sm leading-relaxed md:text-base'>
           {t(
-            'Deploy your own gateway and start routing requests through your configured upstream services.'
+            'Access Claude, ChatGPT, Gemini and DeepSeek through compatible API routes.'
           )}
         </p>
         <div className='mt-8 flex items-center justify-center gap-3'>
-          <Button className='group h-12 rounded-[18px] px-6' render={<Link to='/sign-up' />}>
+          <Button
+            className='group h-12 rounded-[18px] px-6'
+            render={<Link to='/sign-up' />}
+          >
             {t('Get Started')}
             <ArrowRight className='ml-1 size-3.5 transition-transform duration-200 group-hover:translate-x-0.5' />
           </Button>

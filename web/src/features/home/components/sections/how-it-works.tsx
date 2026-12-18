@@ -52,7 +52,7 @@ export function HowItWorks() {
   return (
     <section className='relative z-10 px-4 py-16 sm:px-6 md:py-24'>
       <div className='mx-auto max-w-6xl'>
-        <AnimateInView className='mb-10 max-w-xl'>
+        <AnimateInView className='mx-auto mb-10 max-w-xl text-center'>
           <p className='text-muted-foreground mb-3 text-xs font-medium tracking-widest uppercase'>
             {t('How It Works')}
           </p>
@@ -67,7 +67,7 @@ export function HowItWorks() {
               key={step.num}
               delay={i * 150}
               animation='fade-up'
-              className='relative flex flex-col items-start rounded-[18px] border border-border/70 bg-card p-7 text-left'
+              className='border-border/70 bg-card relative flex flex-col items-center rounded-[18px] border p-7 text-center'
             >
               <div className='relative mb-6'>
                 <div className='text-muted-foreground border-border/50 bg-muted/30 flex size-16 items-center justify-center rounded-[18px] border transition-colors'>

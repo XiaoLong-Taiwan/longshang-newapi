@@ -45,23 +45,28 @@ export function Hero(props: HeroProps) {
         props.className
       )}
     >
-      <div aria-hidden='true' className='bg-primary/10 pointer-events-none absolute -top-32 left-1/2 size-[32rem] -translate-x-1/2 rounded-full blur-3xl' />
-      <div className='mx-auto grid max-w-6xl items-center gap-12 lg:grid-cols-[1.05fr_.95fr] lg:gap-16'>
-        <div className='min-w-0'>
-          <p className='text-primary mb-6 text-sm font-medium'>{t('AI Application Infrastructure Foundation')}</p>
+      <div
+        aria-hidden='true'
+        className='bg-primary/10 pointer-events-none absolute -top-32 left-1/2 size-[32rem] -translate-x-1/2 rounded-full blur-3xl'
+      />
+      <div className='mx-auto grid max-w-6xl items-center gap-12 text-center lg:gap-16'>
+        <div className='mx-auto max-w-4xl min-w-0'>
+          <p className='text-primary mb-6 text-sm font-medium'>
+            {t('AI Application Infrastructure Foundation')}
+          </p>
           <h1 className='text-[clamp(2.5rem,5vw,4.5rem)] leading-[1.05] font-semibold tracking-[-0.04em] [text-wrap:balance]'>
             {t('Unified API Gateway for')}
             <br />
             <span className='text-primary'>{t('Vast Range of AI Models')}</span>
           </h1>
-          <p className='text-muted-foreground mt-7 max-w-xl text-base leading-8 sm:text-lg'>
+          <p className='text-muted-foreground mx-auto mt-7 max-w-2xl text-base leading-8 sm:text-lg'>
             {t(
-              'Access a vast selection of models via a standard, unified API protocol. Power AI applications, manage digital assets, and connect the Future.'
+              'Access Claude, ChatGPT, Gemini and DeepSeek through compatible API routes.'
             )}
           </p>
-          <div className='mt-9 flex flex-wrap gap-3'>
+          <div className='mt-9 flex flex-wrap justify-center gap-3'>
             <Button
-              className='h-12 rounded-[18px] px-6 shadow-lg shadow-primary/20'
+              className='shadow-primary/20 h-12 rounded-[18px] px-6 shadow-lg'
               render={
                 <Link to={props.isAuthenticated ? '/dashboard' : '/sign-up'} />
               }
@@ -91,7 +96,7 @@ export function Hero(props: HeroProps) {
               {t('Docs')}
             </Button>
           </div>
-          <div className='border-border/70 mt-10 border-t pt-6'>
+          <div className='border-border/70 mx-auto mt-10 max-w-3xl border-t pt-6'>
             <p className='text-muted-foreground mb-1 text-xs font-medium'>
               {t('Supported Applications')}
             </p>
@@ -100,7 +105,7 @@ export function Hero(props: HeroProps) {
                 'Supports one-click configuration and perfectly adapts to NewAPI multi-protocol configuration.'
               )}
             </p>
-            <div className='flex flex-wrap gap-2.5'>
+            <div className='flex flex-wrap justify-center gap-2.5'>
               <Button
                 variant='outline'
                 className='bg-card min-h-11 rounded-[18px] px-4'
@@ -131,9 +136,9 @@ export function Hero(props: HeroProps) {
             </div>
           </div>
         </div>
-        <div className='relative min-w-0'>
-          <HeroTerminalDemo />
-        </div>
+      </div>
+      <div className='mx-auto mt-12 max-w-4xl'>
+        <HeroTerminalDemo />
       </div>
     </section>
   )
