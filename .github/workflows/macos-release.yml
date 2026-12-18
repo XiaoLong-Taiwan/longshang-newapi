@@ -43,6 +43,7 @@ jobs:
           go-version-file: go.mod
       - name: Build macOS arm64 backend
         run: |
+          go mod download
           go build -pgo="$(go list -m -f '{{.Dir}}' github.com/MoeForge/moejs)/default.pgo" -ldflags "-X github.com/QuantumNous/new-api/common.Version=$RELEASE_TAG" -o "new-api-macos-$RELEASE_TAG"
           sha256sum "new-api-macos-$RELEASE_TAG" > checksums-macos.txt
       - name: Upload build artifact
