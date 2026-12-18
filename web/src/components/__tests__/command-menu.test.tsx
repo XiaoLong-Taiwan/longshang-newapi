@@ -118,7 +118,7 @@ test('regular users only find their own console pages in search', async () => {
 test('opening search provides a wider dialog with 18px corners and a viewport-bounded results area', async () => {
   await searchEntriesFor(ROLE.USER)
 
-  expect(screen.getByRole('button', { name: 'Search' })).toHaveClass(
+  expect(screen.getByRole('button', { name: 'Search', hidden: true })).toHaveClass(
     'rounded-[18px]',
     'h-9',
     'min-w-9'

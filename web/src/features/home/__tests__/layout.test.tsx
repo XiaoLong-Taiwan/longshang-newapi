@@ -38,7 +38,7 @@ it('keeps API example tabs, method badge and panel at an 18px radius', () => {
       'rounded-[18px]'
     )
   }
-  const method = screen.getByText('POST', { selector: 'span' })
+  const method = screen.getByText('POST', { selector: 'span[class*="rounded-"]' })
   expect(method).toHaveClass('rounded-[18px]')
   expect(method.parentElement?.parentElement).toHaveClass('rounded-[18px]')
 })

@@ -17,10 +17,13 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { renderToStaticMarkup } from 'react-dom/server'
-import { expect, it } from 'vitest'
+import { expect, it, vi } from 'vitest'
 
 import { ConsumptionDistributionChart } from '../consumption-distribution-chart'
 import { ModelCharts } from '../model-charts'
+
+// Canvas rendering is outside this loading-state controls test.
+vi.mock('@visactor/react-vchart', () => ({ VChart: () => null }))
 
 it.each([
   ['model calls', ModelCharts],
