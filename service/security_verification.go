@@ -455,6 +455,8 @@ func verificationOAuthProviders(user *model.User) ([]VerificationOAuthProvider, 
 				userID = user.DiscordId
 			case "oidc_id":
 				userID = user.OidcId
+			case "google_id":
+				userID = user.GoogleId
 			case "linux_do_id":
 				userID = user.LinuxDOId
 			case "telegram_id":

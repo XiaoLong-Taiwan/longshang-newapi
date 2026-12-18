@@ -7940,5 +7940,10 @@
     "Zhipu GLM": "智谱GLM",
     "Zhipu V4": "智谱 V4",
     "Zoom": "缩放"
-  }
+  },
+  "Continue with Google": "使用 Google 繼續",
+  "Enable Google OAuth": "啟用 Google OAuth",
+  "Allow users to sign in with Google": "允許使用者使用 Google 登入",
+  "Google OAuth Client ID": "Google OAuth 用戶端 ID",
+  "Google OAuth Client Secret": "Google OAuth 用戶端密鑰"
 }

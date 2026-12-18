@@ -23,6 +23,7 @@ export {
   buildDiscordOAuthUrl,
   buildOIDCOAuthUrl,
   buildLinuxDOOAuthUrl,
+  buildGoogleOAuthUrl,
 } from '@/lib/oauth'
 
 // ============================================================================
@@ -76,6 +77,15 @@ export function getAvailableOAuthProviders(
     })
   }
 
+  if (status.google_oauth) {
+    providers.push({
+      name: 'Google',
+      type: 'google',
+      enabled: true,
+      clientId: status.google_client_id,
+    })
+  }
+
   if (status.telegram_oauth) {
     providers.push({
       name: 'Telegram',
@@ -97,6 +107,7 @@ export function hasOAuthProviders(status: SystemStatus | null): boolean {
     status.discord_oauth ||
     status.oidc_enabled ||
     status.linuxdo_oauth ||
+    status.google_oauth ||
     status.telegram_oauth ||
     status.wechat_login
   )

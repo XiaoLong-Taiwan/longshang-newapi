@@ -16,6 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import { Google } from '@lobehub/icons'
 import { Send, Shield, UserRound, type LucideIcon } from 'lucide-react'
 import { useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -36,6 +37,7 @@ type ProviderMeta = {
 }
 
 const providerDictionary: Record<string, ProviderMeta> = {
+  google: { label: 'Google', Icon: Google.Color },
   github: {
     label: 'GitHub',
     Icon: (props: { className?: string }) => (

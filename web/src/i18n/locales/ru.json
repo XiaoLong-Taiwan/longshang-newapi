@@ -7940,5 +7940,10 @@
     "Zhipu GLM": "Zhipu GLM",
     "Zhipu V4": "Zhipu V4",
     "Zoom": "Zoom"
-  }
+  },
+  "Continue with Google": "Продолжить с Google",
+  "Enable Google OAuth": "Включить Google OAuth",
+  "Allow users to sign in with Google": "Разрешить вход через Google",
+  "Google OAuth Client ID": "Идентификатор клиента Google OAuth",
+  "Google OAuth Client Secret": "Секрет клиента Google OAuth"
 }

@@ -66,6 +66,11 @@ const oauthSchema = z.object({
   GitHubOAuthEnabled: z.boolean(),
   GitHubClientId: z.string(),
   GitHubClientSecret: z.string(),
+  google: z.object({
+    enabled: z.boolean(),
+    client_id: z.string(),
+    client_secret: z.string(),
+  }),
   discord: z.object({
     enabled: z.boolean(),
     client_id: z.string(),
@@ -99,6 +104,9 @@ type FlatOAuthDefaults = {
   GitHubOAuthEnabled: boolean
   GitHubClientId: string
   GitHubClientSecret: string
+  'google.enabled': boolean
+  'google.client_id': string
+  'google.client_secret': string
   'discord.enabled': boolean
   'discord.client_id': string
   'discord.client_secret': string
@@ -179,6 +187,11 @@ const buildFormDefaults = (defaults: FlatOAuthDefaults): OAuthFormValues => ({
   GitHubOAuthEnabled: defaults.GitHubOAuthEnabled,
   GitHubClientId: defaults.GitHubClientId ?? '',
   GitHubClientSecret: defaults.GitHubClientSecret ?? '',
+  google: {
+    enabled: defaults['google.enabled'],
+    client_id: defaults['google.client_id'] ?? '',
+    client_secret: defaults['google.client_secret'] ?? '',
+  },
   discord: {
     enabled: defaults['discord.enabled'],
     client_id: defaults['discord.client_id'] ?? '',
@@ -213,6 +226,9 @@ const normalizeFormValues = (values: OAuthFormValues): FlatOAuthDefaults => ({
   GitHubOAuthEnabled: values.GitHubOAuthEnabled,
   GitHubClientId: values.GitHubClientId,
   GitHubClientSecret: values.GitHubClientSecret,
+  'google.enabled': values.google.enabled,
+  'google.client_id': values.google.client_id,
+  'google.client_secret': values.google.client_secret,
   'discord.enabled': values.discord.enabled,
   'discord.client_id': values.discord.client_id,
   'discord.client_secret': values.discord.client_secret,
@@ -394,14 +410,35 @@ export function OAuthSection(props: OAuthSectionProps) {
             <FormDirtyIndicator isDirty={form.formState.isDirty} />
 
             <Tabs value={activeTab} onValueChange={setActiveTab}>
-              <TabsList className='grid w-full grid-cols-6'>
+              <TabsList className='grid w-full grid-cols-7'>
                 <TabsTrigger value='github'>{t('GitHub')}</TabsTrigger>
                 <TabsTrigger value='discord'>{t('Discord')}</TabsTrigger>
+                <TabsTrigger value='google'>{t('Google')}</TabsTrigger>
                 <TabsTrigger value='oidc'>{t('OIDC')}</TabsTrigger>
                 <TabsTrigger value='telegram'>{t('Telegram')}</TabsTrigger>
                 <TabsTrigger value='linuxdo'>{t('LinuxDO')}</TabsTrigger>
                 <TabsTrigger value='wechat'>{t('WeChat')}</TabsTrigger>
               </TabsList>
+
+              <TabsContent value='google' className={oauthTabContentClassName}>
+                <OAuthSetupGuide
+                  title={t('Setup guide')}
+                  description={t('Create a Google OAuth web application and add this callback URL before enabling login.')}
+                  rows={[{ label: t('Authorization callback URL'), value: buildOAuthCallbackUrl(props.serverAddress, 'google', t('Site URL')), copyLabel: t('Copy callback URL') }]}
+                />
+                <FormField control={form.control} name='google.enabled' render={({ field }) => (
+                  <SettingsSwitchItem>
+                    <SettingsSwitchContent><FormLabel>{t('Enable Google OAuth')}</FormLabel><FormDescription>{t('Allow users to sign in with Google')}</FormDescription></SettingsSwitchContent>
+                    <FormControl><Switch checked={field.value} onCheckedChange={field.onChange} /></FormControl>
+                  </SettingsSwitchItem>
+                )} />
+                <FormField control={form.control} name='google.client_id' render={({ field }) => (
+                  <FormItem><FormLabel>{t('Client ID')}</FormLabel><FormControl><Input placeholder={t('Google OAuth Client ID')} autoComplete='off' {...field} /></FormControl><FormMessage /></FormItem>
+                )} />
+                <FormField control={form.control} name='google.client_secret' render={({ field }) => (
+                  <FormItem><FormLabel>{t('Client Secret')}</FormLabel><FormControl><Input type='password' placeholder={t('Google OAuth Client Secret')} autoComplete='new-password' {...field} /></FormControl><FormMessage /></FormItem>
+                )} />
+              </TabsContent>
 
               <TabsContent value='github' className={oauthTabContentClassName}>
                 <OAuthSetupGuide

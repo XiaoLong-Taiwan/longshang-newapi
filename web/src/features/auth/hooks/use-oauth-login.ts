@@ -31,6 +31,7 @@ import {
   buildDiscordOAuthUrl,
   buildOIDCOAuthUrl,
   buildLinuxDOOAuthUrl,
+  buildGoogleOAuthUrl,
 } from '../lib/oauth'
 import { rememberOAuthLoginRedirect } from '../lib/oauth-callback-mode'
 import type { SystemStatus, CustomOAuthProviderInfo } from '../types'
@@ -170,6 +171,25 @@ export function useOAuthLogin(
     }
   }
 
+  const handleGoogleLogin = async () => {
+    if (!status?.google_client_id) return
+    setIsLoading(true)
+    try {
+      await resetSession()
+      const authorization = await createOAuthAuthorization('google', 'login')
+      rememberOAuthLoginRedirect(authorization.state, redirectTo)
+      window.open(
+        authorization.authorizationUrl ||
+          buildGoogleOAuthUrl(status.google_client_id, authorization.state),
+        '_self'
+      )
+    } catch (error) {
+      handleServerError(AuthOperationError.from(error, t('Failed to start Google login')))
+    } finally {
+      setIsLoading(false)
+    }
+  }
+
   const handleTelegramLogin = async () => {
     if (!status?.telegram_oauth_configured) {
       toast.error(
@@ -235,6 +255,7 @@ export function useOAuthLogin(
     handleDiscordLogin,
     handleOIDCLogin,
     handleLinuxDOLogin,
+    handleGoogleLogin,
     handleTelegramLogin,
     handleCustomOAuthLogin,
   }

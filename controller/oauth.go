@@ -33,6 +33,7 @@ type oauthFlowPayload struct {
 	AffiliateCode   string                         `json:"affiliate_code,omitempty"`
 	Verification    *service.OAuthVerificationFlow `json:"verification,omitempty"`
 	Telegram        *oauth.TelegramOAuthFlow       `json:"telegram,omitempty"`
+	Google          *oauth.GoogleOAuthFlow         `json:"google,omitempty"`
 	SessionIdentity *service.AuthIdentity          `json:"session_identity,omitempty"`
 	Authorization   *model.AuthFlowAuthorization   `json:"authorization,omitempty"`
 }
@@ -64,6 +65,14 @@ func GenerateOAuthCode(c *gin.Context) {
 	sessionID := ""
 	flowPayload := oauthFlowPayload{AffiliateCode: request.Aff}
 	bindingStarted := false
+	if request.Provider == "google" {
+		googleFlow, err := oauth.NewGoogleOAuthFlow()
+		if err != nil {
+			writeSecurityOperationError(c, err)
+			return
+		}
+		flowPayload.Google = googleFlow
+	}
 	if request.Provider == "telegram" {
 		telegramFlow, err := oauth.NewTelegramOAuthFlow()
 		if err != nil {
@@ -134,6 +143,9 @@ func GenerateOAuthCode(c *gin.Context) {
 	data := gin.H{"flow_token": state, "expires_at": expiresAt.Unix()}
 	if flowPayload.Telegram != nil {
 		data["authorization_url"] = flowPayload.Telegram.AuthorizationURL(state)
+	}
+	if flowPayload.Google != nil {
+		data["authorization_url"] = flowPayload.Google.AuthorizationURL(state)
 	}
 	c.JSON(http.StatusOK, gin.H{
 		"success": true,
@@ -226,6 +238,14 @@ func HandleOAuth(c *gin.Context) {
 			}
 		}
 		c.Set(oauth.TelegramOAuthFlowContextKey, telegramPayload.Telegram)
+	}
+	if providerName == "google" {
+		var googlePayload oauthFlowPayload
+		if err := common.UnmarshalJsonStr(pendingFlow.Payload, &googlePayload); err != nil || googlePayload.Google == nil {
+			writeSecurityOperationError(c, model.ErrAuthFlowInvalid)
+			return
+		}
+		c.Set(oauth.GoogleOAuthFlowContextKey, googlePayload.Google)
 	}
 	if !provider.IsEnabled() {
 		common.ApiErrorT(c, "{{provider}} login and registration has not been enabled by administrator", providerParams(provider.GetName()))
@@ -559,6 +579,7 @@ func findOrCreateOAuthUser(c *gin.Context, provider oauth.Provider, oauthUser *o
 				"github_id":   user.GitHubId,
 				"discord_id":  user.DiscordId,
 				"oidc_id":     user.OidcId,
+				"google_id":   user.GoogleId,
 				"linux_do_id": user.LinuxDOId,
 				"wechat_id":   user.WeChatId,
 				"telegram_id": user.TelegramId,

@@ -18,7 +18,7 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { CherryStudio } from '@lobehub/icons'
 import { Link } from '@tanstack/react-router'
-import { ArrowRight, BookOpen } from 'lucide-react'
+import { ArrowRight, BookOpen, Check, Sparkles } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 
 import { Button } from '@/components/ui/button'
@@ -41,28 +41,30 @@ export function Hero(props: HeroProps) {
   return (
     <section
       className={cn(
-        'relative px-4 pt-32 pb-14 sm:px-6 sm:pt-36 sm:pb-20 lg:pt-40 lg:pb-24',
+        'relative overflow-hidden px-4 pt-28 pb-16 sm:px-6 sm:pt-36 sm:pb-24 lg:pt-40 lg:pb-28',
         props.className
       )}
     >
-      <div className='mx-auto grid max-w-6xl items-center gap-10 lg:grid-cols-2 lg:gap-14'>
+      <div aria-hidden='true' className='bg-primary/10 pointer-events-none absolute -top-32 left-1/2 size-[32rem] -translate-x-1/2 rounded-full blur-3xl' />
+      <div className='mx-auto grid max-w-6xl items-center gap-12 lg:grid-cols-[1.05fr_.95fr] lg:gap-16'>
         <div className='min-w-0'>
-          <p className='text-primary mb-5 text-sm font-medium'>
+          <div className='border-primary/20 bg-primary/5 text-primary mb-6 inline-flex items-center gap-2 rounded-full border px-3 py-1.5 text-xs font-medium'>
+            <Sparkles aria-hidden='true' className='size-3.5' />
             {t('AI Application Infrastructure Foundation')}
-          </p>
-          <h1 className='text-[clamp(2rem,4vw,3.5rem)] leading-[1.18] font-semibold tracking-tight [text-wrap:balance]'>
+          </div>
+          <h1 className='text-[clamp(2.5rem,5vw,4.5rem)] leading-[1.05] font-semibold tracking-[-0.04em] [text-wrap:balance]'>
             {t('Unified API Gateway for')}
             <br />
             <span className='text-primary'>{t('Vast Range of AI Models')}</span>
           </h1>
-          <p className='text-muted-foreground mt-6 max-w-xl text-base leading-7'>
+          <p className='text-muted-foreground mt-7 max-w-xl text-base leading-8 sm:text-lg'>
             {t(
               'Access a vast selection of models via a standard, unified API protocol. Power AI applications, manage digital assets, and connect the Future.'
             )}
           </p>
-          <div className='mt-8 flex flex-wrap gap-3'>
+          <div className='mt-9 flex flex-wrap gap-3'>
             <Button
-              className='h-12 px-6'
+              className='h-12 rounded-[18px] px-6 shadow-lg shadow-primary/20'
               render={
                 <Link to={props.isAuthenticated ? '/dashboard' : '/sign-up'} />
               }
@@ -72,7 +74,7 @@ export function Hero(props: HeroProps) {
             </Button>
             <Button
               variant='outline'
-              className='bg-card h-12 px-6'
+              className='bg-card h-12 rounded-[18px] px-6'
               render={<Link to='/pricing' />}
             >
               {t('View Pricing')}
@@ -92,7 +94,7 @@ export function Hero(props: HeroProps) {
               {t('Docs')}
             </Button>
           </div>
-          <div className='border-border/70 mt-9 border-t pt-5'>
+          <div className='border-border/70 mt-10 border-t pt-6'>
             <p className='text-muted-foreground mb-1 text-xs font-medium'>
               {t('Supported Applications')}
             </p>
@@ -101,10 +103,10 @@ export function Hero(props: HeroProps) {
                 'Supports one-click configuration and perfectly adapts to NewAPI multi-protocol configuration.'
               )}
             </p>
-            <div className='flex flex-wrap gap-2'>
+            <div className='flex flex-wrap gap-2.5'>
               <Button
                 variant='outline'
-                className='bg-card min-h-11 px-4'
+                className='bg-card min-h-11 rounded-[18px] px-4'
                 render={
                   <a
                     href='https://cherry-ai.com'
@@ -132,7 +134,12 @@ export function Hero(props: HeroProps) {
             </div>
           </div>
         </div>
-        <div className='min-w-0'>
+        <div className='relative min-w-0'>
+          <div className='border-border/60 bg-card/80 absolute -top-4 right-4 z-10 flex items-center gap-2 rounded-[18px] border px-3 py-2 text-xs shadow-lg backdrop-blur sm:right-8'>
+            <span className='bg-primary size-2 rounded-full' />
+            <span className='text-muted-foreground'>{t('All systems operational')}</span>
+            <Check aria-hidden='true' className='text-primary size-3.5' />
+          </div>
           <HeroTerminalDemo />
         </div>
       </div>
