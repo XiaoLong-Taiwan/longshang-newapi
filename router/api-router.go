@@ -63,6 +63,7 @@ func SetApiRouter(router *gin.Engine) {
 		apiRouter.GET("/oauth/:provider", middleware.CriticalRateLimit(), middleware.DisableCache(), middleware.TryUserAuth(), controller.HandleOAuth)
 		apiRouter.GET("/ratio_config", middleware.CriticalRateLimit(), controller.GetRatioConfig)
 
+		apiRouter.POST("/paypal/webhook", middleware.PaymentWebhookAudit("paypal"), anonymousRequestBodyLimit, controller.PayPalWebhook)
 		apiRouter.POST("/stripe/webhook", middleware.PaymentWebhookAudit("stripe"), anonymousRequestBodyLimit, controller.StripeWebhook)
 		apiRouter.POST("/creem/webhook", middleware.PaymentWebhookAudit("creem"), anonymousRequestBodyLimit, controller.CreemWebhook)
 		apiRouter.POST("/waffo/webhook", middleware.PaymentWebhookAudit("waffo"), anonymousRequestBodyLimit, controller.WaffoWebhook)
@@ -89,7 +90,10 @@ func SetApiRouter(router *gin.Engine) {
 			userRoute.POST("/passkey/login/finish", middleware.CriticalRateLimit(), middleware.DisableCache(), anonymousRequestBodyLimit, controller.PasskeyLoginFinish)
 			//userRoute.POST("/tokenlog", middleware.CriticalRateLimit(), controller.TokenLog)
 			userRoute.POST("/epay/notify", middleware.PaymentWebhookAudit("epay"), anonymousRequestBodyLimit, controller.EpayNotify)
+			userRoute.GET("/paypal/return", controller.PayPalReturn)
 			userRoute.GET("/epay/notify", middleware.PaymentWebhookAudit("epay"), controller.EpayNotify)
+			userRoute.POST("/epay/notify/:gateway", middleware.PaymentWebhookAudit("epay"), anonymousRequestBodyLimit, controller.EpayNotify)
+			userRoute.GET("/epay/notify/:gateway", middleware.PaymentWebhookAudit("epay"), controller.EpayNotify)
 			userRoute.GET("/groups", controller.GetUserGroups)
 
 			selfRoute := userRoute.Group("/")
@@ -126,6 +130,8 @@ func SetApiRouter(router *gin.Engine) {
 				selfRoute.POST("/topup", middleware.CriticalRateLimit(), controller.TopUp)
 				selfRoute.POST("/pay", middleware.CriticalRateLimit(), controller.RequestEpay)
 				selfRoute.POST("/amount", controller.RequestAmount)
+				selfRoute.POST("/paypal/pay", middleware.CriticalRateLimit(), controller.RequestPayPalPay)
+				selfRoute.POST("/paypal/amount", controller.RequestPayPalAmount)
 				selfRoute.POST("/stripe/pay", middleware.CriticalRateLimit(), controller.RequestStripePay)
 				selfRoute.POST("/stripe/amount", controller.RequestStripeAmount)
 				selfRoute.POST("/creem/pay", middleware.CriticalRateLimit(), controller.RequestCreemPay)
@@ -208,6 +214,10 @@ func SetApiRouter(router *gin.Engine) {
 		}
 
 		// Subscription payment callbacks (no auth)
+		apiRouter.POST("/subscription/epay/notify/:gateway", anonymousRequestBodyLimit, controller.SubscriptionEpayNotify)
+		apiRouter.GET("/subscription/epay/notify/:gateway", controller.SubscriptionEpayNotify)
+		apiRouter.GET("/subscription/epay/return/:gateway", controller.SubscriptionEpayReturn)
+		apiRouter.POST("/subscription/epay/return/:gateway", anonymousRequestBodyLimit, controller.SubscriptionEpayReturn)
 		apiRouter.POST("/subscription/epay/notify", anonymousRequestBodyLimit, controller.SubscriptionEpayNotify)
 		apiRouter.GET("/subscription/epay/notify", controller.SubscriptionEpayNotify)
 		apiRouter.GET("/subscription/epay/return", controller.SubscriptionEpayReturn)

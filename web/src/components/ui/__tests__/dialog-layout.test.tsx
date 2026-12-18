@@ -46,6 +46,7 @@ describe('dialog viewport layout', () => {
       </Dialog>
     )
     const dialog = screen.getByRole('dialog', { name: 'System updates' })
+    expect(dialog).toHaveClass('rounded-[18px]')
     // Keep a dynamic-viewport fallback when global CSS variables are missing.
     expect(dialog).toHaveClass(
       'max-h-[var(--dialog-available-height,calc(100dvh-2rem))]'
@@ -60,6 +61,13 @@ describe('dialog viewport layout', () => {
     expect(body).not.toHaveClass('max-h-[calc(100vh-14rem)]')
     const footer = dialog.querySelector('[data-slot=dialog-footer]')
     expect(footer).toHaveClass('flex-shrink-0')
+    expect(footer).toHaveClass('rounded-b-[18px]')
+    expect(screen.getByRole('button', { name: 'Check again' })).toHaveClass(
+      'rounded-[18px]'
+    )
+    expect(screen.getByRole('button', { name: 'Go to GitHub' })).toHaveClass(
+      'rounded-[18px]'
+    )
     expect(body?.contains(footer)).toBe(false)
     await userEvent.click(screen.getByRole('button', { name: 'Check again' }))
     expect(onConfirm).toHaveBeenCalledOnce()

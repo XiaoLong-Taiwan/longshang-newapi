@@ -33,8 +33,9 @@ function Avatar({
       data-slot='avatar'
       data-size={size}
       className={cn(
-        'group/avatar after:border-border relative flex size-8 shrink-0 rounded-full select-none after:absolute after:inset-0 after:rounded-full after:border after:mix-blend-darken data-[size=lg]:size-10 data-[size=sm]:size-6 dark:after:mix-blend-lighten',
-        className
+        'group/avatar after:border-border relative flex size-8 shrink-0 select-none after:absolute after:inset-0 after:rounded-[inherit] after:border after:mix-blend-darken data-[size=lg]:size-10 data-[size=sm]:size-6 dark:after:mix-blend-lighten',
+        className,
+        'rounded-[18px]'
       )}
       {...props}
     />
@@ -46,8 +47,9 @@ function AvatarImage({ className, ...props }: AvatarPrimitive.Image.Props) {
     <AvatarPrimitive.Image
       data-slot='avatar-image'
       className={cn(
-        'aspect-square size-full rounded-full object-cover',
-        className
+        'aspect-square size-full object-cover',
+        className,
+        'rounded-[inherit]'
       )}
       {...props}
     />
@@ -62,8 +64,9 @@ function AvatarFallback({
     <AvatarPrimitive.Fallback
       data-slot='avatar-fallback'
       className={cn(
-        'bg-muted text-muted-foreground flex size-full items-center justify-center rounded-full text-sm group-data-[size=sm]/avatar:text-xs',
-        className
+        'bg-muted text-muted-foreground flex size-full items-center justify-center text-sm group-data-[size=sm]/avatar:text-xs',
+        className,
+        'rounded-[inherit]'
       )}
       {...props}
     />
@@ -107,8 +110,9 @@ function AvatarGroupCount({
     <div
       data-slot='avatar-group-count'
       className={cn(
-        'bg-muted text-muted-foreground ring-background relative flex size-8 shrink-0 items-center justify-center rounded-full text-sm ring-2 group-has-data-[size=lg]/avatar-group:size-10 group-has-data-[size=sm]/avatar-group:size-6 [&>svg]:size-4 group-has-data-[size=lg]/avatar-group:[&>svg]:size-5 group-has-data-[size=sm]/avatar-group:[&>svg]:size-3',
-        className
+        'bg-muted text-muted-foreground ring-background relative flex size-8 shrink-0 items-center justify-center text-sm ring-2 group-has-data-[size=lg]/avatar-group:size-10 group-has-data-[size=sm]/avatar-group:size-6 [&>svg]:size-4 group-has-data-[size=lg]/avatar-group:[&>svg]:size-5 group-has-data-[size=sm]/avatar-group:[&>svg]:size-3',
+        className,
+        'rounded-[18px]'
       )}
       {...props}
     />

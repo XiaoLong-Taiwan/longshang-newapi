@@ -97,6 +97,7 @@ export interface PaymentMethod {
   /** Legacy optional color for UI display */
   color?: string
   /** Minimum topup amount for this payment method */
+  currency?: string
   min_topup?: number
   /** Optional react-icons component name or safe icon URL */
   icon?: string
@@ -121,6 +122,8 @@ export interface WaffoPayMethod {
  */
 export interface TopupInfo {
   /** Whether online topup is enabled */
+  enable_paypal_topup?: boolean
+  paypal_min_topup?: number
   enable_online_topup: boolean
   /** Whether Stripe topup is enabled */
   enable_stripe_topup: boolean

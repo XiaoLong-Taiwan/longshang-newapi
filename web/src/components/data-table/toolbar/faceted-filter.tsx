@@ -90,7 +90,11 @@ function DataTableFacetedFilterInner<TData, TValue>(
     <Popover>
       <PopoverTrigger
         render={
-          <Button variant='outline' size='sm' className='h-8 border-dashed' />
+          <Button
+            variant='outline'
+            size='sm'
+            className='h-8 rounded-[18px] border-dashed'
+          />
         }
       >
         <PlusCircledIcon className='size-4' />
@@ -100,7 +104,7 @@ function DataTableFacetedFilterInner<TData, TValue>(
             <Separator orientation='vertical' className='mx-2 h-4' />
             <Badge
               variant='secondary'
-              className='rounded-sm px-1 font-normal lg:hidden'
+              className='rounded-[18px] px-1 font-normal lg:hidden'
             >
               {selectedValues.size}
             </Badge>
@@ -108,7 +112,7 @@ function DataTableFacetedFilterInner<TData, TValue>(
               {selectedValues.size > 2 ? (
                 <Badge
                   variant='secondary'
-                  className='rounded-sm px-1 font-normal'
+                  className='rounded-[18px] px-1 font-normal'
                 >
                   {selectedValues.size} {t('selected')}
                 </Badge>
@@ -119,7 +123,7 @@ function DataTableFacetedFilterInner<TData, TValue>(
                     <Badge
                       variant='secondary'
                       key={option.value}
-                      className='rounded-sm px-1 font-normal'
+                      className='rounded-[18px] px-1 font-normal'
                     >
                       {getOptionLabel(option.label)}
                     </Badge>

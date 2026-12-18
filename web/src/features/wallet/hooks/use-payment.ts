@@ -24,6 +24,8 @@ import { handleServerError } from '@/lib/handle-server-error'
 
 import {
   calculateAmount,
+  calculatePayPalAmount,
+  requestPayPalPayment,
   calculateStripeAmount,
   calculateWaffoAmount,
   calculateWaffoPancakeAmount,
@@ -37,7 +39,8 @@ import {
   isWaffoPancakePayment,
   submitPaymentForm,
 } from '../lib'
-import type { AmountRequest, AmountResponse } from '../types'
+import type { AmountRequest, AmountResponse, PaymentResponse, StripePaymentResponse } from '../types'
+import { PAYMENT_TYPES } from '../constants'
 
 // ============================================================================
 // Payment Hook
@@ -46,6 +49,7 @@ import type { AmountRequest, AmountResponse } from '../types'
 type AmountCalculator = (request: AmountRequest) => Promise<AmountResponse>
 
 export interface PaymentAmountCalculators {
+  paypal?: AmountCalculator
   regular: AmountCalculator
   stripe: AmountCalculator
   waffo: AmountCalculator
@@ -53,6 +57,7 @@ export interface PaymentAmountCalculators {
 }
 
 const defaultPaymentAmountCalculators: PaymentAmountCalculators = {
+  paypal: calculatePayPalAmount,
   regular: calculateAmount,
   stripe: calculateStripeAmount,
   waffo: calculateWaffoAmount,
@@ -65,7 +70,9 @@ export async function requestPaymentAmount(
   calculators: PaymentAmountCalculators = defaultPaymentAmountCalculators
 ): Promise<number> {
   let calculator = calculators.regular
-  if (isStripePayment(paymentType)) {
+  if (paymentType === PAYMENT_TYPES.PAYPAL) {
+    calculator = calculators.paypal ?? calculatePayPalAmount
+  } else if (isStripePayment(paymentType)) {
     calculator = calculators.stripe
   } else if (isWaffoPayment(paymentType)) {
     calculator = calculators.waffo
@@ -116,7 +123,11 @@ export function usePayment() {
         const isStripe = isStripePayment(paymentType)
         const amount = Math.floor(topupAmount)
 
-        const response = isStripe
+        let response: PaymentResponse | StripePaymentResponse
+        if (paymentType === PAYMENT_TYPES.PAYPAL) {
+          response = await requestPayPalPayment({ amount, payment_method: PAYMENT_TYPES.PAYPAL })
+        } else {
+          response = isStripe
           ? await requestStripePayment({
               amount,
               payment_method: 'stripe',
@@ -126,14 +137,20 @@ export function usePayment() {
               payment_method: paymentType,
             })
 
+        }
+
         if (!isApiSuccess(response)) {
           handleServerError(response, i18next.t('Payment request failed'))
           return false
         }
 
-        // Handle Stripe payment
-        if (isStripe && response.data?.pay_link) {
-          window.open(response.data.pay_link as string, '_blank')
+        // Hosted checkout providers return a payment URL.
+        if ((isStripe || paymentType === PAYMENT_TYPES.PAYPAL) && response.data?.pay_link) {
+          if (paymentType === PAYMENT_TYPES.PAYPAL) {
+            window.location.assign(response.data.pay_link as string)
+          } else {
+            window.open(response.data.pay_link as string, '_blank')
+          }
           toast.success(i18next.t('Redirecting to payment page...'))
           return true
         }

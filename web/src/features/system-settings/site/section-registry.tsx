@@ -26,6 +26,8 @@ import {
 import { HeaderNavigationSection } from '../maintenance/header-navigation-section'
 import { NoticeSection } from '../maintenance/notice-section'
 import { SidebarModulesSection } from '../maintenance/sidebar-modules-section'
+import { CustomSidebarLinksSection } from './custom-sidebar-links-section'
+import { parseCustomSidebarLinks, serializeCustomSidebarLinks } from '@/lib/custom-sidebar-links'
 import type { SiteSettings } from '../types'
 import { createSectionRegistry } from '../utils/section-registry'
 
@@ -89,6 +91,14 @@ const SITE_SECTIONS = [
           initialSerialized={sidebarSerialized}
         />
       )
+    },
+  },
+  {
+    id: 'custom-sidebar-links',
+    titleKey: 'Custom sidebar links',
+    build: (settings: SiteSettings) => {
+      const links = parseCustomSidebarLinks(settings.CustomSidebarLinks)
+      return <CustomSidebarLinksSection links={links} initialSerialized={serializeCustomSidebarLinks(links)} />
     },
   },
 ] as const

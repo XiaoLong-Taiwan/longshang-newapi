@@ -96,7 +96,15 @@ func isEpayTopUpEnabled() bool {
 	if !isPaymentComplianceConfirmed() {
 		return false
 	}
-	return isEpayWebhookConfigured() && len(operation_setting.PayMethods) > 0
+	if isEpayWebhookConfigured() && len(operation_setting.PayMethods) > 0 {
+		return true
+	}
+	for _, gateway := range operation_setting.GetEpayGateways() {
+		if gateway.Enabled && len(gateway.Methods) > 0 {
+			return true
+		}
+	}
+	return false
 }
 
 func isEpayWebhookConfigured() bool {

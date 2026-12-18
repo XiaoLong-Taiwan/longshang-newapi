@@ -64,6 +64,22 @@ function luminance(hex: string): number {
 }
 
 describe('shared theme appearance', () => {
+  it('uses the system font stack with explicit Chinese fallbacks by default', () => {
+    expect(palette(':root').get('--font-ui-sans')).toBe('var(--font-system)')
+    const fonts = new Map<string, string>()
+    theme.walkAtRules('theme', (rule) => {
+      rule.walkDecls(/^--font-/, (declaration) => {
+        fonts.set(declaration.prop, declaration.value)
+      })
+    })
+
+    expect(fonts.get('--font-system')).toContain('system-ui')
+    expect(fonts.get('--font-system')).toContain('PingFang TC')
+    expect(fonts.get('--font-system')).toContain('Microsoft YaHei')
+    expect(fonts.get('--font-system')).toContain('Noto Sans CJK SC')
+    expect(fonts.get('--font-public-sans')).toContain('var(--font-system)')
+  })
+
   it.each(palettes)(
     'keeps surfaces neutral and action and status colors distinct in the %s %s palette',
     (selector, preset) => {
@@ -118,8 +134,9 @@ describe('shared theme appearance', () => {
     }
   })
 
-  it('keeps compact default corners and exposes separate radius scales', () => {
-    expect(palette(':root').get('--radius')).toBe('10px')
+  it('uses 18px corners for every default radius utility', () => {
+    const values = palette(':root')
+    expect(values.get('--radius')).toBe('18px')
     const radii = new Map<string, string>()
     theme.walkAtRules('theme', (rule) => {
       rule.walkDecls(/^--radius-/, (declaration) => {
@@ -127,12 +144,36 @@ describe('shared theme appearance', () => {
       })
     })
     for (const size of ['xs', 'sm', 'md', 'lg', 'xl', '2xl', '3xl', '4xl']) {
-      expect(radii.get(`--radius-${size}`)).toMatch(/^var\(--ui-radius-/)
+      expect(radii.get(`--radius-${size}`)).toBe(`var(--ui-radius-${size})`)
+      expect(values.get(`--ui-radius-${size}`)).toBe('18px')
     }
     presets.walkDecls(/^--radius/, (declaration) => {
       expect(declaration.value).toMatch(/^(?:0|[\d.]+px)$/)
     })
   })
+
+  it.each(['none', 'sm', 'md', 'lg', 'xl'])(
+    'uses 18px corners when the saved radius preference is %s',
+    (preference) => {
+      const values = new Map<string, string>()
+      presets.walkRules((rule) => {
+        const matchesPreference = rule.selector
+          .split(',')
+          .some((selector) =>
+            selector.trim() === `[data-theme-radius='${preference}']`
+          )
+        if (!matchesPreference) return
+        rule.walkDecls((declaration) => {
+          values.set(declaration.prop, declaration.value)
+        })
+      })
+
+      expect(values.get('--radius')).toBe('18px')
+      for (const size of ['xs', 'sm', 'md', 'lg', 'xl', '2xl', '3xl', '4xl']) {
+        expect(values.get(`--ui-radius-${size}`)).toBe('18px')
+      }
+    }
+  )
 
   it.each(palettes)(
     'maintains readable text in the %s %s palette',

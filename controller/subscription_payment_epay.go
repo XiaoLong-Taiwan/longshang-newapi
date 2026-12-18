@@ -12,7 +12,6 @@ import (
 	"github.com/QuantumNous/new-api/logger"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/service"
-	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/gin-gonic/gin"
 	"github.com/samber/lo"
 )
@@ -46,7 +45,8 @@ func SubscriptionRequestEpay(c *gin.Context) {
 		common.ApiErrorT(c, "Plan amount is too low")
 		return
 	}
-	if !operation_setting.ContainsPayMethod(req.PaymentMethod) {
+	client, upstreamMethod, gatewayID := resolveEpayMethod(req.PaymentMethod)
+	if client == nil {
 		common.ApiErrorT(c, "Payment method does not exist")
 		return
 	}
@@ -65,12 +65,16 @@ func SubscriptionRequestEpay(c *gin.Context) {
 	}
 
 	callBackAddress := service.GetCallbackAddress()
-	returnUrl, err := url.Parse(callBackAddress + "/api/subscription/epay/return")
+	callbackSuffix := ""
+	if gatewayID != "" {
+		callbackSuffix = "/" + gatewayID
+	}
+	returnUrl, err := url.Parse(callBackAddress + "/api/subscription/epay/return" + callbackSuffix)
 	if err != nil {
 		common.ApiErrorT(c, "Callback URL configuration error")
 		return
 	}
-	notifyUrl, err := url.Parse(callBackAddress + "/api/subscription/epay/notify")
+	notifyUrl, err := url.Parse(callBackAddress + "/api/subscription/epay/notify" + callbackSuffix)
 	if err != nil {
 		common.ApiErrorT(c, "Callback URL configuration error")
 		return
@@ -79,7 +83,6 @@ func SubscriptionRequestEpay(c *gin.Context) {
 	tradeNo := fmt.Sprintf("%s%d", common.GetRandomString(6), time.Now().Unix())
 	tradeNo = fmt.Sprintf("SUBUSR%dNO%s", userId, tradeNo)
 
-	client := GetEpayClient()
 	if client == nil {
 		common.ApiErrorT(c, "Payment information has not been configured by administrator")
 		return
@@ -100,7 +103,7 @@ func SubscriptionRequestEpay(c *gin.Context) {
 		return
 	}
 	uri, params, err := client.Purchase(&epay.PurchaseArgs{
-		Type:           req.PaymentMethod,
+		Type:           upstreamMethod,
 		ServiceTradeNo: tradeNo,
 		Name:           fmt.Sprintf("SUB:%s", plan.Title),
 		Money:          strconv.FormatFloat(plan.PriceAmount, 'f', 2, 64),
@@ -142,7 +145,7 @@ func SubscriptionEpayNotify(c *gin.Context) {
 		return
 	}
 
-	client := GetEpayClient()
+	client := epayCallbackClient(c.Param("gateway"), params, true)
 	if client == nil {
 		_, _ = c.Writer.Write([]byte("fail"))
 		return
@@ -166,7 +169,16 @@ func SubscriptionEpayNotify(c *gin.Context) {
 	LockOrder(verifyInfo.ServiceTradeNo)
 	defer UnlockOrder(verifyInfo.ServiceTradeNo)
 
-	if err := model.CompleteSubscriptionOrder(verifyInfo.ServiceTradeNo, common.GetJsonString(verifyInfo), model.PaymentProviderEpay, verifyInfo.Type); err != nil {
+	order := model.GetSubscriptionOrderByTradeNo(verifyInfo.ServiceTradeNo)
+	if order == nil || validateEpayCallbackGateway(c.Param("gateway"), order.PaymentMethod) != nil {
+		c.Status(http.StatusBadRequest)
+		return
+	}
+	actualMethod := verifyInfo.Type
+	if c.Param("gateway") != "" {
+		actualMethod = order.PaymentMethod
+	}
+	if err := model.CompleteSubscriptionOrder(verifyInfo.ServiceTradeNo, common.GetJsonString(verifyInfo), model.PaymentProviderEpay, actualMethod); err != nil {
 		_, _ = c.Writer.Write([]byte("fail"))
 		return
 	}
@@ -202,7 +214,7 @@ func SubscriptionEpayReturn(c *gin.Context) {
 		return
 	}
 
-	client := GetEpayClient()
+	client := epayCallbackClient(c.Param("gateway"), params, true)
 	if client == nil {
 		c.Redirect(http.StatusFound, paymentReturnPath("/wallet?pay=fail"))
 		return
@@ -220,7 +232,16 @@ func SubscriptionEpayReturn(c *gin.Context) {
 	if verifyInfo.TradeStatus == epay.StatusTradeSuccess {
 		LockOrder(verifyInfo.ServiceTradeNo)
 		defer UnlockOrder(verifyInfo.ServiceTradeNo)
-		if err := model.CompleteSubscriptionOrder(verifyInfo.ServiceTradeNo, common.GetJsonString(verifyInfo), model.PaymentProviderEpay, verifyInfo.Type); err != nil {
+		order := model.GetSubscriptionOrderByTradeNo(verifyInfo.ServiceTradeNo)
+		if order == nil || validateEpayCallbackGateway(c.Param("gateway"), order.PaymentMethod) != nil {
+			c.Status(http.StatusBadRequest)
+			return
+		}
+		actualMethod := verifyInfo.Type
+		if c.Param("gateway") != "" {
+			actualMethod = order.PaymentMethod
+		}
+		if err := model.CompleteSubscriptionOrder(verifyInfo.ServiceTradeNo, common.GetJsonString(verifyInfo), model.PaymentProviderEpay, actualMethod); err != nil {
 			c.Redirect(http.StatusFound, paymentReturnPath("/wallet?pay=fail"))
 			return
 		}

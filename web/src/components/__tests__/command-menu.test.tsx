@@ -115,6 +115,31 @@ test('regular users only find their own console pages in search', async () => {
   }
 })
 
+test('opening search provides a wider dialog with 18px corners and a viewport-bounded results area', async () => {
+  await searchEntriesFor(ROLE.USER)
+
+  expect(screen.getByRole('button', { name: 'Search' })).toHaveClass(
+    'rounded-[18px]',
+    'h-9',
+    'min-w-9'
+  )
+
+  const dialog = screen.getByRole('dialog')
+  expect(dialog).toHaveClass('sm:max-w-2xl', 'rounded-[18px]!')
+  const input = screen.getByRole('combobox')
+  expect(input.closest('[data-slot=command]')).toHaveClass(
+    'min-h-0',
+    'rounded-[18px]!'
+  )
+  expect(input.closest('[data-slot=input-group]')).toHaveClass(
+    'h-12!',
+    'rounded-[18px]!'
+  )
+  expect(screen.getByRole('listbox')).toHaveClass(
+    'max-h-[min(32rem,calc(var(--dialog-available-height)-6rem))]'
+  )
+})
+
 test('admins find admin pages in search but not super admin pages', async () => {
   const entries = await searchEntriesFor(ROLE.ADMIN)
 

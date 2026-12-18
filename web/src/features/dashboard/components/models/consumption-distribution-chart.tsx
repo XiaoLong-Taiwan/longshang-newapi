@@ -21,6 +21,7 @@ import { AreaChart, BarChart3, WalletCards } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
+import { Button } from '@/components/ui/button'
 import { IconBadge } from '@/components/ui/icon-badge'
 import { useThemeCustomization } from '@/context/theme-customization-provider'
 import { useTheme } from '@/context/theme-provider'
@@ -123,7 +124,7 @@ export function ConsumptionDistributionChart(
 
   return (
     <div className='bg-card border-border/70 min-w-0 overflow-hidden rounded-lg border shadow-[var(--surface-shadow)]'>
-      <div className='bg-muted/25 flex w-full flex-col gap-1.5 border-b px-4 py-3 sm:gap-3 sm:px-5 sm:py-3 lg:flex-row lg:items-center lg:justify-between'>
+      <div className='bg-muted/25 flex w-full flex-col gap-3 border-b px-4 py-3 sm:px-5 lg:flex-row lg:items-center lg:justify-between'>
         <div className='flex items-center gap-2'>
           <IconBadge tone='success' size='sm'>
             <WalletCards />
@@ -134,15 +135,17 @@ export function ConsumptionDistributionChart(
           </span>
         </div>
 
-        <div className='bg-muted/60 inline-flex min-h-11 w-full overflow-x-auto rounded-lg border p-0.5 sm:min-h-10 sm:w-auto'>
+        <div className='bg-muted/60 inline-flex w-full flex-wrap items-center justify-center gap-1 rounded-[18px] border p-1 sm:w-auto'>
           {CONSUMPTION_DISTRIBUTION_CHART_OPTIONS.map((item) => {
             const Icon = CHART_TYPE_ICONS[item.value]
             return (
-              <button
+              <Button
+                variant='ghost'
+                aria-pressed={chartType === item.value}
                 key={item.value}
                 type='button'
                 onClick={() => setChartType(item.value)}
-                className={`inline-flex shrink-0 items-center gap-1.5 rounded-md px-3 text-xs font-medium transition-colors ${
+                className={`h-9 shrink-0 gap-1.5 rounded-[18px] px-3 text-xs font-medium transition-colors sm:h-8 ${
                   chartType === item.value
                     ? 'bg-background text-foreground shadow-sm'
                     : 'text-muted-foreground hover:text-foreground'
@@ -150,7 +153,7 @@ export function ConsumptionDistributionChart(
               >
                 <Icon className='size-3.5' />
                 {t(item.labelKey)}
-              </button>
+              </Button>
             )
           })}
         </div>

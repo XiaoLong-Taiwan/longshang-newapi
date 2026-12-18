@@ -132,6 +132,7 @@ export function RechargeFormCard({
 
   const hasConfigurableTopup =
     topupInfo?.enable_online_topup ||
+    topupInfo?.enable_paypal_topup ||
     topupInfo?.enable_stripe_topup ||
     enableWaffoTopup ||
     enableWaffoPancakeTopup
@@ -332,7 +333,7 @@ export function RechargeFormCard({
                     {topupInfo?.pay_methods?.map((method) => {
                       const minTopup = Math.max(
                         method.min_topup || 0,
-                        getMinTopupAmount(topupInfo)
+                        method.type === 'paypal' ? (topupInfo?.paypal_min_topup ?? 1) : getMinTopupAmount(topupInfo)
                       )
                       const disabled = minTopup > topupAmount
                       const disabledReason = disabled

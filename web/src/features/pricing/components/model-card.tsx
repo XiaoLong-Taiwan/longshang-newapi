@@ -160,7 +160,7 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
                 <div
                   key={entry.key}
                   className={cn(
-                    'flex min-w-0 flex-col gap-1',
+                    'flex min-w-0 flex-col items-center gap-1',
                     dynamicSummary.isTaskUsage && 'col-span-full'
                   )}
                 >
@@ -169,7 +169,7 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
                       {label}
                     </span>
                   )}
-                  <span className='flex flex-wrap items-baseline gap-x-1 font-mono text-sm font-semibold tabular-nums'>
+                  <span className='flex flex-wrap items-baseline justify-center gap-x-1 font-mono text-sm font-semibold tabular-nums'>
                     <span>{entry.formattedRange ?? entry.formatted}</span>
                     <span className='text-muted-foreground text-xs font-normal whitespace-nowrap'>
                       {' '}
@@ -230,7 +230,7 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
         : []),
     ]
     priceSummary = prices.map((price) => (
-      <div key={price.type} className='flex min-w-0 flex-col gap-1'>
+      <div key={price.type} className='flex min-w-0 flex-col items-center gap-1'>
         <span className='text-muted-foreground text-xs'>{price.label}</span>
         <span className='font-mono text-sm font-semibold tabular-nums'>
           {formatPrice(
@@ -251,7 +251,7 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
     ))
   } else {
     priceSummary = (
-      <div className='col-span-full flex min-w-0 flex-col gap-1'>
+      <div className='col-span-full flex min-w-0 flex-col items-center gap-1'>
         <span className='font-mono text-sm font-semibold tabular-nums'>
           {formatRequestPrice(
             model,
@@ -270,8 +270,8 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
   }
 
   return (
-    <Card className='hover:ring-foreground/20 h-full min-w-0 gap-3 transition-colors'>
-      <CardHeader className='flex flex-row items-start gap-3'>
+    <Card className='@container/model-card hover:ring-foreground/20 h-full min-w-0 gap-4 py-5 transition-colors'>
+      <CardHeader className='flex flex-row items-center gap-3 px-5'>
         <div
           aria-hidden
           className='bg-muted/50 flex size-10 shrink-0 items-center justify-center rounded-lg'
@@ -305,7 +305,7 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
           iconClassName='size-3.5'
         />
       </CardHeader>
-      <CardContent className='flex flex-1 flex-col gap-3'>
+      <CardContent className='flex flex-1 flex-col gap-4 px-5'>
         <div className='flex min-w-0 flex-col gap-1.5'>
           <p className='text-muted-foreground line-clamp-2 text-[13px] leading-5 break-words'>
             {props.model.description || t('No description available.')}
@@ -343,7 +343,7 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
                 ` · ${t('Not configured for some providers')}`}
             </span>
           )}
-          <div className='grid grid-cols-[repeat(auto-fit,minmax(88px,1fr))] gap-x-3 gap-y-2'>
+          <div className='grid grid-cols-[repeat(auto-fit,minmax(min(88px,100%),1fr))] gap-x-3 gap-y-3 text-center'>
             {priceSummary}
           </div>
         </div>
@@ -355,11 +355,11 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
             )}
           >
             {groups.length > 0 && (
-              <div className='flex min-w-0 items-baseline gap-1.5'>
+              <div className='flex min-w-0 flex-col items-center gap-1.5 text-center'>
                 <dt className='text-muted-foreground shrink-0'>
                   {t('Groups')}
                 </dt>
-                <dd className='flex min-w-0 items-baseline gap-1'>
+                <dd className='flex max-w-full min-w-0 items-baseline justify-center gap-1'>
                   <span className='truncate' title={groups.join(', ')}>
                     {groups[0]}
                   </span>
@@ -375,11 +375,11 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
               </div>
             )}
             {endpoints.length > 0 && (
-              <div className='flex min-w-0 items-baseline gap-1.5'>
+              <div className='flex min-w-0 flex-col items-center gap-1.5 text-center'>
                 <dt className='text-muted-foreground shrink-0'>
                   {t('Endpoints')}
                 </dt>
-                <dd className='flex min-w-0 items-baseline gap-1'>
+                <dd className='flex max-w-full min-w-0 items-baseline justify-center gap-1'>
                   <span className='truncate' title={endpoints.join(', ')}>
                     {endpoints.slice(0, 2).join(', ')}
                   </span>
@@ -397,7 +397,7 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
           </dl>
         )}
       </CardContent>
-      <CardFooter className='mt-auto border-0 bg-transparent pt-0'>
+      <CardFooter className='mt-auto border-0 bg-transparent px-5 pt-0 pb-0'>
         <ModelPerfBadge
           perf={props.perf}
           className='border-border/60 border-t pt-2'
@@ -405,6 +405,8 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
           <Button
             variant='ghost'
             size='sm'
+            className='justify-self-center @min-[22rem]/model-card:justify-self-end'
+            className='rounded-[18px]'
             onClick={() => props.onClick(props.model.model_name || '')}
           >
             {t('Details')}

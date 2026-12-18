@@ -27,6 +27,7 @@ const PRESERVED_LOCAL_STORAGE_KEYS = new Set([
   'uid',
   'aff',
   'oauth:binding:result',
+  'notification-storage',
 ])
 
 export function initializeFrontendCache(): void {

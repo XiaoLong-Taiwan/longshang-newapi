@@ -123,7 +123,7 @@ export function ModelCharts(props: ModelChartsProps) {
 
   return (
     <div className='bg-card border-border/70 min-w-0 overflow-hidden rounded-lg border shadow-[var(--surface-shadow)]'>
-      <div className='bg-muted/25 flex w-full flex-col gap-1.5 border-b px-4 py-3 sm:gap-3 sm:px-5 sm:py-3 lg:flex-row lg:items-center lg:justify-between'>
+      <div className='bg-muted/25 flex w-full flex-col gap-3 border-b px-4 py-3 sm:px-5 lg:flex-row lg:items-center lg:justify-between'>
         <div className='flex items-center gap-2'>
           <IconBadge tone='chart-4' size='sm'>
             <PieChartIcon />
@@ -136,7 +136,7 @@ export function ModelCharts(props: ModelChartsProps) {
           </span>
         </div>
 
-        <div className='bg-muted/60 inline-flex min-h-11 w-full overflow-x-auto rounded-lg border p-0.5 sm:min-h-10 sm:w-auto'>
+        <div className='bg-muted/60 inline-flex w-full flex-wrap items-center justify-center gap-1 rounded-[18px] border p-1 sm:w-auto'>
           {MODEL_ANALYTICS_CHART_OPTIONS.map((tab) => (
             <Button
               variant='ghost'
@@ -144,7 +144,7 @@ export function ModelCharts(props: ModelChartsProps) {
               key={tab.value}
               type='button'
               onClick={() => setActiveTab(tab.value)}
-              className={`shrink-0 rounded-md px-3 text-xs font-medium transition-colors ${
+              className={`h-9 shrink-0 rounded-[18px] px-3 text-xs font-medium transition-colors sm:h-8 ${
                 activeTab === tab.value
                   ? 'bg-background text-foreground shadow-sm'
                   : 'text-muted-foreground hover:text-foreground'

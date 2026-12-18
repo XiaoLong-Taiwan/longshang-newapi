@@ -106,6 +106,28 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
+it('keeps desktop filter buttons at an 18px radius with and without selected values', () => {
+  setMobileViewport(false)
+  render(
+    <Fixture
+      filters={[
+        ...filters,
+        {
+          columnId: 'group',
+          title: 'Group',
+          options: [{ value: 'image', label: 'Image' }],
+        },
+      ]}
+    />
+  )
+  expect(screen.getByRole('button', { name: /^Status/ })).toHaveClass(
+    'rounded-[18px]'
+  )
+  expect(screen.getByRole('button', { name: 'Group' })).toHaveClass(
+    'rounded-[18px]'
+  )
+})
+
 it('shows a raw group named like a translated unit key verbatim in the mobile panel while enum and fixed labels stay translated', async () => {
   i18next.addResourceBundle(
     'en',

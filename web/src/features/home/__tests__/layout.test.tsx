@@ -16,11 +16,58 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import {
+  createMemoryHistory,
+  createRootRoute,
+  createRouter,
+  RouterProvider,
+} from '@tanstack/react-router'
 import { render, screen } from '@testing-library/react'
 import { expect, it } from 'vitest'
 
+import { HeroTerminalDemo } from '../components/hero-terminal-demo'
 import { Features } from '../components/sections/features'
+import { Hero } from '../components/sections/hero'
 import { HowItWorks } from '../components/sections/how-it-works'
+
+it('keeps API example tabs, method badge and panel at an 18px radius', () => {
+  render(<HeroTerminalDemo />)
+  for (const name of ['Chat', 'Responses', 'Claude', 'Gemini']) {
+    expect(screen.getByRole('button', { name, exact: true })).toHaveClass(
+      'rounded-[18px]'
+    )
+  }
+  const method = screen.getByText('POST', { selector: 'span' })
+  expect(method).toHaveClass('rounded-[18px]')
+  expect(method.parentElement?.parentElement).toHaveClass('rounded-[18px]')
+})
+
+it('shows the documentation action with a visible background, border and 18px corners', async () => {
+  const client = new QueryClient()
+  client.setQueryData(['status'], { docs_link: 'https://docs.newapi.pro' })
+  const router = createRouter({
+    routeTree: createRootRoute({ component: Hero }),
+    history: createMemoryHistory({ initialEntries: ['/'] }),
+  })
+  await router.load()
+  const view = render(
+    <QueryClientProvider client={client}>
+      <RouterProvider router={router} />
+    </QueryClientProvider>
+  )
+  try {
+    const docs = await screen.findByRole('button', { name: 'Docs' })
+    expect(docs).toHaveClass('bg-card', 'border-border', 'rounded-[18px]', 'h-12')
+    expect(docs).toHaveAttribute('href', 'https://docs.newapi.pro')
+    expect(screen.queryByText('Supported Applications')).not.toBeInTheDocument()
+    expect(screen.queryByText('Cherry Studio')).not.toBeInTheDocument()
+    expect(screen.queryByText('CC Switch')).not.toBeInTheDocument()
+  } finally {
+    view.unmount()
+    client.clear()
+  }
+})
 
 it('centers feature headings, descriptions and model capabilities', () => {
   const { container } = render(<Features />)
@@ -34,4 +81,19 @@ it('centers each setup step on mobile and desktop', () => {
   render(<HowItWorks />)
   const title = screen.getByRole('heading', { name: 'Configure' })
   expect(title.parentElement).toHaveClass('items-center', 'text-center')
+})
+
+it('lets model labels fit their text and wrap into centered rows on narrow screens', () => {
+  render(<Features />)
+
+  for (const model of ['Claude', 'ChatGPT', 'Gemini', 'DeepSeek']) {
+    const label = screen.getByText(model, { selector: 'div' })
+    expect(label).toHaveClass(
+      'shrink-0',
+      'max-w-full',
+      '[overflow-wrap:anywhere]',
+      'rounded-[18px]'
+    )
+    expect(label.parentElement).toHaveClass('flex', 'flex-wrap', 'justify-center')
+  }
 })

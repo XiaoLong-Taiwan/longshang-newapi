@@ -16,7 +16,6 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { CherryStudio } from '@lobehub/icons'
 import { Link } from '@tanstack/react-router'
 import { ArrowRight, BookOpen } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
@@ -82,8 +81,8 @@ export function Hero(props: HeroProps) {
               {t('View Pricing')}
             </Button>
             <Button
-              variant='ghost'
-              className='h-12 px-4'
+              variant='outline'
+              className='bg-card h-12 rounded-[18px] px-6'
               render={
                 docsUrl.startsWith('http') ? (
                   <a href={docsUrl} target='_blank' rel='noopener noreferrer' />
@@ -95,45 +94,6 @@ export function Hero(props: HeroProps) {
               <BookOpen aria-hidden='true' className='size-4' />
               {t('Docs')}
             </Button>
-          </div>
-          <div className='border-border/70 mx-auto mt-10 max-w-3xl border-t pt-6'>
-            <p className='text-muted-foreground mb-1 text-xs font-medium'>
-              {t('Supported Applications')}
-            </p>
-            <p className='text-muted-foreground mb-3 text-xs leading-relaxed'>
-              {t(
-                'Supports one-click configuration and perfectly adapts to NewAPI multi-protocol configuration.'
-              )}
-            </p>
-            <div className='flex flex-wrap justify-center gap-2.5'>
-              <Button
-                variant='outline'
-                className='bg-card min-h-11 rounded-[18px] px-4'
-                render={
-                  <a
-                    href='https://cherry-ai.com'
-                    target='_blank'
-                    rel='noopener noreferrer'
-                  />
-                }
-              >
-                <CherryStudio.Color size={20} />
-                Cherry Studio
-              </Button>
-              <Button
-                variant='outline'
-                className='bg-card min-h-11 px-4'
-                render={
-                  <a
-                    href='https://ccswitch.io'
-                    target='_blank'
-                    rel='noopener noreferrer'
-                  />
-                }
-              >
-                CC Switch
-              </Button>
-            </div>
           </div>
         </div>
       </div>

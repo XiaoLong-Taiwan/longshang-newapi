@@ -252,3 +252,13 @@ export async function completeOrder(
   const res = await api.post('/api/user/topup/complete', request)
   return res.data
 }
+
+export async function calculatePayPalAmount(request: AmountRequest): Promise<AmountResponse> {
+  const response = await api.post('/api/user/paypal/amount', request, { skipBusinessError: true } as Record<string, unknown>)
+  return response.data
+}
+
+export async function requestPayPalPayment(request: PaymentRequest): Promise<StripePaymentResponse> {
+  const response = await api.post('/api/user/paypal/pay', request, { skipBusinessError: true } as Record<string, unknown>)
+  return response.data
+}

@@ -16,54 +16,77 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { render, screen, within } from '@testing-library/react'
+import { cleanup, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, expect, test } from 'vitest'
 
 import { ConfigDrawer } from '@/components/config-drawer'
-import { SidebarProvider } from '@/components/ui/sidebar'
-import { DirectionProvider } from '@/context/direction-provider'
-import { LayoutProvider } from '@/context/layout-provider'
-import { ThemeCustomizationProvider } from '@/context/theme-customization-provider'
 import { ThemeProvider } from '@/context/theme-provider'
+import { THEME_STORAGE_KEYS } from '@/lib/theme-storage'
 
 beforeEach(() => localStorage.clear())
 afterEach(() => {
+  cleanup()
   localStorage.clear()
-  document.body.removeAttribute('data-theme-preset')
-  document.body.removeAttribute('data-theme-font')
+  document.documentElement.classList.remove('light', 'dark')
 })
 
-test('offers three neutral presets and supports selecting them with the keyboard', async () => {
+test('offers only light, dark, and system modes and remembers the selection', async () => {
   const user = userEvent.setup()
-  render(
+  const { unmount } = render(
     <ThemeProvider>
-      <ThemeCustomizationProvider>
-        <DirectionProvider>
-          <LayoutProvider>
-            <SidebarProvider>
-              <ConfigDrawer />
-            </SidebarProvider>
-          </LayoutProvider>
-        </DirectionProvider>
-      </ThemeCustomizationProvider>
+      <ConfigDrawer />
     </ThemeProvider>
   )
 
-  await user.click(screen.getByRole('button', { name: 'Open theme settings' }))
-  const group = screen.getByRole('radiogroup', { name: 'Select color preset' })
-  const choices = within(group).getAllByRole('radio')
-  expect(choices).toHaveLength(3)
-  expect(choices[0]).toHaveAttribute('aria-checked', 'true')
-
-  await user.click(
-    within(group).getByRole('radio', { name: 'preset.graphite' })
-  )
-  expect(document.body).toHaveAttribute('data-theme-preset', 'graphite')
-  expect(localStorage.getItem('newapi:theme:v1:preset')).toBe('graphite')
-  await user.keyboard('{ArrowRight}')
+  await user.click(screen.getByRole('button', { name: 'Toggle theme' }))
+  expect(screen.getAllByRole('menuitemradio')).toHaveLength(3)
+  expect(screen.getByRole('menuitemradio', { name: 'Light' })).toBeVisible()
+  expect(screen.getByRole('menuitemradio', { name: 'Dark' })).toBeVisible()
+  expect(screen.getByRole('menuitemradio', { name: 'System' })).toBeVisible()
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
   expect(
-    within(group).getByRole('radio', { name: 'preset.simple-large' })
-  ).toHaveAttribute('aria-checked', 'true')
-  expect(document.body).toHaveAttribute('data-theme-preset', 'simple-large')
+    screen.queryByRole('radiogroup', { name: 'Select color preset' })
+  ).not.toBeInTheDocument()
+
+  for (const [label, value] of [
+    ['Dark', 'dark'],
+    ['Light', 'light'],
+    ['System', 'system'],
+  ]) {
+    if (!screen.queryByRole('menuitemradio', { name: label })) {
+      await user.click(screen.getByRole('button', { name: 'Toggle theme' }))
+    }
+    await user.click(screen.getByRole('menuitemradio', { name: label }))
+    expect(localStorage.getItem(THEME_STORAGE_KEYS.mode)).toBe(value)
+    if (value !== 'system') {
+      expect(document.documentElement).toHaveClass(value)
+    }
+  }
+
+  unmount()
+  render(
+    <ThemeProvider>
+      <ConfigDrawer />
+    </ThemeProvider>
+  )
+  await user.click(screen.getByRole('button', { name: 'Toggle theme' }))
+  expect(screen.getByRole('menuitemradio', { name: 'System' })).toHaveAttribute(
+    'aria-checked', 'true'
+  )
+})
+
+test('opens the mode menu from the keyboard and restores focus on Escape', async () => {
+  const user = userEvent.setup()
+  render(
+    <ThemeProvider>
+      <ConfigDrawer />
+    </ThemeProvider>
+  )
+  const trigger = screen.getByRole('button', { name: 'Toggle theme' })
+  trigger.focus()
+  await user.keyboard('{Enter}')
+  expect(await screen.findByRole('menu')).toBeVisible()
+  await user.keyboard('{Escape}')
+  expect(trigger).toHaveFocus()
 })

@@ -73,6 +73,7 @@ import { AmountDiscountVisualEditor } from './amount-discount-visual-editor'
 import { AmountOptionsVisualEditor } from './amount-options-visual-editor'
 import { CreemProductsVisualEditor } from './creem-products-visual-editor'
 import { PaymentMethodsVisualEditor } from './payment-methods-visual-editor'
+import { EpayGatewaysEditor, PayPalSettingsFields, defaultPayPalValues } from './payment-gateway-editors'
 import {
   formatJsonForEditor,
   getJsonError,
@@ -106,6 +107,14 @@ function isHttpOriginUrl(value: string) {
 }
 
 const paymentSchema = z.object({
+  EpayGateways: z.string().superRefine((value, context) => {
+    const error = getJsonError(value, (parsed) => Array.isArray(parsed))
+    if (error) context.addIssue({ code: z.ZodIssueCode.custom, message: error })
+  }),
+  PayPal: z.string().superRefine((value, context) => {
+    const error = getJsonError(value, (parsed) => !!parsed && typeof parsed === 'object' && !Array.isArray(parsed))
+    if (error) context.addIssue({ code: z.ZodIssueCode.custom, message: error })
+  }),
   PayAddress: z.string().refine((value) => {
     const trimmed = value.trim()
     if (!trimmed) return true
@@ -196,7 +205,7 @@ type PaymentFormValues = z.infer<typeof paymentSchema>
 type WaffoFormFieldValues = Omit<WaffoSettingsValues, 'WaffoPayMethods'>
 type PaymentBaseFormValues = Omit<
   PaymentFormValues,
-  keyof WaffoFormFieldValues | keyof WaffoPancakeSettingsValues
+  keyof WaffoFormFieldValues | keyof WaffoPancakeSettingsValues | 'EpayGateways' | 'PayPal'
 >
 
 const CURRENT_COMPLIANCE_TERMS_VERSION = 'v1'
@@ -210,6 +219,7 @@ type PaymentComplianceDefaults = {
 }
 
 type PaymentSettingsSectionProps = {
+  gatewayDefaults?: { epayGateways: string; paypal: string }
   defaultValues: PaymentBaseFormValues
   waffoDefaultValues: WaffoSettingsValues
   waffoPancakeDefaultValues: WaffoPancakeSettingsValues
@@ -229,6 +239,7 @@ function parseWaffoPayMethods(value: string): PayMethod[] {
 
 export function PaymentSettingsSection({
   defaultValues,
+  gatewayDefaults,
   waffoDefaultValues,
   waffoPancakeDefaultValues,
   waffoPancakeProvisionedStoreID,
@@ -240,11 +251,13 @@ export function PaymentSettingsSection({
   const updateOption = useUpdateOption()
   const initialFormValues = React.useMemo<PaymentFormValues>(
     () => ({
+      EpayGateways: gatewayDefaults?.epayGateways ?? '[]',
+      PayPal: gatewayDefaults?.paypal ?? JSON.stringify(defaultPayPalValues),
       ...defaultValues,
       ...waffoDefaultValues,
       ...waffoPancakeDefaultValues,
     }),
-    [defaultValues, waffoDefaultValues, waffoPancakeDefaultValues]
+    [defaultValues, gatewayDefaults, waffoDefaultValues, waffoPancakeDefaultValues]
   )
   const initialRef = React.useRef(initialFormValues)
   const defaultsSignature = React.useMemo(
@@ -444,6 +457,8 @@ export function PaymentSettingsSection({
       PayMethods: values.PayMethods.trim(),
       AmountOptions: values.AmountOptions.trim(),
       AmountDiscount: values.AmountDiscount.trim(),
+      EpayGateways: values.EpayGateways.trim(),
+      PayPal: values.PayPal.trim(),
       StripeApiSecret: values.StripeApiSecret.trim(),
       StripeWebhookSecret: values.StripeWebhookSecret.trim(),
       StripePriceId: values.StripePriceId.trim(),
@@ -491,6 +506,8 @@ export function PaymentSettingsSection({
       PayMethods: initialRef.current.PayMethods.trim(),
       AmountOptions: initialRef.current.AmountOptions.trim(),
       AmountDiscount: initialRef.current.AmountDiscount.trim(),
+      EpayGateways: initialRef.current.EpayGateways.trim(),
+      PayPal: initialRef.current.PayPal.trim(),
       StripeApiSecret: initialRef.current.StripeApiSecret.trim(),
       StripeWebhookSecret: initialRef.current.StripeWebhookSecret.trim(),
       StripePriceId: initialRef.current.StripePriceId.trim(),
@@ -753,9 +770,16 @@ export function PaymentSettingsSection({
       waffoPancakeSelection.storeID !== waffoPancakeSavedBinding.storeID ||
       waffoPancakeSelection.productID !== waffoPancakeSavedBinding.productID
 
-    if (updates.length === 0 && !hasWaffoPancakeChanges) {
+    if (updates.length === 0 && !hasWaffoPancakeChanges && values.EpayGateways === initialRef.current.EpayGateways && values.PayPal === initialRef.current.PayPal) {
       toast.info(t('No changes to save'))
       return
+    }
+
+    if (values.EpayGateways !== initialRef.current.EpayGateways) {
+      updates.push({ key: 'payment_setting.epay_gateways', value: values.EpayGateways })
+    }
+    if (values.PayPal !== initialRef.current.PayPal) {
+      updates.push({ key: 'payment_setting.paypal', value: values.PayPal })
     }
 
     for (const update of updates) {
@@ -925,9 +949,11 @@ export function PaymentSettingsSection({
           />
           <Tabs defaultValue='general' className='min-w-0'>
             <div className='overflow-x-auto pb-1'>
-              <TabsList className='grid min-w-[44rem] grid-cols-6'>
+              <TabsList className='grid min-w-[62rem] grid-cols-8'>
                 <TabsTrigger value='general'>{t('General')}</TabsTrigger>
                 <TabsTrigger value='epay'>Epay</TabsTrigger>
+                <TabsTrigger value='epay-gateways'>{t('Additional Epay gateways')}</TabsTrigger>
+                <TabsTrigger value='paypal'>PayPal</TabsTrigger>
                 <TabsTrigger value='stripe'>{t('Stripe')}</TabsTrigger>
                 <TabsTrigger value='creem'>Creem</TabsTrigger>
                 <TabsTrigger value='waffo-pancake'>Waffo Pancake</TabsTrigger>
@@ -1386,6 +1412,18 @@ export function PaymentSettingsSection({
                   </div>
                 )}
               </div>
+            </TabsContent>
+
+            <TabsContent value='epay-gateways' className={paymentTabContentClassName}>
+              <FormField control={form.control} name='EpayGateways' render={({ field }) => (
+                <FormItem><EpayGatewaysEditor value={field.value} onChange={field.onChange} /><FormMessage /></FormItem>
+              )} />
+            </TabsContent>
+
+            <TabsContent value='paypal' className={paymentTabContentClassName}>
+              <FormField control={form.control} name='PayPal' render={({ field }) => (
+                <FormItem><PayPalSettingsFields value={field.value} onChange={field.onChange} /><FormMessage /></FormItem>
+              )} />
             </TabsContent>
 
             <TabsContent value='stripe' className={paymentTabContentClassName}>

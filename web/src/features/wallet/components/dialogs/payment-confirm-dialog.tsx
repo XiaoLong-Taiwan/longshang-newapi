@@ -101,6 +101,7 @@ export function PaymentConfirmDialog({
             ) : (
               <div className='flex items-baseline gap-2'>
                 <span className='text-2xl font-semibold'>
+                  {paymentMethod?.currency && <span className='mr-1 text-sm'>{paymentMethod.currency}</span>}
                   {formatCurrency(paymentAmount)}
                 </span>
                 {hasDiscount && (

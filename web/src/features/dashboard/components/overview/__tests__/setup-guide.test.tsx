@@ -107,6 +107,55 @@ async function renderOverview() {
 }
 
 describe('overview setup guide', () => {
+  it('uses 18px corners for the expanded setup cards, request preview, and status rows', async () => {
+    window.localStorage.setItem(storageKey, 'expanded')
+    await renderOverview()
+
+    for (const name of ['Create API Key', 'Add credits', 'Send a request']) {
+      const task = await screen.findByRole('link', {
+        name: new RegExp(name),
+      })
+      expect(task).toHaveClass('rounded-[18px]')
+      expect(task.previousElementSibling).toHaveClass('rounded-[18px]')
+      expect(task.closest('ol')).toHaveClass('rounded-[18px]')
+    }
+
+    const preview = screen
+      .getByText('First API request')
+      .closest('.backdrop-blur')
+    expect(preview).toHaveClass('rounded-[18px]')
+    expect(preview?.querySelector('code')?.parentElement?.parentElement).toHaveClass(
+      'rounded-[18px]'
+    )
+    for (const label of ['Route active', 'Auth configured', 'Model selected']) {
+      expect(screen.getByText(label).parentElement?.parentElement).toHaveClass(
+        'rounded-[18px]'
+      )
+    }
+    expect(
+      screen.getByRole('button', { name: /^API Keys/ })
+    ).toHaveClass('rounded-[18px]')
+  })
+
+  it('centers every completed status icon vertically beside its task card', async () => {
+    window.localStorage.setItem(storageKey, 'expanded')
+    await renderOverview()
+
+    for (const name of ['Create API Key', 'Add credits', 'Send a request']) {
+      const task = await screen.findByRole('link', {
+        name: new RegExp(name),
+      })
+      expect(task.closest('li')).toHaveClass('items-center')
+      await waitFor(() =>
+        expect(task.previousElementSibling).toHaveClass(
+          'items-center',
+          'justify-center',
+          'border-success/30'
+        )
+      )
+    }
+  })
+
   it('shows usage first and only a header entry when setup is complete', async () => {
     await renderOverview()
 

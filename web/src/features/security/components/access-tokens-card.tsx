@@ -119,7 +119,7 @@ export function AccessTokensCard() {
     content = (
       <div className='space-y-3'>
         {legacy && (
-          <div className='space-y-2 rounded-md border p-3'>
+          <div className='space-y-2 rounded-[18px] border p-3'>
             <div className='flex flex-wrap items-center gap-2'>
               <Badge variant='outline'>{t('Legacy token')}</Badge>
               <code className='text-muted-foreground text-xs'>

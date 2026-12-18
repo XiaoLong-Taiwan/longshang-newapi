@@ -198,12 +198,16 @@ describe('security page migration', () => {
     expect(
       screen.getByRole('switch', { name: 'Record IP Address' })
     ).toBeVisible()
-    expect(
-      within(screen.getByRole('region', { name: 'Account Actions' })).getByRole(
-        'button',
-        { name: 'Delete Account' }
-      )
-    ).toBeVisible()
+    const deleteAccount = within(
+      screen.getByRole('region', { name: 'Account Actions' })
+    ).getByRole('button', { name: 'Delete Account' })
+    expect(deleteAccount).toBeVisible()
+    expect(deleteAccount).toHaveClass('rounded-[18px]')
+    const deleteCard = deleteAccount.closest('[data-slot=card]')
+    expect(deleteCard).toHaveClass('rounded-[18px]')
+    expect(deleteCard?.querySelector('svg')?.parentElement).toHaveClass(
+      'rounded-[18px]'
+    )
   })
 
   it('built-in and custom bindings share one compact responsive grid', async () => {
@@ -219,6 +223,14 @@ describe('security page migration', () => {
       'lg:grid-cols-3',
       'gap-2'
     )
+    for (const item of within(bindings).getAllByRole('listitem')) {
+      expect(item).toHaveClass('rounded-[18px]')
+      expect(item.querySelector('svg')?.parentElement).toHaveClass(
+        'rounded-[18px]'
+      )
+      expect(within(item).getByRole('button')).toHaveClass('rounded-[18px]')
+    }
+    expect(bindings.closest('[data-slot=card]')).toHaveClass('rounded-[18px]')
     expect(screen.queryByText('Custom OAuth')).not.toBeInTheDocument()
   })
 

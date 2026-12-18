@@ -28,11 +28,29 @@ func GetTopUpInfo(c *gin.Context) {
 	complianceConfirmed := operation_setting.IsPaymentComplianceConfirmed()
 
 	// 获取支付方式
-	payMethods := operation_setting.PayMethods
+	payMethods := append([]map[string]string(nil), operation_setting.PayMethods...)
 	if !complianceConfirmed {
 		payMethods = []map[string]string{}
 	}
 
+	if complianceConfirmed {
+		for _, gateway := range operation_setting.GetEpayGateways() {
+			if !gateway.Enabled {
+				continue
+			}
+			for _, method := range gateway.Methods {
+				payMethods = append(payMethods, map[string]string{
+					"name": gateway.Name + " · " + method["name"],
+					"type": "epay:" + gateway.ID + ":" + method["type"],
+					"icon": method["icon"],
+					"min_topup": method["min_topup"],
+				})
+			}
+		}
+	}
+	if isPayPalTopUpEnabled() {
+		payMethods = append(payMethods, map[string]string{"name": "PayPal", "type": "paypal", "icon": "SiPaypal", "min_topup": strconv.FormatInt(getPayPalMinTopup(operation_setting.GetPayPalSetting()), 10), "currency": "USD"})
+	}
 	// 如果启用了 Stripe 支付，添加到支付方法列表
 	if isStripeTopUpEnabled() {
 		// 检查是否已经包含 Stripe
@@ -100,6 +118,8 @@ func GetTopUpInfo(c *gin.Context) {
 
 	data := gin.H{
 		"enable_online_topup":              isEpayTopUpEnabled(),
+		"enable_paypal_topup":              isPayPalTopUpEnabled(),
+		"paypal_min_topup":                 getPayPalMinTopup(operation_setting.GetPayPalSetting()),
 		"enable_stripe_topup":              isStripeTopUpEnabled(),
 		"enable_creem_topup":               isCreemTopUpEnabled(),
 		"enable_waffo_topup":               enableWaffo,
@@ -305,6 +325,9 @@ func rejectInvalidTopUpQuota(c *gin.Context, userId int, amount int64) bool {
 }
 
 func RequestEpay(c *gin.Context) {
+	if !requirePaymentCompliance(c) {
+		return
+	}
 	var req EpayRequest
 	err := c.ShouldBindJSON(&req)
 	if err != nil {
@@ -331,23 +354,23 @@ func RequestEpay(c *gin.Context) {
 		return
 	}
 
-	if !operation_setting.ContainsPayMethod(req.PaymentMethod) {
+	client, upstreamMethod, gatewayID := resolveEpayMethod(req.PaymentMethod)
+	if client == nil {
 		paymentError(c, common.NewMessage("Payment method does not exist"))
 		return
 	}
 
 	callBackAddress := service.GetCallbackAddress()
 	returnUrl, _ := url.Parse(paymentReturnPath("/usage-logs"))
-	notifyUrl, _ := url.Parse(callBackAddress + "/api/user/epay/notify")
+	notifyPath := "/api/user/epay/notify"
+	if gatewayID != "" {
+		notifyPath += "/" + gatewayID
+	}
+	notifyUrl, _ := url.Parse(callBackAddress + notifyPath)
 	tradeNo := fmt.Sprintf("%s%d", common.GetRandomString(6), time.Now().Unix())
 	tradeNo = fmt.Sprintf("USR%dNO%s", id, tradeNo)
-	client := GetEpayClient()
-	if client == nil {
-		paymentError(c, common.NewMessage("Payment information has not been configured by administrator"))
-		return
-	}
 	uri, params, err := client.Purchase(&epay.PurchaseArgs{
-		Type:           req.PaymentMethod,
+		Type:           upstreamMethod,
 		ServiceTradeNo: tradeNo,
 		Name:           fmt.Sprintf("TUC%d", req.Amount),
 		Money:          strconv.FormatFloat(payMoney, 'f', 2, 64),
@@ -428,7 +451,7 @@ func UnlockOrder(tradeNo string) {
 }
 
 func EpayNotify(c *gin.Context) {
-	if !isEpayWebhookEnabled() {
+	if !isEpayWebhookEnabled() && !(c.Param("gateway") != "" && isPaymentComplianceConfirmed()) {
 		logger.LogWarn(c.Request.Context(), common.LogText("Epay webhook rejected reason=webhook_disabled path=%q client_ip=%s", c.Request.URL.Path, c.ClientIP()))
 		_, _ = c.Writer.Write([]byte("fail"))
 		return
@@ -460,7 +483,7 @@ func EpayNotify(c *gin.Context) {
 		_, _ = c.Writer.Write([]byte("fail"))
 		return
 	}
-	client := GetEpayClient()
+	client := epayCallbackClient(c.Param("gateway"), params, false)
 	if client == nil {
 		logger.LogError(c.Request.Context(), common.LogText("Epay client is not initialized path=%q client_ip=%s", c.Request.URL.Path, c.ClientIP()))
 		_, err := c.Writer.Write([]byte("fail"))
@@ -498,7 +521,16 @@ func EpayNotify(c *gin.Context) {
 		// 数据库行锁 + 事务内状态校验保证（多实例部署下同样安全）。
 		LockOrder(verifyInfo.ServiceTradeNo)
 		defer UnlockOrder(verifyInfo.ServiceTradeNo)
-		alreadyDone, err := model.RechargeEpay(verifyInfo.ServiceTradeNo, verifyInfo.Type, c.ClientIP())
+		order := model.GetTopUpByTradeNo(verifyInfo.ServiceTradeNo)
+		if order == nil || validateEpayCallbackGateway(c.Param("gateway"), order.PaymentMethod) != nil {
+			_, _ = c.Writer.Write([]byte("fail"))
+			return
+		}
+		actualMethod := verifyInfo.Type
+		if c.Param("gateway") != "" {
+			actualMethod = order.PaymentMethod
+		}
+		alreadyDone, err := model.RechargeEpay(verifyInfo.ServiceTradeNo, actualMethod, c.ClientIP())
 		if err != nil {
 			switch {
 			case errors.Is(err, model.ErrTopUpNotFound):

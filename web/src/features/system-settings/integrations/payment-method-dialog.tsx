@@ -60,6 +60,7 @@ export type PaymentMethodData = {
 }
 
 type PaymentMethodDialogProps = {
+  epayOnly?: boolean
   open: boolean
   onOpenChange: (open: boolean) => void
   onSave: (data: PaymentMethodData) => void
@@ -76,6 +77,7 @@ const PAYMENT_TYPE_ICON_NAMES: Record<string, string> = {
 const getDefaultIconName = (type: string) => PAYMENT_TYPE_ICON_NAMES[type] ?? ''
 
 export function PaymentMethodDialog({
+  epayOnly,
   open,
   onOpenChange,
   onSave,
@@ -110,8 +112,9 @@ export function PaymentMethodDialog({
       value: 'waffo_pancake',
     },
   ]
+  const availablePaymentTypes = paymentTypeOptions.filter((option) => !epayOnly || !['stripe', 'waffo_pancake'].includes(option.value))
   const getPaymentTypeOption = (value: string) =>
-    paymentTypeOptions.find((option) => option.value === value)
+    availablePaymentTypes.find((option) => option.value === value)
 
   const form = useForm<PaymentMethodDialogFormValues>({
     resolver: zodResolver(paymentMethodDialogSchema),
@@ -214,7 +217,7 @@ export function PaymentMethodDialog({
                 <FormLabel>{t('Payment type key')}</FormLabel>
                 <FormControl>
                   <Combobox
-                    options={paymentTypeOptions}
+                    options={availablePaymentTypes}
                     value={field.value}
                     onValueChange={(value) => {
                       if (value === null) return

@@ -64,7 +64,11 @@ function makeLog(other: LogOtherData): UsageLog {
   }
 }
 
-function renderDetails(other: LogOtherData, promptTokens = 0): QueryClient {
+function renderDetails(
+  other: LogOtherData,
+  promptTokens = 0,
+  content = ''
+): QueryClient {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   })
@@ -79,7 +83,7 @@ function renderDetails(other: LogOtherData, promptTokens = 0): QueryClient {
   render(
     <QueryClientProvider client={queryClient}>
       <DetailsDialog
-        log={{ ...makeLog(other), prompt_tokens: promptTokens }}
+        log={{ ...makeLog(other), prompt_tokens: promptTokens, content }}
         isAdmin={false}
         isRoot={false}
         open
@@ -93,6 +97,25 @@ function renderDetails(other: LogOtherData, promptTokens = 0): QueryClient {
 function rowValue(label: string): string | null {
   return screen.getByText(label).nextElementSibling?.textContent ?? null
 }
+
+test.each([
+  'status_code=403, API key group disabled',
+  'status_code=403, API key group disabled\nContact the administrator for access',
+])('centers the content copy button beside the message %s', (content) => {
+  const client = renderDetails({}, 0, content)
+  const message = screen.getByText(content, {
+    selector: 'p',
+    normalizer: (value) => value,
+  })
+  expect(message.parentElement).toHaveClass('flex', 'items-center', 'gap-2')
+  expect(message).toHaveClass('min-w-0', 'flex-1')
+  expect(
+    within(message.parentElement!).getByRole('button', {
+      name: 'Copy to clipboard',
+    })
+  ).toHaveClass('size-5', 'shrink-0')
+  client.clear()
+})
 
 test('shows the recorded request and response models in log details', () => {
   const queryClient = renderDetails({

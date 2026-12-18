@@ -28,6 +28,29 @@ import { PageFooterPortal } from '../page-footer'
 import { SectionPageLayout } from '../section-page-layout'
 
 describe('section page layout', () => {
+  it('scrolls the title, controls, content, and footer together when scrollWholePage is enabled', () => {
+    render(
+      <SectionPageLayout scrollWholePage>
+        <SectionPageLayout.Title>Common Logs</SectionPageLayout.Title>
+        <SectionPageLayout.Actions>View scope</SectionPageLayout.Actions>
+        <SectionPageLayout.Content>
+          <p>Log filters and entries</p>
+          <PageFooterPortal>Next page</PageFooterPortal>
+        </SectionPageLayout.Content>
+      </SectionPageLayout>
+    )
+
+    const content = screen.getByText('Log filters and entries').parentElement
+    const scrollContainer = content?.parentElement
+    expect(scrollContainer).toHaveClass('overflow-auto')
+    expect(scrollContainer).not.toHaveClass('overflow-hidden')
+    expect(content).toHaveClass('shrink-0')
+    expect(content).not.toHaveClass('overflow-auto', 'overflow-hidden')
+    expect(scrollContainer).toContainElement(screen.getByRole('heading'))
+    expect(scrollContainer).toContainElement(screen.getByText('View scope'))
+    expect(scrollContainer).toContainElement(screen.getByText('Next page'))
+  })
+
   it.each([true, false])(
     'preserves content overflow and a separate footer with fixedContent=%s',
     async (fixedContent) => {

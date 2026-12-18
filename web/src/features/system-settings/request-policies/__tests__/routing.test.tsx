@@ -1072,6 +1072,33 @@ it.each([
   }
 )
 
+it('renders all four decision step numbers with an 18px corner radius', () => {
+  render(
+    <PolicyDecisionRecord
+      events={[1, 2, 3, 4].map((attempt) => ({
+        attempt,
+        elapsed_ms: 125,
+        decision: {
+          action: 'retry',
+          reason: 'upstream_retry',
+          source: 'default',
+        },
+      }))}
+    />
+  )
+
+  const steps = within(
+    screen.getByRole('list', { name: 'Request decision flow' })
+  ).getAllByRole('listitem')
+
+  expect(steps).toHaveLength(4)
+  steps.forEach((step, index) => {
+    expect(within(step).getByText(String(index + 1))).toHaveClass(
+      'rounded-[18px]'
+    )
+  })
+})
+
 it('shows client and upstream errors with the retry decision for each attempt', () => {
   render(
     <PolicyDecisionRecord

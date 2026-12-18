@@ -64,6 +64,17 @@ function renderPrivacy() {
 }
 
 describe('privacy settings', () => {
+  it('renders the privacy card, toggle, and save action with an 18px radius', () => {
+    renderPrivacy()
+    const toggle = screen.getByRole('switch', { name: 'Record IP Address' })
+    expect(toggle).toHaveClass('rounded-[18px]')
+    expect(toggle).toHaveClass('[&_[data-slot=switch-thumb]]:rounded-[18px]')
+    expect(toggle.closest('[data-slot=card]')).toHaveClass('rounded-[18px]')
+    expect(screen.getByRole('button', { name: 'Save Settings' })).toHaveClass(
+      'rounded-[18px]'
+    )
+  })
+
   it('keyboard toggling off saves false and refreshes the displayed profile', async () => {
     vi.spyOn(api, 'get').mockResolvedValue({
       data: { success: true, data: profile },

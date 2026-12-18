@@ -97,15 +97,15 @@ export function Features() {
               {t('designed for scale')}
             </h2>
           </div>
-          <div className='max-w-sm text-sm leading-7'>
+          <div className='w-full min-w-0 max-w-2xl text-sm leading-7'>
             <p className='text-muted-foreground mb-3'>
               {t('Multi-protocol Compatible')}
             </p>
-            <div className='grid grid-cols-2 gap-3 text-base font-semibold sm:grid-cols-4'>
+            <div className='flex flex-wrap justify-center gap-3 text-base font-semibold'>
               {features.map((model) => (
                 <div
                   key={model.title}
-                  className='border-border/70 bg-card rounded-[18px] border px-4 py-2'
+                  className='border-border/70 bg-card min-w-0 max-w-full shrink-0 rounded-[18px] border px-4 py-2 [overflow-wrap:anywhere]'
                 >
                   {model.title}
                 </div>

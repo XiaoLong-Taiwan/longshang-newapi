@@ -389,7 +389,7 @@ function channelConfigurationBlockClassName(
   className?: string
 ) {
   return cn(
-    'border-border/60 rounded-lg border p-4 transition-colors',
+    'border-border/60 rounded-[18px] border p-4 transition-colors',
     status === 'configured' && 'border-primary/35 ring-primary/20 ring-1',
     status === 'error' && 'border-destructive/50 ring-destructive/20 ring-1',
     className
@@ -3309,7 +3309,7 @@ export function ChannelMutateDrawer({
     <div className='scroll-mt-4'>
       <ChannelModelsSection>
         <div className='space-y-5'>
-          <div className='border-border/60 bg-muted/10 rounded-lg border p-4'>
+          <div className='border-border/60 bg-muted/10 rounded-[18px] border p-4'>
             {currentType === CHANNEL_TYPE_NEW_API &&
               canBindTaskPlugin &&
               taskPluginOptionsQuery.isSuccess &&
@@ -3701,7 +3701,7 @@ export function ChannelMutateDrawer({
             </div>
           </div>
 
-          <div className='border-border/60 rounded-lg border p-4'>
+          <div className='border-border/60 rounded-[18px] border p-4'>
             <FormField
               control={form.control}
               name='group'
@@ -4726,6 +4726,7 @@ export function ChannelMutateDrawer({
                                   variant='outline'
                                   size='sm'
                                   onClick={handleRevealKey}
+                                  className='rounded-[18px]'
                                   disabled={
                                     isChannelKeyLoading || verification.isActive
                                   }
@@ -4742,6 +4743,7 @@ export function ChannelMutateDrawer({
                                   type='button'
                                   variant='ghost'
                                   size='sm'
+                                  className='rounded-[18px]'
                                   onClick={async () => {
                                     if (channelKey) {
                                       await copyToClipboard(channelKey)
@@ -4758,7 +4760,7 @@ export function ChannelMutateDrawer({
                               readOnly
                               value={channelKey ?? ''}
                               placeholder={t('Hidden — verify to reveal')}
-                              className='font-mono'
+                              className='rounded-[18px] font-mono'
                             />
                           </div>
                         )}
@@ -5114,7 +5116,7 @@ export function ChannelMutateDrawer({
               <div className='flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between'>
                 <div className='flex min-w-0 items-center gap-2 sm:gap-3'>
                   <SheetTitle className='flex shrink-0 items-center gap-2 sm:gap-3'>
-                    <IconBadge tone='info' size='title'>
+                    <IconBadge tone='info' size='title' className='rounded-[18px]'>
                       <Server className='size-5' />
                     </IconBadge>
                     <span>
@@ -5133,7 +5135,7 @@ export function ChannelMutateDrawer({
                       }
                       aria-description={providerLabel}
                       title={providerLabel}
-                      className='min-w-0 shrink gap-2 sm:max-w-md'
+                      className='min-w-0 shrink gap-2 rounded-[18px] sm:max-w-md'
                       disabled={
                         isSubmitting ||
                         (!showProviderPicker &&

@@ -174,7 +174,9 @@ export function Wallet(props: WalletProps) {
 
     try {
       // Validate minimum topup
-      const minTopup = getMinTopupAmount(topupInfo)
+      const minTopup = method.type === 'paypal'
+        ? (topupInfo?.paypal_min_topup ?? 1)
+        : Math.max(method.min_topup ?? 0, getMinTopupAmount(topupInfo))
       if (topupAmount < minTopup) {
         return
       }

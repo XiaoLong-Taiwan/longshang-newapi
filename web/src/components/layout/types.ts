@@ -43,6 +43,7 @@ export type NavLink = BaseNavItem & {
   url: LinkProps['to'] | (string & {})
   items?: never
   type?: never
+  external?: boolean
 }
 
 /**

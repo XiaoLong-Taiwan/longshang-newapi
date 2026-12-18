@@ -41,6 +41,8 @@ import {
 import { useTranslation } from 'react-i18next'
 
 import type { SidebarBadges, SidebarData } from '@/components/layout/types'
+import { parseCustomSidebarLinks } from '@/lib/custom-sidebar-links'
+import { useStatus } from '@/hooks/use-status'
 import { ROLE } from '@/lib/roles'
 
 /**
@@ -51,9 +53,12 @@ import { ROLE } from '@/lib/roles'
  */
 export function useSidebarData(badges: SidebarBadges = {}): SidebarData {
   const { t } = useTranslation()
+  const { status } = useStatus()
+  const customLinks = parseCustomSidebarLinks(status?.CustomSidebarLinks)
 
   return {
     navGroups: [
+      ...(customLinks.length > 0 ? [{ id: 'custom-links', title: t('Links'), items: customLinks.map((link) => ({ title: link.label, url: link.url, external: true })) }] : []),
       {
         id: 'chat',
         title: t('Chat'),

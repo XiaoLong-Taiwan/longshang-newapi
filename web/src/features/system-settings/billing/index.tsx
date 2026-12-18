@@ -69,6 +69,8 @@ const defaultBillingSettings: BillingSettings = {
   PayMethods: '',
   'payment_setting.amount_options': '',
   'payment_setting.amount_discount': '',
+  'payment_setting.epay_gateways': '[]',
+  'payment_setting.paypal': JSON.stringify({ enabled: false, sandbox: false, client_id: '', client_secret: '', webhook_id: '', currency: 'USD', unit_price: 1, min_topup: 1 }),
   'payment_setting.epay_sign_type': 'MD5',
   'payment_setting.epay_merchant_private_key': '',
   'payment_setting.epay_platform_public_key': '',

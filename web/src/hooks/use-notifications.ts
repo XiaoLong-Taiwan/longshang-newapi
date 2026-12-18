@@ -17,7 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { useQuery } from '@tanstack/react-query'
-import { useState, useMemo } from 'react'
+import { useEffect, useState, useMemo } from 'react'
 
 import { useStatus } from '@/hooks/use-status'
 import { getNotice } from '@/lib/api'
@@ -94,9 +94,9 @@ export function useNotifications() {
   // Notification store
   const {
     lastReadNotice,
+    readAnnouncementKeys,
     markNoticeRead,
     markAnnouncementsRead,
-    isAnnouncementRead,
   } = useNotificationStore()
 
   // Extract notice content
@@ -104,44 +104,57 @@ export function useNotifications() {
     ? (noticeResponse.data || '').trim()
     : ''
 
-  // Calculate unread counts
+  const announcementKeys = useMemo(
+    () => announcements.map(getAnnouncementKey),
+    [announcements]
+  )
+  const unreadAnnouncementKeys = useMemo(
+    () => announcementKeys.filter((key) => !readAnnouncementKeys.includes(key)),
+    [announcementKeys, readAnnouncementKeys]
+  )
+
+  // Subscribe to the persisted read keys so marking items read updates the badge.
   const unreadCounts = useMemo(() => {
     const noticeUnread =
       noticeContent && noticeContent !== lastReadNotice ? 1 : 0
 
-    const announcementsUnread = announcements.filter(
-      (item: Record<string, unknown>) => {
-        const key = getAnnouncementKey(item)
-        return !isAnnouncementRead(key)
-      }
-    ).length
+    const announcementsUnread = unreadAnnouncementKeys.length
 
     return {
       notice: noticeUnread,
       announcements: announcementsUnread,
       total: noticeUnread + announcementsUnread,
     }
-  }, [noticeContent, lastReadNotice, announcements, isAnnouncementRead])
+  }, [noticeContent, lastReadNotice, unreadAnnouncementKeys])
 
-  const markAnnouncementsAsRead = () => {
-    if (announcements.length > 0) {
-      const allKeys = announcements.map((item: Record<string, unknown>) =>
-        getAnnouncementKey(item)
-      )
-      markAnnouncementsRead(allKeys)
+  useEffect(() => {
+    if (!popoverOpen) return
+
+    if (noticeContent && noticeContent !== lastReadNotice) {
+      markNoticeRead(noticeContent)
     }
-  }
+    if (unreadAnnouncementKeys.length > 0) {
+      markAnnouncementsRead(unreadAnnouncementKeys)
+    }
+  }, [
+    popoverOpen,
+    noticeContent,
+    lastReadNotice,
+    unreadAnnouncementKeys,
+    markNoticeRead,
+    markAnnouncementsRead,
+  ])
 
   // Handle popover open
   const handleOpenPopover = (tab?: 'notice' | 'announcements') => {
     const nextTab = tab || activeTab
 
-    // Mark currently visible content as read when opening the notification center
-    if (noticeContent) {
+    // Opening the notification center acknowledges all current notifications.
+    if (noticeContent && noticeContent !== lastReadNotice) {
       markNoticeRead(noticeContent)
     }
-    if (nextTab === 'announcements') {
-      markAnnouncementsAsRead()
+    if (unreadAnnouncementKeys.length > 0) {
+      markAnnouncementsRead(unreadAnnouncementKeys)
     }
 
     setActiveTab(nextTab)
@@ -155,15 +168,6 @@ export function useNotifications() {
     }
 
     setPopoverOpen(false)
-  }
-
-  // Handle tab change - mark announcements as read when switching to that tab
-  const handleTabChange = (tab: 'notice' | 'announcements') => {
-    setActiveTab(tab)
-
-    if (tab === 'announcements') {
-      markAnnouncementsAsRead()
-    }
   }
 
   return {
@@ -181,7 +185,7 @@ export function useNotifications() {
     popoverOpen,
     setPopoverOpen: handlePopoverOpenChange,
     activeTab,
-    setActiveTab: handleTabChange,
+    setActiveTab,
 
     // Actions
     openPopover: handleOpenPopover,

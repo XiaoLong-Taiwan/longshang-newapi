@@ -88,6 +88,37 @@ afterEach(() => {
 })
 
 describe('model cards', () => {
+  it('balances card spacing and centers pricing, metadata, and performance columns', () => {
+    render(
+      <ModelCard
+        model={pricingModel({
+          supported_endpoint_types: ['openai', 'claude'],
+        })}
+        onClick={vi.fn()}
+      />
+    )
+
+    const card = screen.getByRole('heading').closest('[data-slot=card]')
+    expect(card).toHaveClass('@container/model-card', 'py-5')
+    for (const slot of ['card-header', 'card-content', 'card-footer']) {
+      expect(card?.querySelector('[data-slot=' + slot + ']')).toHaveClass('px-5')
+    }
+    expect(
+      screen.getByRole('group', { name: 'Pricing' }).lastElementChild
+    ).toHaveClass('text-center')
+    expect(screen.getByText('Groups').parentElement).toHaveClass('items-center')
+    expect(screen.getByText('Endpoints').parentElement).toHaveClass('items-center')
+
+    const metrics = screen.getByLabelText(
+      'Performance metrics for the last 24 hours'
+    )
+    expect(metrics).toHaveClass('grid', 'grid-cols-1')
+    expect(metrics.querySelector('dl')).toHaveClass('grid', 'text-center')
+    expect(screen.getByRole('button', { name: 'Details' })).toHaveClass(
+      'justify-self-center'
+    )
+  })
+
   it('shows separate generic and image cache prices including a free image cache', () => {
     render(
       <CachedPriceCell
@@ -151,6 +182,9 @@ describe('model cards', () => {
     await user.click(screen.getByRole('button', { name: 'Copy model name' }))
     expect(await navigator.clipboard.readText()).toBe(name)
     expect(onClick).not.toHaveBeenCalled()
+    expect(screen.getByRole('button', { name: 'Details' })).toHaveClass(
+      'rounded-[18px]'
+    )
     await user.click(screen.getByRole('button', { name: 'Details' }))
     expect(onClick).toHaveBeenCalledOnce()
     expect(onClick).toHaveBeenCalledWith(name)

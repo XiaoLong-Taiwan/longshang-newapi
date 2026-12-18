@@ -66,7 +66,7 @@ export function NavGroup({ title, items }: NavGroupProps) {
 
   return (
     <SidebarGroup className='px-2.5 py-1.5'>
-      <SidebarGroupLabel className='text-muted-foreground px-2.5 text-[10px] font-semibold tracking-wide uppercase'>
+      <SidebarGroupLabel className='text-muted-foreground px-2.5 text-xs font-semibold tracking-wide uppercase'>
         {title}
       </SidebarGroupLabel>
       <SidebarMenu className='gap-1'>
@@ -128,11 +128,7 @@ function SidebarMenuLink({ item, href }: { item: NavLink; href: string }) {
         isActive={checkIsActive(href, item)}
         tooltip={item.title}
         render={
-          <Link
-            to={item.url}
-            preload={isMobile ? false : undefined}
-            onClick={() => setOpenMobile(false)}
-          />
+          item.external ? <a href={item.url} target='_blank' rel='noopener noreferrer' onClick={() => setOpenMobile(false)} /> : <Link to={item.url} preload={isMobile ? false : undefined} onClick={() => setOpenMobile(false)} />
         }
       >
         {item.icon && <item.icon className='shrink-0' />}

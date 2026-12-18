@@ -566,6 +566,10 @@ test.each(['Cancel', 'Escape'])(
     })
     expect(providerControl).toHaveFocus()
     expect(providerControl).toHaveTextContent('OpenAI')
+    expect(providerControl).toHaveClass('rounded-[18px]')
+    expect(
+      screen.getByRole('heading', { name: 'Edit Channel' }).firstElementChild
+    ).toHaveClass('rounded-[18px]')
   }
 )
 
@@ -1442,6 +1446,20 @@ test('quick options show only applicable shortcuts when the provider changes', a
   expect(
     quick.getByRole('switch', { name: 'Auto-disable channel' })
   ).toBeChecked()
+})
+
+test('editing a channel keeps saved-key controls at an 18px radius', async () => {
+  render(<ConfigurationHarness currentRow={editingChannel} />)
+  const key = await screen.findByPlaceholderText('Hidden — verify to reveal')
+  expect(key).toHaveClass('rounded-[18px]')
+  const section = key.parentElement
+  expect(section).not.toBeNull()
+  expect(within(section!).getByRole('button', { name: 'Reveal key' })).toHaveClass(
+    'rounded-[18px]'
+  )
+  expect(within(section!).getByRole('button', { name: 'Copy' })).toHaveClass(
+    'rounded-[18px]'
+  )
 })
 
 test('editing opens the shared configuration and omits an unchanged key on update', async () => {

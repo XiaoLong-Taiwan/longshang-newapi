@@ -342,10 +342,10 @@ export function AccountBindings({ profile, onUpdate }: AccountBindingsProps) {
           return (
             <li
               key={binding.id}
-              className='flex min-w-0 items-center justify-between gap-2 rounded-lg border px-2.5 py-2'
+              className='flex min-w-0 items-center justify-between gap-2 rounded-[18px] border px-2.5 py-2'
             >
               <div className='flex min-w-0 items-center gap-2'>
-                <div className='bg-muted shrink-0 rounded-md p-1.5'>
+                <div className='bg-muted shrink-0 rounded-[18px] p-1.5'>
                   <binding.icon className='h-4 w-4' />
                 </div>
                 <div className='min-w-0'>
@@ -389,10 +389,10 @@ export function AccountBindings({ profile, onUpdate }: AccountBindingsProps) {
           return (
             <li
               key={provider.id}
-              className='flex min-w-0 items-center justify-between gap-2 rounded-lg border px-2.5 py-2'
+              className='flex min-w-0 items-center justify-between gap-2 rounded-[18px] border px-2.5 py-2'
             >
               <div className='flex min-w-0 items-center gap-2'>
-                <div className='bg-muted shrink-0 rounded-md p-1.5'>
+                <div className='bg-muted shrink-0 rounded-[18px] p-1.5'>
                   <Link2 className='h-4 w-4' />
                 </div>
                 <div className='min-w-0'>

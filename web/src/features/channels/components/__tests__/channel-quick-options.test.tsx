@@ -216,6 +216,13 @@ describe('header passthrough quick option', () => {
       />
     )
     const toggle = screen.getByRole('switch', HEADERS_SWITCH)
+    for (const control of screen.getAllByRole('switch')) {
+      expect(control.parentElement).toHaveClass('rounded-[18px]')
+      expect(control).toHaveClass('rounded-[18px]')
+      expect(
+        control.querySelector('[data-slot=switch-thumb]')
+      ).toHaveClass('rounded-[18px]')
+    }
     expect(toggle.closest('[title]')).toHaveAttribute(
       'title',
       'Enable when the upstream needs client information from Codex or Claude Code headers; may expose client information'

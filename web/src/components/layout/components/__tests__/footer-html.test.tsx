@@ -42,6 +42,19 @@ afterEach(() => {
 })
 
 describe('custom footer HTML', () => {
+  test('project attribution stays centered when its text wraps', () => {
+    renderFooterWithHtml('<p>Support</p>')
+
+    const projectLink = document.querySelector(
+      'footer a[href="https://github.com/QuantumNous/new-api"]'
+    )
+    expect(projectLink?.parentElement).toHaveClass(
+      'text-center',
+      'min-w-0',
+      '[overflow-wrap:anywhere]'
+    )
+  })
+
   test('footer HTML with an inline event handler renders without the handler', () => {
     renderFooterWithHtml(
       '<a href="https://example.com">Support</a><img src="x" onerror="alert(1)">'

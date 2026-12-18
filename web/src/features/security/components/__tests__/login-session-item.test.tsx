@@ -49,6 +49,18 @@ afterEach(async () => {
   await act(() => i18next.changeLanguage('en'))
 })
 
+test('renders the session device background and action with an 18px radius', () => {
+  const { container } = render(
+    <LoginSessionItem session={session} onRevoke={() => undefined} />
+  )
+  expect(container.querySelector('svg')?.parentElement).toHaveClass(
+    'rounded-[18px]'
+  )
+  expect(screen.getByRole('button', { name: 'Revoke' })).toHaveClass(
+    'rounded-[18px]'
+  )
+})
+
 test('renders last-active relative time in zhCN and fr instead of English ago', async () => {
   await setInterfaceLanguage('zhCN')
   const { rerender } = render(

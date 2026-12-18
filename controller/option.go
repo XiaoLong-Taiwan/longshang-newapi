@@ -89,7 +89,7 @@ func GetOptions(c *gin.Context) {
 		if k == "theme.frontend" || k == "billing_setting.billing_mode" || k == "billing_setting.billing_expr" || k == "ResendKeyConfigured" {
 			continue
 		}
-		value := common.Interface2String(v)
+		value := operation_setting.RedactPaymentGatewayOption(k, common.Interface2String(v))
 		isSensitiveKey := strings.HasSuffix(k, "Token") ||
 			strings.HasSuffix(k, "Secret") ||
 			strings.HasSuffix(k, "Key") ||

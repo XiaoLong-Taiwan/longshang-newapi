@@ -262,7 +262,7 @@ export function ChannelQuickOptions(props: ChannelQuickOptionsProps) {
                   : undefined
               }
               className={cn(
-                'border-border/60 bg-muted/30 flex items-center gap-2 rounded-md border px-2.5 py-1.5',
+                'border-border/60 bg-muted/30 flex items-center gap-2 rounded-[18px] border px-2.5 py-1.5',
                 option.warnWhenOn &&
                   option.checked &&
                   'border-warning/50 bg-warning/10'

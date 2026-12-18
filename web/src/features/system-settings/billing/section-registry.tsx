@@ -133,6 +133,7 @@ const BILLING_SECTIONS = [
     titleKey: 'Payment Gateway',
     build: (settings: BillingSettings) => (
       <PaymentSettingsSection
+        gatewayDefaults={{ epayGateways: settings['payment_setting.epay_gateways'], paypal: settings['payment_setting.paypal'] }}
         defaultValues={{
           PayAddress: settings.PayAddress,
           EpayId: settings.EpayId,

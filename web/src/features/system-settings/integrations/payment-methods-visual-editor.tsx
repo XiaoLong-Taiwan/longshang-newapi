@@ -39,6 +39,7 @@ import {
 } from './payment-method-dialog'
 
 type PaymentMethodsVisualEditorProps = {
+  epayOnly?: boolean
   value: string
   onChange: (value: string) => void
 }
@@ -61,6 +62,7 @@ function getEffectiveIconName(method: PaymentMethodData) {
 export function PaymentMethodsVisualEditor({
   value,
   onChange,
+  epayOnly,
 }: PaymentMethodsVisualEditorProps) {
   const { t } = useTranslation()
   const paymentTemplates = [
@@ -259,7 +261,7 @@ export function PaymentMethodsVisualEditor({
                   {t('Quick insert payment entries')}
                 </p>
                 <div className='space-y-1'>
-                  {paymentTemplates.map((item) => (
+                  {paymentTemplates.filter((item) => !epayOnly || !['stripe', 'waffo_pancake'].includes(item.template.type)).map((item) => (
                     <Button
                       key={item.name}
                       type='button'
@@ -464,6 +466,7 @@ export function PaymentMethodsVisualEditor({
       )}
 
       <PaymentMethodDialog
+        epayOnly={epayOnly}
         open={dialogOpen}
         onOpenChange={setDialogOpen}
         onSave={handleSave}

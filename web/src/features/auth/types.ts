@@ -137,6 +137,7 @@ export interface SystemStatus {
     password_login_encryption_enabled?: boolean
     password_register_enabled?: boolean
     custom_oauth_providers?: CustomOAuthProviderInfo[]
+    CustomSidebarLinks?: string
     [key: string]: unknown
   }
   // Allow direct access to common properties

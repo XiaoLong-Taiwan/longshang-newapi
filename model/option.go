@@ -4,6 +4,7 @@ import (
 	"maps"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
@@ -85,6 +86,7 @@ func InitOptionMap() {
 	common.OptionMap["Footer"] = common.Footer
 	common.OptionMap["SystemName"] = common.SystemName
 	common.OptionMap["Logo"] = common.Logo
+	common.OptionMap["CustomSidebarLinks"] = "[]"
 	common.OptionMap["ServerAddress"] = ""
 	common.OptionMap["TaskPublicAddress"] = system_setting.TaskPublicAddress
 	common.OptionMap["WorkerUrl"] = system_setting.WorkerUrl
@@ -94,6 +96,9 @@ func InitOptionMap() {
 	common.OptionMap["CustomCallbackAddress"] = ""
 	common.OptionMap["EpayId"] = ""
 	common.OptionMap["EpayKey"] = ""
+	common.OptionMap[operation_setting.EpayGatewaysOptionKey] = "[]"
+	defaultPayPal, _ := common.Marshal(operation_setting.PayPalSetting{Currency: "USD", UnitPrice: 1, MinTopUp: 1})
+	common.OptionMap[operation_setting.PayPalOptionKey] = string(defaultPayPal)
 	common.OptionMap["Price"] = strconv.FormatFloat(operation_setting.Price, 'f', -1, 64)
 	common.OptionMap["USDExchangeRate"] = strconv.FormatFloat(operation_setting.USDExchangeRate, 'f', -1, 64)
 	common.OptionMap["MinTopUp"] = strconv.Itoa(operation_setting.MinTopUp)
@@ -297,7 +302,12 @@ func validateOptionValue(key string, value string) error {
 	return nil
 }
 
+var paymentGatewayOptionMutex sync.Mutex
+
 func UpdateOption(key string, value string) error {
+	if key == operation_setting.EpayGatewaysOptionKey || key == operation_setting.PayPalOptionKey {
+		return UpdateOptionsBulk(map[string]string{key: value})
+	}
 	if IsRequestPolicyOption(key) {
 		return UpdateRequestPolicyOptions(map[string]string{key: value})
 	}
@@ -333,6 +343,21 @@ func UpdateOption(key string, value string) error {
 // is touched — safe for callers that must commit a set of related options
 // atomically (e.g. payment gateway binding).
 func UpdateOptionsBulk(values map[string]string) error {
+	for key := range values {
+		if key == operation_setting.EpayGatewaysOptionKey || key == operation_setting.PayPalOptionKey {
+			paymentGatewayOptionMutex.Lock()
+			defer paymentGatewayOptionMutex.Unlock()
+			values = maps.Clone(values)
+			break
+		}
+	}
+	for key, value := range values {
+		prepared, err := operation_setting.PreparePaymentGatewayOption(key, value)
+		if err != nil {
+			return common.NewMessage(err.Error())
+		}
+		values[key] = prepared
+	}
 	if len(values) == 0 {
 		return nil
 	}
@@ -405,6 +430,24 @@ func updateOptionMap(key string, value string) (err error) {
 	common.OptionMapRWMutex.Lock()
 	defer common.OptionMapRWMutex.Unlock()
 	common.OptionMap[key] = value
+
+	// Decode into fresh values so readers never share maps or slices being decoded.
+	switch key {
+	case operation_setting.EpayGatewaysOptionKey:
+		var gateways []operation_setting.EpayGateway
+		if err := common.UnmarshalJsonStr(value, &gateways); err != nil {
+			return err
+		}
+		operation_setting.GetPaymentSetting().EpayGateways = gateways
+		return nil
+	case operation_setting.PayPalOptionKey:
+		var settings operation_setting.PayPalSetting
+		if err := common.UnmarshalJsonStr(value, &settings); err != nil {
+			return err
+		}
+		operation_setting.GetPaymentSetting().PayPal = settings
+		return nil
+	}
 
 	// 检查是否是模型配置 - 使用更规范的方式处理
 	if handleConfigUpdate(key, value) {

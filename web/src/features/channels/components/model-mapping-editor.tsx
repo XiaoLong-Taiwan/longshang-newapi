@@ -381,12 +381,12 @@ export function ModelMappingEditor(props: ModelMappingEditorProps) {
     >
       <Tabs value={mode} onValueChange={handleModeChange} className='space-y-2'>
         <div className='flex flex-wrap items-center justify-between gap-3'>
-          <TabsList>
-            <TabsTrigger value='visual'>
+          <TabsList className='rounded-[18px]'>
+            <TabsTrigger value='visual' className='rounded-[18px]'>
               <Table className='h-4 w-4' aria-hidden='true' />
               {t('Visual')}
             </TabsTrigger>
-            <TabsTrigger value='json'>
+            <TabsTrigger value='json' className='rounded-[18px]'>
               <Code className='h-4 w-4' aria-hidden='true' />
               {t('JSON')}
             </TabsTrigger>
@@ -515,7 +515,7 @@ export function ModelMappingEditor(props: ModelMappingEditorProps) {
               )}
             </div>
           ) : (
-            <div className='text-muted-foreground flex h-24 items-center justify-center rounded-md border border-dashed text-sm'>
+            <div className='text-muted-foreground flex h-24 items-center justify-center rounded-[18px] border border-dashed text-sm'>
               {t(
                 'No model mappings configured. Click "Add Mapping" to get started.'
               )}
@@ -544,7 +544,9 @@ export function ModelMappingEditor(props: ModelMappingEditorProps) {
             onChange={handleJsonChange}
             placeholder='{"request-model": "upstream-model"}'
             disabled={props.disabled}
-            className={jsonError ? 'border-destructive' : undefined}
+            className={
+              jsonError ? 'rounded-[18px] border-destructive' : 'rounded-[18px]'
+            }
             aria-invalid={Boolean(jsonError)}
             ariaLabel={t('Model Mapping')}
           />
