@@ -4,7 +4,7 @@ import { expect, it } from 'vitest'
 import { Badge } from '../badge'
 
 it.each(['default', 'secondary', 'outline'] as const)(
-  'keeps %s badges at an 18px radius when callers specify another radius',
+  'keeps %s badges at the shared theme radius when callers specify another radius',
   (variant) => {
     render(
       <Badge variant={variant} className='rounded-full'>
@@ -12,7 +12,7 @@ it.each(['default', 'secondary', 'outline'] as const)(
       </Badge>
     )
 
-    expect(screen.getByText('Current version')).toHaveClass('rounded-[18px]')
+    expect(screen.getByText('Current version')).toHaveClass('rounded-md')
     expect(screen.getByText('Current version')).not.toHaveClass('rounded-full')
   }
 )

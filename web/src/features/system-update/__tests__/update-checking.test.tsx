@@ -162,7 +162,7 @@ describe('administrator update entry', () => {
       name: /New version available: v1\.0\.0-rc\.36/,
     })
     expect(buttons).toHaveLength(2)
-    expect(buttons[0]).toHaveClass('rounded-[18px]')
+    expect(buttons[0]).toHaveClass('rounded-md')
     expect(fetchMock).toHaveBeenCalledTimes(1)
     expect(within(buttons[0]).getByText('v1.0.0-rc.35')).toHaveClass('truncate')
     expect(within(buttons[0]).getByText('Update available')).toHaveClass(

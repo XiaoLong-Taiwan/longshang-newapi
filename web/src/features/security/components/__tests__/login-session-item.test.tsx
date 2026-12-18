@@ -49,15 +49,15 @@ afterEach(async () => {
   await act(() => i18next.changeLanguage('en'))
 })
 
-test('renders the session device background and action with an 18px radius', () => {
+test('renders the session device background and action with the shared theme radius', () => {
   const { container } = render(
     <LoginSessionItem session={session} onRevoke={() => undefined} />
   )
   expect(container.querySelector('svg')?.parentElement).toHaveClass(
-    'rounded-[18px]'
+    'rounded-md'
   )
   expect(screen.getByRole('button', { name: 'Revoke' })).toHaveClass(
-    'rounded-[18px]'
+    'rounded-md'
   )
 })
 

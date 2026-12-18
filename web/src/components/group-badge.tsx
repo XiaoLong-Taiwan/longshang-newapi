@@ -42,7 +42,7 @@ export function GroupMultiplierBadge(props: {
     <Badge
       variant='outline'
       className={cn(
-        'relative h-5 min-w-12 rounded-[18px] px-1.5 py-0 text-sm leading-none font-medium shadow-none',
+        'relative h-5 min-w-12 rounded-md px-1.5 py-0 text-sm leading-none font-medium shadow-none',
         !props.label && 'tabular-nums',
         colorClassName,
         props.className

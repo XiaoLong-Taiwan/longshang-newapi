@@ -1072,7 +1072,7 @@ it.each([
   }
 )
 
-it('renders all four decision step numbers with an 18px corner radius', () => {
+it('renders all four decision step numbers with the shared theme radius', () => {
   render(
     <PolicyDecisionRecord
       events={[1, 2, 3, 4].map((attempt) => ({
@@ -1093,9 +1093,7 @@ it('renders all four decision step numbers with an 18px corner radius', () => {
 
   expect(steps).toHaveLength(4)
   steps.forEach((step, index) => {
-    expect(within(step).getByText(String(index + 1))).toHaveClass(
-      'rounded-[18px]'
-    )
+    expect(within(step).getByText(String(index + 1))).toHaveClass('rounded-md')
   })
 })
 

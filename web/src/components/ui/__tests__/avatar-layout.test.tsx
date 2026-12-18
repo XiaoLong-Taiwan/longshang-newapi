@@ -22,7 +22,7 @@ import { expect, it } from 'vitest'
 import { Avatar, AvatarFallback, AvatarGroupCount } from '../avatar'
 
 it.each(['default', 'sm', 'lg'] as const)(
-  'uses 18px corners for %s avatars and inherits them in the fallback and border',
+  'uses shared theme corners for %s avatars and inherits them in the fallback and border',
   (size) => {
     render(
       <Avatar size={size} className='rounded-full' data-testid='avatar'>
@@ -30,7 +30,7 @@ it.each(['default', 'sm', 'lg'] as const)(
       </Avatar>
     )
     expect(screen.getByTestId('avatar')).toHaveClass(
-      'rounded-[18px]',
+      'rounded-md',
       'after:rounded-[inherit]'
     )
     expect(screen.getByTestId('avatar')).not.toHaveClass('rounded-full')
@@ -38,7 +38,7 @@ it.each(['default', 'sm', 'lg'] as const)(
   }
 )
 
-it('uses matching 18px corners for the avatar group count', () => {
+it('uses matching shared theme corners for the avatar group count', () => {
   render(<AvatarGroupCount>+3</AvatarGroupCount>)
-  expect(screen.getByText('+3')).toHaveClass('rounded-[18px]')
+  expect(screen.getByText('+3')).toHaveClass('rounded-md')
 })

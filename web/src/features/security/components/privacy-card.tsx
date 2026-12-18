@@ -73,7 +73,7 @@ export function PrivacyCard(props: PrivacyCardProps) {
         <Label htmlFor='security-record-ip'>{t('Record IP Address')}</Label>
         <Switch
           id='security-record-ip'
-          className='rounded-[18px] [&_[data-slot=switch-thumb]]:rounded-[18px]'
+          className='rounded-md [&_[data-slot=switch-thumb]]:rounded-md'
           checked={recordIpLog}
           onCheckedChange={setRecordIpLog}
           disabled={save.isPending}

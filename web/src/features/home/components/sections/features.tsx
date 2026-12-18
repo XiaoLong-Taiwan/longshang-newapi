@@ -97,7 +97,7 @@ export function Features() {
               {t('designed for scale')}
             </h2>
           </div>
-          <div className='w-full min-w-0 max-w-2xl text-sm leading-7'>
+          <div className='w-full max-w-2xl min-w-0 text-sm leading-7'>
             <p className='text-muted-foreground mb-3'>
               {t('Multi-protocol Compatible')}
             </p>
@@ -105,7 +105,7 @@ export function Features() {
               {features.map((model) => (
                 <div
                   key={model.title}
-                  className='border-border/70 bg-card min-w-0 max-w-full shrink-0 rounded-[18px] border px-4 py-2 [overflow-wrap:anywhere]'
+                  className='border-border/70 bg-card max-w-full min-w-0 shrink-0 rounded-md border px-4 py-2 [overflow-wrap:anywhere]'
                 >
                   {model.title}
                 </div>
@@ -118,9 +118,9 @@ export function Features() {
             <AnimateInView
               key={feature.title}
               delay={index * 70}
-              className='border-border/70 bg-card hover:border-primary/40 rounded-[18px] border p-6 text-center transition-colors'
+              className='border-border/70 bg-card hover:border-primary/40 rounded-md border p-6 text-center transition-colors'
             >
-              <div className='bg-primary/10 text-primary mx-auto mb-7 flex size-12 items-center justify-center rounded-[18px]'>
+              <div className='bg-primary/10 text-primary mx-auto mb-7 flex size-12 items-center justify-center rounded-md'>
                 <feature.icon aria-hidden='true' className='size-5' />
               </div>
               <h3 className='mb-3 text-base font-semibold'>{feature.title}</h3>

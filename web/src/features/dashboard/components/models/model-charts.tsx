@@ -136,7 +136,7 @@ export function ModelCharts(props: ModelChartsProps) {
           </span>
         </div>
 
-        <div className='bg-muted/60 inline-flex w-full flex-wrap items-center justify-center gap-1 rounded-[18px] border p-1 sm:w-auto'>
+        <div className='bg-muted/60 inline-flex w-full flex-wrap items-center justify-center gap-1 rounded-md border p-1 sm:w-auto'>
           {MODEL_ANALYTICS_CHART_OPTIONS.map((tab) => (
             <Button
               variant='ghost'
@@ -144,7 +144,7 @@ export function ModelCharts(props: ModelChartsProps) {
               key={tab.value}
               type='button'
               onClick={() => setActiveTab(tab.value)}
-              className={`h-9 shrink-0 rounded-[18px] px-3 text-xs font-medium transition-colors sm:h-8 ${
+              className={`h-9 shrink-0 rounded-md px-3 text-xs font-medium transition-colors sm:h-8 ${
                 activeTab === tab.value
                   ? 'bg-background text-foreground shadow-sm'
                   : 'text-muted-foreground hover:text-foreground'

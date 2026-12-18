@@ -38,7 +38,7 @@ export function CTA(props: CTAProps) {
   return (
     <section className='relative z-10 overflow-hidden px-4 pt-2 pb-16 sm:px-6 md:pb-24'>
       <AnimateInView
-        className='border-primary/15 bg-primary/5 mx-auto max-w-6xl rounded-[18px] border px-6 py-12 text-center sm:py-16'
+        className='border-primary/15 bg-primary/5 mx-auto max-w-6xl rounded-md border px-6 py-12 text-center sm:py-16'
         animation='scale-in'
       >
         <h2 className='text-2xl leading-tight font-bold tracking-tight md:text-4xl'>
@@ -53,7 +53,7 @@ export function CTA(props: CTAProps) {
         </p>
         <div className='mt-8 flex items-center justify-center gap-3'>
           <Button
-            className='group h-12 rounded-[18px] px-6'
+            className='group h-12 rounded-md px-6'
             render={<Link to='/sign-up' />}
           >
             {t('Get Started')}
@@ -61,7 +61,7 @@ export function CTA(props: CTAProps) {
           </Button>
           <Button
             variant='outline'
-            className='border-border/50 hover:border-border hover:bg-muted/50 h-12 rounded-[18px] px-6'
+            className='border-border/50 hover:border-border hover:bg-muted/50 h-12 rounded-md px-6'
             render={<Link to='/pricing' />}
           >
             {t('View Pricing')}

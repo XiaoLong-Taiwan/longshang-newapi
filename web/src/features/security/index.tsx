@@ -94,7 +94,7 @@ export function Security() {
               headerClassName='px-3 py-2.5 !pb-2.5 sm:px-4 sm:py-2.5 sm:!pb-2.5'
               contentClassName='p-3 sm:p-3'
               titleClassName='text-sm sm:text-sm'
-              iconClassName='size-7 rounded-[18px] sm:size-7'
+              iconClassName='size-7 rounded-md sm:size-7'
               disableHoverEffect
             >
               <AccountBindings profile={profile} onUpdate={refreshProfile} />

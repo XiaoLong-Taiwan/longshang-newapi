@@ -460,7 +460,7 @@ export function useChannelPriorityDrag(options: DragOptions) {
           left: '0',
           top: '0',
           background: 'var(--warning)',
-          borderRadius: '999px',
+          borderRadius: 'var(--radius)',
           boxShadow: '0 0 0 2px var(--background)',
           pointerEvents: 'none',
         })

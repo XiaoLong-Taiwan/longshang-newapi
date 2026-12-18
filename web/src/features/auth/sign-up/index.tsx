@@ -16,8 +16,8 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { UserRoundPlus } from 'lucide-react'
 import { Link } from '@tanstack/react-router'
+import { UserRoundPlus } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 
 import { useStatus } from '@/hooks/use-status'
@@ -34,7 +34,9 @@ export function SignUp() {
     <AuthLayout>
       <div className='w-full space-y-6'>
         <div className='space-y-2'>
-          <div className='bg-primary/10 text-primary mb-5 flex size-12 items-center justify-center rounded-[18px]'><UserRoundPlus aria-hidden='true' className='size-5' /></div>
+          <div className='bg-primary/10 text-primary mb-5 flex size-12 items-center justify-center rounded-md'>
+            <UserRoundPlus aria-hidden='true' className='size-5' />
+          </div>
           <h2 className='text-left text-3xl font-semibold tracking-tight'>
             {t('Create an account')}
           </h2>

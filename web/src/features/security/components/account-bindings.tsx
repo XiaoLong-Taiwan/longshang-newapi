@@ -16,6 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import { Google } from '@lobehub/icons'
 import { Mail, Shield, Send, Link2, Unlink } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -27,7 +28,6 @@ import {
   IconLinuxDo,
   IconDiscord,
 } from '@/assets/brand-icons'
-import { Google } from '@lobehub/icons'
 import { ConfirmDialog } from '@/components/confirm-dialog'
 import { StatusBadge } from '@/components/status-badge'
 import { Button } from '@/components/ui/button'
@@ -342,10 +342,10 @@ export function AccountBindings({ profile, onUpdate }: AccountBindingsProps) {
           return (
             <li
               key={binding.id}
-              className='flex min-w-0 items-center justify-between gap-2 rounded-[18px] border px-2.5 py-2'
+              className='flex min-w-0 items-center justify-between gap-2 rounded-md border px-2.5 py-2'
             >
               <div className='flex min-w-0 items-center gap-2'>
-                <div className='bg-muted shrink-0 rounded-[18px] p-1.5'>
+                <div className='bg-muted shrink-0 rounded-md p-1.5'>
                   <binding.icon className='h-4 w-4' />
                 </div>
                 <div className='min-w-0'>
@@ -389,10 +389,10 @@ export function AccountBindings({ profile, onUpdate }: AccountBindingsProps) {
           return (
             <li
               key={provider.id}
-              className='flex min-w-0 items-center justify-between gap-2 rounded-[18px] border px-2.5 py-2'
+              className='flex min-w-0 items-center justify-between gap-2 rounded-md border px-2.5 py-2'
             >
               <div className='flex min-w-0 items-center gap-2'>
-                <div className='bg-muted shrink-0 rounded-[18px] p-1.5'>
+                <div className='bg-muted shrink-0 rounded-md p-1.5'>
                   <Link2 className='h-4 w-4' />
                 </div>
                 <div className='min-w-0'>

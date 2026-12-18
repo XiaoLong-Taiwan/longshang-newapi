@@ -291,12 +291,12 @@ export function SetupWizard() {
         <div className='flex flex-col items-center gap-3'>
           <div className='relative h-12 w-12'>
             {systemConfigLoading ? (
-              <Skeleton className='absolute inset-0 rounded-[18px]' />
+              <Skeleton className='absolute inset-0 rounded-md' />
             ) : (
               <img
                 src={logo}
                 alt={t('System logo')}
-                className='h-12 w-12 rounded-[18px] object-cover shadow-sm'
+                className='h-12 w-12 rounded-md object-cover shadow-sm'
               />
             )}
           </div>

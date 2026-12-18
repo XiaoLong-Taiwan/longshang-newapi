@@ -134,7 +134,7 @@ function AdminSystemUpdateAction(props: SystemUpdateActionProps) {
           title={description}
           aria-busy={update.checking}
           className={cn(
-            'relative rounded-[18px]',
+            'relative rounded-md',
             versionPresentation &&
               'text-muted-foreground size-8 px-0 @min-[22rem]/system-brand:h-7 @min-[22rem]/system-brand:w-auto @min-[22rem]/system-brand:gap-1.5 @min-[22rem]/system-brand:px-1.5',
             !versionPresentation &&

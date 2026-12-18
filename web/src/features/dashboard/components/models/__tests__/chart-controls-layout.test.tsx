@@ -29,7 +29,7 @@ it.each([
   ['model calls', ModelCharts],
   ['consumption distribution', ConsumptionDistributionChart],
 ] as const)(
-  'centers %s chart controls with equal vertical padding and 18px corners',
+  'centers %s chart controls with equal vertical padding and shared theme corners',
   (_name, Chart) => {
     const container = document.createElement('div')
     container.innerHTML = renderToStaticMarkup(<Chart data={[]} loading />)
@@ -41,11 +41,11 @@ it.each([
       'justify-center',
       'flex-wrap',
       'p-1',
-      'rounded-[18px]'
+      'rounded-md'
     )
     expect(controls?.parentElement).toHaveClass('gap-3')
     for (const button of buttons) {
-      expect(button).toHaveClass('h-9', 'sm:h-8', 'rounded-[18px]')
+      expect(button).toHaveClass('h-9', 'sm:h-8', 'rounded-md')
     }
   }
 )

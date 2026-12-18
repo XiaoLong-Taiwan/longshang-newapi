@@ -107,7 +107,7 @@ async function renderOverview() {
 }
 
 describe('overview setup guide', () => {
-  it('uses 18px corners for the expanded setup cards, request preview, and status rows', async () => {
+  it('uses shared theme corners for the expanded setup cards, request preview, and status rows', async () => {
     window.localStorage.setItem(storageKey, 'expanded')
     await renderOverview()
 
@@ -115,26 +115,26 @@ describe('overview setup guide', () => {
       const task = await screen.findByRole('link', {
         name: new RegExp(name),
       })
-      expect(task).toHaveClass('rounded-[18px]')
-      expect(task.previousElementSibling).toHaveClass('rounded-[18px]')
-      expect(task.closest('ol')).toHaveClass('rounded-[18px]')
+      expect(task).toHaveClass('rounded-md')
+      expect(task.previousElementSibling).toHaveClass('rounded-md')
+      expect(task.closest('ol')).toHaveClass('rounded-md')
     }
 
     const preview = screen
       .getByText('First API request')
       .closest('.backdrop-blur')
-    expect(preview).toHaveClass('rounded-[18px]')
-    expect(preview?.querySelector('code')?.parentElement?.parentElement).toHaveClass(
-      'rounded-[18px]'
-    )
+    expect(preview).toHaveClass('rounded-md')
+    expect(
+      preview?.querySelector('code')?.parentElement?.parentElement
+    ).toHaveClass('rounded-md')
     for (const label of ['Route active', 'Auth configured', 'Model selected']) {
       expect(screen.getByText(label).parentElement?.parentElement).toHaveClass(
-        'rounded-[18px]'
+        'rounded-md'
       )
     }
-    expect(
-      screen.getByRole('button', { name: /^API Keys/ })
-    ).toHaveClass('rounded-[18px]')
+    expect(screen.getByRole('button', { name: /^API Keys/ })).toHaveClass(
+      'rounded-md'
+    )
   })
 
   it('centers every completed status icon vertically beside its task card', async () => {

@@ -33,11 +33,11 @@ it('shows the inline brand with a 28px logo and 16px title', async () => {
     )
 
     const brand = await screen.findByRole('link', { name: 'Go to home' })
-    expect(brand).toHaveClass('h-9', 'text-base', 'rounded-[18px]')
+    expect(brand).toHaveClass('h-9', 'text-base', 'rounded-md')
     expect(screen.getByRole('img', { name: 'Logo' }).parentElement).toHaveClass(
       'size-7',
       'shrink-0',
-      'rounded-[18px]'
+      'rounded-md'
     )
     expect(screen.getByText('New API')).toHaveClass('truncate')
   } finally {

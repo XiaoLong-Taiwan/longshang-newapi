@@ -54,13 +54,13 @@ export function CommandMenu() {
 
   return (
     <CommandDialog modal open={open} onOpenChange={setOpen}>
-      <Command className='h-auto min-h-0 rounded-[18px]! p-2 sm:p-3 [&_[cmdk-item]]:min-h-11 [&_[cmdk-item]]:rounded-[18px]! [&_[cmdk-item]]:px-3 [&_[cmdk-item]]:text-base [&_[cmdk-item]]:font-normal'>
+      <Command className='h-auto min-h-0 rounded-md! p-2 sm:p-3 [&_[cmdk-item]]:min-h-11 [&_[cmdk-item]]:rounded-md! [&_[cmdk-item]]:px-3 [&_[cmdk-item]]:text-base [&_[cmdk-item]]:font-normal'>
         <CommandInput
           placeholder={t('Type a command or search...')}
           className='h-full min-w-0 text-base'
-          inputGroupClassName='h-12! rounded-[18px]! px-2'
+          inputGroupClassName='h-12! rounded-md! px-2'
         />
-        <CommandList className='mt-2 min-h-0 max-h-[min(32rem,calc(var(--dialog-available-height)-6rem))]'>
+        <CommandList className='mt-2 max-h-[min(32rem,calc(var(--dialog-available-height)-6rem))] min-h-0'>
           <CommandEmpty>{t('No results found.')}</CommandEmpty>
           {navGroups.map((group) => (
             <CommandGroup key={group.id || group.title} heading={group.title}>
@@ -108,9 +108,7 @@ export function CommandMenu() {
               <Moon className='scale-90' />
               <span>{t('Dark')}</span>
             </CommandItem>
-            <CommandItem
-              onSelect={() => runCommand(() => setTheme('system'))}
-            >
+            <CommandItem onSelect={() => runCommand(() => setTheme('system'))}>
               <Laptop />
               <span>{t('System')}</span>
             </CommandItem>

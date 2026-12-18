@@ -101,13 +101,17 @@ describe('model cards', () => {
     const card = screen.getByRole('heading').closest('[data-slot=card]')
     expect(card).toHaveClass('@container/model-card', 'py-5')
     for (const slot of ['card-header', 'card-content', 'card-footer']) {
-      expect(card?.querySelector('[data-slot=' + slot + ']')).toHaveClass('px-5')
+      expect(card?.querySelector('[data-slot=' + slot + ']')).toHaveClass(
+        'px-5'
+      )
     }
     expect(
       screen.getByRole('group', { name: 'Pricing' }).lastElementChild
     ).toHaveClass('text-center')
     expect(screen.getByText('Groups').parentElement).toHaveClass('items-center')
-    expect(screen.getByText('Endpoints').parentElement).toHaveClass('items-center')
+    expect(screen.getByText('Endpoints').parentElement).toHaveClass(
+      'items-center'
+    )
 
     const metrics = screen.getByLabelText(
       'Performance metrics for the last 24 hours'
@@ -183,7 +187,7 @@ describe('model cards', () => {
     expect(await navigator.clipboard.readText()).toBe(name)
     expect(onClick).not.toHaveBeenCalled()
     expect(screen.getByRole('button', { name: 'Details' })).toHaveClass(
-      'rounded-[18px]'
+      'rounded-md'
     )
     await user.click(screen.getByRole('button', { name: 'Details' }))
     expect(onClick).toHaveBeenCalledOnce()

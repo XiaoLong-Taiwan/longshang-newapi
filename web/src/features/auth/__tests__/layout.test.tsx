@@ -25,13 +25,14 @@ import {
   createRouter,
   RouterProvider,
 } from '@tanstack/react-router'
-import { render, screen, within } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeAll, afterAll, expect, it } from 'vitest'
 
 import { STATUS_QUERY_KEY } from '@/lib/status-query'
 
 import { AuthLayout } from '../auth-layout'
+import { TelegramLoginDialog } from '../components/telegram-login-dialog'
 import { ForgotPassword } from '../forgot-password'
 import { UserAuthForm } from '../sign-in/components/user-auth-form'
 import { SignUp } from '../sign-up'
@@ -104,7 +105,7 @@ it.each([
       const style = getComputedStyle(control)
       expect(style.width).toBe('100%')
       expect(style.height).toBe('50px')
-      expect(style.borderRadius).toBe('18px')
+      expect(style.borderRadius).toBe('var(--radius-md)')
     }
   }
 )
@@ -133,4 +134,25 @@ it('keeps a compact password visibility action inside the full-width field after
   expect(getComputedStyle(password).height).toBe('50px')
   expect(getComputedStyle(password).paddingInlineEnd).toBe('56px')
   expect(panel.getByRole('button', { name: 'Hide password' })).toBeVisible()
+})
+
+it('uses the shared corner radius when refreshing a mounted Telegram sign-in widget', async () => {
+  const widget = (botName: string) => (
+    <TelegramLoginDialog
+      open
+      botName={botName}
+      pending={false}
+      onOpenChange={() => undefined}
+      onAuthorization={() => undefined}
+    />
+  )
+  const { rerender } = render(widget('example_bot'))
+  const dialog = await screen.findByRole('dialog')
+  rerender(widget('updated_bot'))
+  await waitFor(() =>
+    expect(dialog.querySelector('script[data-telegram-login]')).toHaveAttribute(
+      'data-radius',
+      '4'
+    )
+  )
 })

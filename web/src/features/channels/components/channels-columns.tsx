@@ -601,7 +601,7 @@ export function BalanceCell({ channel }: { channel: Channel }) {
                 <Button
                   variant='ghost'
                   size='sm'
-                  className='h-auto rounded-[18px] p-0'
+                  className='h-auto rounded-md p-0'
                   aria-haspopup='dialog'
                   onClick={handleClickUpdate}
                 >

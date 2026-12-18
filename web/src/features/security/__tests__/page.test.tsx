@@ -202,11 +202,11 @@ describe('security page migration', () => {
       screen.getByRole('region', { name: 'Account Actions' })
     ).getByRole('button', { name: 'Delete Account' })
     expect(deleteAccount).toBeVisible()
-    expect(deleteAccount).toHaveClass('rounded-[18px]')
+    expect(deleteAccount).toHaveClass('rounded-md')
     const deleteCard = deleteAccount.closest('[data-slot=card]')
-    expect(deleteCard).toHaveClass('rounded-[18px]')
+    expect(deleteCard).toHaveClass('rounded-md')
     expect(deleteCard?.querySelector('svg')?.parentElement).toHaveClass(
-      'rounded-[18px]'
+      'rounded-md'
     )
   })
 
@@ -224,13 +224,11 @@ describe('security page migration', () => {
       'gap-2'
     )
     for (const item of within(bindings).getAllByRole('listitem')) {
-      expect(item).toHaveClass('rounded-[18px]')
-      expect(item.querySelector('svg')?.parentElement).toHaveClass(
-        'rounded-[18px]'
-      )
-      expect(within(item).getByRole('button')).toHaveClass('rounded-[18px]')
+      expect(item).toHaveClass('rounded-md')
+      expect(item.querySelector('svg')?.parentElement).toHaveClass('rounded-md')
+      expect(within(item).getByRole('button')).toHaveClass('rounded-md')
     }
-    expect(bindings.closest('[data-slot=card]')).toHaveClass('rounded-[18px]')
+    expect(bindings.closest('[data-slot=card]')).toHaveClass('rounded-md')
     expect(screen.queryByText('Custom OAuth')).not.toBeInTheDocument()
   })
 

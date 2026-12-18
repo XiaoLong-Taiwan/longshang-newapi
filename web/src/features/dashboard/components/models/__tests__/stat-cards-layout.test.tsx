@@ -25,11 +25,7 @@ it('insets the statistics grid and gives each metric room around its content', (
   const container = document.createElement('div')
   container.innerHTML = renderToStaticMarkup(<LogStatCards />)
 
-  expect(container.firstElementChild).toHaveClass(
-    'p-2',
-    'sm:p-3',
-    'rounded-[18px]'
-  )
+  expect(container.firstElementChild).toHaveClass('p-2', 'sm:p-3', 'rounded-md')
   const metrics = container.querySelectorAll('[role=group]')
   expect(metrics.length).toBe(7)
   for (const metric of metrics) {

@@ -21,6 +21,7 @@ import { useTranslation } from 'react-i18next'
 
 import { Dialog } from '@/components/dialog'
 import { Spinner } from '@/components/ui/spinner'
+import { resolveThemeRadiusPx } from '@/lib/theme-radius'
 
 type TelegramLoginDialogProps = {
   open: boolean
@@ -64,7 +65,7 @@ export function TelegramLoginDialog(props: TelegramLoginDialogProps) {
     script.src = 'https://telegram.org/js/telegram-widget.js?22'
     script.dataset.telegramLogin = botName
     script.dataset.size = 'large'
-    script.dataset.radius = '8'
+    script.dataset.radius = String(resolveThemeRadiusPx() ?? 4)
     script.dataset.onauth = `${callbackName}(user)`
     const handleLoad = () => setWidgetState('ready')
     const handleError = () => setWidgetState('failed')

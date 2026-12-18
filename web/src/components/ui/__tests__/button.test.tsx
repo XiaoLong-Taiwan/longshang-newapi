@@ -31,7 +31,7 @@ it.each([
   'icon-sm',
   'icon-lg',
 ] as const)(
-  'keeps %s buttons at an 18px radius when callers specify another radius',
+  'keeps %s buttons at the shared theme radius when callers specify another radius',
   (size) => {
     render(
       <Button size={size} className='rounded-full'>
@@ -39,7 +39,7 @@ it.each([
       </Button>
     )
     const button = screen.getByRole('button', { name: 'Continue' })
-    expect(button).toHaveClass('rounded-[18px]')
+    expect(button).toHaveClass('rounded-md')
     expect(button).not.toHaveClass('rounded-full')
   }
 )
@@ -47,6 +47,6 @@ it.each([
 it('applies the same radius to link buttons', () => {
   render(<Button render={<a href='/pricing' />}>Pricing</Button>)
   expect(screen.getByRole('button', { name: 'Pricing' })).toHaveClass(
-    'rounded-[18px]'
+    'rounded-md'
   )
 })

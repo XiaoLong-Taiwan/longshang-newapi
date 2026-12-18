@@ -25,8 +25,7 @@ For commercial licensing, please contact support@quantumnous.com
     'PingFang SC', 'PingFang TC', 'Microsoft YaHei', 'Microsoft JhengHei',
     'Noto Sans CJK SC', 'Noto Sans CJK TC', 'Noto Sans SC', 'Noto Sans TC',
     sans-serif;
-  --font-public-sans:
-    'Public Sans Variable', 'Public Sans', var(--font-system);
+  --font-public-sans: 'Public Sans Variable', 'Public Sans', var(--font-system);
   /* Serif fallback stack includes CJK glyphs for explicit font preferences. */
   --font-serif:
     'Lora Variable', 'Lora', 'Source Serif Pro', 'Source Serif 4',
@@ -98,16 +97,16 @@ For commercial licensing, please contact support@quantumnous.com
 
 :root {
   color-scheme: light;
-  /* Controls and panels share the same 18px default corners. */
-  --radius: 18px;
-  --ui-radius-xs: 18px;
-  --ui-radius-sm: 18px;
-  --ui-radius-md: 18px;
-  --ui-radius-lg: 18px;
-  --ui-radius-xl: 18px;
-  --ui-radius-2xl: 18px;
-  --ui-radius-3xl: 18px;
-  --ui-radius-4xl: 18px;
+  /* Controls and panels share the same 4px default corners. */
+  --radius: 4px;
+  --ui-radius-xs: var(--radius);
+  --ui-radius-sm: var(--radius);
+  --ui-radius-md: var(--radius);
+  --ui-radius-lg: var(--radius);
+  --ui-radius-xl: var(--radius);
+  --ui-radius-2xl: var(--radius);
+  --ui-radius-3xl: var(--radius);
+  --ui-radius-4xl: var(--radius);
   --app-header-height: 3.75rem;
   /* Static build-channel fallback consumed when JS hasn't booted yet. */
   --app-rev: '2k6e8r7p';

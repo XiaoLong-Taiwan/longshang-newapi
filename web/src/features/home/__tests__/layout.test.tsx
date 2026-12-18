@@ -31,19 +31,19 @@ import { Features } from '../components/sections/features'
 import { Hero } from '../components/sections/hero'
 import { HowItWorks } from '../components/sections/how-it-works'
 
-it('keeps API example tabs, method badge and panel at an 18px radius', () => {
+it('keeps API example tabs, method badge and panel at the shared theme radius', () => {
   render(<HeroTerminalDemo />)
   for (const name of ['Chat', 'Responses', 'Claude', 'Gemini']) {
-    expect(screen.getByRole('button', { name })).toHaveClass(
-      'rounded-[18px]'
-    )
+    expect(screen.getByRole('button', { name })).toHaveClass('rounded-md')
   }
-  const method = screen.getByText('POST', { selector: 'span[class*="rounded-"]' })
-  expect(method).toHaveClass('rounded-[18px]')
-  expect(method.parentElement?.parentElement).toHaveClass('rounded-[18px]')
+  const method = screen.getByText('POST', {
+    selector: 'span[class*="rounded-"]',
+  })
+  expect(method).toHaveClass('rounded-md')
+  expect(method.parentElement?.parentElement).toHaveClass('rounded-md')
 })
 
-it('shows the documentation action with a visible background, border and 18px corners', async () => {
+it('shows the documentation action with a visible background, border and shared theme corners', async () => {
   const client = new QueryClient()
   client.setQueryData(['status'], { docs_link: 'https://docs.newapi.pro' })
   const router = createRouter({
@@ -58,7 +58,7 @@ it('shows the documentation action with a visible background, border and 18px co
   )
   try {
     const docs = await screen.findByRole('button', { name: 'Docs' })
-    expect(docs).toHaveClass('bg-card', 'border-border', 'rounded-[18px]', 'h-12')
+    expect(docs).toHaveClass('bg-card', 'border-border', 'rounded-md', 'h-12')
     expect(docs).toHaveAttribute('href', 'https://docs.newapi.pro')
     expect(screen.queryByText('Supported Applications')).not.toBeInTheDocument()
     expect(screen.queryByText('Cherry Studio')).not.toBeInTheDocument()
@@ -92,8 +92,12 @@ it('lets model labels fit their text and wrap into centered rows on narrow scree
       'shrink-0',
       'max-w-full',
       '[overflow-wrap:anywhere]',
-      'rounded-[18px]'
+      'rounded-md'
     )
-    expect(label.parentElement).toHaveClass('flex', 'flex-wrap', 'justify-center')
+    expect(label.parentElement).toHaveClass(
+      'flex',
+      'flex-wrap',
+      'justify-center'
+    )
   }
 })

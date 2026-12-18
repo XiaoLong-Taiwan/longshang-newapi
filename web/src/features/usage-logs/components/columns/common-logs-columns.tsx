@@ -452,7 +452,7 @@ export function useCommonLogsColumns(
                           showDot={false}
                           copyable={false}
                           variant='neutral'
-                          className='h-5 min-w-5 justify-center rounded-[18px] px-1 font-mono text-xs'
+                          className='h-5 min-w-5 justify-center rounded-md px-1 font-mono text-xs'
                           aria-label={`${t('Key')} ${multiKeyIndex}`}
                         />
                       )}
@@ -462,7 +462,7 @@ export function useCommonLogsColumns(
                             render={
                               <button
                                 type='button'
-                                className='text-muted-foreground hover:text-foreground focus-visible:ring-ring inline-flex size-5 shrink-0 items-center justify-center rounded-[18px] transition-colors focus-visible:ring-2 focus-visible:outline-none'
+                                className='text-muted-foreground hover:text-foreground focus-visible:ring-ring inline-flex size-5 shrink-0 items-center justify-center rounded-md transition-colors focus-visible:ring-2 focus-visible:outline-none'
                                 aria-label={t('Retry Chain')}
                                 onClick={(e) => e.stopPropagation()}
                               />

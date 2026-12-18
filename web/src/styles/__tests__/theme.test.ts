@@ -134,9 +134,9 @@ describe('shared theme appearance', () => {
     }
   })
 
-  it('uses 18px corners for every default radius utility', () => {
+  it('uses 4px corners for every default radius utility', () => {
     const values = palette(':root')
-    expect(values.get('--radius')).toBe('18px')
+    expect(values.get('--radius')).toBe('4px')
     const radii = new Map<string, string>()
     theme.walkAtRules('theme', (rule) => {
       rule.walkDecls(/^--radius-/, (declaration) => {
@@ -145,7 +145,7 @@ describe('shared theme appearance', () => {
     })
     for (const size of ['xs', 'sm', 'md', 'lg', 'xl', '2xl', '3xl', '4xl']) {
       expect(radii.get(`--radius-${size}`)).toBe(`var(--ui-radius-${size})`)
-      expect(values.get(`--ui-radius-${size}`)).toBe('18px')
+      expect(values.get(`--ui-radius-${size}`)).toBe('var(--radius)')
     }
     presets.walkDecls(/^--radius/, (declaration) => {
       expect(declaration.value).toMatch(/^(?:0|[\d.]+px)$/)
@@ -153,14 +153,15 @@ describe('shared theme appearance', () => {
   })
 
   it.each(['none', 'sm', 'md', 'lg', 'xl'])(
-    'uses 18px corners when the saved radius preference is %s',
+    'uses 4px corners when the saved radius preference is %s',
     (preference) => {
       const values = new Map<string, string>()
       presets.walkRules((rule) => {
         const matchesPreference = rule.selector
           .split(',')
-          .some((selector) =>
-            selector.trim() === `[data-theme-radius='${preference}']`
+          .some(
+            (selector) =>
+              selector.trim() === `[data-theme-radius='${preference}']`
           )
         if (!matchesPreference) return
         rule.walkDecls((declaration) => {
@@ -168,9 +169,9 @@ describe('shared theme appearance', () => {
         })
       })
 
-      expect(values.get('--radius')).toBe('18px')
+      expect(values.get('--radius')).toBe('4px')
       for (const size of ['xs', 'sm', 'md', 'lg', 'xl', '2xl', '3xl', '4xl']) {
-        expect(values.get(`--ui-radius-${size}`)).toBe('18px')
+        expect(values.get(`--ui-radius-${size}`)).toBe('var(--radius)')
       }
     }
   )

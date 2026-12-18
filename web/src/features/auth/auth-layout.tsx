@@ -16,8 +16,8 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { ArrowUpRight, Code2, Layers3, ShieldCheck } from 'lucide-react'
 import { Link } from '@tanstack/react-router'
+import { ArrowUpRight, Code2, Layers3, ShieldCheck } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 
 import { LanguageSwitcher } from '@/components/language-switcher'
@@ -35,8 +35,11 @@ export function AuthLayout({ children }: AuthLayoutProps) {
   const { systemName, logo, loading } = useSystemConfig()
 
   return (
-    <div className='relative isolate flex min-h-svh flex-col bg-background px-4 sm:px-8'>
-      <div aria-hidden='true' className='pointer-events-none absolute inset-0 -z-10 bg-[radial-gradient(ellipse_at_top_left,color-mix(in_srgb,var(--primary)_9%,transparent),transparent_60%)]' />
+    <div className='bg-background relative isolate flex min-h-svh flex-col px-4 sm:px-8'>
+      <div
+        aria-hidden='true'
+        className='pointer-events-none absolute inset-0 -z-10 bg-[radial-gradient(ellipse_at_top_left,color-mix(in_srgb,var(--primary)_9%,transparent),transparent_60%)]'
+      />
       <header className='mx-auto flex w-full max-w-7xl items-center justify-between gap-3 pt-[max(1rem,env(safe-area-inset-top))] sm:pt-6'>
         <Link
           to='/'
@@ -44,12 +47,12 @@ export function AuthLayout({ children }: AuthLayoutProps) {
         >
           <div className='relative h-8 w-8'>
             {loading ? (
-              <Skeleton className='absolute inset-0 rounded-full' />
+              <Skeleton className='absolute inset-0 rounded-md' />
             ) : (
               <img
                 src={logo}
                 alt={t('Logo')}
-                className='h-8 w-8 rounded-full object-cover'
+                className='h-8 w-8 rounded-md object-cover'
               />
             )}
           </div>
@@ -66,19 +69,54 @@ export function AuthLayout({ children }: AuthLayoutProps) {
       </header>
       <main className='mx-auto grid w-full max-w-6xl flex-1 items-center gap-14 py-10 pb-[max(2.5rem,env(safe-area-inset-bottom))] lg:grid-cols-[1.05fr_1fr] lg:py-16'>
         <aside className='hidden min-w-0 lg:block'>
-          <p className='text-primary mb-6 text-sm font-medium'>{t('AI Application Infrastructure Foundation')}</p>
+          <p className='text-primary mb-6 text-sm font-medium'>
+            {t('AI Application Infrastructure Foundation')}
+          </p>
           <h1 className='max-w-lg text-5xl leading-[1.15] font-semibold tracking-tight'>
-            {t('Unified API Gateway for')}<br /><span className='text-primary'>{t('Vast Range of AI Models')}</span>
+            {t('Unified API Gateway for')}
+            <br />
+            <span className='text-primary'>{t('Vast Range of AI Models')}</span>
           </h1>
-          <p className='text-muted-foreground mt-6 max-w-md text-base leading-8'>{t('Access a vast selection of models via a standard, unified API protocol. Power AI applications, manage digital assets, and connect the Future.')}</p>
+          <p className='text-muted-foreground mt-6 max-w-md text-base leading-8'>
+            {t(
+              'Access a vast selection of models via a standard, unified API protocol. Power AI applications, manage digital assets, and connect the Future.'
+            )}
+          </p>
           <div className='mt-10 space-y-5'>
-            <div className='flex items-center gap-4'><div className='bg-primary/10 text-primary flex size-12 shrink-0 items-center justify-center rounded-[18px]'><Layers3 aria-hidden='true' className='size-5' /></div><p className='text-sm font-medium'>{t('Multi-protocol Compatible')}</p></div>
-            <div className='flex items-center gap-4'><div className='bg-primary/10 text-primary flex size-12 shrink-0 items-center justify-center rounded-[18px]'><ShieldCheck aria-hidden='true' className='size-5' /></div><p className='text-sm font-medium'>{t('Secure & Reliable')}</p></div>
-            <div className='flex items-center gap-4'><div className='bg-primary/10 text-primary flex size-12 shrink-0 items-center justify-center rounded-[18px]'><Code2 aria-hidden='true' className='size-5' /></div><p className='text-sm font-medium'>{t('Developer Friendly')}</p></div>
+            <div className='flex items-center gap-4'>
+              <div className='bg-primary/10 text-primary flex size-12 shrink-0 items-center justify-center rounded-md'>
+                <Layers3 aria-hidden='true' className='size-5' />
+              </div>
+              <p className='text-sm font-medium'>
+                {t('Multi-protocol Compatible')}
+              </p>
+            </div>
+            <div className='flex items-center gap-4'>
+              <div className='bg-primary/10 text-primary flex size-12 shrink-0 items-center justify-center rounded-md'>
+                <ShieldCheck aria-hidden='true' className='size-5' />
+              </div>
+              <p className='text-sm font-medium'>{t('Secure & Reliable')}</p>
+            </div>
+            <div className='flex items-center gap-4'>
+              <div className='bg-primary/10 text-primary flex size-12 shrink-0 items-center justify-center rounded-md'>
+                <Code2 aria-hidden='true' className='size-5' />
+              </div>
+              <p className='text-sm font-medium'>{t('Developer Friendly')}</p>
+            </div>
           </div>
-          <Button variant='link' className='mt-8 px-0' render={<Link to='/pricing' />}>{t('View Pricing')}<ArrowUpRight aria-hidden='true' className='size-4' /></Button>
+          <Button
+            variant='link'
+            className='mt-8 px-0'
+            render={<Link to='/pricing' />}
+          >
+            {t('View Pricing')}
+            <ArrowUpRight aria-hidden='true' className='size-4' />
+          </Button>
         </aside>
-        <section aria-label={t('Account access')} className='auth-access-panel bg-card border-border/70 mx-auto w-full max-w-[500px] rounded-[18px] border px-6 py-8 shadow-[var(--surface-shadow)] sm:p-10'>
+        <section
+          aria-label={t('Account access')}
+          className='auth-access-panel bg-card border-border/70 mx-auto w-full max-w-[500px] rounded-md border px-6 py-8 shadow-[var(--surface-shadow)] sm:p-10'
+        >
           {children}
         </section>
       </main>

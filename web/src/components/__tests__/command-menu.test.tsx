@@ -115,25 +115,23 @@ test('regular users only find their own console pages in search', async () => {
   }
 })
 
-test('opening search provides a wider dialog with 18px corners and a viewport-bounded results area', async () => {
+test('opening search provides a wider dialog with shared theme corners and a viewport-bounded results area', async () => {
   await searchEntriesFor(ROLE.USER)
 
-  expect(screen.getByRole('button', { name: 'Search', hidden: true })).toHaveClass(
-    'rounded-[18px]',
-    'h-9',
-    'min-w-9'
-  )
+  expect(
+    screen.getByRole('button', { name: 'Search', hidden: true })
+  ).toHaveClass('rounded-md', 'h-9', 'min-w-9')
 
   const dialog = screen.getByRole('dialog')
-  expect(dialog).toHaveClass('sm:max-w-2xl', 'rounded-[18px]!')
+  expect(dialog).toHaveClass('sm:max-w-2xl', 'rounded-md!')
   const input = screen.getByRole('combobox')
   expect(input.closest('[data-slot=command]')).toHaveClass(
     'min-h-0',
-    'rounded-[18px]!'
+    'rounded-md!'
   )
   expect(input.closest('[data-slot=input-group]')).toHaveClass(
     'h-12!',
-    'rounded-[18px]!'
+    'rounded-md!'
   )
   expect(screen.getByRole('listbox')).toHaveClass(
     'max-h-[min(32rem,calc(var(--dialog-available-height)-6rem))]'

@@ -105,7 +105,7 @@ export function Stats(_props: StatsProps) {
   ]
 
   return (
-    <div className='relative z-10 mx-4 rounded-[18px] border border-border/70 bg-card sm:mx-6 lg:mx-auto lg:max-w-6xl'>
+    <div className='border-border/70 bg-card relative z-10 mx-4 rounded-md border sm:mx-6 lg:mx-auto lg:max-w-6xl'>
       <div className='mx-auto max-w-6xl px-6 py-8 md:py-10'>
         <div className='grid grid-cols-2 gap-8 md:grid-cols-4 md:gap-12'>
           {stats.map((s) => (

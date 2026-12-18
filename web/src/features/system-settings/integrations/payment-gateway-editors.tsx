@@ -87,7 +87,7 @@ export function EpayGatewaysEditor(props: {
         )}
       </p>
       {gateways.map((gateway, index) => (
-        <div key={gateway.id} className='space-y-4 rounded-[18px] border p-4'>
+        <div key={gateway.id} className='space-y-4 rounded-md border p-4'>
           <div className='flex items-center justify-between gap-3'>
             <h4 className='min-w-0 truncate font-medium'>
               {gateway.name || 'Epay'}
@@ -272,7 +272,7 @@ export function PayPalSettingsFields(props: {
     props.onChange(JSON.stringify({ ...settings, ...changes }))
 
   return (
-    <div className='space-y-4 rounded-[18px] border p-4'>
+    <div className='space-y-4 rounded-md border p-4'>
       <h3 className='text-lg font-medium'>PayPal</h3>
       <SettingsSwitchField
         controlId={controlID + '-enabled'}
@@ -346,7 +346,7 @@ export function PayPalSettingsFields(props: {
           'PayPal charges in USD. Register CHECKOUT.ORDER.APPROVED and PAYMENT.CAPTURE.COMPLETED events at the webhook URL below.'
         )}
       </p>
-      <code className='bg-muted block rounded-[18px] px-3 py-2 text-xs break-all'>
+      <code className='bg-muted block rounded-md px-3 py-2 text-xs break-all'>
         {'<ServerAddress>/api/paypal/webhook'}
       </code>
     </div>

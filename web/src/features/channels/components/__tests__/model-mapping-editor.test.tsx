@@ -27,23 +27,23 @@ import zh from '@/i18n/locales/zh.json'
 
 import { ModelMappingEditor } from '../model-mapping-editor'
 
-test('keeps mapping mode controls, the empty area, and new fields at an 18px radius', async () => {
+test('keeps mapping mode controls, the empty area, and new fields at the shared theme radius', async () => {
   const user = userEvent.setup()
   render(<ModelMappingEditor value='' onChange={vi.fn()} />)
 
-  expect(screen.getByRole('tablist')).toHaveClass('rounded-[18px]')
+  expect(screen.getByRole('tablist')).toHaveClass('rounded-md')
   for (const tab of screen.getAllByRole('tab')) {
-    expect(tab).toHaveClass('rounded-[18px]')
+    expect(tab).toHaveClass('rounded-md')
   }
   expect(
     screen.getByText(
       'No model mappings configured. Click "Add Mapping" to get started.'
     )
-  ).toHaveClass('rounded-[18px]')
+  ).toHaveClass('rounded-md')
 
   await user.click(screen.getByRole('button', { name: 'Add Mapping' }))
   for (const field of screen.getAllByRole('combobox')) {
-    expect(field).toHaveClass('rounded-[18px]')
+    expect(field).toHaveClass('rounded-md')
   }
 })
 

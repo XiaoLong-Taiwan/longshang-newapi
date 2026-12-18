@@ -418,7 +418,7 @@ export function NotificationTab({
         </div>
 
         {/* Accept Unset Model Price */}
-        <div className='flex items-start justify-between gap-3 rounded-[18px] border p-3 sm:items-center sm:p-4'>
+        <div className='flex items-start justify-between gap-3 rounded-md border p-3 sm:items-center sm:p-4'>
           <div className='space-y-0.5'>
             <Label htmlFor='acceptUnsetPrice'>
               {t('Accept Unpriced Models')}
@@ -440,11 +440,7 @@ export function NotificationTab({
 
       {/* Save Button */}
       <div className='flex justify-end'>
-        <Button
-          className='rounded-[18px]'
-          onClick={handleSave}
-          disabled={loading}
-        >
+        <Button className='rounded-md' onClick={handleSave} disabled={loading}>
           {loading && <Loader2 className='mr-2 h-4 w-4 animate-spin' />}
           {loading ? t('Saving...') : t('Save Settings')}
         </Button>

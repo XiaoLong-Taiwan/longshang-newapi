@@ -67,13 +67,13 @@ export function HowItWorks() {
               key={step.num}
               delay={i * 150}
               animation='fade-up'
-              className='border-border/70 bg-card relative flex flex-col items-center rounded-[18px] border p-7 text-center'
+              className='border-border/70 bg-card relative flex flex-col items-center rounded-md border p-7 text-center'
             >
               <div className='relative mb-6'>
-                <div className='text-muted-foreground border-border/50 bg-muted/30 flex size-16 items-center justify-center rounded-[18px] border transition-colors'>
+                <div className='text-muted-foreground border-border/50 bg-muted/30 flex size-16 items-center justify-center rounded-md border transition-colors'>
                   {step.icon}
                 </div>
-                <div className='bg-foreground text-background absolute -top-2 -right-2 flex size-6 items-center justify-center rounded-[18px] text-xs font-bold'>
+                <div className='bg-foreground text-background absolute -top-2 -right-2 flex size-6 items-center justify-center rounded-md text-xs font-bold'>
                   {step.num}
                 </div>
               </div>

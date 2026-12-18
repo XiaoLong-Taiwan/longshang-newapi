@@ -566,10 +566,10 @@ test.each(['Cancel', 'Escape'])(
     })
     expect(providerControl).toHaveFocus()
     expect(providerControl).toHaveTextContent('OpenAI')
-    expect(providerControl).toHaveClass('rounded-[18px]')
+    expect(providerControl).toHaveClass('rounded-md')
     expect(
       screen.getByRole('heading', { name: 'Edit Channel' }).firstElementChild
-    ).toHaveClass('rounded-[18px]')
+    ).toHaveClass('rounded-md')
   }
 )
 
@@ -1448,17 +1448,17 @@ test('quick options show only applicable shortcuts when the provider changes', a
   ).toBeChecked()
 })
 
-test('editing a channel keeps saved-key controls at an 18px radius', async () => {
+test('editing a channel keeps saved-key controls at the shared theme radius', async () => {
   render(<ConfigurationHarness currentRow={editingChannel} />)
   const key = await screen.findByPlaceholderText('Hidden — verify to reveal')
-  expect(key).toHaveClass('rounded-[18px]')
+  expect(key).toHaveClass('rounded-md')
   const section = key.parentElement
   expect(section).not.toBeNull()
-  expect(within(section!).getByRole('button', { name: 'Reveal key' })).toHaveClass(
-    'rounded-[18px]'
-  )
+  expect(
+    within(section!).getByRole('button', { name: 'Reveal key' })
+  ).toHaveClass('rounded-md')
   expect(within(section!).getByRole('button', { name: 'Copy' })).toHaveClass(
-    'rounded-[18px]'
+    'rounded-md'
   )
 })
 

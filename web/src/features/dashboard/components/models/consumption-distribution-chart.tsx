@@ -135,7 +135,7 @@ export function ConsumptionDistributionChart(
           </span>
         </div>
 
-        <div className='bg-muted/60 inline-flex w-full flex-wrap items-center justify-center gap-1 rounded-[18px] border p-1 sm:w-auto'>
+        <div className='bg-muted/60 inline-flex w-full flex-wrap items-center justify-center gap-1 rounded-md border p-1 sm:w-auto'>
           {CONSUMPTION_DISTRIBUTION_CHART_OPTIONS.map((item) => {
             const Icon = CHART_TYPE_ICONS[item.value]
             return (
@@ -145,7 +145,7 @@ export function ConsumptionDistributionChart(
                 key={item.value}
                 type='button'
                 onClick={() => setChartType(item.value)}
-                className={`h-9 shrink-0 gap-1.5 rounded-[18px] px-3 text-xs font-medium transition-colors sm:h-8 ${
+                className={`h-9 shrink-0 gap-1.5 rounded-md px-3 text-xs font-medium transition-colors sm:h-8 ${
                   chartType === item.value
                     ? 'bg-background text-foreground shadow-sm'
                     : 'text-muted-foreground hover:text-foreground'

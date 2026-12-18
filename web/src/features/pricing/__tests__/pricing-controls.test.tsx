@@ -63,7 +63,7 @@ function toolbarProps(): PricingToolbarProps {
 }
 
 describe('pricing controls', () => {
-  it('keeps sidebar filter options and their count or ratio backgrounds at an 18px radius', () => {
+  it('keeps sidebar filter options and their count or ratio backgrounds at the shared theme radius', () => {
     render(<PricingSidebar {...toolbarProps()} />)
 
     const sidebar = within(screen.getByRole('complementary'))
@@ -72,14 +72,14 @@ describe('pricing controls', () => {
       .filter((button) => button.hasAttribute('aria-pressed'))
     expect(options.length).toBeGreaterThan(0)
     for (const option of options) {
-      expect(option).toHaveClass('rounded-[18px]')
+      expect(option).toHaveClass('rounded-md')
     }
-    expect(sidebar.getByText('x3')).toHaveClass('rounded-[18px]')
+    expect(sidebar.getByText('x3')).toHaveClass('rounded-md')
     expect(
       within(
         sidebar.getByRole('button', { name: /^All Vendors\s*0$/ })
       ).getByText('0')
-    ).toHaveClass('rounded-[18px]')
+    ).toHaveClass('rounded-md')
   })
 
   it('focuses model search with Ctrl K and clears a long query with its named action', async () => {

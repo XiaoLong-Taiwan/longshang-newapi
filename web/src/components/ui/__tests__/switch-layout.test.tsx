@@ -7,24 +7,28 @@ import { Switch } from '../switch'
 afterEach(cleanup)
 
 it.each(['default', 'sm'] as const)(
-  'keeps the %s switch track and thumb at an 18px radius when toggled',
+  'keeps the %s switch track and thumb at the shared theme radius when toggled',
   async (size) => {
     const user = userEvent.setup()
     render(
-      <Switch size={size} aria-label='Enable feature' className='rounded-full' />
+      <Switch
+        size={size}
+        aria-label='Enable feature'
+        className='rounded-full'
+      />
     )
     const control = screen.getByRole('switch', { name: 'Enable feature' })
     const thumb = control.querySelector('[data-slot=switch-thumb]')
 
     expect(control).not.toBeChecked()
-    expect(control).toHaveClass('rounded-[18px]')
+    expect(control).toHaveClass('rounded-md')
     expect(control).not.toHaveClass('rounded-full')
-    expect(thumb).toHaveClass('rounded-[18px]')
+    expect(thumb).toHaveClass('rounded-md')
 
     await user.click(control)
 
     expect(control).toBeChecked()
-    expect(control).toHaveClass('rounded-[18px]')
-    expect(thumb).toHaveClass('rounded-[18px]')
+    expect(control).toHaveClass('rounded-md')
+    expect(thumb).toHaveClass('rounded-md')
   }
 )

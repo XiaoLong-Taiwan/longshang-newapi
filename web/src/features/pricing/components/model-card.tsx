@@ -230,7 +230,10 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
         : []),
     ]
     priceSummary = prices.map((price) => (
-      <div key={price.type} className='flex min-w-0 flex-col items-center gap-1'>
+      <div
+        key={price.type}
+        className='flex min-w-0 flex-col items-center gap-1'
+      >
         <span className='text-muted-foreground text-xs'>{price.label}</span>
         <span className='font-mono text-sm font-semibold tabular-nums'>
           {formatPrice(
@@ -270,7 +273,7 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
   }
 
   return (
-    <Card className='@container/model-card hover:ring-foreground/20 h-full min-w-0 gap-4 py-5 transition-colors'>
+    <Card className='hover:ring-foreground/20 @container/model-card h-full min-w-0 gap-4 py-5 transition-colors'>
       <CardHeader className='flex flex-row items-center gap-3 px-5'>
         <div
           aria-hidden
@@ -405,7 +408,7 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
           <Button
             variant='ghost'
             size='sm'
-            className='justify-self-center rounded-[18px] @min-[22rem]/model-card:justify-self-end'
+            className='justify-self-center rounded-md @min-[22rem]/model-card:justify-self-end'
             onClick={() => props.onClick(props.model.model_name || '')}
           >
             {t('Details')}

@@ -50,16 +50,16 @@ function Fixture(props: {
 }
 
 describe('multi-select batch paste', () => {
-  it('uses an 18px radius for the selection field and every selected label', () => {
+  it('uses the shared theme radius for the selection field and every selected label', () => {
     render(<Fixture initialSelected={['a', 'c']} />)
 
     expect(
       screen.getByRole('combobox').closest('[data-slot=combobox-chips]')
-    ).toHaveClass('rounded-[18px]')
+    ).toHaveClass('rounded-md')
     for (const label of ['a', 'c']) {
       expect(
         screen.getByText(label).closest('[data-slot=combobox-chip]')
-      ).toHaveClass('rounded-[18px]')
+      ).toHaveClass('rounded-md')
     }
   })
 

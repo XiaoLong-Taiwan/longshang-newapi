@@ -65,7 +65,7 @@ export function Hero(props: HeroProps) {
           </p>
           <div className='mt-9 flex flex-wrap justify-center gap-3'>
             <Button
-              className='shadow-primary/20 h-12 rounded-[18px] px-6 shadow-lg'
+              className='shadow-primary/20 h-12 rounded-md px-6 shadow-lg'
               render={
                 <Link to={props.isAuthenticated ? '/dashboard' : '/sign-up'} />
               }
@@ -75,14 +75,14 @@ export function Hero(props: HeroProps) {
             </Button>
             <Button
               variant='outline'
-              className='bg-card h-12 rounded-[18px] px-6'
+              className='bg-card h-12 rounded-md px-6'
               render={<Link to='/pricing' />}
             >
               {t('View Pricing')}
             </Button>
             <Button
               variant='outline'
-              className='bg-card h-12 rounded-[18px] px-6'
+              className='bg-card h-12 rounded-md px-6'
               render={
                 docsUrl.startsWith('http') ? (
                   <a href={docsUrl} target='_blank' rel='noopener noreferrer' />

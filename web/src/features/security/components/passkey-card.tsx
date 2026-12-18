@@ -177,7 +177,7 @@ export function PasskeyCard({ loading: pageLoading }: PasskeyCardProps) {
           <div className='space-y-6'>
             <div className='flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between xl:flex-col 2xl:flex-row'>
               <div className='flex items-start gap-4'>
-                <IconBadge tone='info' size='sm' className='rounded-[18px]'>
+                <IconBadge tone='info' size='sm' className='rounded-md'>
                   <KeyRound />
                 </IconBadge>
                 <div className='space-y-1'>

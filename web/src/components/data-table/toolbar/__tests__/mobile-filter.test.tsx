@@ -106,7 +106,7 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
-it('keeps desktop filter buttons at an 18px radius with and without selected values', () => {
+it('keeps desktop filter buttons at the shared theme radius with and without selected values', () => {
   setMobileViewport(false)
   render(
     <Fixture
@@ -121,10 +121,10 @@ it('keeps desktop filter buttons at an 18px radius with and without selected val
     />
   )
   expect(screen.getByRole('button', { name: /^Status/ })).toHaveClass(
-    'rounded-[18px]'
+    'rounded-md'
   )
   expect(screen.getByRole('button', { name: 'Group' })).toHaveClass(
-    'rounded-[18px]'
+    'rounded-md'
   )
 })
 

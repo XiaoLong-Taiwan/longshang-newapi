@@ -203,18 +203,18 @@ describe('user settings saves across profile and security', () => {
 })
 
 describe('notifications a user receives', () => {
-  it('keeps the account preference panel and save action at an 18px radius', () => {
+  it('keeps the account preference panel and save action at the shared theme radius', () => {
     renderNotificationTab(ROLE.USER, {}, false)
 
     const preference = screen
       .getByText('Accept Unpriced Models')
       .closest('div')?.parentElement
-    expect(preference).toHaveClass('rounded-[18px]')
+    expect(preference).toHaveClass('rounded-md')
     expect(
       screen.getByRole('switch', { name: 'Accept Unpriced Models' })
-    ).toHaveClass('rounded-[18px]')
+    ).toHaveClass('rounded-md')
     expect(screen.getByRole('button', { name: 'Save Settings' })).toHaveClass(
-      'rounded-[18px]'
+      'rounded-md'
     )
   })
 
