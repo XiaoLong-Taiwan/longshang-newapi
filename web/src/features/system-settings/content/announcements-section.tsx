@@ -18,7 +18,7 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { zodResolver } from '@hookform/resolvers/zod'
 import { Plus, Send, Trash2 } from 'lucide-react'
-import { useEffect, useMemo, useState } from 'react'
+import { useMemo, useState } from 'react'
 import { useForm } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
@@ -139,8 +139,16 @@ export function AnnouncementsSection({
   const { t, i18n } = useTranslation()
   const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
   const updateOption = useUpdateOption()
-  const [announcements, setAnnouncements] = useState<Announcement[]>([])
-  const [isEnabled, setIsEnabled] = useState(enabled)
+  const [savedAnnouncements, setSavedAnnouncements] = useState<{
+    source: string
+    items: Announcement[]
+  } | null>(null)
+  const [savedEnabled, setSavedEnabled] = useState<{
+    source: boolean
+    value: boolean
+  } | null>(null)
+  const isEnabled =
+    savedEnabled?.source === enabled ? savedEnabled.value : enabled
   const [selectedIds, setSelectedIds] = useState<number[]>([])
   const [showDialog, setShowDialog] = useState(false)
   const [showDeleteDialog, setShowDeleteDialog] = useState(false)
@@ -152,31 +160,30 @@ export function AnnouncementsSection({
     resolver: zodResolver(announcementSchema),
     defaultValues: {
       content: '',
-      publishDate: new Date().toISOString(),
+      publishDate: '',
       type: 'default',
       extra: '',
     },
   })
 
-  useEffect(() => {
+  const announcements = useMemo(() => {
+    if (savedAnnouncements?.source === data) return savedAnnouncements.items
     try {
-      const parsed = JSON.parse(data || '[]')
-      if (Array.isArray(parsed)) {
-        setAnnouncements(
-          parsed.map((item, idx) => ({
-            ...item,
-            id: item.id || idx + 1,
-          }))
-        )
-      }
+      const parsed: Announcement[] = JSON.parse(data || '[]')
+      return Array.isArray(parsed)
+        ? parsed.map((item, idx) => ({ ...item, id: item.id || idx + 1 }))
+        : []
     } catch {
-      setAnnouncements([])
+      return []
     }
-  }, [data])
+  }, [data, savedAnnouncements])
 
-  useEffect(() => {
-    setIsEnabled(enabled)
-  }, [enabled])
+  if (savedAnnouncements && savedAnnouncements.source !== data) {
+    setSavedAnnouncements(null)
+  }
+  if (savedEnabled && savedEnabled.source !== enabled) {
+    setSavedEnabled(null)
+  }
 
   const handleToggleEnabled = async (checked: boolean) => {
     try {
@@ -184,7 +191,7 @@ export function AnnouncementsSection({
         key: 'console_setting.announcements_enabled',
         value: checked,
       })
-      setIsEnabled(checked)
+      setSavedEnabled({ source: enabled, value: checked })
       toast.success(t('Setting saved'))
     } catch (error) {
       handleServerError(error, t('Failed to update setting'))
@@ -233,7 +240,7 @@ export function AnnouncementsSection({
       key: 'console_setting.announcements',
       value: JSON.stringify(nextAnnouncements),
     })
-    setAnnouncements(nextAnnouncements)
+    setSavedAnnouncements({ source: data, items: nextAnnouncements })
   }
 
   const confirmDelete = async () => {

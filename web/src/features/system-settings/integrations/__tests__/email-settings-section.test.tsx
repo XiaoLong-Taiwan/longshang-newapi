@@ -35,6 +35,7 @@ const defaults: EmailValues = {
   EmailProvider: 'smtp',
   ResendApiKey: '',
   ResendKeyConfigured: true,
+  EmailTemplates: '{}',
   ResendFrom: 'notify@example.com',
   SMTPServer: 'smtp.example.com',
   SMTPPort: '587',

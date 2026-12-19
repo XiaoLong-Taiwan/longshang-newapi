@@ -67,7 +67,7 @@ describe('privacy settings', () => {
   it('renders the privacy card, toggle, and save action with the shared theme radius', () => {
     renderPrivacy()
     const toggle = screen.getByRole('switch', { name: 'Record IP Address' })
-    expect(toggle).toHaveClass('rounded-md')
+    expect(toggle).toHaveClass('rounded-[8px]')
     expect(toggle).toHaveClass('[&_[data-slot=switch-thumb]]:rounded-md')
     expect(toggle.closest('[data-slot=card]')).toHaveClass('rounded-md')
     expect(screen.getByRole('button', { name: 'Save Settings' })).toHaveClass(

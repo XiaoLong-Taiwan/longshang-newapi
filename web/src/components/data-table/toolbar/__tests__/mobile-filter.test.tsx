@@ -54,6 +54,8 @@ function Fixture(props: {
   const [columnFilters, setColumnFilters] = useState<ColumnFiltersState>([
     { id: 'status', value: ['enabled'] },
   ])
+  // The fixture exercises the same table instance as the toolbar.
+  // eslint-disable-next-line react/incompatible-library
   const table = useReactTable({
     data: rows,
     columns: [

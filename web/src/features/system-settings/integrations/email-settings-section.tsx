@@ -130,7 +130,7 @@ function parseEmailTemplates(raw: string): Record<string, EmailTemplateDraft> {
 }
 
 function renderEmailPreview(source: string) {
-  return source.replace(
+  return source.replaceAll(
     /{{\.([A-Za-z][A-Za-z0-9]*)}}/g,
     (token, name: string) =>
       Object.hasOwn(previewVariables, name) ? previewVariables[name] : token

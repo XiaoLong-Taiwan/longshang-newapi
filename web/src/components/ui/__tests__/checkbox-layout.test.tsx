@@ -32,7 +32,7 @@ it('keeps partial and disabled selections at an 8px corner radius', () => {
   expect(partial).toHaveAttribute('aria-checked', 'mixed')
   expect(partial).toHaveClass('rounded-[8px]')
   const disabled = screen.getByRole('checkbox', { name: 'Unavailable row' })
-  expect(disabled).toBeDisabled()
+  expect(disabled).toHaveAttribute('aria-disabled', 'true')
   expect(disabled).toBeChecked()
   expect(disabled).toHaveClass('rounded-[8px]')
 })
