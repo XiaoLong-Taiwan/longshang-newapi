@@ -28,14 +28,15 @@ type EpayGateway struct {
 }
 
 type PayPalSetting struct {
-	Enabled      bool    `json:"enabled"`
-	Sandbox      bool    `json:"sandbox"`
-	ClientID     string  `json:"client_id"`
-	ClientSecret string  `json:"client_secret"`
-	WebhookID    string  `json:"webhook_id"`
-	Currency     string  `json:"currency"`
-	UnitPrice    float64 `json:"unit_price"`
-	MinTopUp     int64   `json:"min_topup"`
+	Enabled       bool    `json:"enabled"`
+	Sandbox       bool    `json:"sandbox"`
+	ClientID      string  `json:"client_id"`
+	ClientSecret  string  `json:"client_secret"`
+	WebhookID     string  `json:"webhook_id"`
+	Currency      string  `json:"currency"`
+	PriceCurrency string  `json:"price_currency"`
+	UnitPrice     float64 `json:"unit_price"`
+	MinTopUp      int64   `json:"min_topup"`
 }
 
 var gatewayIDPattern = regexp.MustCompile(`^[a-zA-Z0-9_-]{1,32}$`)
@@ -122,7 +123,10 @@ func PreparePaymentGatewayOption(key, value string) (string, error) {
 		if settings.ClientSecret == "" {
 			settings.ClientSecret = GetPayPalSetting().ClientSecret
 		}
-		if settings.Currency != "USD" || math.IsNaN(settings.UnitPrice) || math.IsInf(settings.UnitPrice, 0) || settings.UnitPrice <= 0 || settings.MinTopUp <= 0 {
+		if settings.PriceCurrency == "" {
+			settings.PriceCurrency = "USD"
+		}
+		if (settings.PriceCurrency != "USD" && settings.PriceCurrency != "CNY") || settings.Currency != "USD" || math.IsNaN(settings.UnitPrice) || math.IsInf(settings.UnitPrice, 0) || settings.UnitPrice <= 0 || settings.MinTopUp <= 0 {
 			return "", errors.New("Invalid parameters")
 		}
 		if settings.Enabled && (strings.TrimSpace(settings.ClientID) == "" || strings.TrimSpace(settings.ClientSecret) == "" || strings.TrimSpace(settings.WebhookID) == "") {

@@ -47,7 +47,9 @@ import { Textarea } from '@/components/ui/textarea'
 import { getCurrencyDisplay, getCurrencyLabel } from '@/lib/currency'
 import { parseQuotaFromDollars, quotaUnitsToDollars } from '@/lib/format'
 import { handleServerError } from '@/lib/handle-server-error'
+import { useSystemConfigStore } from '@/stores/system-config-store'
 
+import emailTemplateCatalog from '../../../../../common/email_templates.json'
 import {
   SettingsControlChildren,
   SettingsControlGroup,
@@ -78,33 +80,7 @@ type SmtpSecurityMode = 'none' | 'ssl_tls' | 'starttls'
 
 type EmailTemplateDraft = { subject: string; body: string }
 
-const emailTemplatePresets = {
-  verification: {
-    subject: '{{.SystemName}} email verification',
-    body: '<p>Your verification code is <strong>{{.Code}}</strong>.</p><p>This code expires in {{.Minutes}} minutes.</p>',
-    variables: ['SystemName', 'Code', 'Minutes'],
-  },
-  password_reset: {
-    subject: '{{.SystemName}} password reset',
-    body: '<p><a href="{{.Link}}">Reset your password</a></p><p>This link expires in {{.Minutes}} minutes.</p>',
-    variables: ['SystemName', 'Link', 'Minutes'],
-  },
-  security_notice: {
-    subject: '{{.SystemName}} account security notice',
-    body: '<p>{{.Event}}</p><p>If you did not make this change, secure your account immediately.</p>',
-    variables: ['SystemName', 'Event'],
-  },
-  email_binding: {
-    subject: '{{.SystemName}} email verification',
-    body: '<p>{{.Intro}}</p><p>Your verification code is <strong>{{.Code}}</strong>.</p><p>This code expires in {{.Minutes}} minutes.</p>',
-    variables: ['SystemName', 'Intro', 'Code', 'Minutes'],
-  },
-  general_notice: {
-    subject: '{{.SystemName}} notification',
-    body: '<p>{{.Event}}</p>',
-    variables: ['SystemName', 'Event'],
-  },
-}
+const emailTemplatePresets = emailTemplateCatalog.presets
 
 const previewVariables: Record<string, string> = {
   SystemName: 'New API',
@@ -129,12 +105,48 @@ function parseEmailTemplates(raw: string): Record<string, EmailTemplateDraft> {
   }
 }
 
-function renderEmailPreview(source: string) {
+function renderEmailPreview(source: string, systemName: string) {
   return source.replaceAll(
     /{{\.([A-Za-z][A-Za-z0-9]*)}}/g,
     (token, name: string) =>
-      Object.hasOwn(previewVariables, name) ? previewVariables[name] : token
+      name === 'SystemName' ? systemName : (previewVariables[name] ?? token)
   )
+}
+
+function escapeEmailPreview(value: string) {
+  return value
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;')
+}
+
+function renderEmailTemplatePreview(
+  subject: string,
+  body: string,
+  systemName: string
+) {
+  const renderedBody = renderEmailPreview(body, escapeEmailPreview(systemName))
+  const fullDocument = /^\s*(?:<!doctype html|<html(?:\s|>))/i.test(body)
+  let document = renderedBody
+  if (!fullDocument) {
+    const frameVariables: Record<string, string> = {
+      SystemName: escapeEmailPreview(systemName),
+      Title: escapeEmailPreview(renderEmailPreview(subject, systemName)),
+      Body: renderedBody,
+    }
+    document = emailTemplateCatalog.layout
+      .join('\n')
+      .replaceAll(
+        /{{\.([A-Za-z]+)}}/g,
+        (token, name: string) => frameVariables[name] ?? token
+      )
+  }
+  const policy = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">`
+  if (/<head[^>]*>/i.test(document)) {
+    return document.replace(/<head[^>]*>/i, (head) => head + policy)
+  }
+  return policy + document
 }
 
 function getSmtpSecurityMode(values: {
@@ -150,6 +162,7 @@ export function EmailSettingsSection({
   defaultValues,
 }: EmailSettingsSectionProps) {
   const { t } = useTranslation()
+  const systemName = useSystemConfigStore((state) => state.config.systemName)
   const updateOption = useUpdateOption()
   const emailSchema = createEmailSchema(t)
   const initialValues = useMemo(
@@ -476,17 +489,18 @@ export function EmailSettingsSection({
               ))}
             </p>
             <p className='text-sm wrap-anywhere'>
-              {renderEmailPreview(templateDraft.subject)}
+              {renderEmailPreview(templateDraft.subject, systemName)}
             </p>
             <iframe
               title={t('Email template preview')}
               sandbox=''
-              tabIndex={-1}
-              srcDoc={
-                "<!doctype html><meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'\">" +
-                renderEmailPreview(templateDraft.body)
-              }
-              className='pointer-events-none h-40 w-full rounded-md border bg-white'
+              referrerPolicy='no-referrer'
+              srcDoc={renderEmailTemplatePreview(
+                templateDraft.subject,
+                templateDraft.body,
+                systemName
+              )}
+              className='bg-muted/40 h-[560px] max-h-[70vh] w-full rounded-md border'
             />
           </div>
           {provider === 'resend' ? (

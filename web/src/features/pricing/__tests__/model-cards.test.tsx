@@ -88,7 +88,7 @@ afterEach(() => {
 })
 
 describe('model cards', () => {
-  it('balances card spacing and centers pricing, metadata, and performance columns', () => {
+  it('gives metadata, metrics and the details action separate rows with bottom padding', () => {
     render(
       <ModelCard
         model={pricingModel({
@@ -108,18 +108,30 @@ describe('model cards', () => {
     expect(
       screen.getByRole('group', { name: 'Pricing' }).lastElementChild
     ).toHaveClass('text-center')
-    expect(screen.getByText('Groups').parentElement).toHaveClass('items-center')
+    expect(screen.getByText('Groups').parentElement).toHaveClass(
+      'grid',
+      'grid-cols-[4.5rem_minmax(0,1fr)]'
+    )
     expect(screen.getByText('Endpoints').parentElement).toHaveClass(
-      'items-center'
+      'grid',
+      'grid-cols-[4.5rem_minmax(0,1fr)]'
     )
 
     const metrics = screen.getByLabelText(
       'Performance metrics for the last 24 hours'
     )
-    expect(metrics).toHaveClass('grid', 'grid-cols-1')
+    expect(metrics).toHaveClass('w-full')
+    expect(metrics).not.toHaveClass(
+      '@min-[22rem]/model-card:grid-cols-[minmax(0,1fr)_auto]'
+    )
     expect(metrics.querySelector('dl')).toHaveClass('grid', 'text-center')
-    expect(screen.getByRole('button', { name: 'Details' })).toHaveClass(
-      'justify-self-center'
+    const details = screen.getByRole('button', { name: 'Details' })
+    expect(details).toHaveClass('w-full')
+    expect(metrics).not.toContainElement(details)
+    expect(card?.querySelector('[data-slot=card-footer]')).toHaveClass(
+      'flex-col',
+      'gap-4',
+      'py-4'
     )
   })
 
@@ -321,7 +333,11 @@ describe('model cards', () => {
       throw new Error('Expected labeled group and endpoint fields')
     }
     const tagField = screen.getByRole('group', { name: 'Tags' })
-    expect(within(groupField).getByText(groups[0])).toBeVisible()
+    expect(within(groupField).getByText(groups[0])).toHaveClass('truncate')
+    expect(groupField).toHaveClass('grid-cols-[4.5rem_minmax(0,1fr)]')
+    expect(endpointField).toHaveClass('grid-cols-[4.5rem_minmax(0,1fr)]')
+    expect(within(groupField).getByRole('definition')).toHaveClass('min-w-0')
+    expect(within(endpointField).getByRole('definition')).toHaveClass('min-w-0')
     expect(within(groupField).getByText('+2')).toHaveAttribute(
       'title',
       groups.slice(1).join(', ')

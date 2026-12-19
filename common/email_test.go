@@ -34,7 +34,9 @@ func TestEmailTemplateRendering(t *testing.T) {
 	subject, body, err := RenderEmailTemplate("verification", nil, fallback)
 	require.NoError(t, err)
 	require.Equal(t, fallback.Subject, subject)
-	require.Equal(t, fallback.Body, body)
+	require.Contains(t, body, fallback.Body)
+	require.Contains(t, body, `border-radius:8px`)
+	require.Contains(t, body, `class="email-card"`)
 	templates := map[string]EmailTemplate{"verification": {Subject: "{{.SystemName}} code", Body: "<p>{{.Code}}</p>"}}
 	raw, err := Marshal(templates)
 	require.NoError(t, err)
@@ -44,9 +46,44 @@ func TestEmailTemplateRendering(t *testing.T) {
 	subject, body, err = RenderEmailTemplate("verification", map[string]any{"SystemName": "Example", "Code": "<123>&"}, fallback)
 	require.NoError(t, err)
 	require.Equal(t, "Example code", subject)
-	require.Equal(t, "<p>&lt;123&gt;&amp;</p>", body)
+	require.Contains(t, body, "<p>&lt;123&gt;&amp;</p>")
+	require.NotContains(t, body, "{{.Body}}")
 	_, _, err = RenderEmailTemplate("verification", map[string]any{"SystemName": "Example"}, fallback)
 	require.Error(t, err)
+}
+
+func TestEmailTemplateCatalog(t *testing.T) {
+	var catalog struct{ Presets map[string]EmailTemplate }
+	require.NoError(t, Unmarshal(emailTemplateCatalogJSON, &catalog))
+	for kind, preset := range catalog.Presets {
+		t.Run(kind, func(t *testing.T) {
+			require.True(t, ValidateEmailTemplate(kind, preset))
+			values := map[string]any{
+				"SystemName": "Example <img src=x>", "Code": "123456", "Minutes": 10,
+				"Link":  "https://example.com/user/reset?email=user%40example.com&token=sample-token",
+				"Event": "Account <script>alert(1)</script> updated", "Intro": "Verify your new email address",
+			}
+			body, err := renderEmailBody(preset.Body, values)
+			require.NoError(t, err)
+			body, err = frameEmailTemplate(values["SystemName"].(string), "A <custom> title", body)
+			require.NoError(t, err)
+			require.Contains(t, body, "Example &lt;img src=x&gt;")
+			require.Contains(t, body, "A &lt;custom&gt; title")
+			require.NotContains(t, body, "<script>")
+			require.NotContains(t, body, "{{.")
+			if kind == "verification" || kind == "email_binding" {
+				require.Contains(t, body, "123456")
+			}
+			if kind == "password_reset" {
+				require.Contains(t, body, "sample-token")
+				require.Contains(t, body, `class="email-action"`)
+			}
+		})
+	}
+	document := "<!doctype html><html><body>Custom full document {{literal}}</body></html>"
+	framed, err := frameEmailTemplate("Example", "Title", document)
+	require.NoError(t, err)
+	require.Equal(t, document, framed)
 }
 
 type fakeSMTPServer struct {

@@ -6,17 +6,22 @@ import { Checkbox } from '../checkbox'
 
 afterEach(cleanup)
 
-it('uses a 20px square with 8px corners before and after selection', async () => {
+it('uses an 18px square aligned with text and 8px corners before and after selection', async () => {
   const user = userEvent.setup()
   render(<Checkbox aria-label='Select row' className='rounded-full' />)
   const checkbox = screen.getByRole('checkbox', { name: 'Select row' })
 
   expect(checkbox).not.toBeChecked()
-  expect(checkbox).toHaveClass('size-5', 'rounded-[8px]')
+  expect(checkbox).toHaveClass(
+    'size-4.5',
+    'inline-flex',
+    'align-middle',
+    'rounded-[8px]'
+  )
   expect(checkbox).not.toHaveClass('rounded-full')
   await user.click(checkbox)
   expect(checkbox).toBeChecked()
-  expect(checkbox).toHaveClass('rounded-[8px]')
+  expect(checkbox).toHaveClass('size-4.5', 'align-middle', 'rounded-[8px]')
   await user.keyboard(' ')
   expect(checkbox).not.toBeChecked()
 })

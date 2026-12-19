@@ -38,10 +38,12 @@ export interface PayPalValues {
   client_secret: string
   webhook_id: string
   currency: 'USD'
+  price_currency: 'USD' | 'CNY'
   unit_price: number
   min_topup: number
 }
 
+// eslint-disable-next-line react-refresh/only-export-components -- Shared payment form defaults are immutable configuration.
 export const defaultPayPalValues: PayPalValues = {
   enabled: false,
   sandbox: false,
@@ -49,6 +51,7 @@ export const defaultPayPalValues: PayPalValues = {
   client_secret: '',
   webhook_id: '',
   currency: 'USD',
+  price_currency: 'USD',
   unit_price: 1,
   min_topup: 1,
 }
@@ -286,6 +289,31 @@ export function PayPalSettingsFields(props: {
         onCheckedChange={(sandbox) => updateSettings({ sandbox })}
         label={t('Sandbox mode')}
       />
+      <div className='space-y-2'>
+        <Label htmlFor={controlID + '-price-currency'}>
+          {t('Pricing currency')}
+        </Label>
+        <Select
+          value={settings.price_currency}
+          onValueChange={(value) => {
+            if (value === 'USD' || value === 'CNY') {
+              updateSettings({ price_currency: value })
+            }
+          }}
+          items={[
+            { value: 'USD', label: 'USD' },
+            { value: 'CNY', label: 'CNY' },
+          ]}
+        >
+          <SelectTrigger id={controlID + '-price-currency'} className='w-full'>
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value='USD'>USD</SelectItem>
+            <SelectItem value='CNY'>CNY</SelectItem>
+          </SelectContent>
+        </Select>
+      </div>
       <div className='grid gap-4 md:grid-cols-2'>
         {(
           [
@@ -314,7 +342,7 @@ export function PayPalSettingsFields(props: {
         ))}
         <div className='space-y-2'>
           <Label htmlFor={controlID + '-price'}>
-            {t('Unit price (local currency / USD)')}
+            {t('Unit price per USD of wallet credit')}
           </Label>
           <Input
             id={controlID + '-price'}
@@ -343,7 +371,7 @@ export function PayPalSettingsFields(props: {
       </div>
       <p className='text-muted-foreground text-sm'>
         {t(
-          'PayPal charges in USD. Register CHECKOUT.ORDER.APPROVED and PAYMENT.CAPTURE.COMPLETED events at the webhook URL below.'
+          'PayPal settles in USD. CNY unit prices are converted using the latest published USD/CNY reference rate, cached daily. If unavailable, the configured USD exchange rate is used. Existing USD prices are preserved. Register CHECKOUT.ORDER.APPROVED and PAYMENT.CAPTURE.COMPLETED at the webhook URL below.'
         )}
       </p>
       <code className='bg-muted block rounded-md px-3 py-2 text-xs break-all'>

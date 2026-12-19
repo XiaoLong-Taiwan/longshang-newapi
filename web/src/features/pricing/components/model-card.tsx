@@ -334,7 +334,7 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
         <div
           role='group'
           aria-label={t('Pricing')}
-          className='mt-auto flex min-w-0 flex-col gap-1.5'
+          className='bg-muted/40 mt-auto flex min-w-0 flex-col gap-3 rounded-md p-3'
         >
           <ModelBillingModeBadge model={props.model} appearance='caption' />
           {dynamicSummary?.providerCount && (
@@ -351,18 +351,13 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
           </div>
         </div>
         {(groups.length > 0 || endpoints.length > 0) && (
-          <dl
-            className={cn(
-              'grid min-w-0 grid-cols-2 gap-3 text-xs',
-              (groups.length === 0 || endpoints.length === 0) && 'grid-cols-1'
-            )}
-          >
+          <dl className='grid min-w-0 gap-3 text-xs'>
             {groups.length > 0 && (
-              <div className='flex min-w-0 flex-col items-center gap-1.5 text-center'>
-                <dt className='text-muted-foreground shrink-0'>
+              <div className='grid min-w-0 grid-cols-[4.5rem_minmax(0,1fr)] items-baseline gap-3'>
+                <dt className='text-muted-foreground shrink-0 break-words'>
                   {t('Groups')}
                 </dt>
-                <dd className='flex max-w-full min-w-0 items-baseline justify-center gap-1'>
+                <dd className='flex min-w-0 items-baseline justify-end gap-1 text-right'>
                   <span className='truncate' title={groups.join(', ')}>
                     {groups[0]}
                   </span>
@@ -378,11 +373,11 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
               </div>
             )}
             {endpoints.length > 0 && (
-              <div className='flex min-w-0 flex-col items-center gap-1.5 text-center'>
-                <dt className='text-muted-foreground shrink-0'>
+              <div className='grid min-w-0 grid-cols-[4.5rem_minmax(0,1fr)] items-baseline gap-3'>
+                <dt className='text-muted-foreground shrink-0 break-words'>
                   {t('Endpoints')}
                 </dt>
-                <dd className='flex max-w-full min-w-0 items-baseline justify-center gap-1'>
+                <dd className='flex min-w-0 items-baseline justify-end gap-1 text-right'>
                   <span className='truncate' title={endpoints.join(', ')}>
                     {endpoints.slice(0, 2).join(', ')}
                   </span>
@@ -400,21 +395,17 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
           </dl>
         )}
       </CardContent>
-      <CardFooter className='mt-auto border-0 bg-transparent px-5 pt-0 pb-0'>
-        <ModelPerfBadge
-          perf={props.perf}
-          className='border-border/60 border-t pt-2'
+      <CardFooter className='border-border/60 mt-auto flex-col items-stretch gap-4 bg-transparent px-5 py-4'>
+        <ModelPerfBadge perf={props.perf} />
+        <Button
+          variant='outline'
+          size='sm'
+          className='w-full rounded-md'
+          onClick={() => props.onClick(props.model.model_name || '')}
         >
-          <Button
-            variant='ghost'
-            size='sm'
-            className='justify-self-center rounded-md @min-[22rem]/model-card:justify-self-end'
-            onClick={() => props.onClick(props.model.model_name || '')}
-          >
-            {t('Details')}
-            <ChevronRight aria-hidden className='size-3.5' />
-          </Button>
-        </ModelPerfBadge>
+          {t('Details')}
+          <ChevronRight aria-hidden className='size-3.5' />
+        </Button>
       </CardFooter>
     </Card>
   )

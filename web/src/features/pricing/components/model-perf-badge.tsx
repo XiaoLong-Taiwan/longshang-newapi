@@ -79,12 +79,9 @@ export const ModelPerfBadge = memo(function ModelPerfBadge(
   return (
     <div
       aria-label={t('Performance metrics for the last 24 hours')}
-      className={cn(
-        'grid w-full min-w-0 grid-cols-1 items-center gap-3 @min-[22rem]/model-card:grid-cols-[minmax(0,1fr)_auto]',
-        props.className
-      )}
+      className={cn('grid w-full min-w-0 grid-cols-1 gap-4', props.className)}
     >
-      <dl className='grid min-w-0 grid-cols-[minmax(0,1.2fr)_repeat(2,minmax(0,1fr))] items-start gap-3 text-center text-xs tabular-nums'>
+      <dl className='grid min-w-0 grid-cols-3 items-start gap-4 text-center text-xs tabular-nums'>
         <div className='min-w-0'>
           <dt
             title={t(

@@ -1,6 +1,7 @@
 package common
 
 import (
+	_ "embed"
 	"errors"
 	htmltemplate "html/template"
 	"regexp"
@@ -16,12 +17,40 @@ type EmailTemplate struct {
 
 const EmailTemplatesOptionKey = "EmailTemplates"
 
-var emailTemplateVariables = map[string][]string{
-	"verification":    {"SystemName", "Code", "Minutes"},
-	"password_reset":  {"SystemName", "Link", "Minutes"},
-	"security_notice": {"SystemName", "Event"},
-	"email_binding":   {"SystemName", "Intro", "Code", "Minutes"},
-	"general_notice":  {"SystemName", "Event"},
+//go:embed email_templates.json
+var emailTemplateCatalogJSON []byte
+
+type emailTemplateCatalogData struct {
+	Layout  []string
+	Presets map[string]struct{ Variables []string }
+}
+
+var emailTemplateCatalog = func() emailTemplateCatalogData {
+	var catalog emailTemplateCatalogData
+	if err := Unmarshal(emailTemplateCatalogJSON, &catalog); err != nil {
+		panic(err)
+	}
+	return catalog
+}()
+
+var emailFrame = htmltemplate.Must(htmltemplate.New("email").Parse(
+	strings.Join(emailTemplateCatalog.Layout, "\n"),
+))
+
+// frameEmailTemplate wraps fragments. Deliver complete custom documents as provided.
+func frameEmailTemplate(systemName, subject, body string) (string, error) {
+	start := strings.ToLower(strings.TrimSpace(body))
+	if strings.HasPrefix(start, "<html>") || strings.HasPrefix(start, "<html ") || strings.HasPrefix(start, "<!doctype html") {
+		return body, nil
+	}
+	var rendered strings.Builder
+	err := emailFrame.Execute(&rendered, map[string]any{
+		"SystemName": systemName,
+		"Title":      subject,
+		// The caller supplies existing localized HTML or the output of html/template.
+		"Body": htmltemplate.HTML(body),
+	})
+	return rendered.String(), err
 }
 
 var emailTemplateVariablePattern = regexp.MustCompile(`{{\.([A-Za-z][A-Za-z0-9]*)}}`)
@@ -40,7 +69,9 @@ func configuredEmailTemplates() map[string]EmailTemplate {
 func RenderEmailTemplate(kind string, values map[string]any, fallback EmailTemplate) (string, string, error) {
 	templateValue, configured := configuredEmailTemplates()[kind]
 	if !configured {
-		return fallback.Subject, fallback.Body, nil
+		systemName, _ := values["SystemName"].(string)
+		body, err := frameEmailTemplate(systemName, fallback.Subject, fallback.Body)
+		return fallback.Subject, body, err
 	}
 	if !validEmailTemplateSource(kind, templateValue) {
 		return "", "", errors.New("invalid email template")
@@ -57,7 +88,9 @@ func RenderEmailTemplate(kind string, values map[string]any, fallback EmailTempl
 	if err != nil {
 		return "", "", err
 	}
-	return subject, body, nil
+	systemName, _ := values["SystemName"].(string)
+	body, err = frameEmailTemplate(systemName, subject, body)
+	return subject, body, err
 }
 
 func renderEmailSubject(source string, values map[string]any) (string, error) {
@@ -85,14 +118,14 @@ func renderEmailBody(source string, values map[string]any) (string, error) {
 }
 
 func validEmailTemplateSource(kind string, value EmailTemplate) bool {
-	variables, exists := emailTemplateVariables[kind]
+	preset, exists := emailTemplateCatalog.Presets[kind]
 	if !exists || strings.TrimSpace(value.Subject) == "" || strings.TrimSpace(value.Body) == "" ||
 		len(value.Subject) > 500 || len(value.Body) > 20000 || strings.ContainsAny(value.Subject, "\r\n") {
 		return false
 	}
 	for _, source := range []string{value.Subject, value.Body} {
 		for _, match := range emailTemplateVariablePattern.FindAllStringSubmatch(source, -1) {
-			if !slices.Contains(variables, match[1]) {
+			if !slices.Contains(preset.Variables, match[1]) {
 				return false
 			}
 		}
@@ -108,7 +141,7 @@ func ValidateEmailTemplate(kind string, value EmailTemplate) bool {
 		return false
 	}
 	sample := make(map[string]any)
-	for _, variable := range emailTemplateVariables[kind] {
+	for _, variable := range emailTemplateCatalog.Presets[kind].Variables {
 		sample[variable] = "sample"
 	}
 	_, subjectErr := renderEmailSubject(value.Subject, sample)

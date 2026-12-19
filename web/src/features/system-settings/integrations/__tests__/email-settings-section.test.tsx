@@ -350,10 +350,40 @@ describe('email template drafts', () => {
     expect(
       screen.getByRole('textbox', { name: 'Subject template' })
     ).toHaveValue('{{.SystemName}} email verification')
-    expect(screen.getByTitle('Email template preview')).toHaveAttribute(
-      'sandbox',
-      ''
-    )
+    const preview = screen.getByTitle('Email template preview')
+    expect(preview).toHaveAttribute('sandbox', '')
+    expect(preview).toHaveClass('h-[560px]')
+    const source = preview.getAttribute('srcdoc') || ''
+    expect(source).toContain('class="email-card"')
+    expect(source).toContain('border-radius:8px')
+    expect(source).toContain('123456')
+    expect(source).toContain('Content-Security-Policy')
+    expect(source).not.toContain('{{.')
+  })
+
+  it('previews all five styled email types with resolved sample variables', async () => {
+    const user = renderEmail()
+    for (const label of [
+      'Password reset',
+      'Email binding',
+      'Security notice',
+      'General',
+      'Verification',
+    ]) {
+      await user.click(screen.getByRole('combobox', { name: 'Email template' }))
+      await user.click(await screen.findByRole('option', { name: label }))
+      const source =
+        screen.getByTitle('Email template preview').getAttribute('srcdoc') || ''
+      expect(source).toContain('class="email-card"')
+      expect(source).toContain('border-radius:8px')
+      expect(source).not.toContain('{{.')
+      if (label === 'Password reset') {
+        expect(source).toContain('class="email-action"')
+      }
+      if (label === 'Verification' || label === 'Email binding') {
+        expect(source).toContain('123456')
+      }
+    }
   })
 
   it('retains edited templates when switching and saves every draft together', async () => {
