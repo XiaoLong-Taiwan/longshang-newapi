@@ -99,7 +99,7 @@ const SITE_SECTIONS = [
   },
   {
     id: 'custom-sidebar-links',
-    titleKey: 'Custom sidebar links',
+    titleKey: 'Custom links',
     build: (settings: SiteSettings) => {
       const groups = parseCustomSidebarGroups(settings.CustomSidebarLinks)
       return (

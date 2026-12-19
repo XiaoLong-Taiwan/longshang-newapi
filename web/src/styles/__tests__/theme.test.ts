@@ -134,9 +134,9 @@ describe('shared theme appearance', () => {
     }
   })
 
-  it('uses 4px corners for every default radius utility', () => {
+  it('uses 8px corners for every default radius utility', () => {
     const values = palette(':root')
-    expect(values.get('--radius')).toBe('4px')
+    expect(values.get('--radius')).toBe('8px')
     const radii = new Map<string, string>()
     theme.walkAtRules('theme', (rule) => {
       rule.walkDecls(/^--radius-/, (declaration) => {
@@ -153,7 +153,7 @@ describe('shared theme appearance', () => {
   })
 
   it.each(['none', 'sm', 'md', 'lg', 'xl'])(
-    'uses 4px corners when the saved radius preference is %s',
+    'uses 8px corners when the saved radius preference is %s',
     (preference) => {
       const values = new Map<string, string>()
       presets.walkRules((rule) => {
@@ -169,7 +169,7 @@ describe('shared theme appearance', () => {
         })
       })
 
-      expect(values.get('--radius')).toBe('4px')
+      expect(values.get('--radius')).toBe('8px')
       for (const size of ['xs', 'sm', 'md', 'lg', 'xl', '2xl', '3xl', '4xl']) {
         expect(values.get(`--ui-radius-${size}`)).toBe('var(--radius)')
       }

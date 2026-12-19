@@ -97,8 +97,8 @@ For commercial licensing, please contact support@quantumnous.com
 
 :root {
   color-scheme: light;
-  /* Controls and panels share the same 4px default corners. */
-  --radius: 4px;
+  /* Controls and panels share the same 8px default corners. */
+  --radius: 8px;
   --ui-radius-xs: var(--radius);
   --ui-radius-sm: var(--radius);
   --ui-radius-md: var(--radius);

@@ -1,10 +1,12 @@
 import { zodResolver } from '@hookform/resolvers/zod'
 import { Plus, Trash2 } from 'lucide-react'
+import { Reorder } from 'motion/react'
 import { useEffect, type ComponentProps } from 'react'
 import { useFieldArray, useForm, useWatch, type Control } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
 import * as z from 'zod'
 
+import { AutoGroupOrderItem } from '@/components/auto-group-order-item'
 import { CustomSidebarIcon } from '@/components/custom-sidebar-icon'
 import { Button } from '@/components/ui/button'
 import { Combobox } from '@/components/ui/combobox'
@@ -164,81 +166,110 @@ function SidebarCategoryFields(props: {
           )}
         />
       </div>
-      {links.fields.map((link, index) => (
-        <div
-          key={link.id}
-          className='grid gap-3 rounded-md border p-3 sm:grid-cols-2 xl:grid-cols-[minmax(0,1fr)_minmax(0,2fr)_minmax(0,1.5fr)_minmax(0,1fr)_auto] xl:items-end'
-        >
-          <FormField
-            control={props.control}
-            name={`groups.${props.index}.links.${index}.label`}
-            render={({ field }) => (
-              <FormItem>
-                <FormLabel>{t('Button name')}</FormLabel>
-                <FormControl>
-                  <Input placeholder={t('Community')} {...field} />
-                </FormControl>
-                <FormMessage />
-              </FormItem>
-            )}
+      <Reorder.Group
+        as='ol'
+        axis='y'
+        values={links.fields.map((link) => link.id)}
+        onReorder={(ids) => {
+          const target = ids.findIndex(
+            (id, index) => id !== links.fields[index].id
+          )
+          if (target < 0) return
+          links.move(
+            links.fields.findIndex((link) => link.id === ids[target]),
+            target
+          )
+        }}
+        className='space-y-4'
+      >
+        {links.fields.map((link, index) => (
+          <AutoGroupOrderItem
+            key={link.id}
+            value={link.id}
+            group={category?.links[index]?.label || t('Button name')}
+            index={index}
+            count={links.fields.length}
+            className='items-start rounded-md p-3'
+            onMove={(from, direction) => {
+              const to = from + (direction === 'up' ? -1 : 1)
+              if (to >= 0 && to < links.fields.length) links.move(from, to)
+            }}
+            onRemove={() => links.remove(index)}
+            editor={
+              <div className='grid gap-3 sm:grid-cols-2 xl:grid-cols-[minmax(0,1fr)_minmax(0,2fr)_minmax(0,1.5fr)_minmax(0,1fr)_auto] xl:items-end'>
+                <FormField
+                  control={props.control}
+                  name={`groups.${props.index}.links.${index}.label`}
+                  render={({ field }) => (
+                    <FormItem>
+                      <FormLabel>{t('Button name')}</FormLabel>
+                      <FormControl>
+                        <Input placeholder={t('Community')} {...field} />
+                      </FormControl>
+                      <FormMessage />
+                    </FormItem>
+                  )}
+                />
+                <FormField
+                  control={props.control}
+                  name={`groups.${props.index}.links.${index}.url`}
+                  render={({ field }) => (
+                    <FormItem>
+                      <FormLabel>{t('URL')}</FormLabel>
+                      <FormControl>
+                        <Input placeholder='https://example.com' {...field} />
+                      </FormControl>
+                      <FormMessage />
+                    </FormItem>
+                  )}
+                />
+                <FormField
+                  control={props.control}
+                  name={`groups.${props.index}.links.${index}.icon`}
+                  render={({ field }) => (
+                    <FormItem>
+                      <FormLabel>{t('Icon')}</FormLabel>
+                      <FormControl>
+                        <SidebarIconField
+                          value={field.value}
+                          onChange={field.onChange}
+                          color={category?.links[index]?.iconColor}
+                        />
+                      </FormControl>
+                      <FormMessage />
+                    </FormItem>
+                  )}
+                />
+                <FormField
+                  control={props.control}
+                  name={`groups.${props.index}.links.${index}.iconColor`}
+                  render={({ field }) => (
+                    <FormItem>
+                      <FormLabel>{t('Icon color')}</FormLabel>
+                      <FormControl>
+                        <SidebarIconColorField
+                          value={field.value}
+                          onChange={field.onChange}
+                        />
+                      </FormControl>
+                      <FormMessage />
+                    </FormItem>
+                  )}
+                />
+                <Button
+                  type='button'
+                  variant='outline'
+                  size='icon-sm'
+                  aria-label={t('Delete link')}
+                  onClick={() => links.remove(index)}
+                >
+                  <Trash2 aria-hidden='true' />
+                </Button>
+              </div>
+            }
           />
-          <FormField
-            control={props.control}
-            name={`groups.${props.index}.links.${index}.url`}
-            render={({ field }) => (
-              <FormItem>
-                <FormLabel>{t('URL')}</FormLabel>
-                <FormControl>
-                  <Input placeholder='https://example.com' {...field} />
-                </FormControl>
-                <FormMessage />
-              </FormItem>
-            )}
-          />
-          <FormField
-            control={props.control}
-            name={`groups.${props.index}.links.${index}.icon`}
-            render={({ field }) => (
-              <FormItem>
-                <FormLabel>{t('Icon')}</FormLabel>
-                <FormControl>
-                  <SidebarIconField
-                    value={field.value}
-                    onChange={field.onChange}
-                    color={category?.links[index]?.iconColor}
-                  />
-                </FormControl>
-                <FormMessage />
-              </FormItem>
-            )}
-          />
-          <FormField
-            control={props.control}
-            name={`groups.${props.index}.links.${index}.iconColor`}
-            render={({ field }) => (
-              <FormItem>
-                <FormLabel>{t('Icon color')}</FormLabel>
-                <FormControl>
-                  <SidebarIconColorField
-                    value={field.value}
-                    onChange={field.onChange}
-                  />
-                </FormControl>
-                <FormMessage />
-              </FormItem>
-            )}
-          />
-          <Button
-            type='button'
-            variant='outline'
-            size='icon-sm'
-            aria-label={t('Delete link')}
-            onClick={() => links.remove(index)}
-          >
-            <Trash2 aria-hidden='true' />
-          </Button>
-        </div>
-      ))}
+        ))}
+      </Reorder.Group>
       <div className='flex flex-wrap gap-2'>
         <Button
           type='button'
@@ -270,6 +301,7 @@ export function CustomSidebarLinksSection(props: {
     defaultValues: { groups: props.groups },
   })
   const groups = useFieldArray({ control: form.control, name: 'groups' })
+  const currentGroups = useWatch({ control: form.control, name: 'groups' })
   useEffect(() => {
     form.reset({ groups: props.groups })
   }, [form, props.groups])
@@ -280,7 +312,7 @@ export function CustomSidebarLinksSection(props: {
     updateOption.mutate({ key: 'CustomSidebarLinks', value: serialized })
   }
   return (
-    <SettingsSection title={t('Custom sidebar section')}>
+    <SettingsSection title={t('Custom links')}>
       <Form {...form}>
         <SettingsForm onSubmit={form.handleSubmit(onSubmit)}>
           <SettingsPageFormActions
@@ -291,14 +323,46 @@ export function CustomSidebarLinksSection(props: {
             saveLabel='Save changes'
           />
           <div className='space-y-4'>
-            {groups.fields.map((group, index) => (
-              <SidebarCategoryFields
-                key={group.id}
-                control={form.control}
-                index={index}
-                onRemove={() => groups.remove(index)}
-              />
-            ))}
+            <Reorder.Group
+              as='ol'
+              axis='y'
+              values={groups.fields.map((group) => group.id)}
+              onReorder={(ids) => {
+                const target = ids.findIndex(
+                  (id, index) => id !== groups.fields[index].id
+                )
+                if (target < 0) return
+                groups.move(
+                  groups.fields.findIndex((group) => group.id === ids[target]),
+                  target
+                )
+              }}
+              className='space-y-4'
+            >
+              {groups.fields.map((group, index) => (
+                <AutoGroupOrderItem
+                  key={group.id}
+                  value={group.id}
+                  group={currentGroups[index]?.label || t('Category')}
+                  index={index}
+                  count={groups.fields.length}
+                  className='items-start rounded-md'
+                  onMove={(from, direction) => {
+                    const to = from + (direction === 'up' ? -1 : 1)
+                    if (to >= 0 && to < groups.fields.length) groups.move(from, to)
+                  }}
+                  onRemove={() => groups.remove(index)}
+                  editor={
+                    <SidebarCategoryFields
+                      key={index}
+                      control={form.control}
+                      index={index}
+                      onRemove={() => groups.remove(index)}
+                    />
+                  }
+                />
+              ))}
+            </Reorder.Group>
             <Button
               type='button'
               variant='outline'

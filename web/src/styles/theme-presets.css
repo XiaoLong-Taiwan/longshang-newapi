@@ -42,13 +42,13 @@ For commercial licensing, please contact support@quantumnous.com
   --spacing: 0.3rem;
 }
 
-/* Previously saved radius preferences use the shared 4px corners. */
+/* Previously saved radius preferences use the shared 8px corners. */
 [data-theme-radius='none'],
 [data-theme-radius='sm'],
 [data-theme-radius='md'],
 [data-theme-radius='lg'],
 [data-theme-radius='xl'] {
-  --radius: 4px;
+  --radius: 8px;
   --ui-radius-xs: var(--radius);
   --ui-radius-sm: var(--radius);
   --ui-radius-md: var(--radius);

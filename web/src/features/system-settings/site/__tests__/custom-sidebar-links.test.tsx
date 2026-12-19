@@ -7,13 +7,17 @@ import {
 } from '@tanstack/react-router'
 import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { createInstance } from 'i18next'
 import { useState } from 'react'
+import { I18nextProvider } from 'react-i18next'
 import { expect, test, vi } from 'vitest'
 
 import { NavGroup } from '@/components/layout/components/nav-group'
 import { SidebarProvider } from '@/components/ui/sidebar'
 import { useSidebarData } from '@/hooks/use-sidebar-data'
 import { api } from '@/lib/api'
+import zh from '@/i18n/locales/zh.json'
+import zhTW from '@/i18n/locales/zh-TW.json'
 import {
   parseCustomSidebarGroups,
   serializeCustomSidebarGroups,
@@ -22,6 +26,30 @@ import {
 
 import { SettingsPageProvider } from '../../components/settings-page-context'
 import { CustomSidebarLinksSection } from '../custom-sidebar-links-section'
+import { getSiteSectionNavItems } from '../section-registry'
+
+test.each([
+  ['zh', zh, '自定义链接'],
+  ['zh-TW', zhTW, '自訂連結'],
+] as const)('uses the short Chinese label in navigation and settings with %s', async (language, resources, label) => {
+  const instance = createInstance()
+  await instance.init({ lng: language, resources: { [language]: resources } })
+  const client = new QueryClient()
+  render(
+    <I18nextProvider i18n={instance}>
+      <QueryClientProvider client={client}>
+        <Fixture groups={[]} />
+      </QueryClientProvider>
+    </I18nextProvider>
+  )
+  expect(screen.getByRole('heading', { name: label })).toBeVisible()
+  expect(
+    getSiteSectionNavItems(instance.t).find((item) =>
+      item.url.endsWith('/custom-sidebar-links')
+    )?.title
+  ).toBe(label)
+  client.clear()
+})
 
 function Fixture(props: { groups: CustomSidebarGroup[] }) {
   const [container, setContainer] = useState<HTMLDivElement | null>(null)
@@ -49,6 +77,70 @@ function renderSettings(groups: CustomSidebarGroup[] = []) {
   )
   return userEvent.setup()
 }
+
+test('reorders links and categories from their handles and saves each link with its own data', async () => {
+  const put = vi
+    .spyOn(api, 'put')
+    .mockResolvedValue({ data: { success: true } })
+  const community: CustomSidebarGroup = {
+    label: 'Community',
+    links: [
+      { label: 'Discord', url: 'https://discord.com', icon: 'discord' },
+      { label: 'Telegram', url: 'https://t.me/community', icon: 'telegram' },
+    ],
+  }
+  const support: CustomSidebarGroup = {
+    label: 'Support',
+    links: [{ label: 'Help', url: 'https://example.com/help' }],
+  }
+  const user = renderSettings([community, support])
+
+  const linkHandle = screen.getByRole('button', {
+    name: 'Drag Telegram to reorder',
+  })
+  expect(linkHandle).toHaveClass('touch-none', 'cursor-grab')
+  linkHandle.focus()
+  await user.keyboard('{ArrowUp}')
+  expect(screen.getAllByLabelText('Button name').map((input) =>
+    (input as HTMLInputElement).value
+  )).toEqual(['Telegram', 'Discord', 'Help'])
+
+  screen.getByRole('button', { name: 'Drag Support to reorder' }).focus()
+  await user.keyboard('{ArrowUp}')
+  expect(screen.getAllByLabelText('Category name').map((input) =>
+    (input as HTMLInputElement).value
+  )).toEqual(['Support', 'Community'])
+  await user.click(screen.getByRole('button', { name: 'Save changes' }))
+  await waitFor(() => expect(put).toHaveBeenCalledWith('/api/option/', {
+    key: 'CustomSidebarLinks',
+    value: serializeCustomSidebarGroups([
+      support,
+      { ...community, links: [community.links[1], community.links[0]] },
+    ]),
+  }))
+
+  await user.click(screen.getByRole('button', { name: 'Reset' }))
+  expect(screen.getAllByLabelText('Category name').map((input) =>
+    (input as HTMLInputElement).value
+  )).toEqual(['Community', 'Support'])
+  expect(screen.getAllByLabelText('Button name').map((input) =>
+    (input as HTMLInputElement).value
+  )).toEqual(['Discord', 'Telegram', 'Help'])
+})
+
+test('keeps single categories and links in place when moving past either boundary', async () => {
+  const user = renderSettings([{
+    label: 'Support',
+    links: [{ label: 'Help', url: 'https://example.com/help' }],
+  }])
+  for (const name of ['Support', 'Help']) {
+    screen.getByRole('button', { name: 'Drag ' + name + ' to reorder' }).focus()
+    await user.keyboard('{ArrowUp}{ArrowDown}')
+  }
+  expect(screen.getByLabelText('Category name')).toHaveValue('Support')
+  expect(screen.getByLabelText('Button name')).toHaveValue('Help')
+  expect(screen.getByLabelText('URL')).toHaveValue('https://example.com/help')
+})
 
 test('admins can name a category and button, select social icons and colors, and save them', async () => {
   const put = vi
