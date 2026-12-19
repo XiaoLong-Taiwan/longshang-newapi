@@ -56,7 +56,7 @@ function Fixture(props: { groups: CustomSidebarGroup[] }) {
   return (
     <>
       <div ref={setContainer} />
-      <SettingsPageProvider actionsContainer={container}>
+      <SettingsPageProvider actionsContainer={container} suppressSectionHeader={false}>
         <CustomSidebarLinksSection
           groups={props.groups}
           initialSerialized={serializeCustomSidebarGroups(props.groups)}

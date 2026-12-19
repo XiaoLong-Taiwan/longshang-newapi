@@ -298,12 +298,14 @@ export function CustomSidebarLinksSection(props: {
   const updateOption = useUpdateOption()
   const form = useForm<FormValues>({
     resolver: zodResolver(schema),
-    defaultValues: { groups: props.groups },
+    defaultValues: { groups: [] },
   })
   const groups = useFieldArray({ control: form.control, name: 'groups' })
   const currentGroups = useWatch({ control: form.control, name: 'groups' })
   useEffect(() => {
-    form.reset({ groups: props.groups })
+    // Keep defaults independent of array indexes so absent optional fields
+    // cannot inherit another item's original icon after reordering.
+    form.reset({ groups: props.groups }, { keepDefaultValues: true })
   }, [form, props.groups])
 
   const onSubmit = (values: FormValues) => {
@@ -317,7 +319,9 @@ export function CustomSidebarLinksSection(props: {
         <SettingsForm onSubmit={form.handleSubmit(onSubmit)}>
           <SettingsPageFormActions
             onSave={form.handleSubmit(onSubmit)}
-            onReset={() => form.reset({ groups: props.groups })}
+            onReset={() =>
+              form.reset({ groups: props.groups }, { keepDefaultValues: true })
+            }
             isSaving={updateOption.isPending}
             resetLabel='Reset'
             saveLabel='Save changes'
@@ -354,7 +358,6 @@ export function CustomSidebarLinksSection(props: {
                   onRemove={() => groups.remove(index)}
                   editor={
                     <SidebarCategoryFields
-                      key={index}
                       control={form.control}
                       index={index}
                       onRemove={() => groups.remove(index)}
