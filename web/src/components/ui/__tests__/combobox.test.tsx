@@ -49,6 +49,19 @@ function Fixture() {
 }
 
 describe('searchable single selection', () => {
+  it('keeps the closed selection field at the standard control height', () => {
+    render(<Fixture />)
+    const input = screen.getByRole('combobox', { name: 'Provider' })
+    const field = input.closest('[data-slot=input-group]')
+
+    expect(field).toHaveClass(
+      'h-8',
+      '[&_[data-slot=input-group-control]]:h-full',
+      '[&_[data-slot=input-group-addon]]:py-0'
+    )
+    expect(field).not.toHaveClass('h-full')
+  })
+
   it.each(['dialog', 'sheet'] as const)(
     'keeps the options closed when a %s autofocuses the input, then opens on click',
     async (container) => {

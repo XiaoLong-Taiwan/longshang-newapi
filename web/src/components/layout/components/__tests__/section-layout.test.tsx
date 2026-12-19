@@ -44,8 +44,11 @@ describe('section page layout', () => {
     const scrollContainer = content?.parentElement
     expect(scrollContainer).toHaveClass('overflow-auto')
     expect(scrollContainer).not.toHaveClass('overflow-hidden')
-    expect(content).toHaveClass('shrink-0')
-    expect(content).not.toHaveClass('overflow-auto', 'overflow-hidden')
+    expect(content).toHaveClass('flex-none', 'isolate')
+    expect(content).not.toHaveClass('flex-1', 'overflow-auto', 'overflow-hidden')
+    const footer = screen.getByText('Next page')
+    expect(footer).toHaveClass('relative', 'z-10', 'shrink-0', 'bg-card')
+    expect(content?.nextElementSibling).toBe(footer)
     expect(scrollContainer).toContainElement(screen.getByRole('heading'))
     expect(scrollContainer).toContainElement(screen.getByText('View scope'))
     expect(scrollContainer).toContainElement(screen.getByText('Next page'))

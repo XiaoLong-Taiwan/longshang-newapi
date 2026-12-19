@@ -114,7 +114,7 @@ export function SectionPageLayout(props: SectionPageLayoutProps) {
           className={cn(
             'min-h-0 flex-1 px-4 pt-1 pb-4 sm:px-6 sm:pt-1.5 sm:pb-6 lg:px-8',
             props.fixedContent ? 'overflow-hidden' : 'overflow-auto',
-            props.scrollWholePage && 'shrink-0 overflow-visible'
+            props.scrollWholePage && 'isolate flex-none overflow-visible'
           )}
         >
           {content}
@@ -122,7 +122,7 @@ export function SectionPageLayout(props: SectionPageLayoutProps) {
 
         <div
           ref={setFooterContainer}
-          className='bg-card border-border/70 shrink-0 border-t px-4 py-3 empty:hidden sm:px-6 sm:py-4 lg:px-8'
+          className='bg-card border-border/70 relative z-10 shrink-0 border-t px-4 py-3 empty:hidden sm:px-6 sm:py-4 lg:px-8'
         />
       </Main>
     </PageFooterProvider>
