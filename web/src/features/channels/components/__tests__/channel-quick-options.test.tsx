@@ -220,7 +220,7 @@ describe('header passthrough quick option', () => {
       expect(control.parentElement).toHaveClass('rounded-md')
       expect(control).toHaveClass('rounded-[8px]')
       expect(control.querySelector('[data-slot=switch-thumb]')).toHaveClass(
-        'rounded-md'
+        'rounded-[8px]'
       )
     }
     expect(toggle.closest('[title]')).toHaveAttribute(
