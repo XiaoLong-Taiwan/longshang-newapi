@@ -132,6 +132,10 @@ func sendEmailNotify(userEmail string, data dto.Notify) error {
 	for _, value := range data.Values {
 		content = strings.Replace(content, dto.ContentValueParam, fmt.Sprintf("%v", value), 1)
 	}
+	renderedSubject, renderedContent, err := common.RenderEmailTemplate("general_notice", map[string]any{"SystemName": common.SystemName, "Event": content}, common.EmailTemplate{Subject: data.Title, Body: content})
+	if err == nil {
+		return common.SendEmail(renderedSubject, userEmail, renderedContent)
+	}
 	return common.SendEmail(data.Title, userEmail, content)
 }
 

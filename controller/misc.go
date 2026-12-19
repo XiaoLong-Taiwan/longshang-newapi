@@ -292,10 +292,17 @@ func deliverRegistrationEmail(email, lang, requestID string) {
 	common.OptionMapRWMutex.RUnlock()
 	code := common.GenerateVerificationCode(6)
 	subject := i18n.Translate(lang, i18n.MsgEmailVerificationSubject, systemName)
-	content := fmt.Sprintf("<p>%s</p><p>%s</p><p>%s</p>",
+	fallbackContent := fmt.Sprintf("<p>%s</p><p>%s</p><p>%s</p>",
 		i18n.Translate(lang, i18n.MsgEmailVerificationGreeting, systemName),
 		i18n.Translate(lang, i18n.MsgEmailVerificationCode, map[string]any{"Code": code}),
 		i18n.Translate(lang, i18n.MsgEmailVerificationValidity, map[string]any{"Minutes": common.VerificationValidMinutes}))
+	renderedSubject, content, err := common.RenderEmailTemplate("verification", map[string]any{"SystemName": systemName["SystemName"], "Code": code, "Minutes": common.VerificationValidMinutes}, common.EmailTemplate{Subject: subject, Body: fallbackContent})
+	if err != nil {
+		content = fallbackContent
+	}
+	if renderedSubject != "" {
+		subject = renderedSubject
+	}
 	common.RegisterVerificationCodeWithKey(email, code, common.EmailVerificationPurpose)
 	if err := common.SendEmail(subject, email, content); err != nil {
 		// A later delivery may already have replaced this code.
@@ -342,12 +349,19 @@ func deliverPasswordResetEmail(email, lang, requestID string) {
 	link := fmt.Sprintf("%s/user/reset?email=%s&token=%s", serverAddress, url.QueryEscape(storedEmail), url.QueryEscape(code))
 	linkParams := map[string]any{"Link": link}
 	subject := i18n.Translate(lang, i18n.MsgEmailPasswordResetSubject, systemName)
-	content := fmt.Sprintf("<p>%s</p><p>%s</p><p>%s </p><p>%s</p>",
+	fallbackContent := fmt.Sprintf("<p>%s</p><p>%s</p><p>%s </p><p>%s</p>",
 		i18n.Translate(lang, i18n.MsgEmailPasswordResetGreeting, systemName),
 		i18n.Translate(lang, i18n.MsgEmailPasswordResetLink, linkParams),
 		i18n.Translate(lang, i18n.MsgEmailPasswordResetLinkFallback, linkParams),
 		i18n.Translate(lang, i18n.MsgEmailPasswordResetValidity, map[string]any{"Minutes": common.VerificationValidMinutes}))
 	// Keep the mailbox spelling on file for delivery, including legacy mixed-case local parts.
+	renderedSubject, content, err := common.RenderEmailTemplate("password_reset", map[string]any{"SystemName": systemName["SystemName"], "Link": link, "Minutes": common.VerificationValidMinutes}, common.EmailTemplate{Subject: subject, Body: fallbackContent})
+	if err != nil {
+		content = fallbackContent
+	}
+	if renderedSubject != "" {
+		subject = renderedSubject
+	}
 	common.RegisterVerificationCodeWithKey(storedEmail, code, common.PasswordResetPurpose)
 	if err := common.SendEmail(subject, strings.TrimSpace(user.Email), content); err != nil {
 		common.ConsumeCodeWithKey(storedEmail, code, common.PasswordResetPurpose)

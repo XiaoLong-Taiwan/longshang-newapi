@@ -19,6 +19,8 @@ For commercial licensing, please contact support@quantumnous.com
 import type { ReactNode } from 'react'
 import type { FootnoteNode, ParsedNode } from 'stream-markdown-parser'
 
+import { Checkbox } from '@/components/ui/checkbox'
+
 import { getNodeKey } from './response-content'
 import type { FadeRun } from './response-fade'
 import {
@@ -187,13 +189,11 @@ function renderNode(
     'checked' in node
   ) {
     return (
-      <input
+      <Checkbox
         checked={Boolean(node.checked)}
-        className='accent-primary mr-2 size-4 align-[-0.15em]'
+        className='mr-2 inline-flex align-[-0.25em]'
         disabled
         key={key}
-        readOnly
-        type='checkbox'
       />
     )
   }

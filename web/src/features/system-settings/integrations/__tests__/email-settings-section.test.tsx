@@ -342,3 +342,50 @@ describe('email delivery settings', () => {
     }
   })
 })
+
+describe('email template drafts', () => {
+  it('shows a usable verification template when no override is configured', () => {
+    renderEmail()
+    expect(
+      screen.getByRole('textbox', { name: 'Subject template' })
+    ).toHaveValue('{{.SystemName}} email verification')
+    expect(screen.getByTitle('Email template preview')).toHaveAttribute(
+      'sandbox',
+      ''
+    )
+  })
+
+  it('retains edited templates when switching and saves every draft together', async () => {
+    const request = vi
+      .spyOn(api, 'put')
+      .mockResolvedValue({ data: { success: true } })
+    const user = renderEmail()
+    const subject = screen.getByRole('textbox', { name: 'Subject template' })
+    await user.clear(subject)
+    await user.type(subject, 'Custom verification')
+    await user.click(screen.getByRole('combobox', { name: 'Email template' }))
+    await user.click(
+      await screen.findByRole('option', { name: 'Password reset' })
+    )
+    const resetSubject = screen.getByRole('textbox', {
+      name: 'Subject template',
+    })
+    await user.clear(resetSubject)
+    await user.type(resetSubject, 'Custom reset')
+    await user.click(screen.getByRole('combobox', { name: 'Email template' }))
+    await user.click(
+      await screen.findByRole('option', { name: 'Verification' })
+    )
+    expect(
+      screen.getByRole('textbox', { name: 'Subject template' })
+    ).toHaveValue('Custom verification')
+    await user.click(screen.getByRole('button', { name: 'Save Changes' }))
+    await waitFor(() => expect(request).toHaveBeenCalledTimes(1))
+    const saved = request.mock.calls[0][1] as { key: string; value: string }
+    expect(saved.key).toBe('EmailTemplates')
+    expect(JSON.parse(saved.value)).toMatchObject({
+      verification: { subject: 'Custom verification' },
+      password_reset: { subject: 'Custom reset' },
+    })
+  })
+})

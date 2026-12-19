@@ -32,6 +32,18 @@ afterEach(() => {
 })
 
 describe('Response streaming fade', () => {
+  test('renders task list checkboxes with shared square 8px corners', () => {
+    render(<Response final>{'- [x] Complete task\n- [ ] Pending task'}</Response>)
+    const checkboxes = screen.getAllByRole('checkbox')
+    expect(checkboxes).toHaveLength(2)
+    for (const checkbox of checkboxes) {
+      expect(checkbox).toHaveClass('size-5', 'rounded-[8px]')
+      expect(checkbox).toBeDisabled()
+    }
+    expect(checkboxes[0]).toBeChecked()
+    expect(checkboxes[1]).not.toBeChecked()
+  })
+
   test('wraps newly streamed words when final is false', () => {
     const { rerender } = render(<Response final={false}>Hello</Response>)
 

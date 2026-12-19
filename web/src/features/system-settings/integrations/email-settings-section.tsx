@@ -17,11 +17,12 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { zodResolver } from '@hookform/resolvers/zod'
-import { useMemo } from 'react'
+import { useMemo, useState } from 'react'
 import { useForm, useWatch } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
 
 import { PasswordInput } from '@/components/password-input'
+import { Button } from '@/components/ui/button'
 import {
   Form,
   FormControl,
@@ -34,7 +35,15 @@ import {
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group'
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select'
 import { Switch } from '@/components/ui/switch'
+import { Textarea } from '@/components/ui/textarea'
 import { getCurrencyDisplay, getCurrencyLabel } from '@/lib/currency'
 import { parseQuotaFromDollars, quotaUnitsToDollars } from '@/lib/format'
 import { handleServerError } from '@/lib/handle-server-error'
@@ -57,10 +66,76 @@ import {
 } from './email-settings-schema'
 
 type EmailSettingsSectionProps = {
-  defaultValues: Omit<EmailFormValues, 'ResendSenderName'>
+  defaultValues: Omit<
+    EmailFormValues,
+    'ResendSenderName' | 'EmailTemplates'
+  > & {
+    EmailTemplates?: string
+  }
 }
 
 type SmtpSecurityMode = 'none' | 'ssl_tls' | 'starttls'
+
+type EmailTemplateDraft = { subject: string; body: string }
+
+const emailTemplatePresets = {
+  verification: {
+    subject: '{{.SystemName}} email verification',
+    body: '<p>Your verification code is <strong>{{.Code}}</strong>.</p><p>This code expires in {{.Minutes}} minutes.</p>',
+    variables: ['SystemName', 'Code', 'Minutes'],
+  },
+  password_reset: {
+    subject: '{{.SystemName}} password reset',
+    body: '<p><a href="{{.Link}}">Reset your password</a></p><p>This link expires in {{.Minutes}} minutes.</p>',
+    variables: ['SystemName', 'Link', 'Minutes'],
+  },
+  security_notice: {
+    subject: '{{.SystemName}} account security notice',
+    body: '<p>{{.Event}}</p><p>If you did not make this change, secure your account immediately.</p>',
+    variables: ['SystemName', 'Event'],
+  },
+  email_binding: {
+    subject: '{{.SystemName}} email verification',
+    body: '<p>{{.Intro}}</p><p>Your verification code is <strong>{{.Code}}</strong>.</p><p>This code expires in {{.Minutes}} minutes.</p>',
+    variables: ['SystemName', 'Intro', 'Code', 'Minutes'],
+  },
+  general_notice: {
+    subject: '{{.SystemName}} notification',
+    body: '<p>{{.Event}}</p>',
+    variables: ['SystemName', 'Event'],
+  },
+}
+
+const previewVariables: Record<string, string> = {
+  SystemName: 'New API',
+  Code: '123456',
+  Minutes: '10',
+  Link: '#reset',
+  Event: 'Your account settings changed',
+  Intro: 'Verify your email address',
+}
+
+function parseEmailTemplates(raw: string): Record<string, EmailTemplateDraft> {
+  try {
+    const parsed = JSON.parse(raw) as Record<string, EmailTemplateDraft>
+    return Object.fromEntries(
+      Object.entries(parsed).filter(
+        ([, value]) =>
+          typeof value?.subject === 'string' && typeof value?.body === 'string'
+      )
+    )
+  } catch {
+    return {}
+  }
+}
+
+function renderEmailPreview(source: string) {
+  return source.replace(
+    /{{\.([A-Za-z][A-Za-z0-9]*)}}/g,
+    (token, name: string) =>
+      Object.hasOwn(previewVariables, name) ? previewVariables[name] : token
+  )
+}
 
 function getSmtpSecurityMode(values: {
   SMTPSSLEnabled: boolean
@@ -80,6 +155,7 @@ export function EmailSettingsSection({
   const initialValues = useMemo(
     () => ({
       ...defaultValues,
+      EmailTemplates: defaultValues.EmailTemplates || '{}',
       ...parseResendSender(defaultValues.ResendFrom),
       QuotaRemindThreshold: String(
         quotaUnitsToDollars(Number(defaultValues.QuotaRemindThreshold) || 0)
@@ -102,6 +178,28 @@ export function EmailSettingsSection({
       'QuotaRemindEnabled',
     ],
   })
+  const [templateKind, setTemplateKind] =
+    useState<keyof typeof emailTemplatePresets>('verification')
+  const templateValue = useWatch({
+    control: form.control,
+    name: 'EmailTemplates',
+  })
+  const templates = useMemo(
+    () => parseEmailTemplates(templateValue),
+    [templateValue]
+  )
+  const preset = emailTemplatePresets[templateKind]
+  const templateDraft = templates[templateKind] ?? {
+    subject: preset.subject,
+    body: preset.body,
+  }
+  const updateTemplateDraft = (draft: EmailTemplateDraft) => {
+    form.setValue(
+      'EmailTemplates',
+      JSON.stringify({ ...templates, [templateKind]: draft }),
+      { shouldDirty: true }
+    )
+  }
   const tokensOnly = getCurrencyDisplay().meta.kind === 'tokens'
   const isSaving = form.formState.isSubmitting || updateOption.isPending
   useResetForm(form, isSaving ? undefined : initialValues)
@@ -133,6 +231,9 @@ export function EmailSettingsSection({
     }
 
     const updates: Array<{ key: string; value: string | boolean }> = []
+    if (values.EmailTemplates !== initialValues.EmailTemplates) {
+      updates.push({ key: 'EmailTemplates', value: values.EmailTemplates })
+    }
 
     if (values.EmailProvider === 'resend') {
       const from = values.ResendFrom.trim()
@@ -282,6 +383,112 @@ export function EmailSettingsSection({
               </FormItem>
             )}
           />
+          <div
+            data-settings-form-span='full'
+            className='space-y-4 rounded-lg border p-4'
+          >
+            <div>
+              <h3 className='font-medium'>{t('Email templates')}</h3>
+              <p className='text-muted-foreground text-sm'>
+                {t(
+                  'Edit a common template and preview it with sample variables.'
+                )}
+              </p>
+            </div>
+            <Select
+              value={templateKind}
+              disabled={isSaving}
+              onValueChange={(value) => {
+                if (value) setTemplateKind(value)
+              }}
+            >
+              <SelectTrigger aria-label={t('Email template')}>
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value='verification'>
+                  {t('Verification')}
+                </SelectItem>
+                <SelectItem value='password_reset'>
+                  {t('Password reset')}
+                </SelectItem>
+                <SelectItem value='security_notice'>
+                  {t('Security notice')}
+                </SelectItem>
+                <SelectItem value='email_binding'>
+                  {t('Email binding')}
+                </SelectItem>
+                <SelectItem value='general_notice'>{t('General')}</SelectItem>
+              </SelectContent>
+            </Select>
+            <Input
+              disabled={isSaving}
+              maxLength={500}
+              value={templateDraft.subject}
+              onChange={(event) =>
+                updateTemplateDraft({
+                  ...templateDraft,
+                  subject: event.target.value,
+                })
+              }
+              placeholder={t('Subject template')}
+              aria-label={t('Subject template')}
+            />
+            <Textarea
+              disabled={isSaving}
+              maxLength={20000}
+              value={templateDraft.body}
+              onChange={(event) =>
+                updateTemplateDraft({
+                  ...templateDraft,
+                  body: event.target.value,
+                })
+              }
+              className='min-h-32 font-mono text-sm'
+              placeholder={t('HTML body template')}
+              aria-label={t('HTML body template')}
+            />
+            {templates[templateKind] && (
+              <Button
+                type='button'
+                variant='outline'
+                size='sm'
+                disabled={isSaving}
+                onClick={() => {
+                  const nextTemplates = { ...templates }
+                  delete nextTemplates[templateKind]
+                  form.setValue(
+                    'EmailTemplates',
+                    JSON.stringify(nextTemplates),
+                    { shouldDirty: true }
+                  )
+                }}
+              >
+                {t('Reset to default')}
+              </Button>
+            )}
+            <p className='text-muted-foreground text-xs'>
+              {t('Variables')}{' '}
+              {preset.variables.map((variable) => (
+                <code key={variable} className='me-2'>
+                  {'{{.' + variable + '}}'}
+                </code>
+              ))}
+            </p>
+            <p className='text-sm wrap-anywhere'>
+              {renderEmailPreview(templateDraft.subject)}
+            </p>
+            <iframe
+              title={t('Email template preview')}
+              sandbox=''
+              tabIndex={-1}
+              srcDoc={
+                "<!doctype html><meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'\">" +
+                renderEmailPreview(templateDraft.body)
+              }
+              className='pointer-events-none h-40 w-full rounded-md border bg-white'
+            />
+          </div>
           {provider === 'resend' ? (
             <>
               <FormField

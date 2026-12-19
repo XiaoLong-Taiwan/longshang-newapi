@@ -277,20 +277,23 @@ func renderSiteNotificationDiscordPayloads(destination SiteNotificationDestinati
 }
 
 func renderSiteNotificationDiscordText(title, text string, event SiteNotificationEvent, defaultBody bool, yield func(any) bool) {
-	content := title + "\n" + text
 	if event.Kind == SiteNotificationKindRequestError && defaultBody && event.Content == "" {
-		var lines strings.Builder
+		var fields []string
 		for _, field := range siteNotificationDiscordErrorFields(event) {
-			if lines.Len() > 0 {
-				lines.WriteByte('\n')
-			}
-			lines.WriteString(field.Name)
-			lines.WriteString(": ")
-			lines.WriteString(field.Value)
+			fields = append(fields, field.Name+": "+field.Value)
 		}
-		content = title + "\n\n" + lines.String()
+		text = strings.Join(fields, "\n")
 	}
-	content = strings.TrimSpace(content)
+	lines := strings.FieldsFunc(title+"\n"+text, func(r rune) bool {
+		return r == '\r' || r == '\n' || r == '\u2028' || r == '\u2029'
+	})
+	segments := lines[:0]
+	for _, line := range lines {
+		if trimmed := strings.TrimSpace(line); trimmed != "" {
+			segments = append(segments, trimmed)
+		}
+	}
+	content := strings.Join(segments, " · ")
 	for content != "" {
 		chunk, _ := siteNotificationPrefix(content, 2000)
 		if chunk == "" {

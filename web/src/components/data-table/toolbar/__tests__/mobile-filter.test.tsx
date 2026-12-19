@@ -128,6 +128,18 @@ it('keeps desktop filter buttons at the shared theme radius with and without sel
   )
 })
 
+it('uses square 8px corners for a selected desktop filter checkbox', async () => {
+  setMobileViewport(false)
+  const user = userEvent.setup()
+  render(<Fixture />)
+  await user.click(screen.getByRole('button', { name: /^Status/ }))
+  const option = screen.getByRole('option', { name: 'Enabled' })
+  expect(option.querySelector('.border-primary')).toHaveClass(
+    'size-5',
+    'rounded-[8px]'
+  )
+})
+
 it('shows a raw group named like a translated unit key verbatim in the mobile panel while enum and fixed labels stay translated', async () => {
   i18next.addResourceBundle(
     'en',

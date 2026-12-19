@@ -17,7 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { zodResolver } from '@hookform/resolvers/zod'
-import { Plus, Trash2, Save } from 'lucide-react'
+import { Plus, Send, Trash2 } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 import { useForm } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
@@ -141,7 +141,6 @@ export function AnnouncementsSection({
   const updateOption = useUpdateOption()
   const [announcements, setAnnouncements] = useState<Announcement[]>([])
   const [isEnabled, setIsEnabled] = useState(enabled)
-  const [hasChanges, setHasChanges] = useState(false)
   const [selectedIds, setSelectedIds] = useState<number[]>([])
   const [showDialog, setShowDialog] = useState(false)
   const [showDeleteDialog, setShowDeleteDialog] = useState(false)
@@ -229,54 +228,71 @@ export function AnnouncementsSection({
     setShowDeleteDialog(true)
   }
 
-  const confirmDelete = () => {
-    if (deleteTarget === 'single' && editingAnnouncement) {
-      setAnnouncements((prev) =>
-        prev.filter((item) => item.id !== editingAnnouncement.id)
-      )
-      setHasChanges(true)
-      toast.success(t('Announcement deleted. Click "Save Settings" to apply.'))
-    } else if (deleteTarget === 'batch') {
-      setAnnouncements((prev) =>
-        prev.filter((item) => !selectedIds.includes(item.id))
-      )
-      setSelectedIds([])
-      setHasChanges(true)
-      toast.success(
-        t('{{count}} announcements deleted. Click "Save Settings" to apply.', {
-          count: selectedIds.length,
-        })
-      )
-    }
-    setShowDeleteDialog(false)
-    setEditingAnnouncement(null)
+  const persistAnnouncements = async (nextAnnouncements: Announcement[]) => {
+    await updateOption.mutateAsync({
+      key: 'console_setting.announcements',
+      value: JSON.stringify(nextAnnouncements),
+    })
+    setAnnouncements(nextAnnouncements)
   }
 
-  const handleSubmitForm = (values: AnnouncementFormValues) => {
-    if (editingAnnouncement) {
-      setAnnouncements((prev) =>
-        prev.map((item) =>
-          item.id === editingAnnouncement.id ? { ...item, ...values } : item
-        )
+  const confirmDelete = async () => {
+    let nextAnnouncements: Announcement[]
+
+    if (deleteTarget === 'single' && editingAnnouncement) {
+      nextAnnouncements = announcements.filter(
+        (item) => item.id !== editingAnnouncement.id
       )
-      toast.success(t('Announcement updated. Click "Save Settings" to apply.'))
+    } else if (deleteTarget === 'batch') {
+      nextAnnouncements = announcements.filter(
+        (item) => !selectedIds.includes(item.id)
+      )
+    } else {
+      return
+    }
+
+    try {
+      await persistAnnouncements(nextAnnouncements)
+      setSelectedIds((prev) =>
+        prev.filter((id) => nextAnnouncements.some((item) => item.id === id))
+      )
+      setShowDeleteDialog(false)
+      setEditingAnnouncement(null)
+    } catch (error) {
+      handleServerError(error, t('Failed to save announcements'))
+    }
+  }
+
+  const handleSubmitForm = async (values: AnnouncementFormValues) => {
+    let nextAnnouncements: Announcement[]
+
+    if (editingAnnouncement) {
+      nextAnnouncements = announcements.map((item) =>
+        item.id === editingAnnouncement.id ? { ...item, ...values } : item
+      )
     } else {
       const newId = Math.max(...announcements.map((item) => item.id), 0) + 1
-      setAnnouncements((prev) => [...prev, { id: newId, ...values }])
-      toast.success(t('Announcement added. Click "Save Settings" to apply.'))
+      nextAnnouncements = [...announcements, { id: newId, ...values }]
     }
-    setHasChanges(true)
-    setShowDialog(false)
+
+    try {
+      await persistAnnouncements(nextAnnouncements)
+      setShowDialog(false)
+      setEditingAnnouncement(null)
+    } catch (error) {
+      handleServerError(error, t('Failed to save announcements'))
+    }
   }
 
-  const handleSaveAll = async () => {
+  const handlePublish = async (announcement: Announcement) => {
+    const nextAnnouncements = announcements.map((item) =>
+      item.id === announcement.id
+        ? { ...item, publishDate: new Date().toISOString() }
+        : item
+    )
+
     try {
-      await updateOption.mutateAsync({
-        key: 'console_setting.announcements',
-        value: JSON.stringify(announcements),
-      })
-      setHasChanges(false)
-      toast.success(t('Announcements saved successfully'))
+      await persistAnnouncements(nextAnnouncements)
     } catch (error) {
       handleServerError(error, t('Failed to save announcements'))
     }
@@ -318,15 +334,6 @@ export function AnnouncementsSection({
               <Trash2 className='mr-2 h-4 w-4' />
               {t('Delete (')}
               {selectedIds.length})
-            </Button>
-            <Button
-              onClick={handleSaveAll}
-              size='sm'
-              variant='secondary'
-              disabled={!hasChanges || updateOption.isPending}
-            >
-              <Save className='mr-2 h-4 w-4' />
-              {updateOption.isPending ? t('Saving...') : t('Save Settings')}
             </Button>
           </div>
           <SettingsSwitchField
@@ -418,13 +425,27 @@ export function AnnouncementsSection({
               id: 'actions',
               header: t('Actions'),
               cell: (announcement) => (
-                <StaticRowActions
-                  editLabel={t('Edit')}
-                  deleteLabel={t('Delete')}
-                  menuLabel={t('Open menu')}
-                  onEdit={() => handleEdit(announcement)}
-                  onDelete={() => handleDelete(announcement)}
-                />
+                <div className='flex justify-end gap-1'>
+                  <Button
+                    variant='ghost'
+                    size='icon-sm'
+                    onClick={() => handlePublish(announcement)}
+                    disabled={updateOption.isPending}
+                    aria-label={t('Publish')}
+                    title={t('Publish')}
+                  >
+                    <Send />
+                  </Button>
+                  <StaticRowActions
+                    editLabel={t('Edit')}
+                    deleteLabel={t('Delete')}
+                    menuLabel={t('Open menu')}
+                    onEdit={() => handleEdit(announcement)}
+                    onDelete={() => handleDelete(announcement)}
+                    editDisabled={updateOption.isPending}
+                    deleteDisabled={updateOption.isPending}
+                  />
+                </div>
               ),
             },
           ]}
@@ -596,7 +617,14 @@ export function AnnouncementsSection({
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel>{t('Cancel')}</AlertDialogCancel>
-            <AlertDialogAction variant='destructive' onClick={confirmDelete}>
+            <AlertDialogAction
+              variant='destructive'
+              onClick={(event) => {
+                event.preventDefault()
+                void confirmDelete()
+              }}
+              disabled={updateOption.isPending}
+            >
               {t('Delete')}
             </AlertDialogAction>
           </AlertDialogFooter>

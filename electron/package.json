@@ -1,6 +1,6 @@
 {
   "name": "longshang-newapi-electron",
-  "version": "1.0.0-rc.53.0",
+  "version": "1.0.0-rc.53.1",
   "description": "LONGSHANG-NEWAPI - AI Model Gateway Desktop Application",
   "main": "main.js",
   "scripts": {

@@ -181,19 +181,31 @@ func generateEmailBindingCodes(requireOld bool) (emailBindingCodes, error) {
 func sendEmailBindingCodes(lang string, state model.EmailBindingState, codes emailBindingCodes) error {
 	subject := i18n.Translate(lang, i18n.MsgEmailBindingSubject, map[string]any{"SystemName": common.SystemName})
 	minutes := map[string]any{"Minutes": int(model.EmailBindingTTL / time.Minute)}
-	content := fmt.Sprintf("<p>%s</p><p>%s</p><p>%s</p>",
+	fallbackContent := fmt.Sprintf("<p>%s</p><p>%s</p><p>%s</p>",
 		i18n.Translate(lang, i18n.MsgEmailBindingNewIntro),
 		i18n.Translate(lang, i18n.MsgEmailBindingCode, map[string]any{"Code": html.EscapeString(codes.New)}),
 		i18n.Translate(lang, i18n.MsgEmailBindingNewValidity, minutes))
-	if err := common.SendEmail(subject, state.Email, content); err != nil {
+	renderedSubject, content, err := common.RenderEmailTemplate("email_binding", map[string]any{"SystemName": common.SystemName, "Intro": i18n.Translate(lang, i18n.MsgEmailBindingNewIntro), "Code": codes.New, "Minutes": int(model.EmailBindingTTL / time.Minute)}, common.EmailTemplate{Subject: subject, Body: fallbackContent})
+	if err != nil {
+		content = fallbackContent
+	}
+	if renderedSubject == "" {
+		renderedSubject = subject
+	}
+	if err := common.SendEmail(renderedSubject, state.Email, content); err != nil {
 		return err
 	}
 	if codes.Old != "" {
-		content = fmt.Sprintf("<p>%s</p><p>%s</p><p>%s</p>",
+		fallbackContent := fmt.Sprintf("<p>%s</p><p>%s</p><p>%s</p>",
 			i18n.Translate(lang, i18n.MsgEmailBindingOldIntro),
 			i18n.Translate(lang, i18n.MsgEmailBindingCode, map[string]any{"Code": html.EscapeString(codes.Old)}),
 			i18n.Translate(lang, i18n.MsgEmailBindingOldValidity, minutes))
-		return common.SendEmail(subject, state.CurrentEmail, content)
+		renderedSubject, content, err := common.RenderEmailTemplate("email_binding", map[string]any{"SystemName": common.SystemName, "Intro": i18n.Translate(lang, i18n.MsgEmailBindingOldIntro), "Code": codes.Old, "Minutes": int(model.EmailBindingTTL / time.Minute)}, common.EmailTemplate{Subject: subject, Body: fallbackContent})
+		if err != nil {
+			content = fallbackContent
+			renderedSubject = subject
+		}
+		return common.SendEmail(renderedSubject, state.CurrentEmail, content)
 	}
 	return nil
 }

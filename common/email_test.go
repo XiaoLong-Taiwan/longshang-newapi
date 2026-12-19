@@ -20,6 +20,35 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestEmailTemplateRendering(t *testing.T) {
+	OptionMapRWMutex.Lock()
+	previous := OptionMap
+	OptionMap = map[string]string{EmailTemplatesOptionKey: "{}"}
+	OptionMapRWMutex.Unlock()
+	t.Cleanup(func() {
+		OptionMapRWMutex.Lock()
+		defer OptionMapRWMutex.Unlock()
+		OptionMap = previous
+	})
+	fallback := EmailTemplate{Subject: "本地化標題", Body: "<p>本地化原文 {{literal}}</p>"}
+	subject, body, err := RenderEmailTemplate("verification", nil, fallback)
+	require.NoError(t, err)
+	require.Equal(t, fallback.Subject, subject)
+	require.Equal(t, fallback.Body, body)
+	templates := map[string]EmailTemplate{"verification": {Subject: "{{.SystemName}} code", Body: "<p>{{.Code}}</p>"}}
+	raw, err := Marshal(templates)
+	require.NoError(t, err)
+	OptionMapRWMutex.Lock()
+	OptionMap[EmailTemplatesOptionKey] = string(raw)
+	OptionMapRWMutex.Unlock()
+	subject, body, err = RenderEmailTemplate("verification", map[string]any{"SystemName": "Example", "Code": "<123>&"}, fallback)
+	require.NoError(t, err)
+	require.Equal(t, "Example code", subject)
+	require.Equal(t, "<p>&lt;123&gt;&amp;</p>", body)
+	_, _, err = RenderEmailTemplate("verification", map[string]any{"SystemName": "Example"}, fallback)
+	require.Error(t, err)
+}
+
 type fakeSMTPServer struct {
 	listener          net.Listener
 	host              string

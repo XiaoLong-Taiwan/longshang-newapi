@@ -70,6 +70,7 @@ func InitOptionMap() {
 	common.OptionMap["EmailDomainWhitelist"] = strings.Join(common.EmailDomainWhitelist, ",")
 	common.OptionMap["SMTPServer"] = ""
 	common.OptionMap["EmailProvider"] = "smtp"
+	common.OptionMap[common.EmailTemplatesOptionKey] = "{}"
 	common.OptionMap["ResendApiKey"] = ""
 	common.OptionMap["ResendFrom"] = ""
 	common.OptionMap["SMTPFrom"] = ""
@@ -279,6 +280,17 @@ func validateOptionValue(key string, value string) error {
 		// send with. Inactive drafts are checked when Resend is turned on.
 		if settings["EmailProvider"] == "resend" {
 			return common.ValidateResendConfiguration(settings["ResendApiKey"], settings["ResendFrom"])
+		}
+	}
+	if key == common.EmailTemplatesOptionKey {
+		var templates map[string]common.EmailTemplate
+		if err := common.UnmarshalJsonStr(value, &templates); err != nil || templates == nil || len(templates) > 5 {
+			return common.NewMessage("Invalid email templates")
+		}
+		for name, template := range templates {
+			if !common.ValidateEmailTemplate(name, template) {
+				return common.NewMessage("Invalid email templates")
+			}
 		}
 	}
 	if key == "ResendKeyConfigured" {

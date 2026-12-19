@@ -48,10 +48,17 @@ func NotifyAccountSecurityChange(lang, email, eventKey string, eventArgs ...map[
 	if email == "" {
 		return nil
 	}
-	event := html.EscapeString(i18n.Translate(lang, eventKey, eventArgs...))
+	event := i18n.Translate(lang, eventKey, eventArgs...)
 	subject := i18n.Translate(lang, i18n.MsgEmailSecurityNoticeSubject, map[string]any{"SystemName": common.SystemName})
-	content := fmt.Sprintf("<p>%s</p><p>%s</p>",
-		i18n.Translate(lang, i18n.MsgEmailSecurityNoticeChanged, map[string]any{"Event": event}),
+	fallbackContent := fmt.Sprintf("<p>%s</p><p>%s</p>",
+		i18n.Translate(lang, i18n.MsgEmailSecurityNoticeChanged, map[string]any{"Event": html.EscapeString(event)}),
 		i18n.Translate(lang, i18n.MsgEmailSecurityNoticeAdvice))
+	renderedSubject, content, err := common.RenderEmailTemplate("security_notice", map[string]any{"SystemName": common.SystemName, "Event": event}, common.EmailTemplate{Subject: subject, Body: fallbackContent})
+	if err != nil {
+		content = fallbackContent
+	}
+	if renderedSubject != "" {
+		subject = renderedSubject
+	}
 	return common.SendEmail(subject, email, content)
 }
