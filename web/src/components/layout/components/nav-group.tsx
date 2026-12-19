@@ -60,14 +60,17 @@ import { ChatPresetsItem } from './chat-presets-item'
  * Sidebar navigation group component
  * Renders a group of navigation items, supporting regular links and collapsible submenus
  */
-export function NavGroup({ title, items }: NavGroupProps) {
+export function NavGroup({ title, items, customIcon }: NavGroupProps) {
   const { state, isMobile } = useSidebar()
   const href = useLocation({ select: (location) => location.href })
 
   return (
     <SidebarGroup className='px-2.5 py-1.5'>
       <SidebarGroupLabel className='text-muted-foreground px-2.5 text-xs font-semibold tracking-wide uppercase'>
-        {title}
+        {customIcon && (
+          <span className='me-2 size-4 shrink-0'>{customIcon}</span>
+        )}
+        <span className='truncate'>{title}</span>
       </SidebarGroupLabel>
       <SidebarMenu className='gap-1'>
         {items.map((item) => {
@@ -128,9 +131,23 @@ function SidebarMenuLink({ item, href }: { item: NavLink; href: string }) {
         isActive={checkIsActive(href, item)}
         tooltip={item.title}
         render={
-          item.external ? <a href={item.url} target='_blank' rel='noopener noreferrer' onClick={() => setOpenMobile(false)} /> : <Link to={item.url} preload={isMobile ? false : undefined} onClick={() => setOpenMobile(false)} />
+          item.external ? (
+            <a
+              href={item.url}
+              target='_blank'
+              rel='noopener noreferrer'
+              onClick={() => setOpenMobile(false)}
+            />
+          ) : (
+            <Link
+              to={item.url}
+              preload={isMobile ? false : undefined}
+              onClick={() => setOpenMobile(false)}
+            />
+          )
         }
       >
+        {item.customIcon}
         {item.icon && <item.icon className='shrink-0' />}
         <span className='min-w-0 flex-1 truncate'>{item.title}</span>
         {item.badge && <NavBadge>{item.badge}</NavBadge>}

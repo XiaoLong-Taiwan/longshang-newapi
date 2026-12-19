@@ -38,11 +38,13 @@ import {
   Wallet,
   Workflow,
 } from 'lucide-react'
+import { createElement } from 'react'
 import { useTranslation } from 'react-i18next'
 
+import { CustomSidebarIcon } from '@/components/custom-sidebar-icon'
 import type { SidebarBadges, SidebarData } from '@/components/layout/types'
-import { parseCustomSidebarLinks } from '@/lib/custom-sidebar-links'
 import { useStatus } from '@/hooks/use-status'
+import { parseCustomSidebarGroups } from '@/lib/custom-sidebar-links'
 import { ROLE } from '@/lib/roles'
 
 /**
@@ -54,11 +56,37 @@ import { ROLE } from '@/lib/roles'
 export function useSidebarData(badges: SidebarBadges = {}): SidebarData {
   const { t } = useTranslation()
   const { status } = useStatus()
-  const customLinks = parseCustomSidebarLinks(status?.CustomSidebarLinks)
+  const customGroups = parseCustomSidebarGroups(status?.CustomSidebarLinks)
+  const customNavGroups = customGroups.flatMap((group, index) => {
+    if (group.links.length === 0) return []
+    return [
+      {
+        id: `custom-links-${index}`,
+        title: group.label || t('Links'),
+        customIcon: group.icon
+          ? createElement(CustomSidebarIcon, {
+              name: group.icon,
+              color: group.iconColor,
+            })
+          : undefined,
+        items: group.links.map((link) => ({
+          title: link.label,
+          url: link.url,
+          external: true,
+          customIcon: link.icon
+            ? createElement(CustomSidebarIcon, {
+                name: link.icon,
+                color: link.iconColor,
+              })
+            : undefined,
+        })),
+      },
+    ]
+  })
 
   return {
     navGroups: [
-      ...(customLinks.length > 0 ? [{ id: 'custom-links', title: t('Links'), items: customLinks.map((link) => ({ title: link.label, url: link.url, external: true })) }] : []),
+      ...customNavGroups,
       {
         id: 'chat',
         title: t('Chat'),

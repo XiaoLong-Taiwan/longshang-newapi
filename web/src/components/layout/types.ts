@@ -26,6 +26,7 @@ type BaseNavItem = {
   title: string
   badge?: string
   icon?: React.ElementType
+  customIcon?: React.ReactNode
   activeUrls?: (LinkProps['to'] | (string & {}))[]
   configUrls?: (LinkProps['to'] | (string & {}))[]
   /**
@@ -73,6 +74,7 @@ export type NavItem = NavCollapsible | NavLink | NavChatPresets
  * Navigation group type - a group of navigation items in sidebar
  */
 export type NavGroup = {
+  customIcon?: React.ReactNode
   id?: string
   title: string
   items: NavItem[]

@@ -16,6 +16,11 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import {
+  parseCustomSidebarGroups,
+  serializeCustomSidebarGroups,
+} from '@/lib/custom-sidebar-links'
+
 import { SystemInfoSection } from '../general/system-info-section'
 import {
   parseHeaderNavModules,
@@ -26,10 +31,9 @@ import {
 import { HeaderNavigationSection } from '../maintenance/header-navigation-section'
 import { NoticeSection } from '../maintenance/notice-section'
 import { SidebarModulesSection } from '../maintenance/sidebar-modules-section'
-import { CustomSidebarLinksSection } from './custom-sidebar-links-section'
-import { parseCustomSidebarLinks, serializeCustomSidebarLinks } from '@/lib/custom-sidebar-links'
 import type { SiteSettings } from '../types'
 import { createSectionRegistry } from '../utils/section-registry'
+import { CustomSidebarLinksSection } from './custom-sidebar-links-section'
 
 const SITE_SECTIONS = [
   {
@@ -97,8 +101,13 @@ const SITE_SECTIONS = [
     id: 'custom-sidebar-links',
     titleKey: 'Custom sidebar links',
     build: (settings: SiteSettings) => {
-      const links = parseCustomSidebarLinks(settings.CustomSidebarLinks)
-      return <CustomSidebarLinksSection links={links} initialSerialized={serializeCustomSidebarLinks(links)} />
+      const groups = parseCustomSidebarGroups(settings.CustomSidebarLinks)
+      return (
+        <CustomSidebarLinksSection
+          groups={groups}
+          initialSerialized={serializeCustomSidebarGroups(groups)}
+        />
+      )
     },
   },
 ] as const
