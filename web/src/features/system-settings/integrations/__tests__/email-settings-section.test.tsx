@@ -17,7 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { useState, type ComponentProps } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -36,6 +36,7 @@ const defaults: EmailValues = {
   ResendApiKey: '',
   ResendKeyConfigured: true,
   EmailTemplates: '{}',
+  EmailBranding: '{}',
   ResendFrom: 'notify@example.com',
   SMTPServer: 'smtp.example.com',
   SMTPPort: '587',
@@ -349,7 +350,7 @@ describe('email template drafts', () => {
     renderEmail()
     expect(
       screen.getByRole('textbox', { name: 'Subject template' })
-    ).toHaveValue('{{.SystemName}} email verification')
+    ).toHaveValue('{{.SystemName}} 電子郵件驗證')
     const preview = screen.getByTitle('Email template preview')
     expect(preview).toHaveAttribute('sandbox', '')
     expect(preview).toHaveClass('h-[560px]')
@@ -384,6 +385,35 @@ describe('email template drafts', () => {
         expect(source).toContain('123456')
       }
     }
+  })
+
+  it('previews and saves shared branding on every template', async () => {
+    const request = vi
+      .spyOn(api, 'put')
+      .mockResolvedValue({ data: { success: true } })
+    const user = renderEmail()
+    fireEvent.change(screen.getByRole('textbox', { name: 'Email logo URL' }), { target: { value: 'https://example.com/logo.png' } })
+    fireEvent.change(screen.getByRole('textbox', { name: 'Business name' }), { target: { value: '範例公司' } })
+    fireEvent.change(screen.getByRole('textbox', { name: 'Support email address' }), { target: { value: 'support@example.com' } })
+    fireEvent.change(screen.getByRole('textbox', { name: 'Business statement' }), { target: { value: '服務條款適用。' } })
+    const source =
+      screen.getByTitle('Email template preview').getAttribute('srcdoc') || ''
+    expect(source).toContain('https://example.com/logo.png')
+    expect(source).toContain('範例公司')
+    expect(source).toContain('mailto:support@example.com')
+    expect(source).toContain('服務條款適用。')
+    expect(source).not.toContain('{{')
+    await user.click(screen.getByRole('button', { name: 'Save Changes' }))
+    await waitFor(() => expect(request).toHaveBeenCalledTimes(1))
+    expect(request).toHaveBeenCalledWith('/api/option/', {
+      key: 'EmailBranding',
+      value: JSON.stringify({
+        logo_url: 'https://example.com/logo.png',
+        company_name: '範例公司',
+        support_email: 'support@example.com',
+        business_statement: '服務條款適用。',
+      }),
+    })
   })
 
   it('retains edited templates when switching and saves every draft together', async () => {

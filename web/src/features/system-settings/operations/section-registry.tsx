@@ -81,6 +81,7 @@ const OPERATIONS_SECTIONS = [
           SMTPInsecureSkipVerify: settings.SMTPInsecureSkipVerify,
           SMTPForceAuthLogin: settings.SMTPForceAuthLogin,
           EmailTemplates: settings.EmailTemplates ?? '{}',
+          EmailBranding: settings.EmailBranding ?? '{}',
         }}
       />
     ),

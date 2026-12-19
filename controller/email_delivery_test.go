@@ -2,6 +2,7 @@ package controller
 
 import (
 	"errors"
+	"html"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -468,7 +469,7 @@ func TestPasswordResetUsesStoredEmailAndSingleUseToken(t *testing.T) {
 	require.Equal(t, http.StatusOK, resp.Code)
 	require.Len(t, delivered, 1)
 	assert.Equal(t, []string{victim.Email}, delivered[0].To)
-	matches := tokenRe.FindStringSubmatch(delivered[0].HTML)
+	matches := tokenRe.FindStringSubmatch(html.UnescapeString(delivered[0].HTML))
 	require.Len(t, matches, 3)
 	assert.Equal(t, url.QueryEscape("victim+tag@example.com"), matches[1])
 	token := matches[2]
@@ -524,7 +525,7 @@ func TestPasswordResetUsesStoredEmailAndSingleUseToken(t *testing.T) {
 	SendPasswordResetEmail(ctx)
 	require.NoError(t, WaitForAccountEmails(t.Context()))
 	require.Len(t, delivered, 2)
-	failedMatches := tokenRe.FindStringSubmatch(delivered[1].HTML)
+	failedMatches := tokenRe.FindStringSubmatch(html.UnescapeString(delivered[1].HTML))
 	require.Len(t, failedMatches, 3)
 	assert.False(t, common.VerifyCodeWithKey("victim+tag@example.com", failedMatches[2], common.PasswordResetPurpose))
 

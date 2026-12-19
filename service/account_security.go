@@ -42,17 +42,17 @@ func AccountMailLanguage(c *gin.Context, userId int) string {
 
 // NotifyAccountSecurityChange never includes credentials or tokens. The caller
 // records delivery failure independently from the already-committed change.
-// eventKey names the change; the notice is written in lang (see
-// AccountMailLanguage).
+// eventKey names the change. Account notices use the Traditional Chinese
+// email templates. The language parameter remains for existing callers.
 func NotifyAccountSecurityChange(lang, email, eventKey string, eventArgs ...map[string]any) error {
 	if email == "" {
 		return nil
 	}
-	event := i18n.Translate(lang, eventKey, eventArgs...)
-	subject := i18n.Translate(lang, i18n.MsgEmailSecurityNoticeSubject, map[string]any{"SystemName": common.SystemName})
+	event := i18n.Translate(i18n.LangZhTW, eventKey, eventArgs...)
+	subject := i18n.Translate(i18n.LangZhTW, i18n.MsgEmailSecurityNoticeSubject, map[string]any{"SystemName": common.SystemName})
 	fallbackContent := fmt.Sprintf(`<div class="email-highlight" style="margin:0 0 20px;padding:16px;border:1px solid #dedede;border-left:3px solid #1d4ed8;border-radius:8px;background-color:#f5f5f5;">%s</div><p>%s</p>`,
-		i18n.Translate(lang, i18n.MsgEmailSecurityNoticeChanged, map[string]any{"Event": html.EscapeString(event)}),
-		i18n.Translate(lang, i18n.MsgEmailSecurityNoticeAdvice))
+		i18n.Translate(i18n.LangZhTW, i18n.MsgEmailSecurityNoticeChanged, map[string]any{"Event": html.EscapeString(event)}),
+		i18n.Translate(i18n.LangZhTW, i18n.MsgEmailSecurityNoticeAdvice))
 	renderedSubject, content, err := common.RenderEmailTemplate("security_notice", map[string]any{"SystemName": common.SystemName, "Event": event}, common.EmailTemplate{Subject: subject, Body: fallbackContent})
 	if err != nil {
 		content = fallbackContent

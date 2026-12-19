@@ -179,13 +179,13 @@ func generateEmailBindingCodes(requireOld bool) (emailBindingCodes, error) {
 }
 
 func sendEmailBindingCodes(lang string, state model.EmailBindingState, codes emailBindingCodes) error {
-	subject := i18n.Translate(lang, i18n.MsgEmailBindingSubject, map[string]any{"SystemName": common.SystemName})
+	subject := i18n.Translate(i18n.LangZhTW, i18n.MsgEmailBindingSubject, map[string]any{"SystemName": common.SystemName})
 	minutes := map[string]any{"Minutes": int(model.EmailBindingTTL / time.Minute)}
 	fallbackContent := fmt.Sprintf("<p>%s</p><p>%s</p><p>%s</p>",
-		i18n.Translate(lang, i18n.MsgEmailBindingNewIntro),
-		i18n.Translate(lang, i18n.MsgEmailBindingCode, map[string]any{"Code": html.EscapeString(codes.New)}),
-		i18n.Translate(lang, i18n.MsgEmailBindingNewValidity, minutes))
-	renderedSubject, content, err := common.RenderEmailTemplate("email_binding", map[string]any{"SystemName": common.SystemName, "Intro": i18n.Translate(lang, i18n.MsgEmailBindingNewIntro), "Code": codes.New, "Minutes": int(model.EmailBindingTTL / time.Minute)}, common.EmailTemplate{Subject: subject, Body: fallbackContent})
+		i18n.Translate(i18n.LangZhTW, i18n.MsgEmailBindingNewIntro),
+		i18n.Translate(i18n.LangZhTW, i18n.MsgEmailBindingCode, map[string]any{"Code": html.EscapeString(codes.New)}),
+		i18n.Translate(i18n.LangZhTW, i18n.MsgEmailBindingNewValidity, minutes))
+	renderedSubject, content, err := common.RenderEmailTemplate("email_binding", map[string]any{"SystemName": common.SystemName, "Intro": i18n.Translate(i18n.LangZhTW, i18n.MsgEmailBindingNewIntro), "Code": codes.New, "Minutes": int(model.EmailBindingTTL / time.Minute)}, common.EmailTemplate{Subject: subject, Body: fallbackContent})
 	if err != nil {
 		content = fallbackContent
 	}
@@ -197,10 +197,10 @@ func sendEmailBindingCodes(lang string, state model.EmailBindingState, codes ema
 	}
 	if codes.Old != "" {
 		fallbackContent := fmt.Sprintf("<p>%s</p><p>%s</p><p>%s</p>",
-			i18n.Translate(lang, i18n.MsgEmailBindingOldIntro),
-			i18n.Translate(lang, i18n.MsgEmailBindingCode, map[string]any{"Code": html.EscapeString(codes.Old)}),
-			i18n.Translate(lang, i18n.MsgEmailBindingOldValidity, minutes))
-		renderedSubject, content, err := common.RenderEmailTemplate("email_binding", map[string]any{"SystemName": common.SystemName, "Intro": i18n.Translate(lang, i18n.MsgEmailBindingOldIntro), "Code": codes.Old, "Minutes": int(model.EmailBindingTTL / time.Minute)}, common.EmailTemplate{Subject: subject, Body: fallbackContent})
+			i18n.Translate(i18n.LangZhTW, i18n.MsgEmailBindingOldIntro),
+			i18n.Translate(i18n.LangZhTW, i18n.MsgEmailBindingCode, map[string]any{"Code": html.EscapeString(codes.Old)}),
+			i18n.Translate(i18n.LangZhTW, i18n.MsgEmailBindingOldValidity, minutes))
+		renderedSubject, content, err := common.RenderEmailTemplate("email_binding", map[string]any{"SystemName": common.SystemName, "Intro": i18n.Translate(i18n.LangZhTW, i18n.MsgEmailBindingOldIntro), "Code": codes.Old, "Minutes": int(model.EmailBindingTTL / time.Minute)}, common.EmailTemplate{Subject: subject, Body: fallbackContent})
 		if err != nil {
 			content = fallbackContent
 			renderedSubject = subject

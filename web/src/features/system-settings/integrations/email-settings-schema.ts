@@ -18,6 +18,35 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import * as z from 'zod'
 
+export type EmailBrandingValues = {
+  logo_url: string
+  company_name: string
+  support_email: string
+  business_statement: string
+}
+
+export function parseEmailBranding(raw: string): EmailBrandingValues {
+  const defaults: EmailBrandingValues = {
+    logo_url: '',
+    company_name: '',
+    support_email: '',
+    business_statement: '',
+  }
+  try {
+    const parsed: unknown = JSON.parse(raw)
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      return defaults
+    }
+    for (const key of Object.keys(defaults) as (keyof EmailBrandingValues)[]) {
+      const value = (parsed as Record<string, unknown>)[key]
+      if (typeof value === 'string') defaults[key] = value
+    }
+  } catch {
+    return defaults
+  }
+  return defaults
+}
+
 export const createEmailSchema = (t: (key: string) => string) =>
   z
     .object({
@@ -36,6 +65,39 @@ export const createEmailSchema = (t: (key: string) => string) =>
       SMTPInsecureSkipVerify: z.boolean(),
       SMTPForceAuthLogin: z.boolean(),
       EmailTemplates: z.string(),
+      EmailBranding: z.string().superRefine((raw, context) => {
+        const values = parseEmailBranding(raw)
+        const logo = values.logo_url.trim()
+        let validLogo = !logo
+        try {
+          const parsed = new URL(logo)
+          validLogo =
+            parsed.protocol === 'https:' && !parsed.username && !parsed.password
+        } catch {
+          /* Empty and invalid URLs are handled by validLogo. */
+        }
+        if (!validLogo || logo.length > 2048) {
+          context.addIssue({
+            code: 'custom',
+            message: t('Enter a public HTTPS logo URL'),
+          })
+        }
+        if (
+          values.support_email &&
+          !z.email().safeParse(values.support_email).success
+        ) {
+          context.addIssue({
+            code: 'custom',
+            message: t('Enter a valid email or leave blank'),
+          })
+        }
+        if (
+          values.company_name.length > 200 ||
+          values.business_statement.length > 4000
+        ) {
+          context.addIssue({ code: 'custom', message: t('Invalid parameters') })
+        }
+      }),
       QuotaRemindEnabled: z.boolean(),
       // Entered as a display amount; stored in quota units.
       QuotaRemindThreshold: z.string().refine((value) => {

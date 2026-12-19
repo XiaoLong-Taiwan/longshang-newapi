@@ -387,6 +387,7 @@ export type OperationsSettings = {
   SMTPInsecureSkipVerify: boolean
   SMTPForceAuthLogin: boolean
   EmailTemplates?: string
+  EmailBranding?: string
   WorkerUrl: string
   WorkerValidKey: string
   WorkerAllowHttpImageRequestEnabled: boolean

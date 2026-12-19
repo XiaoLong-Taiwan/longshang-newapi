@@ -4,10 +4,13 @@ import (
 	_ "embed"
 	"errors"
 	htmltemplate "html/template"
+	"net/mail"
+	"net/url"
 	"regexp"
 	"slices"
 	"strings"
 	texttemplate "text/template"
+	"unicode/utf8"
 )
 
 type EmailTemplate struct {
@@ -21,8 +24,15 @@ const EmailTemplatesOptionKey = "EmailTemplates"
 var emailTemplateCatalogJSON []byte
 
 type emailTemplateCatalogData struct {
-	Layout  []string
-	Presets map[string]struct{ Variables []string }
+	Layout            []string
+	Header            []string
+	Footer            []string
+	BusinessStatement string
+	Presets           map[string]struct {
+		Subject   string
+		Body      string
+		Variables []string
+	}
 }
 
 var emailTemplateCatalog = func() emailTemplateCatalogData {
@@ -33,23 +43,105 @@ var emailTemplateCatalog = func() emailTemplateCatalogData {
 	return catalog
 }()
 
-var emailFrame = htmltemplate.Must(htmltemplate.New("email").Parse(
-	strings.Join(emailTemplateCatalog.Layout, "\n"),
-))
+var emailFrame = htmltemplate.Must(htmltemplate.New("email").Parse(strings.Join(emailTemplateCatalog.Layout, "\n")))
+var emailHeader = htmltemplate.Must(htmltemplate.New("header").Parse(strings.Join(emailTemplateCatalog.Header, "\n")))
+var emailFooter = htmltemplate.Must(htmltemplate.New("footer").Parse(strings.Join(emailTemplateCatalog.Footer, "\n")))
 
-// frameEmailTemplate wraps fragments. Deliver complete custom documents as provided.
-func frameEmailTemplate(systemName, subject, body string) (string, error) {
-	start := strings.ToLower(strings.TrimSpace(body))
-	if strings.HasPrefix(start, "<html>") || strings.HasPrefix(start, "<html ") || strings.HasPrefix(start, "<!doctype html") {
-		return body, nil
+const EmailBrandingOptionKey = "EmailBranding"
+
+type EmailBranding struct {
+	LogoURL           string `json:"logo_url"`
+	CompanyName       string `json:"company_name"`
+	SupportEmail      string `json:"support_email"`
+	BusinessStatement string `json:"business_statement"`
+}
+
+func ValidateEmailBranding(raw string) bool {
+	var branding *EmailBranding
+	if UnmarshalJsonStr(raw, &branding) != nil || branding == nil {
+		return false
 	}
-	var rendered strings.Builder
-	err := emailFrame.Execute(&rendered, map[string]any{
+	if utf8.RuneCountInString(branding.CompanyName) > 200 || utf8.RuneCountInString(branding.BusinessStatement) > 4000 || len(branding.LogoURL) > 2048 || len(branding.SupportEmail) > 254 {
+		return false
+	}
+	if branding.LogoURL != "" {
+		parsed, err := url.Parse(branding.LogoURL)
+		if err != nil || parsed.Scheme != "https" || parsed.Hostname() == "" || parsed.User != nil {
+			return false
+		}
+	}
+	if branding.SupportEmail != "" {
+		address, err := mail.ParseAddress(branding.SupportEmail)
+		if err != nil || address.Address != branding.SupportEmail || strings.ContainsAny(branding.SupportEmail, "\r\n") {
+			return false
+		}
+	}
+	return true
+}
+
+// EmailBrandingSnapshot supplies the same defaults for all five templates.
+func EmailBrandingSnapshot() EmailBranding {
+	OptionMapRWMutex.RLock()
+	raw, logo, server, systemName := OptionMap[EmailBrandingOptionKey], Logo, OptionMap["ServerAddress"], SystemName
+	OptionMapRWMutex.RUnlock()
+	var branding EmailBranding
+	if ValidateEmailBranding(raw) {
+		_ = UnmarshalJsonStr(raw, &branding)
+	}
+	if branding.LogoURL == "" {
+		if logo == "" {
+			logo = "/logo.png"
+		}
+		base, err := url.Parse(server)
+		image, imageErr := url.Parse(logo)
+		if err == nil && imageErr == nil {
+			resolved := base.ResolveReference(image)
+			if (resolved.Scheme == "https" || resolved.Scheme == "http") && resolved.Hostname() != "" && resolved.User == nil {
+				branding.LogoURL = resolved.String()
+			}
+		}
+	}
+	if branding.CompanyName == "" {
+		branding.CompanyName = systemName
+	}
+	if branding.BusinessStatement == "" {
+		branding.BusinessStatement = emailTemplateCatalog.BusinessStatement
+	}
+	return branding
+}
+
+func frameEmailTemplate(systemName, subject, body string) (string, error) {
+	branding := EmailBrandingSnapshot()
+	values := map[string]any{
 		"SystemName": systemName,
 		"Title":      subject,
-		// The caller supplies existing localized HTML or the output of html/template.
-		"Body": htmltemplate.HTML(body),
-	})
+		// Body has already passed through html/template or the localized HTML fallback.
+		"Body":              htmltemplate.HTML(body),
+		"LogoURL":           branding.LogoURL,
+		"CompanyName":       branding.CompanyName,
+		"SupportEmail":      branding.SupportEmail,
+		"BusinessStatement": branding.BusinessStatement,
+	}
+	var header, footer strings.Builder
+	if err := emailHeader.Execute(&header, values); err != nil {
+		return "", err
+	}
+	if err := emailFooter.Execute(&footer, values); err != nil {
+		return "", err
+	}
+	start := strings.ToLower(strings.TrimSpace(body))
+	if strings.HasPrefix(start, "<html>") || strings.HasPrefix(start, "<html ") || strings.HasPrefix(start, "<!doctype html") {
+		// Add shared branding inside existing documents without nesting HTML roots.
+		opening := regexp.MustCompile(`(?i)<body\b[^>]*>`).FindStringIndex(body)
+		closing := regexp.MustCompile(`(?i)</body\s*>`).FindStringIndex(body)
+		if opening != nil && closing != nil && closing[0] >= opening[1] {
+			return body[:opening[1]] + `<table role="presentation" width="100%" cellpadding="0" cellspacing="0">` + header.String() + "</table>" + body[opening[1]:closing[0]] + `<table role="presentation" width="100%" cellpadding="0" cellspacing="0">` + footer.String() + "</table>" + body[closing[0]:], nil
+		}
+		// Documents without an explicit body use the shared frame below.
+	}
+	values["Header"], values["Footer"] = htmltemplate.HTML(header.String()), htmltemplate.HTML(footer.String())
+	var rendered strings.Builder
+	err := emailFrame.Execute(&rendered, values)
 	return rendered.String(), err
 }
 
@@ -69,9 +161,16 @@ func configuredEmailTemplates() map[string]EmailTemplate {
 func RenderEmailTemplate(kind string, values map[string]any, fallback EmailTemplate) (string, string, error) {
 	templateValue, configured := configuredEmailTemplates()[kind]
 	if !configured {
-		systemName, _ := values["SystemName"].(string)
-		body, err := frameEmailTemplate(systemName, fallback.Subject, fallback.Body)
-		return fallback.Subject, body, err
+		preset, exists := emailTemplateCatalog.Presets[kind]
+		if !exists {
+			return "", "", errors.New("invalid email template")
+		}
+		templateValue = EmailTemplate{Subject: preset.Subject, Body: preset.Body}
+		if kind == "general_notice" {
+			systemName, _ := values["SystemName"].(string)
+			body, err := frameEmailTemplate(systemName, fallback.Subject, fallback.Body)
+			return fallback.Subject, body, err
+		}
 	}
 	if !validEmailTemplateSource(kind, templateValue) {
 		return "", "", errors.New("invalid email template")

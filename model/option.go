@@ -71,6 +71,7 @@ func InitOptionMap() {
 	common.OptionMap["SMTPServer"] = ""
 	common.OptionMap["EmailProvider"] = "smtp"
 	common.OptionMap[common.EmailTemplatesOptionKey] = "{}"
+	common.OptionMap[common.EmailBrandingOptionKey] = "{}"
 	common.OptionMap["ResendApiKey"] = ""
 	common.OptionMap["ResendFrom"] = ""
 	common.OptionMap["SMTPFrom"] = ""
@@ -281,6 +282,9 @@ func validateOptionValue(key string, value string) error {
 		if settings["EmailProvider"] == "resend" {
 			return common.ValidateResendConfiguration(settings["ResendApiKey"], settings["ResendFrom"])
 		}
+	}
+	if key == common.EmailBrandingOptionKey && !common.ValidateEmailBranding(value) {
+		return common.NewMessage("Invalid parameters")
 	}
 	if key == common.EmailTemplatesOptionKey {
 		var templates map[string]common.EmailTemplate

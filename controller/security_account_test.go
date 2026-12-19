@@ -687,10 +687,9 @@ func TestSecurityAccountEmailResendAndAttemptLimit(t *testing.T) {
 	assert.ErrorIs(t, err, model.ErrEmailBindingLocked)
 }
 
-// Email binding codes and account security notices are written in the account
-// owner's saved language, else in the language the request states, and quote
-// provider names HTML-escaped.
-func TestSecurityAccountMailsFollowTheOwnersLanguage(t *testing.T) {
+// Email binding codes and security notices use Traditional Chinese and escape
+// provider names even when the account or request selects another language.
+func TestSecurityAccountMailsUseTraditionalChinese(t *testing.T) {
 	user, identity := setupSecurityEnrollmentTest(t)
 	mailbox := newSecurityMailbox(t)
 	mails := func(receiver string) string {
@@ -711,17 +710,17 @@ func TestSecurityAccountMailsFollowTheOwnersLanguage(t *testing.T) {
 	require.NoError(t, err)
 	response := securityEnrollmentRequest("POST", "/api/oauth/email/bind", string(request), "", identity, EmailBind)
 	require.Contains(t, response.Body.String(), `"success":true`)
-	assert.Contains(t, mails("new@example.com"), "请确认将此邮箱地址绑定到您的账户。")
-	assert.Contains(t, mails("new@example.com"), "您的账户安全设置有变动：邮箱地址已确认。")
-	assert.Contains(t, mails("previous@example.com"), "您的账户正在申请更换邮箱地址，请确认替换当前邮箱。")
-	assert.Contains(t, mails("previous@example.com"), "您的账户安全设置有变动：邮箱地址已更换。")
+	assert.Contains(t, mails("new@example.com"), "請確認將此電子郵件地址綁定到您的帳戶。")
+	assert.Contains(t, mails("new@example.com"), "電子郵件地址已確認")
+	assert.Contains(t, mails("previous@example.com"), "您的帳戶正在申請更換電子郵件地址，請確認替換目前的電子郵件。")
+	assert.Contains(t, mails("previous@example.com"), "電子郵件地址已更換")
 
 	for _, tc := range []struct {
 		name, saved, acceptLanguage, receiver, want string
 	}{
-		{"request language when none is saved", "", "zh-TW", "tw@example.com", "您的帳戶安全設定有變動：已綁定登入帳號 &lt;b&gt;Corp&lt;/b&gt;。"},
-		{"saved language over the request", "en", "zh-CN", "en@example.com", "Your account security settings have changed: Login account linked: &lt;b&gt;Corp&lt;/b&gt;."},
-		{"default language when neither states one", "", "", "default@example.com", "Your account security settings have changed: Login account linked: &lt;b&gt;Corp&lt;/b&gt;."},
+		{"request language when none is saved", "", "zh-TW", "tw@example.com", "已綁定登入帳號 &lt;b&gt;Corp&lt;/b&gt;"},
+		{"saved language over the request", "en", "zh-CN", "en@example.com", "已綁定登入帳號 &lt;b&gt;Corp&lt;/b&gt;"},
+		{"default language when neither states one", "", "", "default@example.com", "已綁定登入帳號 &lt;b&gt;Corp&lt;/b&gt;"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			saveLanguage(tc.saved)

@@ -64,15 +64,18 @@ import { useUpdateOption } from '../hooks/use-update-option'
 import {
   createEmailSchema,
   parseResendSender,
+  parseEmailBranding,
+  type EmailBrandingValues,
   type EmailFormValues,
 } from './email-settings-schema'
 
 type EmailSettingsSectionProps = {
   defaultValues: Omit<
     EmailFormValues,
-    'ResendSenderName' | 'EmailTemplates'
+    'ResendSenderName' | 'EmailTemplates' | 'EmailBranding'
   > & {
     EmailTemplates?: string
+    EmailBranding?: string
   }
 }
 
@@ -87,8 +90,8 @@ const previewVariables: Record<string, string> = {
   Code: '123456',
   Minutes: '10',
   Link: '#reset',
-  Event: 'Your account settings changed',
-  Intro: 'Verify your email address',
+  Event: '您的帳戶安全設定已變更。',
+  Intro: '請驗證此電子郵件地址，以完成帳戶綁定或變更。',
 }
 
 function parseEmailTemplates(raw: string): Record<string, EmailTemplateDraft> {
@@ -121,28 +124,75 @@ function escapeEmailPreview(value: string) {
     .replaceAll('"', '&quot;')
 }
 
+function renderEmailBrandingMarkup(
+  source: string[],
+  variables: Record<string, string>
+) {
+  return source
+    .join('\n')
+    .replaceAll(
+      /{{if \.([A-Za-z]+)}}([\s\S]*?){{end}}/g,
+      (_, name: string, content: string) => (variables[name] ? content : '')
+    )
+    .replaceAll(
+      /{{\.([A-Za-z]+)}}/g,
+      (token, name: string) => variables[name] ?? token
+    )
+}
+
 function renderEmailTemplatePreview(
   subject: string,
   body: string,
-  systemName: string
+  systemName: string,
+  branding: EmailBrandingValues,
+  siteLogo: string
 ) {
   const renderedBody = renderEmailPreview(body, escapeEmailPreview(systemName))
+  const logoURL = branding.logo_url || siteLogo
+  const variables: Record<string, string> = {
+    SystemName: escapeEmailPreview(systemName),
+    Title: escapeEmailPreview(renderEmailPreview(subject, systemName)),
+    Body: renderedBody,
+    LogoURL: /^(?:https?:\/\/|\/[^/])/.test(logoURL)
+      ? escapeEmailPreview(logoURL)
+      : '',
+    CompanyName: escapeEmailPreview(branding.company_name || systemName),
+    SupportEmail: escapeEmailPreview(branding.support_email),
+    BusinessStatement: escapeEmailPreview(
+      branding.business_statement || emailTemplateCatalog.businessStatement
+    ),
+  }
+  variables.Header = renderEmailBrandingMarkup(
+    emailTemplateCatalog.header,
+    variables
+  )
+  variables.Footer = renderEmailBrandingMarkup(
+    emailTemplateCatalog.footer,
+    variables
+  )
   const fullDocument = /^\s*(?:<!doctype html|<html(?:\s|>))/i.test(body)
-  let document = renderedBody
-  if (!fullDocument) {
-    const frameVariables: Record<string, string> = {
-      SystemName: escapeEmailPreview(systemName),
-      Title: escapeEmailPreview(renderEmailPreview(subject, systemName)),
-      Body: renderedBody,
-    }
-    document = emailTemplateCatalog.layout
-      .join('\n')
-      .replaceAll(
-        /{{\.([A-Za-z]+)}}/g,
-        (token, name: string) => frameVariables[name] ?? token
+  let document = renderEmailBrandingMarkup(
+    emailTemplateCatalog.layout,
+    variables
+  )
+  if (fullDocument) {
+    document = renderedBody
+      .replace(
+        /<body\b[^>]*>/i,
+        (opening) =>
+          `${opening}<table role="presentation" width="100%">${
+            variables.Header
+          }</table>`
+      )
+      .replace(
+        /<\/body\s*>/i,
+        () =>
+          `<table role="presentation" width="100%">${
+            variables.Footer
+          }</table></body>`
       )
   }
-  const policy = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">`
+  const policy = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src https: http: data:; base-uri 'none'; form-action 'none'"><meta name="referrer" content="no-referrer">`
   if (/<head[^>]*>/i.test(document)) {
     return document.replace(/<head[^>]*>/i, (head) => head + policy)
   }
@@ -163,12 +213,14 @@ export function EmailSettingsSection({
 }: EmailSettingsSectionProps) {
   const { t } = useTranslation()
   const systemName = useSystemConfigStore((state) => state.config.systemName)
+  const siteLogo = useSystemConfigStore((state) => state.config.logo)
   const updateOption = useUpdateOption()
   const emailSchema = createEmailSchema(t)
   const initialValues = useMemo(
     () => ({
       ...defaultValues,
       EmailTemplates: defaultValues.EmailTemplates || '{}',
+      EmailBranding: defaultValues.EmailBranding || '{}',
       ...parseResendSender(defaultValues.ResendFrom),
       QuotaRemindThreshold: String(
         quotaUnitsToDollars(Number(defaultValues.QuotaRemindThreshold) || 0)
@@ -213,6 +265,14 @@ export function EmailSettingsSection({
       { shouldDirty: true }
     )
   }
+  const brandingValue = useWatch({
+    control: form.control,
+    name: 'EmailBranding',
+  })
+  const branding = useMemo(
+    () => parseEmailBranding(brandingValue),
+    [brandingValue]
+  )
   const tokensOnly = getCurrencyDisplay().meta.kind === 'tokens'
   const isSaving = form.formState.isSubmitting || updateOption.isPending
   useResetForm(form, isSaving ? undefined : initialValues)
@@ -244,6 +304,9 @@ export function EmailSettingsSection({
     }
 
     const updates: Array<{ key: string; value: string | boolean }> = []
+    if (values.EmailBranding !== initialValues.EmailBranding) {
+      updates.push({ key: 'EmailBranding', value: values.EmailBranding })
+    }
     if (values.EmailTemplates !== initialValues.EmailTemplates) {
       updates.push({ key: 'EmailTemplates', value: values.EmailTemplates })
     }
@@ -396,6 +459,76 @@ export function EmailSettingsSection({
               </FormItem>
             )}
           />
+          <FormField
+            control={form.control}
+            name='EmailBranding'
+            render={({ field }) => (
+              <FormItem
+                data-settings-form-span='full'
+                className='space-y-4 rounded-lg border p-4'
+              >
+                <FormLabel>{t('Email branding')}</FormLabel>
+                <FormDescription>
+                  {t(
+                    'All email templates share this logo and business footer. Leave fields blank to use the website identity and default statement.'
+                  )}
+                </FormDescription>
+                <div className='grid gap-4 sm:grid-cols-2'>
+                  {(
+                    [
+                      ['logo_url', 'Email logo URL', 2048],
+                      ['company_name', 'Business name', 200],
+                      ['support_email', 'Support email address', 254],
+                    ] as const
+                  ).map(([key, label, limit]) => (
+                    <div key={key} className='space-y-2'>
+                      <Label htmlFor={key}>{t(label)}</Label>
+                      <Input
+                        id={key}
+                        value={branding[key]}
+                        maxLength={limit}
+                        disabled={isSaving}
+                        onChange={(event) =>
+                          field.onChange(
+                            JSON.stringify({
+                              ...branding,
+                              [key]: event.target.value,
+                            })
+                          )
+                        }
+                      />
+                    </div>
+                  ))}
+                </div>
+                <div className='space-y-2'>
+                  <Label htmlFor='email-business-statement'>
+                    {t('Business statement')}
+                  </Label>
+                  <Textarea
+                    id='email-business-statement'
+                    value={branding.business_statement}
+                    maxLength={4000}
+                    disabled={isSaving}
+                    placeholder={emailTemplateCatalog.businessStatement}
+                    onChange={(event) =>
+                      field.onChange(
+                        JSON.stringify({
+                          ...branding,
+                          business_statement: event.target.value,
+                        })
+                      )
+                    }
+                  />
+                </div>
+                <p className='text-muted-foreground text-sm'>
+                  {t(
+                    'Inbox sender avatars are controlled by the recipient mail service. Set the sender account photo or configure BIMI with your domain provider. The email logo appears inside the message.'
+                  )}
+                </p>
+                <FormMessage />
+              </FormItem>
+            )}
+          />
           <div
             data-settings-form-span='full'
             className='space-y-4 rounded-lg border p-4'
@@ -408,6 +541,30 @@ export function EmailSettingsSection({
                 )}
               </p>
             </div>
+            <Button
+              type='button'
+              variant='outline'
+              size='sm'
+              disabled={isSaving}
+              onClick={() =>
+                form.setValue(
+                  'EmailTemplates',
+                  JSON.stringify(
+                    Object.fromEntries(
+                      Object.entries(emailTemplatePresets).map(
+                        ([kind, template]) => [
+                          kind,
+                          { subject: template.subject, body: template.body },
+                        ]
+                      )
+                    )
+                  ),
+                  { shouldDirty: true }
+                )
+              }
+            >
+              {t('Apply Traditional Chinese templates')}
+            </Button>
             <Select
               value={templateKind}
               disabled={isSaving}
@@ -484,7 +641,7 @@ export function EmailSettingsSection({
               {t('Variables')}{' '}
               {preset.variables.map((variable) => (
                 <code key={variable} className='me-2'>
-                  {'{{.' + variable + '}}'}
+                  {`{{.${variable}}}`}
                 </code>
               ))}
             </p>
@@ -498,7 +655,9 @@ export function EmailSettingsSection({
               srcDoc={renderEmailTemplatePreview(
                 templateDraft.subject,
                 templateDraft.body,
-                systemName
+                systemName,
+                branding,
+                siteLogo
               )}
               className='bg-muted/40 h-[560px] max-h-[70vh] w-full rounded-md border'
             />

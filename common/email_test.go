@@ -31,7 +31,7 @@ func TestEmailTemplateRendering(t *testing.T) {
 		OptionMap = previous
 	})
 	fallback := EmailTemplate{Subject: "本地化標題", Body: "<p>本地化原文 {{literal}}</p>"}
-	subject, body, err := RenderEmailTemplate("verification", nil, fallback)
+	subject, body, err := RenderEmailTemplate("general_notice", nil, fallback)
 	require.NoError(t, err)
 	require.Equal(t, fallback.Subject, subject)
 	require.Contains(t, body, fallback.Body)
@@ -83,7 +83,42 @@ func TestEmailTemplateCatalog(t *testing.T) {
 	document := "<!doctype html><html><body>Custom full document {{literal}}</body></html>"
 	framed, err := frameEmailTemplate("Example", "Title", document)
 	require.NoError(t, err)
-	require.Equal(t, document, framed)
+	require.Contains(t, framed, "Custom full document {{literal}}")
+	require.Contains(t, framed, "本郵件由系統自動發送")
+	require.Equal(t, 1, strings.Count(framed, "<html>"))
+}
+
+func TestEmailBranding(t *testing.T) {
+	OptionMapRWMutex.Lock()
+	previous, previousLogo := OptionMap, Logo
+	OptionMap = map[string]string{EmailTemplatesOptionKey: "{}", "ServerAddress": "https://example.com"}
+	Logo = "/brand.png"
+	OptionMapRWMutex.Unlock()
+	t.Cleanup(func() {
+		OptionMapRWMutex.Lock()
+		defer OptionMapRWMutex.Unlock()
+		OptionMap, Logo = previous, previousLogo
+	})
+	require.Equal(t, "https://example.com/brand.png", EmailBrandingSnapshot().LogoURL)
+	for _, raw := range []string{`null`, `{"logo_url":"javascript:alert(1)"}`, `{"logo_url":"https://user:password@example.com/logo.png"}`, `{"support_email":"Name <a@example.com>"}`} {
+		require.False(t, ValidateEmailBranding(raw), raw)
+	}
+	branding := EmailBranding{LogoURL: "https://example.com/mail.png", CompanyName: "商務 <公司>", SupportEmail: "help@example.com", BusinessStatement: "服務條款 <script>alert(1)</script>"}
+	encoded, err := Marshal(branding)
+	require.NoError(t, err)
+	require.True(t, ValidateEmailBranding(string(encoded)))
+	OptionMap[EmailBrandingOptionKey] = string(encoded)
+	for kind := range emailTemplateCatalog.Presets {
+		subject, body, err := RenderEmailTemplate(kind, map[string]any{"SystemName": "網站", "Code": "123456", "Minutes": 10, "Link": "https://example.com/reset", "Intro": "請確認電子郵件地址。", "Event": "密碼已更新"}, EmailTemplate{Subject: "服務通知", Body: "<p>服務通知內容</p>"})
+		require.NoError(t, err, kind)
+		require.NotContains(t, subject, "verification")
+		require.Contains(t, body, "https://example.com/mail.png")
+		require.Contains(t, body, "商務 &lt;公司&gt;")
+		require.Contains(t, body, "mailto:help@example.com")
+		require.Contains(t, body, "&lt;script&gt;")
+		require.NotContains(t, body, "<script>")
+		require.NotContains(t, body, "{{.")
+	}
 }
 
 type fakeSMTPServer struct {
