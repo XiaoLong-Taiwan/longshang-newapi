@@ -29,6 +29,7 @@ import { BillingHistoryDialog } from './components/dialogs/billing-history-dialo
 import { CreemConfirmDialog } from './components/dialogs/creem-confirm-dialog'
 import { PaymentConfirmDialog } from './components/dialogs/payment-confirm-dialog'
 import { TransferDialog } from './components/dialogs/transfer-dialog'
+import { ExternalPurchaseCard } from './components/external-purchase-card'
 import { RechargeFormCard } from './components/recharge-form-card'
 import { SubscriptionPlansCard } from './components/subscription-plans-card'
 import { WalletStatsCard } from './components/wallet-stats-card'
@@ -174,9 +175,10 @@ export function Wallet(props: WalletProps) {
 
     try {
       // Validate minimum topup
-      const minTopup = method.type === 'paypal'
-        ? (topupInfo?.paypal_min_topup ?? 1)
-        : Math.max(method.min_topup ?? 0, getMinTopupAmount(topupInfo))
+      const minTopup =
+        method.type === 'paypal'
+          ? (topupInfo?.paypal_min_topup ?? 1)
+          : Math.max(method.min_topup ?? 0, getMinTopupAmount(topupInfo))
       if (topupAmount < minTopup) {
         return
       }
@@ -288,6 +290,7 @@ export function Wallet(props: WalletProps) {
         <SectionPageLayout.Content>
           <div className='mx-auto flex w-full max-w-7xl flex-col gap-4 sm:gap-5'>
             <WalletStatsCard user={user} loading={userLoading} />
+            <ExternalPurchaseCard info={topupInfo} />
 
             <div
               className={

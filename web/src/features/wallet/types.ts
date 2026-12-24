@@ -121,6 +121,19 @@ export interface WaffoPayMethod {
  * Topup configuration information
  */
 export interface TopupInfo {
+  external_purchase_platforms?: {
+    id: string
+    name: string
+    url: string
+    logo: string
+    fee: string
+    enabled: boolean
+  }[]
+  social_binding_rewards?: {
+    provider: string
+    quota: number
+    claimed: boolean
+  }[]
   /** Whether online topup is enabled */
   enable_paypal_topup?: boolean
   paypal_min_topup?: number

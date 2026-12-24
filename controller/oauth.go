@@ -415,24 +415,37 @@ func handleOAuthBind(c *gin.Context, providerName string, provider oauth.Provide
 		common.ApiErrorT(c, "This {{provider}} account has already been bound", providerParams(provider.GetName()))
 		return false, false
 	}
+	rewardProvider := providerName
+	if custom, ok := provider.(*oauth.GenericOAuthProvider); ok {
+		rewardProvider = fmt.Sprintf("custom:%d", custom.GetProviderId())
+	}
+	rewardQuota := 0
 	_, err = model.ConsumeAuthFlowWithAction(state, match, func(tx *gorm.DB, _ *model.AuthFlow) error {
+		var bindErr error
 		if providerName == "telegram" {
-			return model.BindTelegramForSessionWithTx(tx, identity, oauthUser.ProviderUserID)
-		}
-		if custom, ok := provider.(*oauth.GenericOAuthProvider); ok {
-			return model.UpdateUserOAuthBindingForSessionWithTx(tx, identity, custom.GetProviderId(), oauthUser.ProviderUserID)
-		}
-		if providerName == "google" {
-			if err := model.ClaimExternalIdentityWithTx(tx, "google", oauthUser.ProviderUserID, identity.UserID); err != nil {
-				return err
+			bindErr = model.BindTelegramForSessionWithTx(tx, identity, oauthUser.ProviderUserID)
+		} else if custom, ok := provider.(*oauth.GenericOAuthProvider); ok {
+			bindErr = model.UpdateUserOAuthBindingForSessionWithTx(tx, identity, custom.GetProviderId(), oauthUser.ProviderUserID)
+		} else {
+			if providerName == "google" {
+				if err := model.ClaimExternalIdentityWithTx(tx, "google", oauthUser.ProviderUserID, identity.UserID); err != nil {
+					return err
+				}
 			}
+			bindErr = model.UpdateUserBindColumnForSessionWithTx(tx, identity, provider.ProviderUserIDColumn(), oauthUser.ProviderUserID)
 		}
-		return model.UpdateUserBindColumnForSessionWithTx(tx, identity, provider.ProviderUserIDColumn(), oauthUser.ProviderUserID)
+		if bindErr != nil {
+			return bindErr
+		}
+		var rewardErr error
+		rewardQuota, rewardErr = model.GrantSocialBindingRewardWithTx(tx, identity.UserID, rewardProvider, oauthUser.ProviderUserID)
+		return rewardErr
 	})
 	if err != nil {
 		writeSecurityOperationError(c, err)
 		return false, false
 	}
+	model.FinishSocialBindingReward(identity.UserID, rewardQuota, rewardProvider)
 	user, err := model.GetUserById(identity.UserID, false)
 	if err != nil {
 		writeSecurityOperationError(c, err)

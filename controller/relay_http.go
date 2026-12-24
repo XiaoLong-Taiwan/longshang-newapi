@@ -270,7 +270,7 @@ func relayHTTP(c *gin.Context, info *relaycommon.RelayInfo, budget *service.HTTP
 		keyFailure := decision.Reason == "upstream_credential_rejected"
 		if decision.Action == "retry" && !revisited && keyFailure && channel.ChannelInfo.IsMultiKey {
 			revisit, revisitGroup, revisitAt, revisitDifferentKey = channel, group, time.Time{}, true
-		} else if decision.Action == "retry" && transient && !revisited && common.RetryTimes > 0 && !revisitDifferentKey {
+		} else if decision.Action == "retry" && transient && lastErr.StatusCode != http.StatusGatewayTimeout && lastErr.UpstreamStatusCode != http.StatusGatewayTimeout && !revisited && common.RetryTimes > 0 && !revisitDifferentKey {
 			revisit, revisitGroup, revisitAt = channel, group, retryAfter
 		}
 		lease.Finish("neutral", time.Time{})
@@ -295,6 +295,9 @@ func relayHTTP(c *gin.Context, info *relaycommon.RelayInfo, budget *service.HTTP
 			"relay_response_too_large", http.StatusBadGateway)
 	}
 	if lastErr != nil && lastErr.StatusCode == http.StatusBadRequest && !service.IsFirstStreamOutputTimeout(lastErr) {
+		return lastErr
+	}
+	if lastErr != nil && (lastErr.StatusCode == http.StatusGatewayTimeout || lastErr.UpstreamStatusCode == http.StatusGatewayTimeout) {
 		return lastErr
 	}
 	return types.NewErrorWithStatusCode(errors.New("no eligible upstream channel could complete the request"),

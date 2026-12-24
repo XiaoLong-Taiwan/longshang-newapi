@@ -158,13 +158,20 @@ func WeChatBind(c *gin.Context) {
 		return
 	}
 	// 只更新绑定列，避免完整用户快照覆盖并发的封禁、降权或分组变更。
+	rewardQuota := 0
 	if err := model.DB.Transaction(func(tx *gorm.DB) error {
-		return model.UpdateUserBindColumnForSessionWithTx(tx, identity, "wechat_id", wechatId)
+		if err := model.UpdateUserBindColumnForSessionWithTx(tx, identity, "wechat_id", wechatId); err != nil {
+			return err
+		}
+		var err error
+		rewardQuota, err = model.GrantSocialBindingRewardWithTx(tx, identity.UserID, "wechat", wechatId)
+		return err
 	}); err != nil {
 		writeSecurityOperationError(c, err)
 		return
 	}
 	succeeded = true
+	model.FinishSocialBindingReward(identity.UserID, rewardQuota, "wechat")
 	user, err := model.GetUserById(identity.UserID, false)
 	if err != nil {
 		writeSecurityOperationError(c, err)

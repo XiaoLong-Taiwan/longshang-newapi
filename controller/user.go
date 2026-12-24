@@ -309,6 +309,9 @@ func Register(c *gin.Context) {
 		Role:        common.RoleCommonUser, // 明确设置角色为普通用户
 	}
 	err = model.WithRegistrationLimit(pairHash, func(tx *gorm.DB) error {
+		if verifiedEmail != "" {
+			cleanUser.RegistrationSource = "email"
+		}
 		return cleanUser.InsertWithTx(tx, inviterId)
 	})
 	if err != nil {

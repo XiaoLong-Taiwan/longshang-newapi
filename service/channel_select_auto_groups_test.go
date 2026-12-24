@@ -201,4 +201,10 @@ func TestCacheGetRandomSatisfiedChannelRotatesExcludedChannels(t *testing.T) {
 		param.ExcludedChannelIDs = param.ExcludedChannelIDs[:0]
 		assertSelection(t, param, vipHigh, "vip")
 	})
+	t.Run("affinity in a later group exhausts that group first", func(t *testing.T) {
+		param := newAutoParam(true)
+		common.SetContextKey(param.Ctx, constant.ContextKeyAutoGroup, "default")
+		param.ExcludedChannelIDs = []int{vipHigh}
+		assertSelection(t, param, fallback, "default")
+	})
 }

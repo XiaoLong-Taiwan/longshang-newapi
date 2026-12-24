@@ -86,21 +86,22 @@ type relayHedgeAttempt struct {
 }
 
 type relayHedgeSelection struct {
-	c             *gin.Context
-	template      *gin.Context
-	info          *relaycommon.RelayInfo
-	budget        *service.HTTPRelayBudget
-	storage       common.BodyStorage
-	headers       http.Header
-	requirements  service.HTTPRelayRequirements
-	retry         *service.RetryParam
-	initial       *model.Channel
-	initialErr    *types.NewAPIError
-	sources       map[[32]byte]bool
-	rejected      map[[32]byte]bool
-	lastRejection *types.NewAPIError
-	attempts      int
-	retryable     bool
+	c                *gin.Context
+	template         *gin.Context
+	info             *relaycommon.RelayInfo
+	budget           *service.HTTPRelayBudget
+	storage          common.BodyStorage
+	headers          http.Header
+	requirements     service.HTTPRelayRequirements
+	retry            *service.RetryParam
+	initial          *model.Channel
+	initialErr       *types.NewAPIError
+	sources          map[[32]byte]bool
+	rejected         map[[32]byte]bool
+	timedOutChannels map[int]bool
+	lastRejection    *types.NewAPIError
+	attempts         int
+	retryable        bool
 }
 
 func (selection *relayHedgeSelection) next() (*relayHedgeAttempt, *types.NewAPIError) {
@@ -120,6 +121,9 @@ func (selection *relayHedgeSelection) next() (*relayHedgeAttempt, *types.NewAPIE
 			}
 		}
 		selection.retry.ExcludedChannelIDs = append(selection.retry.ExcludedChannelIDs, channel.Id)
+		if selection.timedOutChannels[channel.Id] {
+			continue
+		}
 		if !relayHedgeChannel(channel.Type) {
 			continue
 		}
@@ -203,6 +207,15 @@ func (selection *relayHedgeSelection) next() (*relayHedgeAttempt, *types.NewAPIE
 
 // Only temporary failures are candidates for recovery in a later pass.
 func (selection *relayHedgeSelection) recordRetry(attempt *relayHedgeAttempt, transient bool) {
+	if attempt.err.StatusCode == http.StatusGatewayTimeout || attempt.err.UpstreamStatusCode == http.StatusGatewayTimeout {
+		if selection.timedOutChannels == nil {
+			selection.timedOutChannels = make(map[int]bool)
+		}
+		selection.timedOutChannels[attempt.channel.Id] = true
+		selection.rejected[attempt.source] = true
+		selection.lastRejection = attempt.err
+		return
+	}
 	if transient {
 		selection.retryable = true
 		return
@@ -302,7 +315,7 @@ func relayHTTPHedged(c *gin.Context, info *relaycommon.RelayInfo, budget *servic
 		}
 		if first == nil {
 			if !selection.retryable {
-				if selection.lastRejection != nil && selection.lastRejection.StatusCode == http.StatusBadRequest {
+				if selection.lastRejection != nil && (selection.lastRejection.StatusCode == http.StatusBadRequest || selection.lastRejection.StatusCode == http.StatusGatewayTimeout || selection.lastRejection.UpstreamStatusCode == http.StatusGatewayTimeout) {
 					return selection.lastRejection
 				}
 				return types.NewErrorWithStatusCode(errors.New("no eligible upstream channel"), types.ErrorCodeChannelCandidatesExhausted, http.StatusServiceUnavailable)

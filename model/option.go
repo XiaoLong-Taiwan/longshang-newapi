@@ -153,6 +153,8 @@ func InitOptionMap() {
 	common.OptionMap["TurnstileSiteKey"] = ""
 	common.OptionMap["TurnstileSecretKey"] = ""
 	common.OptionMap["QuotaForNewUser"] = strconv.Itoa(common.QuotaForNewUser)
+	common.OptionMap[operation_setting.SocialBindingRewardsOptionKey] = "{}"
+	common.OptionMap[operation_setting.ExternalPurchasePlatformsOptionKey] = "[]"
 	common.OptionMap["QuotaForInviter"] = strconv.Itoa(common.QuotaForInviter)
 	common.OptionMap["QuotaForInvitee"] = strconv.Itoa(common.QuotaForInvitee)
 	common.OptionMap["QuotaRemindEnabled"] = strconv.FormatBool(common.QuotaRemindEnabled)
@@ -246,6 +248,14 @@ func SyncOptions(frequency int) {
 }
 
 func validateOptionValue(key string, value string) error {
+	if key == operation_setting.ExternalPurchasePlatformsOptionKey {
+		_, err := operation_setting.ParseExternalPurchasePlatforms(value)
+		return err
+	}
+	if key == operation_setting.SocialBindingRewardsOptionKey {
+		_, err := operation_setting.ParseSocialBindingRewards(value)
+		return err
+	}
 	if key == operation_setting.RelayFirstOutputPolicyKey {
 		_, err := operation_setting.ParseRelayFirstOutputPolicy(value)
 		if err != nil {
@@ -321,6 +331,9 @@ func validateOptionValue(key string, value string) error {
 var paymentGatewayOptionMutex sync.Mutex
 
 func UpdateOption(key string, value string) error {
+	if key == operation_setting.SocialBindingRewardsOptionKey || key == operation_setting.ExternalPurchasePlatformsOptionKey {
+		return UpdateOptionsBulk(map[string]string{key: value})
+	}
 	if key == operation_setting.EpayGatewaysOptionKey || key == operation_setting.PayPalOptionKey {
 		return UpdateOptionsBulk(map[string]string{key: value})
 	}

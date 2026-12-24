@@ -25,6 +25,11 @@ import (
 )
 
 func GetTopUpInfo(c *gin.Context) {
+	rewards, err := model.GetSocialBindingRewardOffers(c.GetInt("id"))
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
 	complianceConfirmed := operation_setting.IsPaymentComplianceConfirmed()
 
 	// 获取支付方式
@@ -40,9 +45,9 @@ func GetTopUpInfo(c *gin.Context) {
 			}
 			for _, method := range gateway.Methods {
 				payMethods = append(payMethods, map[string]string{
-					"name": gateway.Name + " · " + method["name"],
-					"type": "epay:" + gateway.ID + ":" + method["type"],
-					"icon": method["icon"],
+					"name":      gateway.Name + " · " + method["name"],
+					"type":      "epay:" + gateway.ID + ":" + method["type"],
+					"icon":      method["icon"],
 					"min_topup": method["min_topup"],
 				})
 			}
@@ -117,6 +122,8 @@ func GetTopUpInfo(c *gin.Context) {
 	}
 
 	data := gin.H{
+		"social_binding_rewards":           rewards,
+		"external_purchase_platforms":      operation_setting.GetExternalPurchasePlatforms(),
 		"enable_online_topup":              isEpayTopUpEnabled(),
 		"enable_paypal_topup":              isPayPalTopUpEnabled(),
 		"paypal_min_topup":                 getPayPalMinTopup(operation_setting.GetPayPalSetting()),

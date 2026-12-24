@@ -512,20 +512,28 @@ func readResponsesWSTestEvent(t *testing.T, client *websocket.Conn) map[string]a
 
 func assertResponsesWSAccounting(t *testing.T, fixture *responsesWSBillingTest, expectedQuotas []int) {
 	t.Helper()
-	var logs []model.Log
-	require.NoError(t, model.LOG_DB.Where("type = ?", model.LogTypeConsume).Order("id").Find(&logs).Error)
-	require.Len(t, logs, len(expectedQuotas))
 	var charged int
-	for index, quota := range expectedQuotas {
-		assert.Equal(t, quota, logs[index].Quota)
+	for _, quota := range expectedQuotas {
 		charged += quota
 	}
-	require.NoError(t, model.DB.First(fixture.token, fixture.token.Id).Error)
-	require.NoError(t, model.DB.First(fixture.user, fixture.user.Id).Error)
-	assert.Equal(t, 3000-charged, fixture.token.RemainQuota)
-	assert.Equal(t, charged, fixture.token.UsedQuota)
-	assert.Equal(t, 100000-charged, fixture.user.Quota)
-	assert.Equal(t, charged, fixture.user.UsedQuota)
+	require.Eventually(t, func() bool {
+		var logs []model.Log
+		if err := model.LOG_DB.Where("type = ?", model.LogTypeConsume).Order("id").Find(&logs).Error; err != nil || len(logs) != len(expectedQuotas) {
+			return false
+		}
+		for index, quota := range expectedQuotas {
+			if logs[index].Quota != quota {
+				return false
+			}
+		}
+		if err := model.DB.First(fixture.token, fixture.token.Id).Error; err != nil {
+			return false
+		}
+		if err := model.DB.First(fixture.user, fixture.user.Id).Error; err != nil {
+			return false
+		}
+		return fixture.token.RemainQuota == 3000-charged && fixture.token.UsedQuota == charged && fixture.user.Quota == 100000-charged && fixture.user.UsedQuota == charged
+	}, 3*time.Second, 10*time.Millisecond)
 }
 
 func TestResponsesWebSocketReusesConnectionAndSettlesEachRequest(t *testing.T) {
@@ -1030,6 +1038,79 @@ func useSequentialResponsesRelay(t *testing.T) {
 		common.OptionMap[operation_setting.RelayFirstOutputPolicyKey] = previous
 		common.OptionMapRWMutex.Unlock()
 	})
+}
+
+func TestResponsesHTTP504UsesRemainingPriorityChannelsOnce(t *testing.T) {
+	for _, scenario := range []struct{ hedged, exhausted bool }{{false, false}, {true, false}, {false, true}, {true, true}} {
+		t.Run(fmt.Sprintf("hedged=%t/exhausted=%t", scenario.hedged, scenario.exhausted), func(t *testing.T) {
+			useSequentialResponsesRelay(t)
+			if scenario.hedged {
+				common.OptionMapRWMutex.Lock()
+				common.OptionMap[operation_setting.RelayFirstOutputPolicyKey] = `{"enabled":true,"retry_until_client_disconnect":false}`
+				common.OptionMapRWMutex.Unlock()
+			}
+			fixture := newResponsesWSBillingTest(t, `tier("request", fixed(0.002))`, func(*websocket.Conn, *http.Request) {})
+			previous := common.RetryTimes
+			common.RetryTimes = 3
+			t.Cleanup(func() { common.RetryTimes = previous })
+			var callsMu sync.Mutex
+			calls := []int{}
+			fixture.httpUpstream = func(w http.ResponseWriter, r *http.Request) {
+				callsMu.Lock()
+				calls = append(calls, 1)
+				callsMu.Unlock()
+				w.WriteHeader(http.StatusGatewayTimeout)
+				fmt.Fprint(w, `{"error":{"message":"gateway timeout"}}`)
+			}
+			for _, index := range []int{2, 3} {
+				upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					callsMu.Lock()
+					calls = append(calls, index)
+					callsMu.Unlock()
+					w.Header().Set("Content-Type", "application/json")
+					if index == 2 || scenario.exhausted {
+						w.WriteHeader(http.StatusGatewayTimeout)
+						fmt.Fprint(w, `{"error":{"message":"gateway timeout"}}`)
+						return
+					}
+					fmt.Fprint(w, `{"id":"completed","status":"completed","output":[{"type":"message","content":[{"type":"output_text","text":"recovered"}]}],"usage":{"input_tokens":1000,"output_tokens":1,"total_tokens":1001}}`)
+				}))
+				t.Cleanup(upstream.Close)
+				channel := model.Channel{Name: fmt.Sprintf("fallback-%d", index), Key: fmt.Sprintf("key-%d", index), Status: common.ChannelStatusEnabled, Type: constant.ChannelTypeOpenAI, Group: "default", Models: "ws-billing", BaseURL: &upstream.URL, Priority: common.GetPointer(-int64(index))}
+				require.NoError(t, channel.Insert())
+				t.Cleanup(func() { require.NoError(t, channel.Delete()) })
+			}
+			request, err := http.NewRequest(http.MethodPost, fixture.gatewayURL+"/v1/responses", strings.NewReader(`{"model":"ws-billing","input":"hello"}`))
+			require.NoError(t, err)
+			request.Header.Set("Authorization", "Bearer sk-"+fixture.token.Key)
+			request.Header.Set("Content-Type", "application/json")
+			response, err := http.DefaultClient.Do(request)
+			require.NoError(t, err)
+			body, err := io.ReadAll(response.Body)
+			require.NoError(t, err)
+			require.NoError(t, response.Body.Close())
+			if scenario.exhausted {
+				assert.Equal(t, http.StatusGatewayTimeout, response.StatusCode, string(body))
+			} else {
+				assert.Equal(t, http.StatusOK, response.StatusCode, string(body))
+				assert.Contains(t, string(body), "recovered")
+			}
+			select {
+			case <-fixture.httpDone:
+			case <-time.After(3 * time.Second):
+				t.Fatal("HTTP request did not finish")
+			}
+			callsMu.Lock()
+			assert.Equal(t, []int{1, 2, 3}, calls)
+			callsMu.Unlock()
+			fixture.closeAndWait(t)
+			if scenario.exhausted {
+				assertResponsesWSAccounting(t, fixture, nil)
+			} else {
+				assertResponsesWSAccounting(t, fixture, []int{1000})
+			}
+		})
+	}
 }
 
 func TestClaudeResponsesFailureFixedPrice(t *testing.T) {

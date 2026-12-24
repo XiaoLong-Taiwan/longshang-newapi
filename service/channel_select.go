@@ -146,7 +146,10 @@ func CacheGetRandomSatisfiedChannel(param *RetryParam) (*model.Channel, string, 
 				channel, err := model.GetRandomSatisfiedChannel(group, param.ModelName, 0, filters)
 				return channel, group, err
 			}
-			// Preserve the configured group order, even if affinity started in a later group.
+			// Exhaust the group that served the failed attempt before advancing.
+			if index := slices.Index(autoGroups, group); index >= 0 && len(param.ExcludedChannelIDs) > 0 {
+				startGroupIndex = index
+			}
 		} else if lastGroupIndex, exists := common.GetContextKey(param.Ctx, constant.ContextKeyAutoGroupIndex); exists {
 			if idx, ok := lastGroupIndex.(int); ok {
 				startGroupIndex = idx

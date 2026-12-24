@@ -276,6 +276,8 @@ export type ModelSettings = {
 }
 
 export type BillingSettings = {
+  SocialBindingRewards?: string
+  ExternalPurchasePlatforms?: string
   QuotaForNewUser: number
   QuotaForInviter: number
   QuotaForInvitee: number

@@ -345,6 +345,7 @@ func migrateDB() error {
 		&Token{},
 		&User{},
 		&RegistrationLimit{},
+		&SocialBindingReward{},
 		&UserSession{},
 		&AuthFlow{},
 		&ExternalIdentityClaim{},

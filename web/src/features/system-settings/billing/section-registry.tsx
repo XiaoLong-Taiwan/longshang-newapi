@@ -21,6 +21,8 @@ import { parseCurrencyDisplayType } from '@/lib/currency'
 import { CheckinSettingsSection } from '../general/checkin-settings-section'
 import { PricingSection } from '../general/pricing-section'
 import { QuotaSettingsSection } from '../general/quota-settings-section'
+import { SocialRewardsSection } from '../general/social-rewards-section'
+import { ExternalPurchaseSection } from '../integrations/external-purchase-section'
 import { PaymentSettingsSection } from '../integrations/payment-settings-section'
 import { RatioSettingsCard } from '../models/ratio-settings-card'
 import type { BillingSettings } from '../types'
@@ -54,6 +56,22 @@ const getGroupDefaults = (settings: BillingSettings) => ({
 })
 
 const BILLING_SECTIONS = [
+  {
+    id: 'social-rewards',
+    titleKey: 'Social binding rewards',
+    build: (settings: BillingSettings) => (
+      <SocialRewardsSection value={settings.SocialBindingRewards ?? '{}'} />
+    ),
+  },
+  {
+    id: 'external-purchase',
+    titleKey: 'Third-party purchase platforms',
+    build: (settings: BillingSettings) => (
+      <ExternalPurchaseSection
+        value={settings.ExternalPurchasePlatforms ?? '[]'}
+      />
+    ),
+  },
   {
     id: 'quota',
     titleKey: 'Quota Settings',
@@ -133,7 +151,10 @@ const BILLING_SECTIONS = [
     titleKey: 'Payment Gateway',
     build: (settings: BillingSettings) => (
       <PaymentSettingsSection
-        gatewayDefaults={{ epayGateways: settings['payment_setting.epay_gateways'], paypal: settings['payment_setting.paypal'] }}
+        gatewayDefaults={{
+          epayGateways: settings['payment_setting.epay_gateways'],
+          paypal: settings['payment_setting.paypal'],
+        }}
         defaultValues={{
           PayAddress: settings.PayAddress,
           EpayId: settings.EpayId,
