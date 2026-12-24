@@ -18,6 +18,7 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import type { AxiosRequestConfig } from 'axios'
 
+import type { ApiKey, GetApiKeysResponse } from '@/features/keys/types'
 import type { PermissionCatalog } from '@/lib/admin-permissions'
 import { api } from '@/lib/api'
 import type { CustomOAuthBinding } from '@/lib/oauth'
@@ -103,10 +104,7 @@ export async function getUser(id: number): Promise<ApiResponse<User>> {
   return res.data
 }
 
-/**
- * Create a new user. Creating an administrator requires an
- * `admin.user.create` proof.
- */
+/** Create a user with the active administrator session. */
 export async function createUser(
   data: UserFormData,
   proofToken?: string
@@ -119,10 +117,7 @@ export async function createUser(
   return res.data
 }
 
-/**
- * Update an existing user. Changing the password or the admin permission
- * matrix requires an `admin.user.update` proof.
- */
+/** Update a user with the active administrator session. */
 export async function updateUser(
   data: UserFormData & { id: number },
   proofToken?: string
@@ -131,12 +126,10 @@ export async function updateUser(
   return res.data
 }
 
-/**
- * Delete a single user (hard delete); requires an `admin.user.delete` proof
- */
+/** Administrative changes use the active dashboard session. */
 export async function deleteUser(
   id: number,
-  proofToken: string
+  proofToken?: string
 ): Promise<ApiResponse> {
   const res = await api.delete(
     `/api/user/${id}/`,
@@ -145,14 +138,11 @@ export async function deleteUser(
   return res.data
 }
 
-/**
- * Manage user (promote, demote, enable, disable, delete); requires an
- * `admin.user.manage` proof (`admin.user.delete` for deletion)
- */
+/** Administrative changes use the active dashboard session. */
 export async function manageUser(
   id: number,
   action: ManageUserAction,
-  proofToken: string
+  proofToken?: string
 ): Promise<ApiResponse<Partial<User>>> {
   const res = await api.post(
     '/api/user/manage',
@@ -172,12 +162,10 @@ export async function adjustUserQuota(
   return res.data
 }
 
-/**
- * Reset user's Passkey registration; requires an `admin.user.passkey.reset` proof
- */
+/** Administrative changes use the active dashboard session. */
 export async function resetUserPasskey(
   id: number,
-  proofToken: string
+  proofToken?: string
 ): Promise<ApiResponse> {
   const res = await api.delete(
     `/api/user/${id}/reset_passkey`,
@@ -186,13 +174,10 @@ export async function resetUserPasskey(
   return res.data
 }
 
-/**
- * Reset user's Two-Factor Authentication setup; requires an
- * `admin.user.2fa.disable` proof
- */
+/** Administrative changes use the active dashboard session. */
 export async function resetUserTwoFA(
   id: number,
-  proofToken: string
+  proofToken?: string
 ): Promise<ApiResponse> {
   const res = await api.delete(
     `/api/user/${id}/2fa`,
@@ -236,14 +221,11 @@ export async function getUserOAuthBindings(
   return res.data
 }
 
-/**
- * Clear a user's built-in binding (admin); requires an
- * `admin.user.binding.clear` proof bound to the binding type
- */
+/** Administrative changes use the active dashboard session. */
 export async function adminClearUserBinding(
   userId: number,
   bindingType: string,
-  proofToken: string
+  proofToken?: string
 ): Promise<ApiResponse> {
   const res = await api.delete(
     `/api/user/${userId}/bindings/${bindingType}`,
@@ -252,18 +234,36 @@ export async function adminClearUserBinding(
   return res.data
 }
 
-/**
- * Unbind custom OAuth for a user (admin); requires an
- * `admin.user.binding.clear` proof bound to the provider ID
- */
+/** Administrative changes use the active dashboard session. */
 export async function adminUnbindCustomOAuth(
   userId: number,
   providerId: number,
-  proofToken: string
+  proofToken?: string
 ): Promise<ApiResponse> {
   const res = await api.delete(
     `/api/user/${userId}/oauth/bindings/${providerId}`,
     securityProofConfig(proofToken)
   )
   return res.data
+}
+
+export async function getManagedUserTokens(
+  userId: number,
+  page: number
+): Promise<GetApiKeysResponse> {
+  const response = await api.get(`/api/user/${userId}/tokens`, {
+    params: { p: page, page_size: 10 },
+  })
+  return requireServerSuccess(response.data)
+}
+
+export async function manageUserToken(
+  userId: number,
+  tokenId: number,
+  action: 'enable' | 'disable' | 'delete'
+): Promise<ApiResponse<ApiKey>> {
+  const response = await api.post(`/api/user/${userId}/tokens/${tokenId}`, {
+    action,
+  })
+  return requireServerSuccess(response.data)
 }

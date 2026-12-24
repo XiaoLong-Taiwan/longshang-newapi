@@ -227,7 +227,7 @@ function FacetedFilterOptionItem(props: FacetedFilterOptionItemProps) {
     >
       <div
         className={cn(
-          'border-primary flex size-5 shrink-0 items-center justify-center rounded-[8px] border',
+          'border-primary flex size-5 shrink-0 items-center justify-center rounded-md border',
           props.isSelected
             ? 'bg-primary text-primary-foreground'
             : 'opacity-50 [&_svg]:invisible'

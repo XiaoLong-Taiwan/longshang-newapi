@@ -329,6 +329,14 @@ func (token *Token) SelectUpdate() (err error) {
 	return DB.Model(token).Select("accessed_time", "status").Updates(token).Error
 }
 
+// UpdateStatus preserves concurrent usage and access-time updates.
+func (token *Token) UpdateStatus() error {
+	if cacheErr := invalidateTokenCacheForMutation(token.Key); cacheErr != nil {
+		common.SysLog(common.LogText("failed to invalidate token cache before status update: %s", cacheErr.Error()))
+	}
+	return DB.Model(token).Where("user_id = ?", token.UserId).Update("status", token.Status).Error
+}
+
 func (token *Token) Delete() (err error) {
 	if cacheErr := invalidateTokenCacheForMutation(token.Key); cacheErr != nil {
 		common.SysLog(common.LogText("failed to invalidate token cache before delete: %s", cacheErr.Error()))

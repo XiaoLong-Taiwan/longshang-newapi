@@ -26,6 +26,7 @@ import {
 } from '@/lib/server-error-message'
 import { useAuthStore } from '@/stores/auth-store'
 
+import { getDeviceFingerprint } from './lib/device-fingerprint'
 import {
   clearPasswordEncryptionCache,
   encryptPassword,
@@ -178,6 +179,8 @@ export async function createOAuthAuthorization(
   proofToken?: string
 ): Promise<{ state: string; authorizationUrl?: string }> {
   const aff = intent === 'login' ? getAffiliateCode() : ''
+  const fingerprint =
+    intent === 'login' ? await getDeviceFingerprint() : undefined
   const res = await api.post(
     '/api/oauth/state',
     {
@@ -189,7 +192,10 @@ export async function createOAuthAuthorization(
     },
     {
       skipAuthRefresh: intent === 'login',
-      ...(proofToken ? { headers: { 'X-Security-Proof': proofToken } } : {}),
+      headers: {
+        ...(fingerprint ? { 'X-Device-Fingerprint': fingerprint } : {}),
+        ...(proofToken ? { 'X-Security-Proof': proofToken } : {}),
+      },
       singleUseAuthorization: intent === 'bind',
       signal,
       skipBusinessError: true,
@@ -225,7 +231,10 @@ export async function createOAuthFlow(
 
 // WeChat login by authorization code
 export async function wechatLoginByCode(code: string): Promise<ApiResponse> {
-  const res = await api.get('/api/oauth/wechat', { params: { code } })
+  const res = await api.get('/api/oauth/wechat', {
+    params: { code },
+    headers: { 'X-Device-Fingerprint': await getDeviceFingerprint() },
+  })
   return res.data
 }
 
@@ -250,6 +259,7 @@ export async function telegramLogin(
 export async function register(payload: RegisterPayload): Promise<ApiResponse> {
   const res = await api.post(`/api/user/register`, payload, {
     params: { turnstile: payload.turnstile ?? '' },
+    headers: { 'X-Device-Fingerprint': await getDeviceFingerprint() },
   })
   return res.data
 }

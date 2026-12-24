@@ -16,12 +16,12 @@ it('uses an 18px square aligned with text and 8px corners before and after selec
     'size-4.5',
     'inline-flex',
     'align-middle',
-    'rounded-[8px]'
+    'rounded-md'
   )
   expect(checkbox).not.toHaveClass('rounded-full')
   await user.click(checkbox)
   expect(checkbox).toBeChecked()
-  expect(checkbox).toHaveClass('size-4.5', 'align-middle', 'rounded-[8px]')
+  expect(checkbox).toHaveClass('size-4.5', 'align-middle', 'rounded-md')
   await user.keyboard(' ')
   expect(checkbox).not.toBeChecked()
 })
@@ -35,9 +35,9 @@ it('keeps partial and disabled selections at an 8px corner radius', () => {
   )
   const partial = screen.getByRole('checkbox', { name: 'Select all' })
   expect(partial).toHaveAttribute('aria-checked', 'mixed')
-  expect(partial).toHaveClass('rounded-[8px]')
+  expect(partial).toHaveClass('rounded-md')
   const disabled = screen.getByRole('checkbox', { name: 'Unavailable row' })
   expect(disabled).toHaveAttribute('aria-disabled', 'true')
   expect(disabled).toBeChecked()
-  expect(disabled).toHaveClass('rounded-[8px]')
+  expect(disabled).toHaveClass('rounded-md')
 })

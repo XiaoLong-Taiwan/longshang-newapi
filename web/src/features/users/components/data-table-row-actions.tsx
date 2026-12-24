@@ -61,33 +61,20 @@ import {
 import { getUserActionMessage } from '../lib'
 import type { User } from '../types'
 import { UserBindingDialog } from './dialogs/user-binding-dialog'
+import { UserTokensDialog } from './user-tokens-dialog'
 import { useUsers } from './users-provider'
 
-const MANAGE_ACTION_TITLES: Record<AdminUserManageAction, string> = {
-  disable: 'Verify to disable user',
-  enable: 'Verify to enable user',
-  promote: 'Verify to promote user',
-  demote: 'Verify to demote user',
-}
+type DataTableRowActionsProps = { row: Row<User> } | { user: User }
 
-interface DataTableRowActionsProps {
-  row: Row<User>
-}
-
-export function DataTableRowActions({ row }: DataTableRowActionsProps) {
+export function DataTableRowActions(props: DataTableRowActionsProps) {
   const { t } = useTranslation()
-  const user = row.original
-  const {
-    setOpen,
-    setCurrentRow,
-    triggerRefresh,
-    requestVerification,
-    verificationActive,
-  } = useUsers()
+  const user = 'user' in props ? props.user : props.row.original
+  const { setOpen, setCurrentRow, triggerRefresh } = useUsers()
   const [resetPasskeyOpen, setResetPasskeyOpen] = useState(false)
   const [resetTwoFAOpen, setResetTwoFAOpen] = useState(false)
   const [bindingDialogOpen, setBindingDialogOpen] = useState(false)
   const [subscriptionsDialogOpen, setSubscriptionsDialogOpen] = useState(false)
+  const [tokensDialogOpen, setTokensDialogOpen] = useState(false)
 
   const handleEdit = () => {
     setCurrentRow(user)
@@ -101,17 +88,7 @@ export function DataTableRowActions({ row }: DataTableRowActionsProps) {
 
   const handleManage = async (action: AdminUserManageAction) => {
     try {
-      const proof = await requestVerification({
-        scope: 'admin.user.manage',
-        context: { user_id: user.id, action },
-        title: t(MANAGE_ACTION_TITLES[action]),
-        description: t(
-          'Confirm your identity before changing the account {{username}}.',
-          { username: user.username }
-        ),
-      })
-      if (!proof) return
-      const result = await manageUser(user.id, action, proof.proof_token)
+      const result = await manageUser(user.id, action)
       if (result.success) {
         toast.success(t(getUserActionMessage(action)))
         triggerRefresh()
@@ -128,17 +105,7 @@ export function DataTableRowActions({ row }: DataTableRowActionsProps) {
 
   const handleResetPasskey = async () => {
     try {
-      const proof = await requestVerification({
-        scope: 'admin.user.passkey.reset',
-        context: { user_id: user.id },
-        title: t('Verify to reset Passkey'),
-        description: t(
-          'Confirm your identity before changing the account {{username}}.',
-          { username: user.username }
-        ),
-      })
-      if (!proof) return
-      const result = await resetUserPasskey(user.id, proof.proof_token)
+      const result = await resetUserPasskey(user.id)
       if (result.success) {
         toast.success(t('Passkey reset successfully'))
         triggerRefresh()
@@ -157,17 +124,7 @@ export function DataTableRowActions({ row }: DataTableRowActionsProps) {
 
   const handleResetTwoFA = async () => {
     try {
-      const proof = await requestVerification({
-        scope: 'admin.user.2fa.disable',
-        context: { user_id: user.id },
-        title: t('Verify to reset 2FA'),
-        description: t(
-          'Confirm your identity before changing the account {{username}}.',
-          { username: user.username }
-        ),
-      })
-      if (!proof) return
-      const result = await resetUserTwoFA(user.id, proof.proof_token)
+      const result = await resetUserTwoFA(user.id)
       if (result.success) {
         toast.success(t('Two-factor authentication reset'))
         triggerRefresh()
@@ -214,6 +171,12 @@ export function DataTableRowActions({ row }: DataTableRowActionsProps) {
         ariaLabel={t('Open menu')}
         contentClassName='w-48'
       >
+        <DropdownMenuItem onClick={() => setTokensDialogOpen(true)}>
+          {t('Manage API keys')}
+          <DropdownMenuShortcut>
+            <KeyRound size={16} />
+          </DropdownMenuShortcut>
+        </DropdownMenuItem>
         {isDisabled ? (
           <DropdownMenuItem onClick={() => handleManage('enable')}>
             {t('Enable')}
@@ -318,7 +281,7 @@ export function DataTableRowActions({ row }: DataTableRowActionsProps) {
       </DataTableRowActionMenu>
 
       <ConfirmDialog
-        open={resetPasskeyOpen && !verificationActive}
+        open={resetPasskeyOpen}
         onOpenChange={setResetPasskeyOpen}
         title={t('Reset Passkey')}
         desc={t(
@@ -330,7 +293,7 @@ export function DataTableRowActions({ row }: DataTableRowActionsProps) {
       />
 
       <ConfirmDialog
-        open={resetTwoFAOpen && !verificationActive}
+        open={resetTwoFAOpen}
         onOpenChange={setResetTwoFAOpen}
         title={t('Reset Two-Factor Authentication')}
         desc={t(
@@ -346,6 +309,11 @@ export function DataTableRowActions({ row }: DataTableRowActionsProps) {
         onOpenChange={setBindingDialogOpen}
         userId={user.id}
         onUnbindSuccess={triggerRefresh}
+      />
+      <UserTokensDialog
+        open={tokensDialogOpen}
+        onOpenChange={setTokensDialogOpen}
+        user={user}
       />
 
       <UserSubscriptionsDialog

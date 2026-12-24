@@ -21,9 +21,9 @@ it.each(['default', 'sm'] as const)(
     const thumb = control.querySelector('[data-slot=switch-thumb]')
 
     expect(control).not.toBeChecked()
-    expect(control).toHaveClass('rounded-[8px]')
+    expect(control).toHaveClass('rounded-md')
     expect(control).not.toHaveClass('rounded-full')
-    expect(thumb).toHaveClass('rounded-[8px]')
+    expect(thumb).toHaveClass('rounded-md')
     expect(control).toHaveClass(
       'data-[size=default]:h-6',
       'data-[size=default]:w-11',
@@ -40,7 +40,7 @@ it.each(['default', 'sm'] as const)(
     await user.click(control)
 
     expect(control).toBeChecked()
-    expect(control).toHaveClass('rounded-[8px]')
-    expect(thumb).toHaveClass('rounded-[8px]')
+    expect(control).toHaveClass('rounded-md')
+    expect(thumb).toHaveClass('rounded-md')
   }
 )

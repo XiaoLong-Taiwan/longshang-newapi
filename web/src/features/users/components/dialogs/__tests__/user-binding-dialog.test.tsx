@@ -92,12 +92,6 @@ const verificationMethods = {
   },
 }
 
-// Every unbind is gated by the shared step-up ceremony mounted in UsersProvider.
-async function completeUnbindVerification() {
-  const code = await screen.findByLabelText('Authenticator code or backup code')
-  fireEvent.change(code, { target: { value: '123456' } })
-  fireEvent.click(screen.getByRole('button', { name: 'Verify' }))
-}
 const originalGetAnimations = Object.getOwnPropertyDescriptor(
   HTMLElement.prototype,
   'getAnimations'
@@ -227,7 +221,6 @@ describe('UserBindingDialog built-in bindings', () => {
     for (const [provider, bindingType] of expectedBindings) {
       fireEvent.click(findUnbindButton(provider))
       fireEvent.click(screen.getByRole('button', { name: 'Confirm Unbind' }))
-      await completeUnbindVerification()
       await waitFor(() => {
         expect(deletedUrls.at(-1)).toBe(`/api/user/7/bindings/${bindingType}`)
       })

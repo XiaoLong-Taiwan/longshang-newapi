@@ -79,10 +79,10 @@ it('keeps the select trigger, popup and options on theme corners during keyboard
   )
 
   const trigger = screen.getByRole('combobox', { name: 'Language' })
-  expect(trigger).toHaveClass('rounded-lg')
+  expect(trigger).toHaveClass('rounded-md')
   await user.click(trigger)
   const list = screen.getByRole('listbox')
-  expect(list.closest('[data-slot=select-content]')).toHaveClass('rounded-lg')
+  expect(list.closest('[data-slot=select-content]')).toHaveClass('rounded-md')
   for (const option of within(list).getAllByRole('option')) {
     expect(option).toHaveClass('rounded-md')
   }

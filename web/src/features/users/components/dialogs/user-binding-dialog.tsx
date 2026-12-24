@@ -28,7 +28,7 @@ import {
   Eye,
   EyeOff,
 } from 'lucide-react'
-import { useState, useEffect, useCallback, useMemo } from 'react'
+import { useState, useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
@@ -46,7 +46,7 @@ import {
   TooltipTrigger,
 } from '@/components/ui/tooltip'
 import { handleServerError } from '@/lib/handle-server-error'
-import { indexCustomOAuthBindings, type CustomOAuthBinding } from '@/lib/oauth'
+import { indexCustomOAuthBindings } from '@/lib/oauth'
 import { AuthOperationError } from '@/lib/secure-verification'
 import { requireServerSuccess } from '@/lib/server-error-message'
 import { statusQueryOptions } from '@/lib/status-query'
@@ -57,8 +57,6 @@ import {
   adminClearUserBinding,
   adminUnbindCustomOAuth,
 } from '../../api'
-import type { User } from '../../types'
-import { useUsers } from '../users-provider'
 
 interface Props {
   open: boolean
@@ -166,10 +164,6 @@ function CustomProviderIcon(props: { iconUrl?: string }) {
 
 export function UserBindingDialog(props: Props) {
   const { t } = useTranslation()
-  const { requestVerification, verificationActive } = useUsers()
-  const [user, setUser] = useState<User | null>(null)
-  const [oauthBindings, setOauthBindings] = useState<CustomOAuthBinding[]>([])
-  const [loading, setLoading] = useState(false)
   const [showBoundOnly, setShowBoundOnly] = useState(true)
   const [unbindTarget, setUnbindTarget] = useState<BindingItem | null>(null)
   const [unbinding, setUnbinding] = useState(false)
@@ -178,40 +172,23 @@ export function UserBindingDialog(props: Props) {
     enabled: props.open && !!props.userId,
   })
 
-  const fetchData = useCallback(async () => {
-    if (!props.userId) return
-    setLoading(true)
-    try {
+  const bindingsQuery = useQuery({
+    queryKey: ['managed-user-bindings', props.userId],
+    queryFn: async () => {
       const [userRes, oauthRes] = await Promise.all([
-        getUser(props.userId),
-        getUserOAuthBindings(props.userId).catch(() => ({
-          success: false,
-          data: [],
-        })),
+        getUser(props.userId ?? 0),
+        getUserOAuthBindings(props.userId ?? 0),
       ])
-      requireServerSuccess(userRes)
-      if (userRes.success && userRes.data) {
-        setUser(userRes.data)
+      return {
+        user: requireServerSuccess(userRes).data ?? null,
+        oauthBindings: requireServerSuccess(oauthRes).data ?? [],
       }
-      if (oauthRes.success && oauthRes.data) {
-        setOauthBindings(oauthRes.data)
-      }
-    } catch (error) {
-      handleServerError(error, t('Failed to load'))
-    } finally {
-      setLoading(false)
-    }
-  }, [props.userId, t])
-
-  useEffect(() => {
-    if (props.open && props.userId) {
-      setShowBoundOnly(true)
-      fetchData()
-    } else {
-      setUser(null)
-      setOauthBindings([])
-    }
-  }, [props.open, props.userId, fetchData])
+    },
+    enabled: props.open && Boolean(props.userId),
+  })
+  const user = bindingsQuery.data?.user
+  const oauthBindings = bindingsQuery.data?.oauthBindings
+  const loading = bindingsQuery.isPending
 
   const allBindings = useMemo<BindingItem[]>(() => {
     const items: BindingItem[] = []
@@ -236,7 +213,7 @@ export function UserBindingDialog(props: Props) {
       })
     }
 
-    const oauthBindingMap = indexCustomOAuthBindings(oauthBindings)
+    const oauthBindingMap = indexCustomOAuthBindings(oauthBindings ?? [])
 
     const customProviders = status?.custom_oauth_providers || []
     const seenProviderIds = new Set<number>()
@@ -256,7 +233,7 @@ export function UserBindingDialog(props: Props) {
       })
     }
 
-    for (const binding of oauthBindings) {
+    for (const binding of oauthBindings ?? []) {
       if (!seenProviderIds.has(binding.provider_id)) {
         items.push({
           key: `oauth_${binding.provider_id}`,
@@ -285,43 +262,17 @@ export function UserBindingDialog(props: Props) {
     setUnbinding(true)
     try {
       const userId = props.userId
-      const verification = {
-        scope: 'admin.user.binding.clear',
-        title: t('Verify to unbind account'),
-        description: t(
-          'Confirm your identity before unbinding {{provider}} from this user.',
-          { provider: unbindTarget.label }
-        ),
-      } as const
       let res
       if (unbindTarget.type === 'builtin') {
-        const proof = await requestVerification({
-          ...verification,
-          context: { user_id: userId, binding_type: unbindTarget.key },
-        })
-        if (!proof) return
-        res = await adminClearUserBinding(
-          userId,
-          unbindTarget.key,
-          proof.proof_token
-        )
+        res = await adminClearUserBinding(userId, unbindTarget.key)
       } else if (unbindTarget.providerId) {
-        const proof = await requestVerification({
-          ...verification,
-          context: { user_id: userId, provider_id: unbindTarget.providerId },
-        })
-        if (!proof) return
-        res = await adminUnbindCustomOAuth(
-          userId,
-          unbindTarget.providerId,
-          proof.proof_token
-        )
+        res = await adminUnbindCustomOAuth(userId, unbindTarget.providerId)
       }
       if (res?.success) {
         toast.success(
           t('Unbound {{provider}}', { provider: unbindTarget.label })
         )
-        await fetchData()
+        await bindingsQuery.refetch()
         props.onUnbindSuccess?.()
       } else {
         handleServerError(res, t('Unbind failed'))
@@ -457,7 +408,7 @@ export function UserBindingDialog(props: Props) {
       </Dialog>
 
       <ConfirmDialog
-        open={!!unbindTarget && !verificationActive}
+        open={!!unbindTarget}
         onOpenChange={(open) => !open && setUnbindTarget(null)}
         title={t('Confirm Unbind')}
         desc={t(

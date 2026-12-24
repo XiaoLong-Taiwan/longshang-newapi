@@ -87,10 +87,22 @@ func WeChatAuth(c *gin.Context) {
 			user.Role = common.RoleCommonUser
 			user.Status = common.UserStatusEnabled
 
-			if err := user.Insert(0); err != nil {
+			pairHash, err := registrationPairHash(c)
+			if err != nil {
 				common.ApiError(c, err)
 				return
 			}
+			err = model.WithRegistrationLimit(pairHash, func(tx *gorm.DB) error {
+				return user.InsertWithTx(tx, 0)
+			})
+			if err != nil {
+				if writeRegistrationLimitError(c, err) {
+					return
+				}
+				common.ApiError(c, err)
+				return
+			}
+			user.FinishInsert(0)
 		} else {
 			common.ApiErrorT(c, "New user registration has been disabled by administrator")
 			return

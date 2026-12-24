@@ -141,10 +141,21 @@ func writeAccountStatusError(c *gin.Context, status int, key string) {
 	common.ApiErrorStatus(c, status, common.NewMessage(key))
 }
 
-// requireAdminUserProof consumes the step-up proof for an administrative user
-// operation after the caller has already authorized the operator against the
-// managed user. context is one of the service.AdminUser*Context structs.
+// requireAdminUserProof authorizes administrative account changes against the
+// live session. Callers also check the operator's role and the target account.
 func requireAdminUserProof(c *gin.Context, scope string, context any) *model.AuthFlowAuthorization {
+	if c.GetHeader("X-Security-Proof") == "" {
+		identity, ok := middleware.GetSessionAuthIdentity(c)
+		if !ok || c.GetInt("role") < common.RoleAdminUser {
+			writeAccountStatusError(c, http.StatusUnauthorized, "Unauthorized, not logged in and no access token provided")
+			return nil
+		}
+		if _, _, err := service.ValidateLoginSession(identity); err != nil {
+			writeSecurityOperationError(c, err)
+			return nil
+		}
+		return &model.AuthFlowAuthorization{AuthSessionIdentity: identity, Scope: scope, Method: "session"}
+	}
 	payload, err := common.Marshal(context)
 	if err != nil {
 		_ = c.Error(err)

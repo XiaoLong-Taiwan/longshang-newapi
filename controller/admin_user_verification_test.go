@@ -50,7 +50,7 @@ func adminUserRequest(method, path, body, proof string, identity service.AuthIde
 	return response
 }
 
-func TestAdminUserRiskOperationsRequireProofBeforeMutation(t *testing.T) {
+func TestAdminUserRiskOperationsRejectInactiveSessionBeforeMutation(t *testing.T) {
 	for _, test := range []struct {
 		name, method, path string
 		body               func(target *model.User) string
@@ -176,11 +176,12 @@ func TestAdminUserRiskOperationsRequireProofBeforeMutation(t *testing.T) {
 			if test.params != nil {
 				params = test.params(target)
 			}
+			identity.SessionVersion++
 			response := adminUserRequest(test.method, test.path, body, "", identity, common.RoleRootUser, params, test.handler)
 			var result securityEnrollmentResponse
 			require.NoError(t, common.Unmarshal(response.Body.Bytes(), &result))
-			assert.Equal(t, http.StatusForbidden, response.Code)
-			assert.Equal(t, "SECURITY_PROOF_REQUIRED", result.Code)
+			assert.False(t, result.Success)
+			assert.GreaterOrEqual(t, response.Code, http.StatusBadRequest)
 			test.unchanged(t, target)
 			var flows int64
 			require.NoError(t, model.DB.Model(&model.AuthFlow{}).Count(&flows).Error)

@@ -23,6 +23,7 @@ import userEvent from '@testing-library/user-event'
 import { useEffect } from 'react'
 import { afterEach, expect, it, vi } from 'vitest'
 
+import { UserInfoDialog } from '@/features/usage-logs/components/dialogs/user-info-dialog'
 import { api } from '@/lib/api'
 
 import type { User } from '../../types'
@@ -40,36 +41,6 @@ const target: User = {
   used_quota: 0,
   request_count: 0,
   group: 'default',
-}
-
-function mockVerification(scope: string, proofToken: string) {
-  vi.spyOn(api, 'get').mockImplementation(async (url) => {
-    if (url === '/api/verify/methods') {
-      return {
-        data: {
-          success: true,
-          data: {
-            scope,
-            methods: [{ method: '2fa', available: true }],
-            oauth_providers: [],
-            password_encryption_enabled: false,
-          },
-        },
-      }
-    }
-    return { data: { success: true, data: [] } }
-  })
-  return {
-    data: {
-      success: true,
-      data: {
-        proof_token: proofToken,
-        method: '2fa',
-        scope,
-        expires_at: Math.floor(Date.now() / 1000) + 60,
-      },
-    },
-  }
 }
 
 function OpenDeleteDialog() {
@@ -94,22 +65,32 @@ function renderInProvider(children: React.ReactNode) {
   )
 }
 
-async function completeTwoFactorVerification() {
-  await userEvent.type(
-    await screen.findByLabelText('Authenticator code or backup code'),
-    '123456'
-  )
-  await userEvent.click(screen.getByRole('button', { name: 'Verify' }))
-}
-
 afterEach(() => {
   cleanup()
   vi.restoreAllMocks()
 })
 
-it('deleting a user sends the request only with a single-use proof for that user', async () => {
-  const proof = mockVerification('admin.user.delete', 'delete-proof')
-  const post = vi.spyOn(api, 'post').mockResolvedValue(proof)
+it('opens API key management from the log user information dialog', async () => {
+  vi.spyOn(api, 'get').mockImplementation(async (url) => ({
+    data: {
+      success: true,
+      data: String(url).includes('/tokens') ? { items: [], total: 0 } : target,
+    },
+  }))
+  renderInProvider(
+    <UserInfoDialog userId={target.id} open onOpenChange={() => undefined} />
+  )
+  await screen.findByText(target.username)
+  await userEvent.click(screen.getByRole('button', { name: 'Open menu' }))
+  await userEvent.click(
+    await screen.findByRole('menuitem', { name: 'Manage API keys' })
+  )
+  await screen.findByRole('dialog', { name: 'Manage API keys' })
+  expect(await screen.findByText('No API keys found')).toBeVisible()
+})
+
+it('deleting a user sends the confirmed action with the active session', async () => {
+  const post = vi.spyOn(api, 'post')
   const del = vi
     .spyOn(api, 'delete')
     .mockResolvedValue({ data: { success: true } })
@@ -120,31 +101,11 @@ it('deleting a user sends the request only with a single-use proof for that user
     </>
   )
   await userEvent.click(await screen.findByRole('button', { name: 'Delete' }))
-  await screen.findByLabelText('Authenticator code or backup code')
-  expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
-  expect(del).not.toHaveBeenCalled()
-  await completeTwoFactorVerification()
-  await waitFor(() =>
-    expect(del).toHaveBeenCalledWith(
-      '/api/user/2/',
-      expect.objectContaining({
-        headers: { 'X-Security-Proof': 'delete-proof' },
-        singleUseAuthorization: true,
-      })
-    )
-  )
-  expect(post).toHaveBeenCalledWith(
-    '/api/verify',
-    expect.objectContaining({
-      scope: 'admin.user.delete',
-      context: { user_id: 2 },
-    }),
-    expect.anything()
-  )
+  await waitFor(() => expect(del).toHaveBeenCalledWith('/api/user/2/', {}))
+  expect(post).not.toHaveBeenCalled()
 })
 
-it('cancelling verification leaves the user untouched and returns to the confirmation', async () => {
-  mockVerification('admin.user.delete', 'delete-proof')
+it('cancelling deletion leaves the user untouched', async () => {
   const del = vi.spyOn(api, 'delete')
   renderInProvider(
     <>
@@ -152,20 +113,14 @@ it('cancelling verification leaves the user untouched and returns to the confirm
       <UsersDeleteDialog />
     </>
   )
-  await userEvent.click(await screen.findByRole('button', { name: 'Delete' }))
-  await screen.findByLabelText('Authenticator code or backup code')
-  await userEvent.keyboard('{Escape}')
-  await screen.findByRole('alertdialog')
+  await userEvent.click(await screen.findByRole('button', { name: 'Cancel' }))
   expect(del).not.toHaveBeenCalled()
 })
 
-it('disabling a user from the row menu binds the proof to the user and action', async () => {
-  const proof = mockVerification('admin.user.manage', 'manage-proof')
-  const post = vi.spyOn(api, 'post').mockImplementation(async (url) => {
-    if (url === '/api/verify') return proof
-    if (url === '/api/user/manage') return { data: { success: true } }
-    throw new Error(`Unexpected POST ${url}`)
-  })
+it('disabling a user sends the selected user and action with the active session', async () => {
+  const post = vi
+    .spyOn(api, 'post')
+    .mockResolvedValue({ data: { success: true } })
   renderInProvider(
     <DataTableRowActions row={{ original: target } as Row<User>} />
   )
@@ -173,28 +128,12 @@ it('disabling a user from the row menu binds the proof to the user and action', 
   await userEvent.click(
     await screen.findByRole('menuitem', { name: 'Disable' })
   )
-  expect(post).not.toHaveBeenCalledWith(
-    '/api/user/manage',
-    expect.anything(),
-    expect.anything()
-  )
-  await completeTwoFactorVerification()
   await waitFor(() =>
     expect(post).toHaveBeenCalledWith(
       '/api/user/manage',
       { id: 2, action: 'disable' },
-      expect.objectContaining({
-        headers: { 'X-Security-Proof': 'manage-proof' },
-        singleUseAuthorization: true,
-      })
+      {}
     )
   )
-  expect(post).toHaveBeenCalledWith(
-    '/api/verify',
-    expect.objectContaining({
-      scope: 'admin.user.manage',
-      context: { user_id: 2, action: 'disable' },
-    }),
-    expect.anything()
-  )
+  expect(post).toHaveBeenCalledTimes(1)
 })

@@ -122,7 +122,7 @@ afterEach(() => {
 })
 
 it.each([undefined, true])(
-  'root can save an audit grant or revocation after step-up verification (previous=%s)',
+  'root can save an audit grant or revocation with the active administrator session (previous=%s)',
   async (allowed) => {
     const put = vi
       .spyOn(api, 'put')
@@ -147,13 +147,6 @@ it.each([undefined, true])(
     expect(toggle).toHaveAccessibleDescription(description)
     await userEvent.click(toggle)
     await userEvent.click(screen.getByRole('button', { name: 'Save changes' }))
-    // The permission matrix changed, so the save waits for verification.
-    expect(put).not.toHaveBeenCalled()
-    await userEvent.type(
-      await screen.findByLabelText('Authenticator code or backup code'),
-      '123456'
-    )
-    await userEvent.click(screen.getByRole('button', { name: 'Verify' }))
     await waitFor(() =>
       expect(put).toHaveBeenCalledWith(
         '/api/user/',
@@ -161,10 +154,7 @@ it.each([undefined, true])(
           id: 2,
           admin_permissions: { audit: { read: !allowed } },
         }),
-        expect.objectContaining({
-          headers: { 'X-Security-Proof': 'update-proof' },
-          singleUseAuthorization: true,
-        })
+        {}
       )
     )
   }

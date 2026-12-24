@@ -21,6 +21,20 @@ func SecureVerificationRequired() gin.HandlerFunc {
 			c.AbortWithStatusJSON(http.StatusBadRequest, gin.H{"success": false, "code": "SECURITY_CONTEXT_INVALID", "message": service.ErrVerificationContextInvalid.Error()})
 			return
 		}
+		if c.GetHeader("X-Security-Proof") == "" {
+			identity, ok := GetSessionAuthIdentity(c)
+			if !ok || c.GetInt("role") != common.RoleRootUser {
+				securityProofError(c, "AUTH_SESSION_REQUIRED", "Unauthorized, insufficient privileges")
+				return
+			}
+			if _, _, err := service.ValidateLoginSession(identity); err != nil {
+				securityProofError(c, "AUTH_SESSION_REQUIRED", "Security verification is no longer valid. Please verify again.")
+				return
+			}
+			c.Set("secure_verified", true)
+			c.Next()
+			return
+		}
 		context, err := common.Marshal(service.ChannelKeyReadContext{ChannelID: channelID})
 		if err != nil {
 			c.AbortWithStatus(http.StatusInternalServerError)

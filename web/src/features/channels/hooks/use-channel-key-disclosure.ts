@@ -34,17 +34,21 @@ export function useChannelKeyDisclosure(
   const { t } = useTranslation()
   const verification = useSecureVerification()
   const cancelVerification = verification.cancel
-  const requestVerification = verification.requestVerification
   const [disclosedKey, setDisclosedKey] = useState<{
     channelId: number
     key: string
   } | null>(null)
   const [isChannelKeyLoading, setIsChannelKeyLoading] = useState(false)
   const operation = useRef<AbortController | null>(null)
+  const [selection, setSelection] = useState({ open, channelId })
 
-  useEffect(() => {
+  if (selection.open !== open || selection.channelId !== channelId) {
+    setSelection({ open, channelId })
     setDisclosedKey(null)
     setIsChannelKeyLoading(false)
+  }
+
+  useEffect(() => {
     return () => {
       operation.current?.abort()
       operation.current = null
@@ -57,21 +61,8 @@ export function useChannelKeyDisclosure(
     const current = new AbortController()
     operation.current = current
     try {
-      const proof = await requestVerification({
-        scope: 'channel.key.read',
-        context: { channel_id: channelId },
-        title: t('Verify to view channel key'),
-        description: t(
-          'Use Passkey or 2FA to confirm your identity before revealing this channel key.'
-        ),
-      })
-      if (!proof || operation.current !== current) return
       setIsChannelKeyLoading(true)
-      const res = await getChannelKey(
-        channelId,
-        proof.proof_token,
-        current.signal
-      )
+      const res = await getChannelKey(channelId, undefined, current.signal)
       if (operation.current !== current) return
       if (!res.success) {
         throw createServerError(res, t('Failed to fetch channel key'))
@@ -88,7 +79,7 @@ export function useChannelKeyDisclosure(
         setIsChannelKeyLoading(false)
       }
     }
-  }, [channelId, open, requestVerification, t])
+  }, [channelId, open, t])
 
   const channelKey =
     open && disclosedKey?.channelId === channelId ? disclosedKey.key : null

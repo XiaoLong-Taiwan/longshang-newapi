@@ -33,12 +33,13 @@ type oauthStateRequest struct {
 }
 
 type oauthFlowPayload struct {
-	AffiliateCode   string                         `json:"affiliate_code,omitempty"`
-	Verification    *service.OAuthVerificationFlow `json:"verification,omitempty"`
-	Telegram        *oauth.TelegramOAuthFlow       `json:"telegram,omitempty"`
-	Google          *oauth.GoogleOAuthFlow         `json:"google,omitempty"`
-	SessionIdentity *service.AuthIdentity          `json:"session_identity,omitempty"`
-	Authorization   *model.AuthFlowAuthorization   `json:"authorization,omitempty"`
+	RegistrationPairHash string                         `json:"registration_pair_hash,omitempty"`
+	AffiliateCode        string                         `json:"affiliate_code,omitempty"`
+	Verification         *service.OAuthVerificationFlow `json:"verification,omitempty"`
+	Telegram             *oauth.TelegramOAuthFlow       `json:"telegram,omitempty"`
+	Google               *oauth.GoogleOAuthFlow         `json:"google,omitempty"`
+	SessionIdentity      *service.AuthIdentity          `json:"session_identity,omitempty"`
+	Authorization        *model.AuthFlowAuthorization   `json:"authorization,omitempty"`
 }
 
 // providerParams returns the params of messages that name the OAuth provider.
@@ -67,6 +68,14 @@ func GenerateOAuthCode(c *gin.Context) {
 	userID := 0
 	sessionID := ""
 	flowPayload := oauthFlowPayload{AffiliateCode: request.Aff}
+	if request.Intent == model.AuthFlowIntentLogin {
+		pairHash, err := registrationPairHash(c)
+		if err != nil {
+			common.ApiError(c, err)
+			return
+		}
+		flowPayload.RegistrationPairHash = pairHash
+	}
 	bindingStarted := false
 	if request.Provider == "google" {
 		googleFlow, err := oauth.NewGoogleOAuthFlow()
@@ -344,8 +353,12 @@ func handleOAuthLogin(c *gin.Context, provider oauth.Provider, oauthUser *oauth.
 		writeSecurityOperationError(c, err)
 		return
 	}
+	c.Set("registration_pair_hash", payload.RegistrationPairHash)
 	user, migration, err := findOrCreateOAuthUser(c, provider, oauthUser, token, payload.AffiliateCode)
 	if err != nil {
+		if writeRegistrationLimitError(c, err) {
+			return
+		}
 		if errors.Is(err, model.ErrEmailAlreadyTaken) {
 			common.ApiErrorT(c, "Email address is already in use")
 			return
@@ -554,11 +567,19 @@ func findOrCreateOAuthUser(c *gin.Context, provider oauth.Provider, oauthUser *o
 		inviterId, _ = model.GetUserIdByAffCode(affiliateCode)
 	}
 	user.InviterId = inviterId
+	pairHash := c.GetString("registration_pair_hash")
+	if pairHash == "" {
+		var err error
+		pairHash, err = registrationPairHash(c)
+		if err != nil {
+			return nil, nil, err
+		}
+	}
 
 	// Use transaction to ensure user creation and OAuth binding are atomic
 	if genericProvider, ok := provider.(*oauth.GenericOAuthProvider); ok {
 		// Custom provider: create user and binding in a transaction
-		err := model.DB.Transaction(func(tx *gorm.DB) error {
+		err := model.WithRegistrationLimit(pairHash, func(tx *gorm.DB) error {
 			// Create user
 			if err := user.InsertWithTx(tx, inviterId); err != nil {
 				return err
@@ -584,7 +605,7 @@ func findOrCreateOAuthUser(c *gin.Context, provider oauth.Provider, oauthUser *o
 		user.FinalizeOAuthUserCreation(inviterId)
 	} else {
 		// Built-in provider: create user and update provider ID in a transaction
-		err := model.DB.Transaction(func(tx *gorm.DB) error {
+		err := model.WithRegistrationLimit(pairHash, func(tx *gorm.DB) error {
 			// Create user
 			if err := user.InsertWithTx(tx, inviterId); err != nil {
 				return err
