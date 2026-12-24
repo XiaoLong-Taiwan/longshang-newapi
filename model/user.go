@@ -86,6 +86,8 @@ type User struct {
 	DisplayName          string                     `json:"display_name" gorm:"index" validate:"max=20"`
 	Role                 int                        `json:"role" gorm:"type:int;default:1"`   // admin, common
 	Status               int                        `json:"status" gorm:"type:int;default:1"` // enabled, disabled
+	StatusReason         string                     `json:"status_reason,omitempty" gorm:"type:varchar(500)"`
+	StatusAt             int64                      `json:"status_at,omitempty" gorm:"type:bigint"`
 	Email                string                     `json:"email" gorm:"index" validate:"max=50"`
 	GitHubId             string                     `json:"github_id" gorm:"column:github_id;index"`
 	DiscordId            string                     `json:"discord_id" gorm:"column:discord_id;index"`
@@ -118,16 +120,18 @@ type User struct {
 
 func (user *User) ToBaseUser() *UserBase {
 	cache := &UserBase{
-		Id:          user.Id,
-		Group:       user.Group,
-		Quota:       user.Quota,
-		Status:      user.Status,
-		Role:        user.Role,
-		Username:    user.Username,
-		Setting:     user.Setting,
-		Email:       user.Email,
-		AuthVersion: user.AuthVersion,
-		CacheSchema: userCacheSchemaVersion,
+		Id:           user.Id,
+		Group:        user.Group,
+		Quota:        user.Quota,
+		Status:       user.Status,
+		StatusReason: user.StatusReason,
+		StatusAt:     user.StatusAt,
+		Role:         user.Role,
+		Username:     user.Username,
+		Setting:      user.Setting,
+		Email:        user.Email,
+		AuthVersion:  user.AuthVersion,
+		CacheSchema:  userCacheSchemaVersion,
 	}
 	return cache
 }
@@ -533,6 +537,7 @@ func GetSelfUserById(id int) (*User, error) {
 	}
 	err := DB.Model(&User{}).Select([]string{
 		"id", "username", "display_name", "role", "status", "email",
+		"created_at", "status_reason", "status_at",
 		"github_id", "discord_id", "oidc_id", "google_id", "wechat_id", "telegram_id",
 		"group", "quota", "used_quota", "request_count", "aff_code", "aff_count",
 		"aff_quota", "aff_history", "inviter_id", "linux_do_id", "setting",
@@ -955,12 +960,16 @@ func (user *User) Delete() (int64, error) {
 	return user.delete(nil)
 }
 
+func (user *User) DeleteWithReason(reason string) (int64, error) {
+	return user.delete(nil, strings.TrimSpace(reason))
+}
+
 func DeleteUserForSession(identity AuthSessionIdentity) (int64, error) {
 	user := User{Id: identity.UserID}
 	return user.delete(&identity)
 }
 
-func (user *User) delete(identity *AuthSessionIdentity) (int64, error) {
+func (user *User) delete(identity *AuthSessionIdentity, reasons ...string) (int64, error) {
 	if user.Id == 0 {
 		return 0, common.NewMessage("ID is empty!")
 	}
@@ -980,6 +989,16 @@ func (user *User) delete(identity *AuthSessionIdentity) (int64, error) {
 			}
 		}
 		var err error
+		if len(reasons) > 0 {
+			user.StatusReason = reasons[0]
+			user.StatusAt = common.GetTimestamp()
+			if err := tx.Model(&User{}).Where("id = ?", user.Id).Updates(map[string]any{
+				"status_reason": user.StatusReason,
+				"status_at":     user.StatusAt,
+			}).Error; err != nil {
+				return err
+			}
+		}
 		nextAuthVersion, err = IncrementUserAuthVersionWithTx(tx, user.Id)
 		if err != nil {
 			return err
@@ -1074,6 +1093,11 @@ func (user *User) ValidateAndFill() (err error) {
 	}
 	// Preserve username lookup semantics; email must identify one exact account.
 	err = DB.Where("username = ?", username).First(user).Error
+	deletedAccount := false
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		err = DB.Unscoped().Where("username = ?", username).First(user).Error
+		deletedAccount = err == nil && user.DeletedAt.Valid
+	}
 	if errors.Is(err, gorm.ErrRecordNotFound) && strings.Contains(username, "@") {
 		user.Email = username
 		err = user.FillUserByEmail()
@@ -1088,8 +1112,11 @@ func (user *User) ValidateAndFill() (err error) {
 		return ErrInvalidCredentials
 	}
 	okay := common.ValidatePasswordAndHash(password, user.Password)
-	if !okay || user.Status != common.UserStatusEnabled {
+	if !okay {
 		return ErrInvalidCredentials
+	}
+	if deletedAccount || user.Status != common.UserStatusEnabled {
+		return &UserDisabledError{Reason: user.StatusReason}
 	}
 	return nil
 }

@@ -104,11 +104,11 @@ export function DataTablePagination<TData>({
   return (
     <div
       className={cn(
-        '@container/pagination flex min-w-0 items-center justify-end overflow-clip'
+        '@container/pagination flex min-w-0 flex-wrap items-center justify-end overflow-visible'
       )}
       style={{ overflowClipMargin: 1 }}
     >
-      <div className='flex min-w-0 shrink-0 items-center gap-2 @xl/pagination:gap-3'>
+      <div className='flex min-w-0 flex-wrap items-center justify-end gap-2 @xl/pagination:gap-3'>
         <div className='flex shrink-0 items-baseline gap-1.5 text-xs font-medium whitespace-nowrap sm:text-sm'>
           <span className='text-muted-foreground/80'>{t('Total:')}</span>
           <span className='text-foreground tabular-nums'>

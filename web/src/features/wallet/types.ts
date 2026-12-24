@@ -243,6 +243,7 @@ export interface AffiliateTransferRequest {
 export interface UserWalletData {
   /** User ID */
   id: number
+  created_at?: number
   /** Username */
   username: string
   /** Current quota balance */

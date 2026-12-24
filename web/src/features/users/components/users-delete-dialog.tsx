@@ -21,6 +21,7 @@ import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
 import { ConfirmDialog } from '@/components/confirm-dialog'
+import { Input } from '@/components/ui/input'
 import { handleServerError } from '@/lib/handle-server-error'
 import { AuthOperationError } from '@/lib/secure-verification'
 
@@ -33,16 +34,18 @@ export function UsersDeleteDialog(props: { onSuccess?: () => void }) {
   const { t } = useTranslation()
   const { open, setOpen, currentRow, triggerRefresh } = useUsers()
   const [isDeleting, setIsDeleting] = useState(false)
+  const [reason, setReason] = useState('')
 
   const handleDelete = async () => {
     if (!currentRow) return
 
     setIsDeleting(true)
     try {
-      const result = await deleteUser(currentRow.id)
+      const result = await deleteUser(currentRow.id, undefined, reason.trim())
       if (result.success) {
         toast.success(t(getUserActionMessage('delete')))
         setOpen(null)
+        setReason('')
         triggerRefresh()
         props.onSuccess?.()
       } else {
@@ -72,8 +75,15 @@ export function UsersDeleteDialog(props: { onSuccess?: () => void }) {
       }
       confirmText={isDeleting ? t('Deleting...') : t('Delete')}
       destructive
+      disabled={!reason.trim()}
       isLoading={isDeleting}
       handleConfirm={handleDelete}
-    />
+    >
+      <Input
+        value={reason}
+        onChange={(event) => setReason(event.target.value)}
+        placeholder={t('Reason')}
+      />
+    </ConfirmDialog>
   )
 }

@@ -2,6 +2,7 @@ package controller
 
 import (
 	"encoding/json"
+	"errors"
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
@@ -33,6 +34,11 @@ func VerifyLogin(c *gin.Context) {
 	}
 	bundle, migration, err := service.VerifyLoginCode(request.FlowToken, request.Code, c.ClientIP(), c.Request.UserAgent())
 	if err != nil {
+		var disabled *model.UserDisabledError
+		if errors.As(err, &disabled) && disabled.Reason != "" {
+			common.ApiErrorT(c, "User account is disabled: {{reason}}", map[string]any{"reason": disabled.Reason})
+			return
+		}
 		writeSecurityOperationError(c, err)
 		return
 	}
@@ -50,6 +56,11 @@ func LoginPasskeyBegin(c *gin.Context) {
 	}
 	verification, err := service.RequireLoginVerification(request.FlowToken, service.VerificationMethodPasskey)
 	if err != nil {
+		var disabled *model.UserDisabledError
+		if errors.As(err, &disabled) && disabled.Reason != "" {
+			common.ApiErrorT(c, "User account is disabled: {{reason}}", map[string]any{"reason": disabled.Reason})
+			return
+		}
 		writeSecurityOperationError(c, err)
 		return
 	}
@@ -96,6 +107,11 @@ func LoginPasskeyFinish(c *gin.Context) {
 	}
 	verification, err := service.RequireLoginVerification(request.FlowToken, service.VerificationMethodPasskey)
 	if err != nil {
+		var disabled *model.UserDisabledError
+		if errors.As(err, &disabled) && disabled.Reason != "" {
+			common.ApiErrorT(c, "User account is disabled: {{reason}}", map[string]any{"reason": disabled.Reason})
+			return
+		}
 		writeSecurityOperationError(c, err)
 		return
 	}

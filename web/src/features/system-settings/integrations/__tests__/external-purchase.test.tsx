@@ -84,3 +84,36 @@ it('configures a purchase platform with a logo, fee and enabled state', async ()
     }),
   ])
 })
+
+it('asks for confirmation before removing a purchase platform', async () => {
+  const router = createRouter({
+    routeTree: createRootRoute({ component: () => <FixtureWithPlatform /> }),
+    history: createMemoryHistory({ initialEntries: ['/'] }),
+  })
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <RouterProvider router={router} />
+    </QueryClientProvider>
+  )
+  await screen.findByRole('textbox', { name: 'Platform name' })
+  await userEvent.click(
+    screen.getByRole('button', { name: 'Delete', hidden: true })
+  )
+  expect(
+    await screen.findByRole('alertdialog', { name: 'Delete platform' })
+  ).toBeVisible()
+  await userEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+  expect(screen.getByRole('textbox', { name: 'Platform name' })).toBeVisible()
+})
+
+function FixtureWithPlatform() {
+  const [container, setContainer] = useState<HTMLDivElement | null>(null)
+  return (
+    <>
+      <div ref={setContainer} />
+      <SettingsPageProvider actionsContainer={container}>
+        <ExternalPurchaseSection value='[{"id":"shop","name":"Shop","url":"https://shop.example.com","logo":"","fee":"","enabled":true}]' />
+      </SettingsPageProvider>
+    </>
+  )
+}

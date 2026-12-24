@@ -30,7 +30,11 @@ import {
   UsersProvider,
   useUsers,
 } from '@/features/users/components/users-provider'
-import { formatQuota, formatCompactNumber } from '@/lib/format'
+import {
+  formatQuota,
+  formatCompactNumber,
+  formatTimestampToDate,
+} from '@/lib/format'
 import { requireServerSuccess } from '@/lib/server-error-message'
 
 interface UserInfoDialogProps {
@@ -97,6 +101,23 @@ function UserInfoDialogContent({
                 />
               )}
             </div>
+            {userInfo.status !== 1 && userInfo.status_reason && (
+              <div className='border-destructive/40 bg-destructive/5 rounded-md border p-3 text-sm'>
+                <p className='font-medium'>{t('Account disabled')}</p>
+                <p>{userInfo.status_reason}</p>
+                {userInfo.status_at ? (
+                  <p className='text-muted-foreground text-xs'>
+                    {formatTimestampToDate(userInfo.status_at)}
+                  </p>
+                ) : null}
+              </div>
+            )}
+            {userInfo.status === 1 && userInfo.created_at ? (
+              <InfoItem
+                label={t('Created at')}
+                value={formatTimestampToDate(userInfo.created_at)}
+              />
+            ) : null}
 
             {/* Balance Info */}
             <div className='grid grid-cols-2 gap-4'>

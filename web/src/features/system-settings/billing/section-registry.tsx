@@ -18,11 +18,9 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { parseCurrencyDisplayType } from '@/lib/currency'
 
-import { CheckinSettingsSection } from '../general/checkin-settings-section'
 import { PricingSection } from '../general/pricing-section'
 import { QuotaSettingsSection } from '../general/quota-settings-section'
 import { SocialRewardsSection } from '../general/social-rewards-section'
-import { ExternalPurchaseSection } from '../integrations/external-purchase-section'
 import { PaymentSettingsSection } from '../integrations/payment-settings-section'
 import { RatioSettingsCard } from '../models/ratio-settings-card'
 import type { BillingSettings } from '../types'
@@ -60,15 +58,13 @@ const BILLING_SECTIONS = [
     id: 'social-rewards',
     titleKey: 'Social binding rewards',
     build: (settings: BillingSettings) => (
-      <SocialRewardsSection value={settings.SocialBindingRewards ?? '{}'} />
-    ),
-  },
-  {
-    id: 'external-purchase',
-    titleKey: 'Third-party purchase platforms',
-    build: (settings: BillingSettings) => (
-      <ExternalPurchaseSection
-        value={settings.ExternalPurchasePlatforms ?? '[]'}
+      <SocialRewardsSection
+        value={settings.SocialBindingRewards ?? '{}'}
+        checkin={{
+          enabled: settings['checkin_setting.enabled'],
+          minQuota: settings['checkin_setting.min_quota'],
+          maxQuota: settings['checkin_setting.max_quota'],
+        }}
       />
     ),
   },
@@ -212,19 +208,7 @@ const BILLING_SECTIONS = [
           confirmedAt: settings['payment_setting.compliance_confirmed_at'] ?? 0,
           confirmedBy: settings['payment_setting.compliance_confirmed_by'] ?? 0,
         }}
-      />
-    ),
-  },
-  {
-    id: 'checkin',
-    titleKey: 'Check-in Rewards',
-    build: (settings: BillingSettings) => (
-      <CheckinSettingsSection
-        defaultValues={{
-          enabled: settings['checkin_setting.enabled'],
-          minQuota: settings['checkin_setting.min_quota'],
-          maxQuota: settings['checkin_setting.max_quota'],
-        }}
+        externalPurchaseValue={settings.ExternalPurchasePlatforms ?? '[]'}
       />
     ),
   },

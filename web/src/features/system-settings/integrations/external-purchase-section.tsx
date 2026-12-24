@@ -17,11 +17,14 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { zodResolver } from '@hookform/resolvers/zod'
+import { Trash2 } from 'lucide-react'
+import * as React from 'react'
 import { useId } from 'react'
 import { useFieldArray, type Resolver } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
 import { z } from 'zod'
 
+import { ConfirmDialog } from '@/components/confirm-dialog'
 import { Button } from '@/components/ui/button'
 import {
   Form,
@@ -63,10 +66,14 @@ const schema = z.object({
 })
 type Values = z.infer<typeof schema>
 
-export function ExternalPurchaseSection(props: { value: string }) {
+export function ExternalPurchaseSection(props: {
+  value: string
+  embedded?: boolean
+}) {
   const { t } = useTranslation()
   const controlID = useId()
   const update = useUpdateOption()
+  const [deletingIndex, setDeletingIndex] = React.useState<number | null>(null)
   const settings = useSettingsForm<Values>({
     resolver: zodResolver(schema) as Resolver<Values>,
     defaultValues: {
@@ -87,11 +94,14 @@ export function ExternalPurchaseSection(props: { value: string }) {
     name: 'platforms',
     keyName: 'rowID',
   })
-  return (
-    <SettingsSection title={t('Third-party purchase platforms')}>
+  const content = (
+    <>
       <FormNavigationGuard when={settings.isDirty} />
       <Form {...settings.form}>
-        <SettingsForm onSubmit={settings.handleSubmit}>
+        <SettingsForm
+          as={props.embedded ? 'div' : 'form'}
+          onSubmit={settings.handleSubmit}
+        >
           <SettingsPageFormActions
             onSave={settings.handleSubmit}
             isSaving={settings.isSubmitting}
@@ -167,10 +177,14 @@ export function ExternalPurchaseSection(props: { value: string }) {
               />
               <Button
                 type='button'
-                variant='outline'
-                onClick={() => rows.remove(index)}
+                variant='ghost'
+                size='icon-sm'
+                className='text-destructive self-end'
+                aria-label={t('Delete')}
+                title={t('Delete')}
+                onClick={() => setDeletingIndex(index)}
               >
-                {t('Delete')}
+                <Trash2 />
               </Button>
             </div>
           ))}
@@ -192,6 +206,24 @@ export function ExternalPurchaseSection(props: { value: string }) {
           </Button>
         </SettingsForm>
       </Form>
+      <ConfirmDialog
+        open={deletingIndex !== null}
+        onOpenChange={(open) => !open && setDeletingIndex(null)}
+        title={t('Delete platform')}
+        desc={t('Are you sure you want to delete this purchase platform?')}
+        confirmText={t('Delete')}
+        destructive
+        handleConfirm={() => {
+          if (deletingIndex !== null) rows.remove(deletingIndex)
+          setDeletingIndex(null)
+        }}
+      />
+    </>
+  )
+  if (props.embedded) return content
+  return (
+    <SettingsSection title={t('Third-party purchase platforms')}>
+      {content}
     </SettingsSection>
   )
 }

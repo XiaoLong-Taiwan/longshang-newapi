@@ -19,6 +19,8 @@ type UserBase struct {
 	Email          string `json:"email"`
 	Quota          int    `json:"quota"`
 	Status         int    `json:"status"`
+	StatusReason   string `json:"status_reason,omitempty"`
+	StatusAt       int64  `json:"status_at,omitempty"`
 	Role           int    `json:"role"`
 	Username       string `json:"username"`
 	Setting        string `json:"setting"`

@@ -99,6 +99,13 @@ func Login(c *gin.Context) {
 			common.ApiErrorT(c, "Database error, please contact the administrator")
 		case errors.Is(err, model.ErrUserEmptyCredentials):
 			common.ApiErrorT(c, "Invalid parameters")
+		case errors.As(err, new(*model.UserDisabledError)):
+			var disabled *model.UserDisabledError
+			if errors.As(err, &disabled) && disabled.Reason != "" {
+				common.ApiErrorT(c, "User account is disabled: {{reason}}", map[string]any{"reason": disabled.Reason})
+			} else {
+				common.ApiErrorT(c, "User has been banned")
+			}
 		default:
 			common.ApiErrorT(c, "Username or password is incorrect, or user has been banned")
 		}
@@ -532,6 +539,9 @@ func buildSelfUserData(user *model.User) map[string]any {
 		"has_password":      user.HasPassword,
 		"role":              user.Role,
 		"status":            user.Status,
+		"created_at":        user.CreatedAt,
+		"status_reason":     user.StatusReason,
+		"status_at":         user.StatusAt,
 		"email":             user.Email,
 		"github_id":         user.GitHubId,
 		"discord_id":        user.DiscordId,
@@ -976,6 +986,14 @@ func DeleteUser(c *gin.Context) {
 	if authorization == nil {
 		return
 	}
+	var request struct {
+		Reason string `json:"reason"`
+	}
+	_ = common.DecodeJson(c.Request.Body, &request)
+	if len(strings.TrimSpace(request.Reason)) > 500 {
+		common.ApiErrorT(c, "The reason is too long")
+		return
+	}
 	revokedAccessTokens, err := model.HardDeleteUserById(id)
 	if err != nil {
 		common.ApiError(c, err)
@@ -986,6 +1004,7 @@ func DeleteUser(c *gin.Context) {
 		"id":                    originUser.Id,
 		"verification_method":   authorization.Method,
 		"revoked_access_tokens": revokedAccessTokens,
+		"reason":                strings.TrimSpace(request.Reason),
 	})
 	c.JSON(http.StatusOK, gin.H{
 		"success": true,
@@ -1118,6 +1137,7 @@ type ManageRequest struct {
 	Action string `json:"action"`
 	Value  int    `json:"value"`
 	Mode   string `json:"mode"`
+	Reason string `json:"reason"`
 }
 
 // ManageUser Only admin user can do this
@@ -1150,12 +1170,20 @@ func ManageUser(c *gin.Context) {
 	switch req.Action {
 	case "disable":
 		user.Status = common.UserStatusDisabled
+		user.StatusReason = strings.TrimSpace(req.Reason)
+		if len(user.StatusReason) > 500 {
+			common.ApiErrorT(c, "The reason is too long")
+			return
+		}
+		user.StatusAt = common.GetTimestamp()
 		if user.Role == common.RoleRootUser {
 			common.ApiErrorT(c, "Cannot disable super administrator user")
 			return
 		}
 	case "enable":
 		user.Status = common.UserStatusEnabled
+		user.StatusReason = ""
+		user.StatusAt = common.GetTimestamp()
 	case "delete":
 		if user.Role == common.RoleRootUser {
 			common.ApiErrorT(c, "Cannot delete super administrator account")
@@ -1165,7 +1193,7 @@ func ManageUser(c *gin.Context) {
 		if authorization == nil {
 			return
 		}
-		revokedAccessTokens, err := user.Delete()
+		revokedAccessTokens, err := user.DeleteWithReason(req.Reason)
 		if err != nil {
 			common.ApiError(c, err)
 			return

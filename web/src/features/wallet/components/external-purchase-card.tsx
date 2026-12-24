@@ -17,8 +17,11 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { Link } from '@tanstack/react-router'
+import { useEffect, useState } from 'react'
+import { Gift } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 
+import { Dialog } from '@/components/dialog'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { formatQuota } from '@/lib/format'
@@ -86,7 +89,10 @@ export function ExternalPurchaseCard(props: { info: TopupInfo | null }) {
       {rewards.length > 0 && (
         <Card>
           <CardHeader>
-            <CardTitle>{t('Social binding rewards')}</CardTitle>
+            <CardTitle className='flex items-center gap-2'>
+              <Gift className='size-4' />
+              {t('Platform rewards')}
+            </CardTitle>
           </CardHeader>
           <CardContent className='space-y-3'>
             <p className='text-muted-foreground text-sm'>
@@ -115,5 +121,61 @@ export function ExternalPurchaseCard(props: { info: TopupInfo | null }) {
         </Card>
       )}
     </div>
+  )
+}
+
+export function PlatformRewardGuide(props: {
+  userId: number
+  createdAt?: number
+  info: TopupInfo | null
+}) {
+  const { t } = useTranslation()
+  const rewards = props.info?.social_binding_rewards ?? []
+  const hasAvailableReward = rewards.some((reward) => !reward.claimed)
+  const key = `platform-reward-guide:${props.userId}`
+  const [open, setOpen] = useState(false)
+
+  useEffect(() => {
+    if (!hasAvailableReward || !props.createdAt || !props.userId) return
+    const createdAt = props.createdAt
+    // oxlint-disable-next-line react(purity)
+    const age = Date.now() / 1000 - createdAt
+    if (age < 0 || age > 7 * 24 * 60 * 60) return
+    if (window.localStorage.getItem(key)) return
+    window.localStorage.setItem(key, 'shown')
+    // eslint-disable-next-line react/set-state-in-effect
+    setOpen(true)
+  }, [hasAvailableReward, key, props.createdAt, props.userId])
+
+  return (
+    <Dialog
+      open={open}
+      onOpenChange={setOpen}
+      title={t('Get your new-user trial credit')}
+      description={t(
+        'Bind a supported social account to claim its platform reward. Different platform rewards accumulate.'
+      )}
+      contentClassName='sm:max-w-md'
+      contentHeight='auto'
+    >
+      <div className='space-y-3'>
+        <div className='grid gap-2 sm:grid-cols-2'>
+          {rewards
+            .filter((reward) => !reward.claimed)
+            .map((reward) => (
+              <div
+                key={reward.provider}
+                className='flex justify-between rounded-md border p-3 text-sm'
+              >
+                <span>{reward.provider}</span>
+                <span>{formatQuota(reward.quota)}</span>
+              </div>
+            ))}
+        </div>
+        <Button variant='outline' render={<Link to='/security' />}>
+          {t('Manage Bindings')}
+        </Button>
+      </div>
+    </Dialog>
   )
 }

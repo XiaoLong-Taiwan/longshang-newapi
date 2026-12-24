@@ -7,6 +7,14 @@ var (
 	ErrDatabase = errors.New("database error")
 )
 
+type UserDisabledError struct {
+	Reason string
+}
+
+func (err *UserDisabledError) Error() string {
+	return "user account is disabled"
+}
+
 // User auth errors
 var (
 	ErrInvalidCredentials   = errors.New("invalid credentials")

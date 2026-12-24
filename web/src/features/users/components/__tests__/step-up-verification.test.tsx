@@ -18,7 +18,13 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { Row } from '@tanstack/react-table'
-import { cleanup, render, screen, waitFor } from '@testing-library/react'
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { useEffect } from 'react'
 import { afterEach, expect, it, vi } from 'vitest'
@@ -101,7 +107,15 @@ it('deleting a user sends the confirmed action with the active session', async (
     </>
   )
   await userEvent.click(await screen.findByRole('button', { name: 'Delete' }))
-  await waitFor(() => expect(del).toHaveBeenCalledWith('/api/user/2/', {}))
+  fireEvent.change(screen.getByPlaceholderText('Reason'), {
+    target: { value: 'policy violation' },
+  })
+  await userEvent.click(screen.getByRole('button', { name: 'Delete' }))
+  await waitFor(() =>
+    expect(del).toHaveBeenCalledWith('/api/user/2/', {
+      data: { reason: 'policy violation' },
+    })
+  )
   expect(post).not.toHaveBeenCalled()
 })
 
@@ -128,10 +142,14 @@ it('disabling a user sends the selected user and action with the active session'
   await userEvent.click(
     await screen.findByRole('menuitem', { name: 'Disable' })
   )
+  fireEvent.change(screen.getByPlaceholderText('Reason'), {
+    target: { value: 'policy violation' },
+  })
+  await userEvent.click(screen.getByRole('button', { name: 'Disable' }))
   await waitFor(() =>
     expect(post).toHaveBeenCalledWith(
       '/api/user/manage',
-      { id: 2, action: 'disable' },
+      { id: 2, action: 'disable', reason: 'policy violation' },
       {}
     )
   )

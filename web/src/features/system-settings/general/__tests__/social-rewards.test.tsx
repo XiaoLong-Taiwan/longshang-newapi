@@ -77,3 +77,38 @@ it('adds a platform and saves its configured USD reward', async () => {
     })
   )
 })
+
+it('asks for confirmation before removing a reward platform', async () => {
+  const router = createRouter({
+    routeTree: createRootRoute({ component: () => <RewardFixture /> }),
+    history: createMemoryHistory({ initialEntries: ['/'] }),
+  })
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <RouterProvider router={router} />
+    </QueryClientProvider>
+  )
+  await screen.findByRole('textbox', { name: 'Platform identifier' })
+  await userEvent.click(
+    screen.getByRole('button', { name: 'Delete', hidden: true })
+  )
+  expect(
+    await screen.findByRole('alertdialog', { name: 'Delete platform' })
+  ).toBeVisible()
+  await userEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+  expect(
+    screen.getByRole('textbox', { name: 'Platform identifier' })
+  ).toBeVisible()
+})
+
+function RewardFixture() {
+  const [container, setContainer] = useState<HTMLDivElement | null>(null)
+  return (
+    <>
+      <div ref={setContainer} />
+      <SettingsPageProvider actionsContainer={container}>
+        <SocialRewardsSection value='{"discord":"1"}' />
+      </SettingsPageProvider>
+    </>
+  )
+}

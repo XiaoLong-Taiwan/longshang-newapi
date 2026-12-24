@@ -101,7 +101,14 @@ func RequireLoginVerification(token, method string) (*LoginVerification, error) 
 	if err != nil {
 		return nil, err
 	}
-	if state.Status != common.UserStatusEnabled || state.AuthVersion != payload.AuthVersion {
+	if state.Status != common.UserStatusEnabled {
+		user, lookupErr := model.GetUserById(flow.UserId, true)
+		if lookupErr == nil && user.StatusReason != "" {
+			return nil, &model.UserDisabledError{Reason: user.StatusReason}
+		}
+		return nil, model.ErrUserSessionInactive
+	}
+	if state.AuthVersion != payload.AuthVersion {
 		return nil, model.ErrUserSessionInactive
 	}
 	if err := requireLoginVerificationMethod(state, method); err != nil {

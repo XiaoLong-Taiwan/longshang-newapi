@@ -16,6 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+/* eslint-disable react/incompatible-library */
 import {
   getCoreRowModel,
   getPaginationRowModel,
@@ -60,6 +61,12 @@ it('shows a valid empty page with navigation disabled', () => {
     screen.getByRole('button', { name: 'Go to previous page' })
   ).toBeDisabled()
   expect(screen.getByRole('button', { name: 'Go to next page' })).toBeDisabled()
+})
+it('keeps page controls visible when the result count is smaller than the selected page size', () => {
+  render(<Fixture />)
+  expect(screen.getByText('3')).toBeVisible()
+  expect(screen.getByRole('button', { name: 'Go to page 11' })).toBeVisible()
+  expect(screen.getByRole('button', { name: 'Go to next page' })).toBeEnabled()
 })
 it('keeps page size selection available in the default layout', () => {
   render(<Fixture />)

@@ -8023,6 +8023,20 @@
     "Zhipu": "智譜",
     "Zhipu GLM": "智譜GLM",
     "Zhipu V4": "智譜 V4",
-    "Zoom": "縮放"
+    "Zoom": "縮放",
+    "Platform rewards": "獎勵平台",
+    "Delete platform": "刪除平台",
+    "Are you sure you want to delete this purchase platform?": "確定要刪除此購買平台嗎？",
+    "Are you sure you want to delete this reward platform?": "確定要刪除此獎勵平台嗎？",
+    "Account disabled": "帳戶已停用",
+    "Created at": "建立時間",
+    "Disable account": "停用帳戶",
+    "Enable account": "啟用帳戶",
+    "Enter a reason. The user will see it at the next login.": "請輸入原因，使用者下次登入時會看到此原因。",
+    "Enable this user account?": "確定啟用此使用者帳戶嗎？",
+    "Get your new-user trial credit": "領取新用戶試用金",
+    "Bind a supported social account to claim its platform reward. Different platform rewards accumulate.": "綁定支援的社群帳戶即可領取該平台獎勵，不同平台獎勵可以累加。",
+    "User account is disabled: {{reason}}": "帳戶已停用，原因：{{reason}}",
+    "The reason is too long": "原因過長"
   }
 }

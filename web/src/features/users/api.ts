@@ -129,12 +129,13 @@ export async function updateUser(
 /** Administrative changes use the active dashboard session. */
 export async function deleteUser(
   id: number,
-  proofToken?: string
+  proofToken?: string,
+  reason?: string
 ): Promise<ApiResponse> {
-  const res = await api.delete(
-    `/api/user/${id}/`,
-    securityProofConfig(proofToken)
-  )
+  const res = await api.delete(`/api/user/${id}/`, {
+    ...securityProofConfig(proofToken),
+    data: { reason },
+  })
   return res.data
 }
 
@@ -142,11 +143,12 @@ export async function deleteUser(
 export async function manageUser(
   id: number,
   action: ManageUserAction,
-  proofToken?: string
+  proofToken?: string,
+  reason?: string
 ): Promise<ApiResponse<Partial<User>>> {
   const res = await api.post(
     '/api/user/manage',
-    { id, action },
+    { id, action, ...(reason ? { reason } : {}) },
     securityProofConfig(proofToken)
   )
   return res.data

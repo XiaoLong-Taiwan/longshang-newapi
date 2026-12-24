@@ -29,7 +29,10 @@ import { BillingHistoryDialog } from './components/dialogs/billing-history-dialo
 import { CreemConfirmDialog } from './components/dialogs/creem-confirm-dialog'
 import { PaymentConfirmDialog } from './components/dialogs/payment-confirm-dialog'
 import { TransferDialog } from './components/dialogs/transfer-dialog'
-import { ExternalPurchaseCard } from './components/external-purchase-card'
+import {
+  ExternalPurchaseCard,
+  PlatformRewardGuide,
+} from './components/external-purchase-card'
 import { RechargeFormCard } from './components/recharge-form-card'
 import { SubscriptionPlansCard } from './components/subscription-plans-card'
 import { WalletStatsCard } from './components/wallet-stats-card'
@@ -290,8 +293,11 @@ export function Wallet(props: WalletProps) {
         <SectionPageLayout.Content>
           <div className='mx-auto flex w-full max-w-7xl flex-col gap-4 sm:gap-5'>
             <WalletStatsCard user={user} loading={userLoading} />
-            <ExternalPurchaseCard info={topupInfo} />
-
+            <PlatformRewardGuide
+              userId={user?.id ?? 0}
+              createdAt={user?.created_at}
+              info={topupInfo}
+            />
             <div
               className={
                 showSubscriptionPanel
@@ -315,7 +321,6 @@ export function Wallet(props: WalletProps) {
                   onRedemptionCodeChange={setRedemptionCode}
                   onRedeem={handleRedeem}
                   redeeming={redeeming}
-                  topupLink={topupInfo?.topup_link}
                   loading={topupLoading}
                   priceRatio={(status?.price as number) || 1}
                   usdExchangeRate={effectiveUsdExchangeRate}
@@ -340,7 +345,7 @@ export function Wallet(props: WalletProps) {
                 onPurchaseSuccess={fetchUser}
               />
             </div>
-
+            <ExternalPurchaseCard info={topupInfo} />
             <AffiliateRewardsCard
               user={user}
               affiliateLink={affiliateLink}

@@ -41,6 +41,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuShortcut,
 } from '@/components/ui/dropdown-menu'
+import { Input } from '@/components/ui/input'
 import {
   Tooltip,
   TooltipContent,
@@ -75,6 +76,10 @@ export function DataTableRowActions(props: DataTableRowActionsProps) {
   const [bindingDialogOpen, setBindingDialogOpen] = useState(false)
   const [subscriptionsDialogOpen, setSubscriptionsDialogOpen] = useState(false)
   const [tokensDialogOpen, setTokensDialogOpen] = useState(false)
+  const [manageAction, setManageAction] = useState<'disable' | 'enable' | null>(
+    null
+  )
+  const [manageReason, setManageReason] = useState('')
 
   const handleEdit = () => {
     setCurrentRow(user)
@@ -86,9 +91,12 @@ export function DataTableRowActions(props: DataTableRowActionsProps) {
     setOpen('delete')
   }
 
-  const handleManage = async (action: AdminUserManageAction) => {
+  const handleManage = async (
+    action: AdminUserManageAction,
+    reason?: string
+  ) => {
     try {
-      const result = await manageUser(user.id, action)
+      const result = await manageUser(user.id, action, undefined, reason)
       if (result.success) {
         toast.success(t(getUserActionMessage(action)))
         triggerRefresh()
@@ -186,7 +194,7 @@ export function DataTableRowActions(props: DataTableRowActionsProps) {
           </DropdownMenuItem>
         ) : (
           <DropdownMenuItem
-            onClick={() => handleManage('disable')}
+            onClick={() => setManageAction('disable')}
             disabled={isRoot}
           >
             {t('Disable')}
@@ -322,6 +330,41 @@ export function DataTableRowActions(props: DataTableRowActionsProps) {
         user={{ id: user.id, username: user.username }}
         onSuccess={triggerRefresh}
       />
+      <ConfirmDialog
+        open={manageAction !== null}
+        onOpenChange={(open) => {
+          if (!open) {
+            setManageAction(null)
+            setManageReason('')
+          }
+        }}
+        title={
+          manageAction === 'disable'
+            ? t('Disable account')
+            : t('Enable account')
+        }
+        desc={
+          manageAction === 'disable'
+            ? t('Enter a reason. The user will see it at the next login.')
+            : t('Enable this user account?')
+        }
+        confirmText={manageAction === 'disable' ? t('Disable') : t('Enable')}
+        destructive={manageAction === 'disable'}
+        disabled={manageAction === 'disable' && !manageReason.trim()}
+        handleConfirm={() => {
+          if (manageAction) void handleManage(manageAction, manageReason.trim())
+          setManageAction(null)
+          setManageReason('')
+        }}
+      >
+        {manageAction === 'disable' && (
+          <Input
+            value={manageReason}
+            onChange={(event) => setManageReason(event.target.value)}
+            placeholder={t('Reason')}
+          />
+        )}
+      </ConfirmDialog>
     </div>
   )
 }

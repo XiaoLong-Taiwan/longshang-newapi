@@ -59,7 +59,11 @@ func authHelper(c *gin.Context, minRole int) {
 		return
 	}
 	if user.Status != common.UserStatusEnabled {
-		abortWithWebMessage(c, http.StatusUnauthorized, "AUTH_USER_DISABLED", common.NewMessage("User has been banned"))
+		message := common.NewMessage("User has been banned")
+		if user.StatusReason != "" {
+			message = common.NewMessage("User account is disabled: {{reason}}", map[string]any{"reason": user.StatusReason})
+		}
+		abortWithWebMessage(c, http.StatusUnauthorized, "AUTH_USER_DISABLED", message)
 		return
 	}
 	if user.Role < minRole {
