@@ -212,7 +212,7 @@ describe('notifications a user receives', () => {
     expect(preference).toHaveClass('rounded-md')
     expect(
       screen.getByRole('switch', { name: 'Accept Unpriced Models' })
-    ).toHaveClass('rounded-[8px]')
+    ).toHaveClass('rounded-md')
     expect(screen.getByRole('button', { name: 'Save Settings' })).toHaveClass(
       'rounded-md'
     )

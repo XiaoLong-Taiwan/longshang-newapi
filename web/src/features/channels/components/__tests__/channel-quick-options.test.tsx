@@ -218,9 +218,9 @@ describe('header passthrough quick option', () => {
     const toggle = screen.getByRole('switch', HEADERS_SWITCH)
     for (const control of screen.getAllByRole('switch')) {
       expect(control.parentElement).toHaveClass('rounded-md')
-      expect(control).toHaveClass('rounded-[8px]')
+      expect(control).toHaveClass('rounded-md')
       expect(control.querySelector('[data-slot=switch-thumb]')).toHaveClass(
-        'rounded-[8px]'
+        'rounded-md'
       )
     }
     expect(toggle.closest('[title]')).toHaveAttribute(

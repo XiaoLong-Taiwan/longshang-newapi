@@ -138,7 +138,7 @@ it('uses square 8px corners for a selected desktop filter checkbox', async () =>
   const option = screen.getByRole('option', { name: 'Enabled' })
   expect(option.querySelector('.border-primary')).toHaveClass(
     'size-5',
-    'rounded-[8px]'
+    'rounded-md'
   )
 })
 

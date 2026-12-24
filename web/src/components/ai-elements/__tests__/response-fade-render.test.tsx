@@ -39,7 +39,7 @@ describe('Response streaming fade', () => {
     const checkboxes = screen.getAllByRole('checkbox')
     expect(checkboxes).toHaveLength(2)
     for (const checkbox of checkboxes) {
-      expect(checkbox).toHaveClass('size-4.5', 'rounded-[8px]')
+      expect(checkbox).toHaveClass('size-4.5', 'rounded-md')
       expect(checkbox).toHaveAttribute('aria-disabled', 'true')
     }
     expect(checkboxes[0]).toBeChecked()
