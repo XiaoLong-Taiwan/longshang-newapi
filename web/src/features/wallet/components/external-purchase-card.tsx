@@ -181,32 +181,41 @@ export function PlatformRewardGuide(props: {
       contentHeight='auto'
     >
       <div className='space-y-3'>
-        <div className='grid gap-3 sm:grid-cols-2 lg:grid-cols-3'>
+        <div className='space-y-2'>
           {rewards
             .filter((reward) => !reward.claimed)
             .map((reward) => (
               <div
                 key={reward.provider}
-                className='flex justify-between rounded-md border p-3 text-sm'
+                className='flex min-w-0 items-center gap-3 rounded-md border p-3 text-sm'
               >
                 {reward.logo ? (
                   <img
                     src={reward.logo}
                     alt=''
-                    className='size-8 rounded-md object-contain'
+                    className='size-8 shrink-0 rounded-md object-contain'
                   />
-                ) : null}
-                <span className='min-w-0 flex-1'>
+                ) : (
+                  <span
+                    className='bg-muted size-8 shrink-0 rounded-md'
+                    aria-hidden='true'
+                  />
+                )}
+                <span className='min-w-0 flex-1 truncate font-medium'>
                   {reward.name || t('Platform reward')}
                 </span>
-                <span>{formatQuota(reward.quota)}</span>
+                <span className='shrink-0 font-semibold tabular-nums'>
+                  {formatQuota(reward.quota)}
+                </span>
+                <Button
+                  variant='outline'
+                  size='sm'
+                  render={<Link to='/security' />}
+                >
+                  {t('Go to binding')}
+                </Button>
               </div>
             ))}
-        </div>
-        <div className='flex justify-end'>
-          <Button variant='outline' render={<Link to='/security' />}>
-            {t('Go to binding')}
-          </Button>
         </div>
       </div>
     </Dialog>

@@ -25,7 +25,10 @@ import {
 import { render, screen, fireEvent } from '@testing-library/react'
 import { expect, it } from 'vitest'
 
-import { ExternalPurchaseCard } from '../components/external-purchase-card'
+import {
+  ExternalPurchaseCard,
+  PlatformRewardGuide,
+} from '../components/external-purchase-card'
 import type { TopupInfo } from '../types'
 
 it('shows platform links, fees and logos alongside cumulative binding offers', async () => {
@@ -89,4 +92,57 @@ it('shows platform links, fees and logos alongside cumulative binding offers', a
 it('hides the purchase section when no platforms or rewards are available', () => {
   const view = render(<ExternalPurchaseCard info={null} />)
   expect(view.container).toBeEmptyDOMElement()
+})
+
+it('shows each available platform reward in one row with its own binding action', async () => {
+  localStorage.clear()
+  const info = {
+    social_binding_rewards: [
+      {
+        provider: 'discord',
+        name: 'Discord',
+        logo: 'https://example.com/discord.png',
+        quota: 500000,
+        claimed: false,
+      },
+      {
+        provider: 'github',
+        name: 'GitHub',
+        quota: 1000000,
+        claimed: false,
+      },
+      {
+        provider: 'google',
+        name: 'Google',
+        quota: 2000000,
+        claimed: true,
+      },
+    ],
+  } as TopupInfo
+  const router = createRouter({
+    routeTree: createRootRoute({
+      component: () => <PlatformRewardGuide userId={42} info={info} />,
+    }),
+    history: createMemoryHistory({ initialEntries: ['/'] }),
+  })
+
+  render(<RouterProvider router={router} />)
+
+  expect(await screen.findByText('Discord')).toBeVisible()
+  expect(screen.getByText('GitHub')).toBeVisible()
+  expect(screen.queryByText('Google')).not.toBeInTheDocument()
+  expect(screen.getAllByRole('button', { name: 'Go to binding' })).toHaveLength(
+    2
+  )
+  expect(
+    screen
+      .getAllByRole('button', { name: 'Go to binding' })
+      .every((button) => button.getAttribute('href') === '/security')
+  ).toBe(true)
+  expect(
+    document.querySelector('img[src="https://example.com/discord.png"]')
+  ).toBeInTheDocument()
+  expect(screen.getByText('GitHub').previousElementSibling).toHaveClass(
+    'bg-muted'
+  )
 })
