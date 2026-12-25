@@ -23,6 +23,7 @@ import { api } from '@/lib/api'
 import { ROLE } from '@/lib/roles'
 
 import { updateUserSettings } from '../api'
+import { ProfileSettingsCard } from '../components/profile-settings-card'
 import { NotificationTab } from '../components/tabs/notification-tab'
 import type { UserProfile } from '../types'
 
@@ -63,6 +64,36 @@ function sentBody(put: { mock: { calls: unknown[][] } }): unknown {
 }
 
 describe('user settings saves across profile and security', () => {
+  it('lets each account turn the dashboard setup guide back on from profile settings', async () => {
+    window.localStorage.setItem(
+      'dashboard_overview_setup_guide_never_show:1',
+      'true'
+    )
+    render(
+      <ProfileSettingsCard
+        profile={profile}
+        loading={false}
+        onProfileUpdate={vi.fn()}
+        quotaRemindEnabled={false}
+        quotaRemindThreshold={0}
+      />
+    )
+
+    const setupGuideSwitch = screen.getByRole('switch', {
+      name: 'Show setup guide',
+    })
+    expect(setupGuideSwitch).not.toBeChecked()
+    fireEvent.click(setupGuideSwitch)
+
+    await waitFor(() => expect(setupGuideSwitch).toBeChecked())
+    expect(
+      window.localStorage.getItem('dashboard_overview_setup_guide_never_show:1')
+    ).toBeNull()
+    expect(
+      window.localStorage.getItem('dashboard_overview_setup_guide_expanded:1')
+    ).toBe('expanded')
+  })
+
   it('disabling IP recording sends the latest complete notification settings', async () => {
     const get = vi.spyOn(api, 'get').mockResolvedValue({
       data: {

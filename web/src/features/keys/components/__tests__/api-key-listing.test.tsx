@@ -374,6 +374,27 @@ it('combines creation and last use while keeping expiry, models and IP restricti
   expect(quotaTrigger.closest('td')).not.toHaveClass('pr-8')
 })
 
+it('keeps the name and API key filters at the same responsive size', async () => {
+  await renderKeysPage()
+
+  const nameFilter = screen.getByPlaceholderText('Filter by name...')
+  const apiKeyFilter = screen.getByPlaceholderText('Filter by API key...')
+
+  expect(nameFilter).toHaveClass(
+    'h-8',
+    'w-full',
+    'sm:w-[200px]',
+    'lg:w-[240px]'
+  )
+  expect(apiKeyFilter).toHaveClass(
+    'h-8',
+    'w-full',
+    'sm:w-[200px]',
+    'lg:w-[240px]'
+  )
+  expect(apiKeyFilter).not.toHaveClass('min-h-11')
+})
+
 it('restores dates hidden by the old default and preserves unrelated column preferences', async () => {
   localStorage.setItem(
     'api-keys:column-visibility',

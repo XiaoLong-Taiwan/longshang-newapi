@@ -11,6 +11,11 @@ export const sidebarIconSchema = z
       /^\/icons\/social\/[a-z-]+\.svg$/.test(value)
   )
 export const sidebarIconColorSchema = z.enum(['auto', 'black', 'white'])
+export const customSidebarLinkPlacementSchema = z.enum([
+  'sidebar',
+  'overview',
+  'both',
+])
 const iconFields = {
   icon: sidebarIconSchema.optional(),
   iconColor: sidebarIconColorSchema.optional(),
@@ -23,6 +28,8 @@ export const customSidebarLinkSchema = z.object({
     .url()
     .refine((value) => /^https?:\/\//i.test(value)),
   ...iconFields,
+  overviewIcon: sidebarIconSchema.optional(),
+  displayLocation: customSidebarLinkPlacementSchema.optional(),
 })
 export const customSidebarGroupSchema = z.object({
   label: z.string().trim(),
@@ -74,7 +81,22 @@ export function serializeCustomSidebarGroups(
   groups: CustomSidebarGroup[]
 ): string {
   return JSON.stringify({
-    groups: groups.map((group) => customSidebarGroupSchema.parse(group)),
+    groups: groups.map((group) => {
+      const parsed = customSidebarGroupSchema.parse(group)
+      return {
+        ...parsed,
+        links: parsed.links.map((link) => {
+          const { displayLocation, overviewIcon, ...legacyLink } = link
+          return {
+            ...legacyLink,
+            ...(displayLocation && displayLocation !== 'sidebar'
+              ? { displayLocation }
+              : {}),
+            ...(overviewIcon ? { overviewIcon } : {}),
+          }
+        }),
+      }
+    }),
   })
 }
 

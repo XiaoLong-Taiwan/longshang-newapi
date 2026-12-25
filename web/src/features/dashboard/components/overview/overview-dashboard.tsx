@@ -37,7 +37,7 @@ import {
   type LucideIcon,
 } from 'lucide-react'
 import { motion, useReducedMotion } from 'motion/react'
-import { useId, useMemo, useRef, useState } from 'react'
+import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
@@ -65,17 +65,19 @@ import {
   useApiInfo,
   useDashboardContentVisibility,
 } from '../../hooks/use-status-data'
+import {
+  getSavedSetupGuideExpanded,
+  getSetupGuideNeverShow,
+  saveSetupGuideExpanded,
+  setSetupGuideNeverShow,
+} from '../../lib/setup-guide-preferences'
 import { AnnouncementsPanel } from './announcements-panel'
 import { ApiInfoPanel } from './api-info-panel'
+import { CustomLinksPanel } from './custom-links-panel'
 import { FAQPanel } from './faq-panel'
 import { PerformanceHealthPanel } from './performance-health-panel'
 import { SummaryCards } from './summary-cards'
 import { UptimePanel } from './uptime-panel'
-
-const SETUP_GUIDE_VISIBILITY_STORAGE_KEY =
-  'dashboard_overview_setup_guide_expanded'
-const SETUP_GUIDE_NEVER_SHOW_STORAGE_KEY =
-  'dashboard_overview_setup_guide_never_show'
 
 type DashboardActionPath =
   | '/keys'
@@ -115,29 +117,6 @@ interface HeroSignal {
   value: string
   icon: LucideIcon
   tone: IconBadgeTone
-}
-
-function getSavedSetupGuideExpanded(): boolean | null {
-  if (typeof window === 'undefined') return null
-  const saved = window.localStorage.getItem(SETUP_GUIDE_VISIBILITY_STORAGE_KEY)
-  if (saved === 'expanded') return true
-  if (saved === 'collapsed') return false
-  return null
-}
-
-function saveSetupGuideExpanded(expanded: boolean): void {
-  if (typeof window === 'undefined') return
-  window.localStorage.setItem(
-    SETUP_GUIDE_VISIBILITY_STORAGE_KEY,
-    expanded ? 'expanded' : 'collapsed'
-  )
-}
-
-function getSetupGuideNeverShow(): boolean {
-  return (
-    typeof window !== 'undefined' &&
-    window.localStorage.getItem(SETUP_GUIDE_NEVER_SHOW_STORAGE_KEY) === 'true'
-  )
 }
 
 function getCurrentOrigin(): string {
@@ -445,10 +424,18 @@ export function OverviewDashboard() {
   } = useDashboardContentVisibility()
   const [manualSetupGuideExpanded, setManualSetupGuideExpanded] = useState<
     boolean | null
-  >(() => getSavedSetupGuideExpanded())
+  >(() => getSavedSetupGuideExpanded(user?.id))
   const [neverShowSetupGuide, setNeverShowSetupGuide] = useState(() =>
-    getSetupGuideNeverShow()
+    getSetupGuideNeverShow(user?.id)
   )
+
+  useEffect(() => {
+    if (!user?.id) return
+    // eslint-disable-next-line react/set-state-in-effect
+    setManualSetupGuideExpanded(getSavedSetupGuideExpanded(user.id))
+    // eslint-disable-next-line react/set-state-in-effect
+    setNeverShowSetupGuide(getSetupGuideNeverShow(user.id))
+  }, [user?.id])
 
   const requestCount = Number(user?.request_count ?? 0)
   const remainQuota = Number(user?.quota ?? 0)
@@ -586,7 +573,7 @@ export function OverviewDashboard() {
   const completedStepCount = startSteps.filter((step) => step.completed).length
   const setupComplete = completedStepCount === startSteps.length
   const setupStatusReady = apiKeysQuery.isFetched && Boolean(user)
-  const setupGuideDismissed = neverShowSetupGuide || getSetupGuideNeverShow()
+  const setupGuideDismissed = neverShowSetupGuide
   const setupGuideExpanded =
     !setupGuideDismissed &&
     (manualSetupGuideExpanded ?? (setupStatusReady && !setupComplete))
@@ -597,14 +584,14 @@ export function OverviewDashboard() {
   const handleSetupGuideToggle = () => {
     const nextExpanded = !setupGuideExpanded
     setManualSetupGuideExpanded(nextExpanded)
-    saveSetupGuideExpanded(nextExpanded)
+    saveSetupGuideExpanded(nextExpanded, user?.id)
     if (!nextExpanded && setupComplete) {
       setupGuideToggleRef.current?.focus()
     }
   }
   const handleNeverShowSetupGuide = () => {
     setNeverShowSetupGuide(true)
-    window.localStorage.setItem(SETUP_GUIDE_NEVER_SHOW_STORAGE_KEY, 'true')
+    setSetupGuideNeverShow(user?.id, true)
   }
 
   return (
@@ -776,6 +763,7 @@ export function OverviewDashboard() {
               </CardStaggerItem>
             </CardStaggerContainer>
           )}
+          <CustomLinksPanel />
 
           {showContentPanels && (
             <CardStaggerContainer

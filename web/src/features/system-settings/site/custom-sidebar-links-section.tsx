@@ -196,7 +196,7 @@ function SidebarCategoryFields(props: {
             }}
             onRemove={() => links.remove(index)}
             editor={
-              <div className='grid gap-3 sm:grid-cols-2 xl:grid-cols-[minmax(0,1fr)_minmax(0,2fr)_minmax(0,1.5fr)_minmax(0,1fr)_auto] xl:items-end'>
+              <div className='grid gap-3 sm:grid-cols-2 xl:grid-cols-[minmax(0,1fr)_minmax(0,2fr)_minmax(0,1fr)_minmax(0,1fr)_minmax(0,1fr)_minmax(0,1fr)_auto] xl:items-end'>
                 <FormField
                   control={props.control}
                   name={`groups.${props.index}.links.${index}.label`}
@@ -256,6 +256,48 @@ function SidebarCategoryFields(props: {
                     </FormItem>
                   )}
                 />
+                <FormField
+                  control={props.control}
+                  name={`groups.${props.index}.links.${index}.overviewIcon`}
+                  render={({ field }) => (
+                    <FormItem>
+                      <FormLabel>{t('Overview icon')}</FormLabel>
+                      <FormControl>
+                        <SidebarIconField
+                          value={field.value}
+                          onChange={field.onChange}
+                        />
+                      </FormControl>
+                      <FormMessage />
+                    </FormItem>
+                  )}
+                />
+                <FormField
+                  control={props.control}
+                  name={`groups.${props.index}.links.${index}.displayLocation`}
+                  render={({ field }) => (
+                    <FormItem>
+                      <FormLabel>{t('Display location')}</FormLabel>
+                      <FormControl>
+                        <NativeSelect
+                          value={field.value || 'sidebar'}
+                          onChange={field.onChange}
+                        >
+                          <NativeSelectOption value='sidebar'>
+                            {t('Sidebar only')}
+                          </NativeSelectOption>
+                          <NativeSelectOption value='overview'>
+                            {t('Overview only')}
+                          </NativeSelectOption>
+                          <NativeSelectOption value='both'>
+                            {t('Sidebar and overview')}
+                          </NativeSelectOption>
+                        </NativeSelect>
+                      </FormControl>
+                      <FormMessage />
+                    </FormItem>
+                  )}
+                />
                 <Button
                   type='button'
                   variant='outline'
@@ -275,7 +317,14 @@ function SidebarCategoryFields(props: {
           type='button'
           variant='outline'
           onClick={() =>
-            links.append({ label: '', url: '', icon: '', iconColor: 'auto' })
+            links.append({
+              label: '',
+              url: '',
+              icon: '',
+              iconColor: 'auto',
+              overviewIcon: '',
+              displayLocation: 'sidebar',
+            })
           }
         >
           <Plus aria-hidden='true' />
@@ -353,7 +402,9 @@ export function CustomSidebarLinksSection(props: {
                   className='items-start rounded-md'
                   onMove={(from, direction) => {
                     const to = from + (direction === 'up' ? -1 : 1)
-                    if (to >= 0 && to < groups.fields.length) groups.move(from, to)
+                    if (to >= 0 && to < groups.fields.length) {
+                      groups.move(from, to)
+                    }
                   }}
                   onRemove={() => groups.remove(index)}
                   editor={

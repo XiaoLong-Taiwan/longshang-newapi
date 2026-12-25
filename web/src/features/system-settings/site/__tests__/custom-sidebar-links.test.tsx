@@ -15,9 +15,9 @@ import { expect, test, vi } from 'vitest'
 import { NavGroup } from '@/components/layout/components/nav-group'
 import { SidebarProvider } from '@/components/ui/sidebar'
 import { useSidebarData } from '@/hooks/use-sidebar-data'
-import { api } from '@/lib/api'
-import zh from '@/i18n/locales/zh.json'
 import zhTW from '@/i18n/locales/zh-TW.json'
+import zh from '@/i18n/locales/zh.json'
+import { api } from '@/lib/api'
 import {
   parseCustomSidebarGroups,
   serializeCustomSidebarGroups,
@@ -31,32 +31,38 @@ import { getSiteSectionNavItems } from '../section-registry'
 test.each([
   ['zh', zh, '自定义链接'],
   ['zh-TW', zhTW, '自訂連結'],
-] as const)('uses the short Chinese label in navigation and settings with %s', async (language, resources, label) => {
-  const instance = createInstance()
-  await instance.init({ lng: language, resources: { [language]: resources } })
-  const client = new QueryClient()
-  render(
-    <I18nextProvider i18n={instance}>
-      <QueryClientProvider client={client}>
-        <Fixture groups={[]} />
-      </QueryClientProvider>
-    </I18nextProvider>
-  )
-  expect(screen.getByRole('heading', { name: label })).toBeVisible()
-  expect(
-    getSiteSectionNavItems(instance.t).find((item) =>
-      item.url.endsWith('/custom-sidebar-links')
-    )?.title
-  ).toBe(label)
-  client.clear()
-})
+] as const)(
+  'uses the short Chinese label in navigation and settings with %s',
+  async (language, resources, label) => {
+    const instance = createInstance()
+    await instance.init({ lng: language, resources: { [language]: resources } })
+    const client = new QueryClient()
+    render(
+      <I18nextProvider i18n={instance}>
+        <QueryClientProvider client={client}>
+          <Fixture groups={[]} />
+        </QueryClientProvider>
+      </I18nextProvider>
+    )
+    expect(screen.getByRole('heading', { name: label })).toBeVisible()
+    expect(
+      getSiteSectionNavItems(instance.t).find((item) =>
+        item.url.endsWith('/custom-sidebar-links')
+      )?.title
+    ).toBe(label)
+    client.clear()
+  }
+)
 
 function Fixture(props: { groups: CustomSidebarGroup[] }) {
   const [container, setContainer] = useState<HTMLDivElement | null>(null)
   return (
     <>
       <div ref={setContainer} />
-      <SettingsPageProvider actionsContainer={container} suppressSectionHeader={false}>
+      <SettingsPageProvider
+        actionsContainer={container}
+        suppressSectionHeader={false}
+      >
         <CustomSidebarLinksSection
           groups={props.groups}
           initialSerialized={serializeCustomSidebarGroups(props.groups)}
@@ -101,38 +107,50 @@ test('reorders links and categories from their handles and saves each link with 
   expect(linkHandle).toHaveClass('touch-none', 'cursor-grab')
   linkHandle.focus()
   await user.keyboard('{ArrowUp}')
-  expect(screen.getAllByLabelText('Button name').map((input) =>
-    (input as HTMLInputElement).value
-  )).toEqual(['Telegram', 'Discord', 'Help'])
+  expect(
+    screen
+      .getAllByLabelText('Button name')
+      .map((input) => (input as HTMLInputElement).value)
+  ).toEqual(['Telegram', 'Discord', 'Help'])
 
   screen.getByRole('button', { name: 'Drag Support to reorder' }).focus()
   await user.keyboard('{ArrowUp}')
-  expect(screen.getAllByLabelText('Category name').map((input) =>
-    (input as HTMLInputElement).value
-  )).toEqual(['Support', 'Community'])
+  expect(
+    screen
+      .getAllByLabelText('Category name')
+      .map((input) => (input as HTMLInputElement).value)
+  ).toEqual(['Support', 'Community'])
   await user.click(screen.getByRole('button', { name: 'Save changes' }))
-  await waitFor(() => expect(put).toHaveBeenCalledWith('/api/option/', {
-    key: 'CustomSidebarLinks',
-    value: serializeCustomSidebarGroups([
-      support,
-      { ...community, links: [community.links[1], community.links[0]] },
-    ]),
-  }))
+  await waitFor(() =>
+    expect(put).toHaveBeenCalledWith('/api/option/', {
+      key: 'CustomSidebarLinks',
+      value: serializeCustomSidebarGroups([
+        support,
+        { ...community, links: [community.links[1], community.links[0]] },
+      ]),
+    })
+  )
 
   await user.click(screen.getByRole('button', { name: 'Reset' }))
-  expect(screen.getAllByLabelText('Category name').map((input) =>
-    (input as HTMLInputElement).value
-  )).toEqual(['Community', 'Support'])
-  expect(screen.getAllByLabelText('Button name').map((input) =>
-    (input as HTMLInputElement).value
-  )).toEqual(['Discord', 'Telegram', 'Help'])
+  expect(
+    screen
+      .getAllByLabelText('Category name')
+      .map((input) => (input as HTMLInputElement).value)
+  ).toEqual(['Community', 'Support'])
+  expect(
+    screen
+      .getAllByLabelText('Button name')
+      .map((input) => (input as HTMLInputElement).value)
+  ).toEqual(['Discord', 'Telegram', 'Help'])
 })
 
 test('keeps single categories and links in place when moving past either boundary', async () => {
-  const user = renderSettings([{
-    label: 'Support',
-    links: [{ label: 'Help', url: 'https://example.com/help' }],
-  }])
+  const user = renderSettings([
+    {
+      label: 'Support',
+      links: [{ label: 'Help', url: 'https://example.com/help' }],
+    },
+  ])
   for (const name of ['Support', 'Help']) {
     screen.getByRole('button', { name: 'Drag ' + name + ' to reorder' }).focus()
     await user.keyboard('{ArrowUp}{ArrowDown}')
@@ -283,6 +301,11 @@ test('saved categories render their names and black or white SVG icons on extern
             icon: 'wechat',
             iconColor: 'auto',
           },
+          {
+            label: 'Status only in overview',
+            url: 'https://status.example.com',
+            displayLocation: 'overview',
+          },
         ],
       },
       { label: 'Empty category', links: [] },
@@ -306,6 +329,7 @@ test('saved categories render their names and black or white SVG icons on extern
     within(link).getByRole('presentation', { hidden: true })
   ).toHaveAttribute('src', '/icons/social/qq-black.svg')
   expect(screen.queryByText('Empty category')).not.toBeInTheDocument()
+  expect(screen.queryByText('Status only in overview')).not.toBeInTheDocument()
   expect(
     screen
       .getAllByRole('presentation', { hidden: true })

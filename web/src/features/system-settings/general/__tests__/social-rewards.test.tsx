@@ -101,6 +101,41 @@ it('asks for confirmation before removing a reward platform', async () => {
   ).toBeVisible()
 })
 
+it('places the platform controls at the bottom right and persists a disabled platform', async () => {
+  const put = vi
+    .spyOn(api, 'put')
+    .mockResolvedValue({ data: { success: true } })
+  const router = createRouter({
+    routeTree: createRootRoute({
+      component: () => <DisabledRewardFixture />,
+    }),
+    history: createMemoryHistory({ initialEntries: ['/'] }),
+  })
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <RouterProvider router={router} />
+    </QueryClientProvider>
+  )
+
+  const toggle = await screen.findByRole('switch', { name: 'Enabled' })
+  expect(toggle).toBeChecked()
+  expect(
+    screen.getByRole('button', { name: 'Delete' }).parentElement
+  ).toHaveClass('justify-end')
+
+  await userEvent.click(toggle)
+  expect(screen.getByRole('switch', { name: 'Disabled' })).not.toBeChecked()
+  await userEvent.click(screen.getByRole('button', { name: 'Save changes' }))
+
+  await waitFor(() =>
+    expect(put).toHaveBeenCalledWith('/api/option/', {
+      key: 'SocialBindingRewards',
+      value:
+        '{"discord":{"amount":"1","name":"Discord","logo":"","enabled":false}}',
+    })
+  )
+})
+
 function RewardFixture() {
   const [container, setContainer] = useState<HTMLDivElement | null>(null)
   return (
@@ -108,6 +143,18 @@ function RewardFixture() {
       <div ref={setContainer} />
       <SettingsPageProvider actionsContainer={container}>
         <SocialRewardsSection value='{"discord":"1"}' />
+      </SettingsPageProvider>
+    </>
+  )
+}
+
+function DisabledRewardFixture() {
+  const [container, setContainer] = useState<HTMLDivElement | null>(null)
+  return (
+    <>
+      <div ref={setContainer} />
+      <SettingsPageProvider actionsContainer={container}>
+        <SocialRewardsSection value='{"discord":{"amount":"1","name":"Discord"}}' />
       </SettingsPageProvider>
     </>
   )

@@ -58,7 +58,10 @@ export function useSidebarData(badges: SidebarBadges = {}): SidebarData {
   const { status } = useStatus()
   const customGroups = parseCustomSidebarGroups(status?.CustomSidebarLinks)
   const customNavGroups = customGroups.flatMap((group, index) => {
-    if (group.links.length === 0) return []
+    const sidebarLinks = group.links.filter(
+      (link) => link.displayLocation !== 'overview'
+    )
+    if (sidebarLinks.length === 0) return []
     return [
       {
         id: `custom-links-${index}`,
@@ -69,7 +72,7 @@ export function useSidebarData(badges: SidebarBadges = {}): SidebarData {
               color: group.iconColor,
             })
           : undefined,
-        items: group.links.map((link) => ({
+        items: sidebarLinks.map((link) => ({
           title: link.label,
           url: link.url,
           external: true,

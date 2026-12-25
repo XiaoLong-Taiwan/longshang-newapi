@@ -34,6 +34,7 @@ import {
   FormMessage,
 } from '@/components/ui/form'
 import { Input } from '@/components/ui/input'
+import { Switch } from '@/components/ui/switch'
 
 import { FormNavigationGuard } from '../components/form-navigation-guard'
 import { SettingsForm } from '../components/settings-form-layout'
@@ -57,6 +58,7 @@ const schema = z
           amount: z.string().regex(/^\d+(\.\d+)?$/),
           name: z.string().max(100),
           logo: z.union([z.literal(''), z.url()]),
+          enabled: z.boolean(),
         })
       )
       .max(100),
@@ -82,7 +84,11 @@ export function SocialRewardsSection(props: {
     saving: boolean
   } | null>(null)
   const amounts = safeJsonParse<
-    Record<string, string | { amount: string; name?: string; logo?: string }>
+    Record<
+      string,
+      | string
+      | { amount: string; name?: string; logo?: string; enabled?: boolean }
+    >
   >(props.value || '{}', {
     fallback: {},
     silent: true,
@@ -97,6 +103,7 @@ export function SocialRewardsSection(props: {
           amount: value.amount,
           name: value.name ?? '',
           logo: value.logo ?? '',
+          enabled: value.enabled ?? true,
         }
       }),
     },
@@ -107,11 +114,12 @@ export function SocialRewardsSection(props: {
           Object.fromEntries(
             values.rewards.map((reward) => [
               reward.provider,
-              reward.name || reward.logo
+              reward.name || reward.logo || !reward.enabled
                 ? {
                     amount: reward.amount,
                     name: reward.name,
                     logo: reward.logo,
+                    enabled: reward.enabled,
                   }
                 : reward.amount,
             ])
@@ -201,19 +209,35 @@ export function SocialRewardsSection(props: {
                     </FormItem>
                   )}
                 />
-                <div className='flex justify-end sm:col-span-2'>
-                  <Button
-                    type='button'
-                    variant='ghost'
-                    size='icon-sm'
-                    className='text-destructive'
-                    aria-label={t('Delete')}
-                    title={t('Delete')}
-                    onClick={() => setDeletingIndex(index)}
-                  >
-                    <Trash2 />
-                  </Button>
-                </div>
+                <FormField
+                  control={settings.form.control}
+                  name={`rewards.${index}.enabled`}
+                  render={({ field }) => (
+                    <FormItem className='flex items-center justify-end gap-2 sm:col-span-2 lg:col-span-4'>
+                      <FormLabel className='cursor-pointer'>
+                        {t(field.value ? 'Enabled' : 'Disabled')}
+                      </FormLabel>
+                      <FormControl>
+                        <Switch
+                          checked={field.value}
+                          onCheckedChange={field.onChange}
+                          aria-label={t('Enabled')}
+                        />
+                      </FormControl>
+                      <Button
+                        type='button'
+                        variant='ghost'
+                        size='icon-sm'
+                        className='text-destructive'
+                        aria-label={t('Delete')}
+                        title={t('Delete')}
+                        onClick={() => setDeletingIndex(index)}
+                      >
+                        <Trash2 />
+                      </Button>
+                    </FormItem>
+                  )}
+                />
               </div>
             ))}
             <p className='text-muted-foreground text-xs'>
@@ -227,7 +251,13 @@ export function SocialRewardsSection(props: {
               type='button'
               variant='outline'
               onClick={() =>
-                rows.append({ provider: '', amount: '0', name: '', logo: '' })
+                rows.append({
+                  provider: '',
+                  amount: '0',
+                  name: '',
+                  logo: '',
+                  enabled: true,
+                })
               }
             >
               {t('Add platform')}

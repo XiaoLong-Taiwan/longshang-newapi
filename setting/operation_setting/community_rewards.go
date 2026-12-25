@@ -14,9 +14,10 @@ import (
 const SocialBindingRewardsOptionKey = "SocialBindingRewards"
 
 type SocialBindingRewardSetting struct {
-	Amount string `json:"amount"`
-	Name   string `json:"name,omitempty"`
-	Logo   string `json:"logo,omitempty"`
+	Amount  string `json:"amount"`
+	Name    string `json:"name,omitempty"`
+	Logo    string `json:"logo,omitempty"`
+	Enabled bool   `json:"enabled"`
 }
 
 var rewardProviderPattern = regexp.MustCompile(`^(github|discord|google|oidc|linuxdo|telegram|wechat|custom:[1-9][0-9]*)$`)
@@ -58,6 +59,12 @@ func ParseSocialBindingRewards(value string) (map[string]int, error) {
 		if err != nil {
 			return nil, errors.New("Invalid parameters")
 		}
+		if object, ok := entry.(map[string]any); ok {
+			enabled, exists := object["enabled"].(bool)
+			if exists && !enabled {
+				continue
+			}
+		}
 		rewards[provider] = quota
 	}
 	return rewards, nil
@@ -84,14 +91,18 @@ func GetSocialBindingRewardSettings() map[string]SocialBindingRewardSetting {
 	settings := make(map[string]SocialBindingRewardSetting, len(raw))
 	for provider, entry := range raw {
 		if text, ok := entry.(string); ok {
-			settings[provider] = SocialBindingRewardSetting{Amount: text}
+			settings[provider] = SocialBindingRewardSetting{Amount: text, Enabled: true}
 			continue
 		}
 		if object, ok := entry.(map[string]any); ok {
 			amount, _ := object["amount"].(string)
 			name, _ := object["name"].(string)
 			logo, _ := object["logo"].(string)
-			settings[provider] = SocialBindingRewardSetting{Amount: amount, Name: name, Logo: logo}
+			enabled, exists := object["enabled"].(bool)
+			if !exists {
+				enabled = true
+			}
+			settings[provider] = SocialBindingRewardSetting{Amount: amount, Name: name, Logo: logo, Enabled: enabled}
 		}
 	}
 	return settings

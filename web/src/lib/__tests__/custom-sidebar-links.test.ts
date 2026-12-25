@@ -82,6 +82,48 @@ describe('custom sidebar categories', () => {
     ])
   })
 
+  it('round-trips independent overview icons and display locations', () => {
+    const serialized = serializeCustomSidebarGroups([
+      {
+        label: 'Community',
+        links: [
+          {
+            label: 'Discord',
+            url: 'https://discord.com',
+            icon: 'discord',
+            overviewIcon: 'https://example.com/discord.svg',
+            displayLocation: 'both',
+          },
+          {
+            label: 'Status',
+            url: 'https://status.example.com',
+            displayLocation: 'overview',
+          },
+        ],
+      },
+    ])
+
+    expect(parseCustomSidebarGroups(serialized)).toEqual([
+      {
+        label: 'Community',
+        links: [
+          {
+            label: 'Discord',
+            url: 'https://discord.com',
+            icon: 'discord',
+            overviewIcon: 'https://example.com/discord.svg',
+            displayLocation: 'both',
+          },
+          {
+            label: 'Status',
+            url: 'https://status.example.com',
+            displayLocation: 'overview',
+          },
+        ],
+      },
+    ])
+  })
+
   it('preserves valid categories and custom image URLs while excluding invalid input', () => {
     const value = JSON.stringify({
       groups: [

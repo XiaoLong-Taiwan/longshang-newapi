@@ -267,7 +267,7 @@ describe('overview setup guide', () => {
       screen.queryByRole('button', { name: 'Setup guide' })
     ).not.toBeInTheDocument()
     expect(
-      window.localStorage.getItem('dashboard_overview_setup_guide_never_show')
+      window.localStorage.getItem('dashboard_overview_setup_guide_never_show:1')
     ).toBe('true')
   })
 
