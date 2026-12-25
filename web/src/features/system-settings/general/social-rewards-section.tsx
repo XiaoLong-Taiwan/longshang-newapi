@@ -76,6 +76,11 @@ export function SocialRewardsSection(props: {
   const { t } = useTranslation()
   const update = useUpdateOption()
   const [deletingIndex, setDeletingIndex] = React.useState<number | null>(null)
+  const [checkinControls, setCheckinControls] = React.useState<{
+    submit: () => Promise<void>
+    dirty: boolean
+    saving: boolean
+  } | null>(null)
   const amounts = safeJsonParse<
     Record<string, string | { amount: string; name?: string; logo?: string }>
   >(props.value || '{}', {
@@ -90,7 +95,7 @@ export function SocialRewardsSection(props: {
         return {
           provider,
           amount: value.amount,
-          name: value.name ?? provider,
+          name: value.name ?? '',
           logo: value.logo ?? '',
         }
       }),
@@ -113,6 +118,7 @@ export function SocialRewardsSection(props: {
           )
         ),
       })
+      await checkinControls?.submit()
     },
   })
   const rows = useFieldArray({
@@ -132,7 +138,11 @@ export function SocialRewardsSection(props: {
           <SettingsForm onSubmit={settings.handleSubmit}>
             <SettingsPageFormActions
               onSave={settings.handleSubmit}
-              isSaving={settings.isSubmitting}
+              isSaving={
+                settings.isSubmitting || Boolean(checkinControls?.saving)
+              }
+              isSaveDisabled={!settings.isDirty && !checkinControls?.dirty}
+              saveLabel='Save changes'
             />
             {rows.fields.map((row, index) => (
               <div
@@ -191,17 +201,19 @@ export function SocialRewardsSection(props: {
                     </FormItem>
                   )}
                 />
-                <Button
-                  type='button'
-                  variant='ghost'
-                  size='icon-sm'
-                  className='text-destructive self-end'
-                  aria-label={t('Delete')}
-                  title={t('Delete')}
-                  onClick={() => setDeletingIndex(index)}
-                >
-                  <Trash2 />
-                </Button>
+                <div className='flex justify-end sm:col-span-2'>
+                  <Button
+                    type='button'
+                    variant='ghost'
+                    size='icon-sm'
+                    className='text-destructive'
+                    aria-label={t('Delete')}
+                    title={t('Delete')}
+                    onClick={() => setDeletingIndex(index)}
+                  >
+                    <Trash2 />
+                  </Button>
+                </div>
               </div>
             ))}
             <p className='text-muted-foreground text-xs'>
@@ -236,7 +248,10 @@ export function SocialRewardsSection(props: {
         </Form>
       </SettingsSection>
       {props.checkin && (
-        <CheckinSettingsSection defaultValues={props.checkin} />
+        <CheckinSettingsSection
+          defaultValues={props.checkin}
+          onReady={setCheckinControls}
+        />
       )}
     </>
   )

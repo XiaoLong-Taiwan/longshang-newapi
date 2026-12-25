@@ -84,16 +84,13 @@ func GetSocialBindingRewardSettings() map[string]SocialBindingRewardSetting {
 	settings := make(map[string]SocialBindingRewardSetting, len(raw))
 	for provider, entry := range raw {
 		if text, ok := entry.(string); ok {
-			settings[provider] = SocialBindingRewardSetting{Amount: text, Name: provider}
+			settings[provider] = SocialBindingRewardSetting{Amount: text}
 			continue
 		}
 		if object, ok := entry.(map[string]any); ok {
 			amount, _ := object["amount"].(string)
 			name, _ := object["name"].(string)
 			logo, _ := object["logo"].(string)
-			if name == "" {
-				name = provider
-			}
 			settings[provider] = SocialBindingRewardSetting{Amount: amount, Name: name, Logo: logo}
 		}
 	}

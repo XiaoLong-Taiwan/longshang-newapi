@@ -114,7 +114,7 @@ export function ExternalPurchaseCard(props: { info: TopupInfo | null }) {
                     />
                   ) : null}
                   <span className='min-w-0 flex-1'>
-                    {reward.name || reward.provider}
+                    {reward.name || t('Platform reward')}
                   </span>
                   <span className='shrink-0'>
                     {formatQuota(reward.quota)} ·{' '}
@@ -123,14 +123,15 @@ export function ExternalPurchaseCard(props: { info: TopupInfo | null }) {
                 </div>
               ))}
             </div>
-            <Button
-              className='ml-auto'
-              aria-label={t('Manage Bindings')}
-              variant='outline'
-              render={<Link to='/security' />}
-            >
-              {t('Go to binding')}
-            </Button>
+            <div className='flex justify-end'>
+              <Button
+                aria-label={t('Manage Bindings')}
+                variant='outline'
+                render={<Link to='/security' />}
+              >
+                {t('Go to binding')}
+              </Button>
+            </div>
           </CardContent>
         </Card>
       )}
@@ -196,19 +197,17 @@ export function PlatformRewardGuide(props: {
                   />
                 ) : null}
                 <span className='min-w-0 flex-1'>
-                  {reward.name || reward.provider}
+                  {reward.name || t('Platform reward')}
                 </span>
                 <span>{formatQuota(reward.quota)}</span>
               </div>
             ))}
         </div>
-        <Button
-          className='ml-auto'
-          variant='outline'
-          render={<Link to='/security' />}
-        >
-          {t('Go to binding')}
-        </Button>
+        <div className='flex justify-end'>
+          <Button variant='outline' render={<Link to='/security' />}>
+            {t('Go to binding')}
+          </Button>
+        </div>
       </div>
     </Dialog>
   )

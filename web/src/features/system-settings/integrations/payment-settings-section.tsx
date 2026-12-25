@@ -289,6 +289,12 @@ export function PaymentSettingsSection({
     React.useState(true)
   const [amountDiscountVisualMode, setAmountDiscountVisualMode] =
     React.useState(true)
+  const [externalPurchaseControls, setExternalPurchaseControls] =
+    React.useState<{
+      submit: () => Promise<void>
+      saving: boolean
+      dirty: boolean
+    } | null>(null)
   const [creemProductsVisualMode, setCreemProductsVisualMode] =
     React.useState(true)
   const [showComplianceDialog, setShowComplianceDialog] = React.useState(false)
@@ -792,6 +798,7 @@ export function PaymentSettingsSection({
     if (
       updates.length === 0 &&
       !hasWaffoPancakeChanges &&
+      !externalPurchaseControls?.dirty &&
       values.EpayGateways === initialRef.current.EpayGateways &&
       values.PayPal === initialRef.current.PayPal
     ) {
@@ -812,6 +819,8 @@ export function PaymentSettingsSection({
     for (const update of updates) {
       await updateOption.mutateAsync(update)
     }
+
+    await externalPurchaseControls?.submit()
 
     if (!hasWaffoPancakeChanges) {
       return
@@ -972,8 +981,12 @@ export function PaymentSettingsSection({
         >
           <SettingsPageFormActions
             onSave={form.handleSubmit(onSubmit)}
-            isSaving={updateOption.isPending || isSubmitting}
-            saveLabel='Save all settings'
+            isSaving={
+              updateOption.isPending ||
+              isSubmitting ||
+              Boolean(externalPurchaseControls?.saving)
+            }
+            saveLabel='Save settings'
           />
           <Tabs defaultValue='general' className='min-w-0'>
             <div className='overflow-x-auto pb-1'>
@@ -1859,7 +1872,11 @@ export function PaymentSettingsSection({
               value='external-purchase'
               className={paymentTabContentClassName}
             >
-              <ExternalPurchaseSection value={externalPurchaseValue} embedded />
+              <ExternalPurchaseSection
+                value={externalPurchaseValue}
+                embedded
+                onReady={setExternalPurchaseControls}
+              />
             </TabsContent>
           </Tabs>
         </SettingsForm>

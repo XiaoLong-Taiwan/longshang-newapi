@@ -5,6 +5,10 @@ import "strings"
 var DemoSiteEnabled = false
 var SelfUseModeEnabled = false
 
+// AcceptUnsetModelRatioModel controls whether requests may use models without
+// a configured price. It is managed globally from the administrator settings.
+var AcceptUnsetModelRatioModel = false
+
 var AutomaticDisableKeywords = []string{
 	"Your credit balance is too low",
 	"This organization has been disabled.",

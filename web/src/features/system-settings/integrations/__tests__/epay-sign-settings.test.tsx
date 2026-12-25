@@ -153,7 +153,7 @@ describe('Epay signature type', () => {
       'platform-public-key'
     )
 
-    await user.click(screen.getByRole('button', { name: 'Save all settings' }))
+    await user.click(screen.getByRole('button', { name: 'Save settings' }))
 
     await waitFor(() => expect(request).toHaveBeenCalledTimes(3))
     expect(request.mock.calls.map((call) => call[1])).toEqual([
@@ -186,7 +186,7 @@ describe('Epay signature type', () => {
 
     await user.click(screen.getByRole('combobox', { name: 'Signature type' }))
     await user.click(screen.getByRole('option', { name: 'MD5' }))
-    await user.click(screen.getByRole('button', { name: 'Save all settings' }))
+    await user.click(screen.getByRole('button', { name: 'Save settings' }))
 
     await waitFor(() =>
       expect(request).toHaveBeenCalledWith('/api/option/', {

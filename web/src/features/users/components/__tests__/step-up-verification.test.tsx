@@ -87,10 +87,7 @@ it('opens API key management from the log user information dialog', async () => 
     <UserInfoDialog userId={target.id} open onOpenChange={() => undefined} />
   )
   await screen.findByText(target.username)
-  await userEvent.click(screen.getByRole('button', { name: 'Open menu' }))
-  await userEvent.click(
-    await screen.findByRole('menuitem', { name: 'Manage API keys' })
-  )
+  await userEvent.click(screen.getByRole('button', { name: 'Manage API keys' }))
   await screen.findByRole('dialog', { name: 'Manage API keys' })
   expect(await screen.findByText('No API keys found')).toBeVisible()
 })

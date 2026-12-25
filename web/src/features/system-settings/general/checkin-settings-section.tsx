@@ -17,6 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { zodResolver } from '@hookform/resolvers/zod'
+import { useCallback, useEffect } from 'react'
 import { useForm, type Resolver } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
@@ -53,12 +54,18 @@ type Values = z.infer<typeof schema>
 
 export function CheckinSettingsSection({
   defaultValues,
+  onReady,
 }: {
   defaultValues: {
     enabled: boolean
     minQuota: number
     maxQuota: number
   }
+  onReady?: (controls: {
+    submit: () => Promise<void>
+    dirty: boolean
+    saving: boolean
+  }) => void
 }) {
   const { t } = useTranslation()
   const updateOption = useUpdateOption()
@@ -73,54 +80,77 @@ export function CheckinSettingsSection({
   })
 
   const { isDirty, isSubmitting } = form.formState
+  // eslint-disable-next-line react-hooks/incompatible-library
   const enabled = form.watch('enabled')
 
-  async function onSubmit(values: Values) {
-    const updates: Array<{ key: string; value: string }> = []
+  const onSubmit = useCallback(
+    async (values: Values) => {
+      const updates: Array<{ key: string; value: string }> = []
 
-    if (values.enabled !== defaultValues.enabled) {
-      updates.push({
-        key: 'checkin_setting.enabled',
-        value: String(values.enabled),
-      })
-    }
+      if (values.enabled !== defaultValues.enabled) {
+        updates.push({
+          key: 'checkin_setting.enabled',
+          value: String(values.enabled),
+        })
+      }
 
-    if (values.minQuota !== defaultValues.minQuota) {
-      updates.push({
-        key: 'checkin_setting.min_quota',
-        value: String(values.minQuota),
-      })
-    }
+      if (values.minQuota !== defaultValues.minQuota) {
+        updates.push({
+          key: 'checkin_setting.min_quota',
+          value: String(values.minQuota),
+        })
+      }
 
-    if (values.maxQuota !== defaultValues.maxQuota) {
-      updates.push({
-        key: 'checkin_setting.max_quota',
-        value: String(values.maxQuota),
-      })
-    }
+      if (values.maxQuota !== defaultValues.maxQuota) {
+        updates.push({
+          key: 'checkin_setting.max_quota',
+          value: String(values.maxQuota),
+        })
+      }
 
-    if (updates.length === 0) {
-      toast.info(t('No changes to save'))
-      return
-    }
+      if (updates.length === 0) {
+        toast.info(t('No changes to save'))
+        return
+      }
 
-    for (const update of updates) {
-      await updateOption.mutateAsync(update)
-    }
+      for (const update of updates) {
+        await updateOption.mutateAsync(update)
+      }
 
-    form.reset(values)
-  }
+      form.reset(values)
+    },
+    [
+      defaultValues.enabled,
+      defaultValues.maxQuota,
+      defaultValues.minQuota,
+      form,
+      t,
+      updateOption,
+    ]
+  )
+
+  useEffect(() => {
+    onReady?.({
+      submit: async () => {
+        await form.handleSubmit(onSubmit)()
+      },
+      dirty: isDirty,
+      saving: updateOption.isPending || isSubmitting,
+    })
+  }, [form, isDirty, isSubmitting, onReady, onSubmit, updateOption.isPending])
 
   return (
     <SettingsSection title={t('Check-in Settings')}>
       <Form {...form}>
         <SettingsForm onSubmit={form.handleSubmit(onSubmit)} autoComplete='off'>
-          <SettingsPageFormActions
-            onSave={form.handleSubmit(onSubmit)}
-            isSaving={updateOption.isPending || isSubmitting}
-            isSaveDisabled={!isDirty}
-            saveLabel='Save check-in settings'
-          />
+          {!onReady && (
+            <SettingsPageFormActions
+              onSave={form.handleSubmit(onSubmit)}
+              isSaving={updateOption.isPending || isSubmitting}
+              isSaveDisabled={!isDirty}
+              saveLabel='Save check-in settings'
+            />
+          )}
           <FormField
             control={form.control}
             name='enabled'

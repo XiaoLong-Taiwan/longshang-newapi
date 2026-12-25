@@ -69,6 +69,11 @@ type Values = z.infer<typeof schema>
 export function ExternalPurchaseSection(props: {
   value: string
   embedded?: boolean
+  onReady?: (controls: {
+    submit: () => Promise<void>
+    saving: boolean
+    dirty: boolean
+  }) => void
 }) {
   const { t } = useTranslation()
   const controlID = useId()
@@ -94,6 +99,15 @@ export function ExternalPurchaseSection(props: {
     name: 'platforms',
     keyName: 'rowID',
   })
+  React.useEffect(() => {
+    props.onReady?.({
+      submit: async () => {
+        await settings.handleSubmit()
+      },
+      saving: settings.isSubmitting,
+      dirty: settings.isDirty,
+    })
+  }, [props, settings])
   const content = (
     <>
       <FormNavigationGuard when={settings.isDirty} />
@@ -102,10 +116,12 @@ export function ExternalPurchaseSection(props: {
           as={props.embedded ? 'div' : 'form'}
           onSubmit={settings.handleSubmit}
         >
-          <SettingsPageFormActions
-            onSave={settings.handleSubmit}
-            isSaving={settings.isSubmitting}
-          />
+          {!props.onReady && (
+            <SettingsPageFormActions
+              onSave={settings.handleSubmit}
+              isSaving={settings.isSubmitting}
+            />
+          )}
           {rows.fields.map((row, index) => (
             <div
               key={row.rowID}
@@ -163,29 +179,31 @@ export function ExternalPurchaseSection(props: {
                   </FormItem>
                 )}
               />
-              <FormField
-                control={settings.form.control}
-                name={`platforms.${index}.enabled`}
-                render={({ field }) => (
-                  <SettingsSwitchField
-                    controlId={`${controlID}-${row.id}`}
-                    checked={field.value}
-                    onCheckedChange={field.onChange}
-                    label={t('Enabled')}
-                  />
-                )}
-              />
-              <Button
-                type='button'
-                variant='ghost'
-                size='icon-sm'
-                className='text-destructive self-end'
-                aria-label={t('Delete')}
-                title={t('Delete')}
-                onClick={() => setDeletingIndex(index)}
-              >
-                <Trash2 />
-              </Button>
+              <div className='flex items-end justify-end gap-3 sm:col-span-2'>
+                <FormField
+                  control={settings.form.control}
+                  name={`platforms.${index}.enabled`}
+                  render={({ field }) => (
+                    <SettingsSwitchField
+                      controlId={`${controlID}-${row.id}`}
+                      checked={field.value}
+                      onCheckedChange={field.onChange}
+                      label={t('Enabled')}
+                    />
+                  )}
+                />
+                <Button
+                  type='button'
+                  variant='ghost'
+                  size='icon-sm'
+                  className='text-destructive'
+                  aria-label={t('Delete')}
+                  title={t('Delete')}
+                  onClick={() => setDeletingIndex(index)}
+                >
+                  <Trash2 />
+                </Button>
+              </div>
             </div>
           ))}
           <Button

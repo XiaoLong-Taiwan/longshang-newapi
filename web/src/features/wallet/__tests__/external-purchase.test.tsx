@@ -71,6 +71,9 @@ it('shows platform links, fees and logos alongside cumulative binding offers', a
     'noopener noreferrer'
   )
   expect(screen.queryByText('Hidden shop')).not.toBeInTheDocument()
+  expect(screen.queryByText('discord')).not.toBeInTheDocument()
+  expect(screen.queryByText('github')).not.toBeInTheDocument()
+  expect(screen.getAllByText('Platform reward')).toHaveLength(2)
   expect(screen.getByText(/Claimed/)).toBeVisible()
   expect(
     screen.getByRole('button', { name: 'Manage Bindings' })

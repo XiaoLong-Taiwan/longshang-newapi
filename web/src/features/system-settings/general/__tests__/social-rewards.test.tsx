@@ -69,7 +69,7 @@ it('adds a platform and saves its configured USD reward', async () => {
     screen.getByRole('spinbutton', { name: 'Reward amount (USD)' }),
     { target: { value: '1.25' } }
   )
-  await userEvent.click(screen.getByRole('button', { name: 'Save Changes' }))
+  await userEvent.click(screen.getByRole('button', { name: 'Save changes' }))
   await waitFor(() =>
     expect(put).toHaveBeenCalledWith('/api/option/', {
       key: 'SocialBindingRewards',

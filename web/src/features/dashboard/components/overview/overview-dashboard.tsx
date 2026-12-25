@@ -586,8 +586,9 @@ export function OverviewDashboard() {
   const completedStepCount = startSteps.filter((step) => step.completed).length
   const setupComplete = completedStepCount === startSteps.length
   const setupStatusReady = apiKeysQuery.isFetched && Boolean(user)
+  const setupGuideDismissed = neverShowSetupGuide || getSetupGuideNeverShow()
   const setupGuideExpanded =
-    !neverShowSetupGuide &&
+    !setupGuideDismissed &&
     (manualSetupGuideExpanded ?? (setupStatusReady && !setupComplete))
   const showLeftContentPanels =
     isAdmin || showApiInfoPanel || showAnnouncementsPanel || showFAQPanel
@@ -610,7 +611,7 @@ export function OverviewDashboard() {
     <SectionPageLayout>
       <SectionPageLayout.Title>{t('Overview')}</SectionPageLayout.Title>
       <SectionPageLayout.Actions>
-        {setupStatusReady && setupComplete && (
+        {setupStatusReady && setupComplete && !setupGuideDismissed && (
           <Button
             ref={setupGuideToggleRef}
             variant='ghost'
@@ -721,7 +722,7 @@ export function OverviewDashboard() {
               </CardStaggerContainer>
             )}
           </div>
-          {!setupGuideExpanded && !setupComplete && (
+          {!setupGuideDismissed && !setupGuideExpanded && !setupComplete && (
             <CardStaggerContainer>
               <CardStaggerItem className='bg-card overflow-hidden rounded-md border shadow-[var(--surface-shadow)]'>
                 <div className='relative overflow-hidden px-4 py-3 sm:px-5'>

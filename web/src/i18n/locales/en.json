@@ -7318,7 +7318,7 @@
     "Unable to read clipboard": "Unable to read clipboard",
     "Unauthorized": "Unauthorized",
     "Unauthorized Access": "Unauthorized Access",
-    "Unauthorized, insufficient privileges": "Unauthorized, insufficient privileges",
+    "Unauthorized, insufficient privileges": "This account cannot perform this action",
     "Unauthorized, invalid access token": "Unauthorized, invalid access token",
     "Unauthorized, invalid user info": "Unauthorized, invalid user info",
     "Unauthorized, not logged in and no access token provided": "Unauthorized, not logged in and no access token provided",
@@ -8037,6 +8037,8 @@
     "Get your new-user trial credit": "Get your new-user trial credit",
     "Bind a supported social account to claim its platform reward. Different platform rewards accumulate.": "Bind a supported social account to claim its platform reward. Different platform rewards accumulate.",
     "User account is disabled: {{reason}}": "User account is disabled: {{reason}}",
-    "The reason is too long": "The reason is too long"
+    "The reason is too long": "The reason is too long",
+    "Go to binding": "Go to binding",
+    "Platform reward": "Platform reward"
   }
 }

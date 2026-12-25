@@ -239,16 +239,7 @@ type modelListPolicy struct {
 }
 
 func requestModelListPolicy(c *gin.Context) modelListPolicy {
-	acceptUnsetRatioModel := operation_setting.SelfUseModeEnabled
-	if !acceptUnsetRatioModel {
-		userId := c.GetInt("id")
-		if userId > 0 {
-			userSettings, _ := model.GetUserSetting(userId, false)
-			if userSettings.AcceptUnsetRatioModel {
-				acceptUnsetRatioModel = true
-			}
-		}
-	}
+	acceptUnsetRatioModel := operation_setting.SelfUseModeEnabled || operation_setting.AcceptUnsetModelRatioModel
 
 	limits, _ := common.GetContextKeyType[map[string]bool](c, constant.ContextKeyTokenModelLimit)
 	return modelListPolicy{

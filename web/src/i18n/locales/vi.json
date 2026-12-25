@@ -7318,7 +7318,7 @@
     "Unable to read clipboard": "Không thể đọc bảng tạm",
     "Unauthorized": "Chưa xác thực",
     "Unauthorized Access": "Truy cập trái phép",
-    "Unauthorized, insufficient privileges": "Không được phép, không đủ quyền",
+    "Unauthorized, insufficient privileges": "Tài khoản này không thể thực hiện thao tác này",
     "Unauthorized, invalid access token": "Không có quyền, token truy cập không hợp lệ",
     "Unauthorized, invalid user info": "Không có quyền, thông tin người dùng không hợp lệ",
     "Unauthorized, not logged in and no access token provided": "Không có quyền: chưa đăng nhập và không cung cấp token truy cập",
@@ -8037,6 +8037,8 @@
     "Get your new-user trial credit": "領取新用戶試用金",
     "Bind a supported social account to claim its platform reward. Different platform rewards accumulate.": "綁定支援的社群帳戶即可領取該平台獎勵，不同平台獎勵可以累加。",
     "User account is disabled: {{reason}}": "帳戶已停用，原因：{{reason}}",
-    "The reason is too long": "原因過長"
+    "The reason is too long": "原因過長",
+    "Go to binding": "Đi đến liên kết",
+    "Platform reward": "Phần thưởng nền tảng"
   }
 }

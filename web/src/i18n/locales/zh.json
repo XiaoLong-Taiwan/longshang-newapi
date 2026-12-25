@@ -7318,7 +7318,7 @@
     "Unable to read clipboard": "无法读取剪贴板",
     "Unauthorized": "未授权",
     "Unauthorized Access": "未经授权的访问",
-    "Unauthorized, insufficient privileges": "无权进行此操作，权限不足",
+    "Unauthorized, insufficient privileges": "当前账户无法执行此操作",
     "Unauthorized, invalid access token": "无权进行此操作，access token 无效",
     "Unauthorized, invalid user info": "无权进行此操作，用户信息无效",
     "Unauthorized, not logged in and no access token provided": "无权进行此操作，未登录且未提供 access token",
@@ -8037,6 +8037,8 @@
     "Get your new-user trial credit": "領取新用戶試用金",
     "Bind a supported social account to claim its platform reward. Different platform rewards accumulate.": "綁定支援的社群帳戶即可領取該平台獎勵，不同平台獎勵可以累加。",
     "User account is disabled: {{reason}}": "帳戶已停用，原因：{{reason}}",
-    "The reason is too long": "原因過長"
+    "The reason is too long": "原因過長",
+    "Go to binding": "前往綁定",
+    "Platform reward": "平台獎勵"
   }
 }

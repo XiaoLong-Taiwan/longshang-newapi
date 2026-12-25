@@ -18,12 +18,17 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { useQuery } from '@tanstack/react-query'
 import { Loader2 } from 'lucide-react'
+import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
+import { toast } from 'sonner'
 
+import { ConfirmDialog } from '@/components/confirm-dialog'
 import { Dialog } from '@/components/dialog'
+import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
-import { getUser } from '@/features/users/api'
-import { DataTableRowActions } from '@/features/users/components/data-table-row-actions'
+import { getUser, manageUser } from '@/features/users/api'
+import { UserTokensDialog } from '@/features/users/components/user-tokens-dialog'
 import { UsersDeleteDialog } from '@/features/users/components/users-delete-dialog'
 import { UsersMutateDrawer } from '@/features/users/components/users-mutate-drawer'
 import {
@@ -31,10 +36,19 @@ import {
   useUsers,
 } from '@/features/users/components/users-provider'
 import {
+  ERROR_MESSAGES,
+  USER_ROLE,
+  USER_STATUS,
+} from '@/features/users/constants'
+import { getUserActionMessage } from '@/features/users/lib'
+import type { User } from '@/features/users/types'
+import {
   formatQuota,
   formatCompactNumber,
   formatTimestampToDate,
 } from '@/lib/format'
+import { handleServerError } from '@/lib/handle-server-error'
+import { AuthOperationError } from '@/lib/secure-verification'
 import { requireServerSuccess } from '@/lib/server-error-message'
 
 interface UserInfoDialogProps {
@@ -49,6 +63,106 @@ function InfoItem({ label, value }: { label: string; value: string | number }) {
       <Label className='text-muted-foreground text-xs'>{label}</Label>
       <div className='text-sm font-semibold'>{value}</div>
     </div>
+  )
+}
+
+function LogUserActions(props: { user: User }) {
+  const { t } = useTranslation()
+  const users = useUsers()
+  const [tokensOpen, setTokensOpen] = useState(false)
+  const [disableOpen, setDisableOpen] = useState(false)
+  const [reason, setReason] = useState('')
+  const [saving, setSaving] = useState(false)
+  const isDisabled = props.user.status === USER_STATUS.DISABLED
+  const isRoot = props.user.role === USER_ROLE.ROOT
+
+  const handleStatusChange = async () => {
+    setSaving(true)
+    try {
+      const action = isDisabled ? 'enable' : 'disable'
+      const result = await manageUser(
+        props.user.id,
+        action,
+        undefined,
+        reason.trim()
+      )
+      if (result.success) {
+        toast.success(t(getUserActionMessage(action)))
+        users.triggerRefresh()
+        setDisableOpen(false)
+        setReason('')
+      } else {
+        handleServerError(result, t('Failed to {{action}} user', { action }))
+      }
+    } catch (error) {
+      handleServerError(
+        AuthOperationError.from(error),
+        t(ERROR_MESSAGES.UNEXPECTED)
+      )
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  return (
+    <>
+      <div className='flex w-full flex-wrap justify-end gap-2'>
+        <Button
+          variant='outline'
+          disabled={isRoot}
+          onClick={() => {
+            setReason('')
+            setDisableOpen(true)
+          }}
+        >
+          {isDisabled ? t('Enable account') : t('Disable account')}
+        </Button>
+        <Button variant='outline' onClick={() => setTokensOpen(true)}>
+          {t('Manage API keys')}
+        </Button>
+        <Button
+          variant='destructive'
+          disabled={isRoot}
+          onClick={() => {
+            users.setCurrentRow(props.user)
+            users.setOpen('delete')
+          }}
+        >
+          {t('Delete account')}
+        </Button>
+      </div>
+      <ConfirmDialog
+        open={disableOpen}
+        onOpenChange={(open) => {
+          setDisableOpen(open)
+          if (!open) setReason('')
+        }}
+        title={isDisabled ? t('Enable account') : t('Disable account')}
+        desc={
+          isDisabled
+            ? t('Enable this user account?')
+            : t('Enter a reason. The user will see it at the next login.')
+        }
+        confirmText={isDisabled ? t('Enable') : t('Disable')}
+        destructive={!isDisabled}
+        disabled={!isDisabled && !reason.trim()}
+        isLoading={saving}
+        handleConfirm={() => void handleStatusChange()}
+      >
+        {!isDisabled && (
+          <Input
+            value={reason}
+            onChange={(event) => setReason(event.target.value)}
+            placeholder={t('Reason')}
+          />
+        )}
+      </ConfirmDialog>
+      <UserTokensDialog
+        open={tokensOpen}
+        onOpenChange={setTokensOpen}
+        user={{ id: props.user.id, username: props.user.username }}
+      />
+    </>
   )
 }
 
@@ -82,7 +196,7 @@ function UserInfoDialogContent({
         contentClassName='sm:max-w-lg'
         contentHeight='auto'
         bodyClassName='space-y-4'
-        footer={userInfo ? <DataTableRowActions user={userInfo} /> : undefined}
+        footer={userInfo ? <LogUserActions user={userInfo} /> : undefined}
       >
         {isLoading && (
           <div className='flex items-center justify-center py-8'>

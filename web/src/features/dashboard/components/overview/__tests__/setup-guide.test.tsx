@@ -252,6 +252,38 @@ describe('overview setup guide', () => {
     ).toBeVisible()
   })
 
+  it('hides the entire setup guide after choosing never show again', async () => {
+    const user = userEvent.setup()
+    window.localStorage.setItem(storageKey, 'expanded')
+    await renderOverview()
+
+    await user.click(screen.getByRole('button', { name: 'Never show again' }))
+
+    expect(
+      screen.queryByText('Build on your API gateway in minutes')
+    ).not.toBeInTheDocument()
+    expect(screen.queryByText(/Setup progress:/)).not.toBeInTheDocument()
+    expect(
+      screen.queryByRole('button', { name: 'Setup guide' })
+    ).not.toBeInTheDocument()
+    expect(
+      window.localStorage.getItem('dashboard_overview_setup_guide_never_show')
+    ).toBe('true')
+  })
+
+  it('keeps the right-side setup guide entry hidden when it was dismissed before loading', async () => {
+    window.localStorage.setItem(
+      'dashboard_overview_setup_guide_never_show',
+      'true'
+    )
+    await renderOverview()
+
+    expect(
+      screen.queryByRole('button', { name: 'Setup guide' })
+    ).not.toBeInTheDocument()
+    expect(screen.queryByText(/Setup progress:/)).not.toBeInTheDocument()
+  })
+
   it('removes the collapsed progress banner when the remaining setup step completes', async () => {
     useAuthStore.getState().auth.setUser({
       id: 1,

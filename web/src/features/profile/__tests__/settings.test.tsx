@@ -51,7 +51,6 @@ const settings = {
   gotify_url: '',
   gotify_token: '',
   gotify_priority: 5,
-  accept_unset_model_ratio_model: true,
   record_ip_log: true,
   upstream_model_update_notify_enabled: true,
 }
@@ -101,7 +100,6 @@ describe('user settings saves across profile and security', () => {
       gotify_url: '',
       gotify_token: '',
       gotify_priority: 5,
-      accept_unset_model_ratio_model: false,
       record_ip_log: true,
       upstream_model_update_notify_enabled: false,
     })
@@ -206,16 +204,10 @@ describe('notifications a user receives', () => {
   it('keeps the account preference panel and save action at the shared theme radius', () => {
     renderNotificationTab(ROLE.USER, {}, false)
 
-    const preference = screen
-      .getByText('Accept Unpriced Models')
-      .closest('div')?.parentElement
-    expect(preference).toHaveClass('rounded-md')
-    expect(
-      screen.getByRole('switch', { name: 'Accept Unpriced Models' })
-    ).toHaveClass('rounded-md')
     expect(screen.getByRole('button', { name: 'Save Settings' })).toHaveClass(
       'rounded-md'
     )
+    expect(screen.queryByText('Accept Unpriced Models')).not.toBeInTheDocument()
   })
 
   function renderNotificationTab(
