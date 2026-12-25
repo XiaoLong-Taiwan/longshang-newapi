@@ -57,7 +57,7 @@ export function ProfileSettingsCard({
           <Skeleton className='mt-2 h-4 w-48' />
         </CardHeader>
         <CardContent className='space-y-4 p-5 sm:p-6'>
-          {['notifications', 'threshold', 'preferences'].map((key) => (
+          {['notifications', 'threshold'].map((key) => (
             <Skeleton key={key} className='h-20 w-full' />
           ))}
         </CardContent>

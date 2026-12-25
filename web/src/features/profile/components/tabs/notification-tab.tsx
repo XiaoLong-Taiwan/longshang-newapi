@@ -406,19 +406,6 @@ export function NotificationTab({
         </>
       )}
 
-      {/* Divider */}
-      <div className='border-t' />
-
-      {/* Preferences Section */}
-      <div className='space-y-3'>
-        <div>
-          <h4 className='text-sm font-medium'>{t('Preferences')}</h4>
-          <p className='text-muted-foreground mt-1 text-xs'>
-            {t('Configure your account behavior preferences')}
-          </p>
-        </div>
-      </div>
-
       {/* Save Button */}
       <div className='flex justify-end'>
         <Button className='rounded-md' onClick={handleSave} disabled={loading}>

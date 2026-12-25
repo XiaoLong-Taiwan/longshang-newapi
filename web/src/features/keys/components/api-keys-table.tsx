@@ -347,7 +347,7 @@ export function ApiKeysTable() {
             aria-label={t('Filter by API key...')}
             value={tokenFilterInput}
             onChange={(e) => setTokenFilterInput(e.target.value)}
-            className='min-h-11 w-full sm:w-50 lg:w-60'
+            className='min-h-11 w-full sm:w-[240px] lg:w-[240px]'
           />
         ),
         filters: [
