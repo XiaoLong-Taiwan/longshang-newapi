@@ -150,12 +150,19 @@ export function PlatformRewardGuide(props: {
   const [open, setOpen] = useState(false)
 
   useEffect(() => {
-    if (!hasAvailableReward || !props.createdAt || !props.userId) return
+    if (!hasAvailableReward || !props.userId) return
     const createdAt = props.createdAt
     // oxlint-disable-next-line react(purity)
-    const age = Date.now() / 1000 - createdAt
-    if (age < 0 || age > 7 * 24 * 60 * 60) return
-    if (window.localStorage.getItem(key)) return
+    if (
+      createdAt &&
+      (Date.now() / 1000 - createdAt < 0 ||
+        Date.now() / 1000 - createdAt > 7 * 24 * 60 * 60)
+    ) {
+      return
+    }
+    if (window.localStorage.getItem(key)) {
+      return
+    }
     window.localStorage.setItem(key, 'shown')
     // eslint-disable-next-line react/set-state-in-effect
     setOpen(true)

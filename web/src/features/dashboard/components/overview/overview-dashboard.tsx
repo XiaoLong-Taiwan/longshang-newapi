@@ -50,6 +50,8 @@ import { Button } from '@/components/ui/button'
 import { IconBadge, type IconBadgeTone } from '@/components/ui/icon-badge'
 import { fetchTokenKey, getApiKeys } from '@/features/keys/api'
 import type { ApiKey } from '@/features/keys/types'
+import { getTopupInfo } from '@/features/wallet/api'
+import { PlatformRewardGuide } from '@/features/wallet/components/external-purchase-card'
 import { useCopyToClipboard } from '@/hooks/use-copy-to-clipboard'
 import { getUserModels } from '@/lib/api'
 import { handleServerError } from '@/lib/handle-server-error'
@@ -425,6 +427,15 @@ export function OverviewDashboard() {
   const setupGuideId = useId()
   const setupGuideToggleRef = useRef<HTMLButtonElement>(null)
   const user = useAuthStore((state) => state.auth.user)
+  const topupInfoQuery = useQuery({
+    queryKey: ['dashboard', 'platform-reward-info', user?.id],
+    queryFn: async () => {
+      const response = await getTopupInfo()
+      return response.data ?? null
+    },
+    enabled: Boolean(user?.id),
+    staleTime: 60 * 1000,
+  })
   const { items: apiInfoItems } = useApiInfo()
   const {
     apiInfo: showApiInfoPanel,
@@ -616,6 +627,10 @@ export function OverviewDashboard() {
       <SectionPageLayout.Content>
         <div className='flex min-w-0 flex-col gap-5 sm:gap-6'>
           <SummaryCards />
+          <PlatformRewardGuide
+            userId={user?.id ?? 0}
+            info={topupInfoQuery.data ?? null}
+          />
           <div id={setupGuideId} hidden={!setupGuideExpanded}>
             {setupGuideExpanded && (
               <CardStaggerContainer className='grid items-stretch gap-4 xl:grid-cols-[minmax(0,1fr)_22rem]'>
