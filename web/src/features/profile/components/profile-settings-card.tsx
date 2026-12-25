@@ -1,3 +1,4 @@
+import { Link } from '@tanstack/react-router'
 /*
 Copyright (C) 2023-2026 QuantumNous
 
@@ -19,6 +20,7 @@ For commercial licensing, please contact support@quantumnous.com
 import { Settings } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 
+import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader } from '@/components/ui/card'
 import { Skeleton } from '@/components/ui/skeleton'
 import { TitledCard } from '@/components/ui/titled-card'
@@ -73,6 +75,25 @@ export function ProfileSettingsCard({
       headerClassName='p-5 !pb-5 sm:p-6 sm:!pb-6'
       contentClassName='p-5 sm:p-6'
     >
+      <div className='mb-4 flex justify-end'>
+        <Button
+          type='button'
+          variant='outline'
+          size='sm'
+          render={<Link to='/dashboard' />}
+          onClick={() => {
+            window.localStorage.removeItem(
+              'dashboard_overview_setup_guide_never_show'
+            )
+            window.localStorage.setItem(
+              'dashboard_overview_setup_guide_expanded',
+              'expanded'
+            )
+          }}
+        >
+          {t('Show setup guide')}
+        </Button>
+      </div>
       <NotificationTab
         profile={profile}
         onUpdate={onProfileUpdate}

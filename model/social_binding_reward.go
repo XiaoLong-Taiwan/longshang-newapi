@@ -25,6 +25,8 @@ type SocialBindingReward struct {
 
 type SocialBindingRewardOffer struct {
 	Provider string `json:"provider"`
+	Name     string `json:"name"`
+	Logo     string `json:"logo,omitempty"`
 	Quota    int    `json:"quota"`
 	Claimed  bool   `json:"claimed"`
 }
@@ -52,7 +54,12 @@ func GetSocialBindingRewardOffers(userID int) ([]SocialBindingRewardOffer, error
 	}
 	for provider, quota := range rewards {
 		if quota > 0 {
-			offers = append(offers, SocialBindingRewardOffer{Provider: provider, Quota: quota, Claimed: received[provider]})
+			setting := operation_setting.GetSocialBindingRewardSettings()[provider]
+			name := setting.Name
+			if name == "" {
+				name = provider
+			}
+			offers = append(offers, SocialBindingRewardOffer{Provider: provider, Name: name, Logo: setting.Logo, Quota: quota, Claimed: received[provider]})
 		}
 	}
 	slices.SortFunc(offers, func(a, b SocialBindingRewardOffer) int { return cmp.Compare(a.Provider, b.Provider) })

@@ -55,6 +55,8 @@ const schema = z
               /^(github|discord|google|oidc|linuxdo|telegram|wechat|custom:[1-9][0-9]*)$/
             ),
           amount: z.string().regex(/^\d+(\.\d+)?$/),
+          name: z.string().max(100),
+          logo: z.union([z.literal(''), z.url()]),
         })
       )
       .max(100),
@@ -74,24 +76,34 @@ export function SocialRewardsSection(props: {
   const { t } = useTranslation()
   const update = useUpdateOption()
   const [deletingIndex, setDeletingIndex] = React.useState<number | null>(null)
-  const amounts = safeJsonParse<Record<string, string>>(props.value || '{}', {
+  const amounts = safeJsonParse<
+    Record<string, string | { amount: string; name?: string; logo?: string }>
+  >(props.value || '{}', {
     fallback: {},
     silent: true,
   })
   const settings = useSettingsForm<Values>({
     resolver: zodResolver(schema) as Resolver<Values>,
     defaultValues: {
-      rewards: Object.entries(amounts).map(([provider, amount]) => ({
-        provider,
-        amount,
-      })),
+      rewards: Object.entries(amounts).map(([provider, entry]) => {
+        const value = typeof entry === 'string' ? { amount: entry } : entry
+        return {
+          provider,
+          amount: value.amount,
+          name: value.name ?? provider,
+          logo: value.logo ?? '',
+        }
+      }),
     },
     onSubmit: async (values) => {
       await update.mutateAsync({
         key: 'SocialBindingRewards',
         value: JSON.stringify(
           Object.fromEntries(
-            values.rewards.map((reward) => [reward.provider, reward.amount])
+            values.rewards.map((reward) => [
+              reward.provider,
+              { amount: reward.amount, name: reward.name, logo: reward.logo },
+            ])
           )
         ),
       })
@@ -119,7 +131,7 @@ export function SocialRewardsSection(props: {
             {rows.fields.map((row, index) => (
               <div
                 key={row.id}
-                className='grid gap-3 rounded-md border p-4 sm:grid-cols-[1fr_1fr_auto]'
+                className='grid gap-3 rounded-md border p-4 sm:grid-cols-2 lg:grid-cols-[1fr_1fr_1fr_auto]'
               >
                 <FormField
                   control={settings.form.control}
@@ -136,12 +148,38 @@ export function SocialRewardsSection(props: {
                 />
                 <FormField
                   control={settings.form.control}
+                  name={`rewards.${index}.name`}
+                  render={({ field }) => (
+                    <FormItem>
+                      <FormLabel>{t('Display name')}</FormLabel>
+                      <FormControl>
+                        <Input {...field} />
+                      </FormControl>
+                      <FormMessage />
+                    </FormItem>
+                  )}
+                />
+                <FormField
+                  control={settings.form.control}
                   name={`rewards.${index}.amount`}
                   render={({ field }) => (
                     <FormItem>
                       <FormLabel>{t('Reward amount (USD)')}</FormLabel>
                       <FormControl>
                         <Input {...field} type='number' min='0' step='any' />
+                      </FormControl>
+                      <FormMessage />
+                    </FormItem>
+                  )}
+                />
+                <FormField
+                  control={settings.form.control}
+                  name={`rewards.${index}.logo`}
+                  render={({ field }) => (
+                    <FormItem>
+                      <FormLabel>{t('Logo image URL')}</FormLabel>
+                      <FormControl>
+                        <Input {...field} type='url' />
                       </FormControl>
                       <FormMessage />
                     </FormItem>
@@ -170,7 +208,9 @@ export function SocialRewardsSection(props: {
             <Button
               type='button'
               variant='outline'
-              onClick={() => rows.append({ provider: '', amount: '0' })}
+              onClick={() =>
+                rows.append({ provider: '', amount: '0', name: '', logo: '' })
+              }
             >
               {t('Add platform')}
             </Button>

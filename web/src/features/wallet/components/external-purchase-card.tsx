@@ -17,8 +17,8 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { Link } from '@tanstack/react-router'
-import { useEffect, useState } from 'react'
 import { Gift } from 'lucide-react'
+import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Dialog } from '@/components/dialog'
@@ -104,18 +104,31 @@ export function ExternalPurchaseCard(props: { info: TopupInfo | null }) {
               {rewards.map((reward) => (
                 <div
                   key={reward.provider}
-                  className='flex justify-between gap-3 rounded-md border p-3'
+                  className='flex min-w-0 items-center gap-3 rounded-md border p-3'
                 >
-                  <span>{reward.provider}</span>
-                  <span>
+                  {reward.logo ? (
+                    <img
+                      src={reward.logo}
+                      alt=''
+                      className='size-8 rounded-md object-contain'
+                    />
+                  ) : null}
+                  <span className='min-w-0 flex-1'>
+                    {reward.name || reward.provider}
+                  </span>
+                  <span className='shrink-0'>
                     {formatQuota(reward.quota)} ·{' '}
                     {reward.claimed ? t('Claimed') : t('Available')}
                   </span>
                 </div>
               ))}
             </div>
-            <Button variant='outline' render={<Link to='/security' />}>
-              {t('Manage Bindings')}
+            <Button
+              className='ml-auto'
+              variant='outline'
+              render={<Link to='/security' />}
+            >
+              {t('Go to binding')}
             </Button>
           </CardContent>
         </Card>
@@ -159,7 +172,7 @@ export function PlatformRewardGuide(props: {
       contentHeight='auto'
     >
       <div className='space-y-3'>
-        <div className='grid gap-2 sm:grid-cols-2'>
+        <div className='grid gap-3 sm:grid-cols-2 lg:grid-cols-3'>
           {rewards
             .filter((reward) => !reward.claimed)
             .map((reward) => (
@@ -167,13 +180,26 @@ export function PlatformRewardGuide(props: {
                 key={reward.provider}
                 className='flex justify-between rounded-md border p-3 text-sm'
               >
-                <span>{reward.provider}</span>
+                {reward.logo ? (
+                  <img
+                    src={reward.logo}
+                    alt=''
+                    className='size-8 rounded-md object-contain'
+                  />
+                ) : null}
+                <span className='min-w-0 flex-1'>
+                  {reward.name || reward.provider}
+                </span>
                 <span>{formatQuota(reward.quota)}</span>
               </div>
             ))}
         </div>
-        <Button variant='outline' render={<Link to='/security' />}>
-          {t('Manage Bindings')}
+        <Button
+          className='ml-auto'
+          variant='outline'
+          render={<Link to='/security' />}
+        >
+          {t('Go to binding')}
         </Button>
       </div>
     </Dialog>

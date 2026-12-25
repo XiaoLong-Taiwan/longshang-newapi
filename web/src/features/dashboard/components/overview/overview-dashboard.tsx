@@ -72,6 +72,8 @@ import { UptimePanel } from './uptime-panel'
 
 const SETUP_GUIDE_VISIBILITY_STORAGE_KEY =
   'dashboard_overview_setup_guide_expanded'
+const SETUP_GUIDE_NEVER_SHOW_STORAGE_KEY =
+  'dashboard_overview_setup_guide_never_show'
 
 type DashboardActionPath =
   | '/keys'
@@ -126,6 +128,13 @@ function saveSetupGuideExpanded(expanded: boolean): void {
   window.localStorage.setItem(
     SETUP_GUIDE_VISIBILITY_STORAGE_KEY,
     expanded ? 'expanded' : 'collapsed'
+  )
+}
+
+function getSetupGuideNeverShow(): boolean {
+  return (
+    typeof window !== 'undefined' &&
+    window.localStorage.getItem(SETUP_GUIDE_NEVER_SHOW_STORAGE_KEY) === 'true'
   )
 }
 
@@ -426,6 +435,9 @@ export function OverviewDashboard() {
   const [manualSetupGuideExpanded, setManualSetupGuideExpanded] = useState<
     boolean | null
   >(() => getSavedSetupGuideExpanded())
+  const [neverShowSetupGuide, setNeverShowSetupGuide] = useState(() =>
+    getSetupGuideNeverShow()
+  )
 
   const requestCount = Number(user?.request_count ?? 0)
   const remainQuota = Number(user?.quota ?? 0)
@@ -564,7 +576,8 @@ export function OverviewDashboard() {
   const setupComplete = completedStepCount === startSteps.length
   const setupStatusReady = apiKeysQuery.isFetched && Boolean(user)
   const setupGuideExpanded =
-    manualSetupGuideExpanded ?? (setupStatusReady && !setupComplete)
+    !neverShowSetupGuide &&
+    (manualSetupGuideExpanded ?? (setupStatusReady && !setupComplete))
   const showLeftContentPanels =
     isAdmin || showApiInfoPanel || showAnnouncementsPanel || showFAQPanel
   const showContentPanels = showLeftContentPanels || showUptimePanel
@@ -576,6 +589,10 @@ export function OverviewDashboard() {
     if (!nextExpanded && setupComplete) {
       setupGuideToggleRef.current?.focus()
     }
+  }
+  const handleNeverShowSetupGuide = () => {
+    setNeverShowSetupGuide(true)
+    window.localStorage.setItem(SETUP_GUIDE_NEVER_SHOW_STORAGE_KEY, 'true')
   }
 
   return (
@@ -638,6 +655,13 @@ export function OverviewDashboard() {
                             <Button size='sm' render={<Link to='/keys' />}>
                               <KeyRound data-icon='inline-start' />
                               {t('Create API Key')}
+                            </Button>
+                            <Button
+                              variant='ghost'
+                              size='sm'
+                              onClick={handleNeverShowSetupGuide}
+                            >
+                              {t('Never show again')}
                             </Button>
                           </div>
                         </div>

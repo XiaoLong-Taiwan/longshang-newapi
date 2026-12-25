@@ -43,7 +43,7 @@ import {
 } from '@/components/ui/form'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
-import { register, wechatLoginByCode } from '@/features/auth/api'
+import { login, register, wechatLoginByCode } from '@/features/auth/api'
 import { LegalConsent } from '@/features/auth/components/legal-consent'
 import { OAuthProviders } from '@/features/auth/components/oauth-providers'
 import { registerFormSchema } from '@/features/auth/constants'
@@ -194,6 +194,16 @@ export function SignUpForm({
       })
 
       if (res?.success) {
+        if (data.email && emailVerificationRequired) {
+          const loginResult = await login({
+            username: data.username,
+            password: data.password,
+          })
+          if (loginResult.success && loginResult.data) {
+            const handled = await handleLoginResult(loginResult.data)
+            if (handled) return
+          }
+        }
         toast.success(t('Account created! Please sign in'))
         redirectToLogin()
       } else {

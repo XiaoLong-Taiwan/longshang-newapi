@@ -3,6 +3,7 @@ package operation_setting
 import (
 	"errors"
 	"math"
+	"net/url"
 	"regexp"
 	"strings"
 
@@ -12,17 +13,39 @@ import (
 
 const SocialBindingRewardsOptionKey = "SocialBindingRewards"
 
+type SocialBindingRewardSetting struct {
+	Amount string `json:"amount"`
+	Name   string `json:"name,omitempty"`
+	Logo   string `json:"logo,omitempty"`
+}
+
 var rewardProviderPattern = regexp.MustCompile(`^(github|discord|google|oidc|linuxdo|telegram|wechat|custom:[1-9][0-9]*)$`)
 var rewardAmountPattern = regexp.MustCompile(`^[0-9]{1,16}(\.[0-9]{1,12})?$`)
 
 // ParseSocialBindingRewards converts configured USD amounts to wallet units.
 func ParseSocialBindingRewards(value string) (map[string]int, error) {
-	var amounts map[string]string
-	if err := common.UnmarshalJsonStr(value, &amounts); err != nil || amounts == nil || len(amounts) > 100 {
+	var raw map[string]any
+	if err := common.UnmarshalJsonStr(value, &raw); err != nil || raw == nil || len(raw) > 100 {
 		return nil, errors.New("Invalid parameters")
 	}
-	rewards := make(map[string]int, len(amounts))
-	for provider, amount := range amounts {
+	rewards := make(map[string]int, len(raw))
+	for provider, entry := range raw {
+		amount := ""
+		if text, ok := entry.(string); ok {
+			amount = text
+		} else if object, ok := entry.(map[string]any); ok {
+			if text, ok := object["amount"].(string); ok {
+				amount = text
+			}
+			if logo, ok := object["logo"].(string); ok && logo != "" {
+				parsed, parseErr := url.Parse(logo)
+				if parseErr != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" || parsed.User != nil || len(logo) > 2048 {
+					return nil, errors.New("Invalid parameters")
+				}
+			}
+		} else {
+			return nil, errors.New("Invalid parameters")
+		}
 		amount = strings.TrimSpace(amount)
 		if !rewardProviderPattern.MatchString(provider) || !rewardAmountPattern.MatchString(amount) {
 			return nil, errors.New("Invalid parameters")
@@ -48,4 +71,31 @@ func GetSocialBindingRewards() (map[string]int, error) {
 		value = "{}"
 	}
 	return ParseSocialBindingRewards(value)
+}
+
+func GetSocialBindingRewardSettings() map[string]SocialBindingRewardSetting {
+	common.OptionMapRWMutex.RLock()
+	value := common.OptionMap[SocialBindingRewardsOptionKey]
+	common.OptionMapRWMutex.RUnlock()
+	var raw map[string]any
+	if common.UnmarshalJsonStr(value, &raw) != nil {
+		return map[string]SocialBindingRewardSetting{}
+	}
+	settings := make(map[string]SocialBindingRewardSetting, len(raw))
+	for provider, entry := range raw {
+		if text, ok := entry.(string); ok {
+			settings[provider] = SocialBindingRewardSetting{Amount: text, Name: provider}
+			continue
+		}
+		if object, ok := entry.(map[string]any); ok {
+			amount, _ := object["amount"].(string)
+			name, _ := object["name"].(string)
+			logo, _ := object["logo"].(string)
+			if name == "" {
+				name = provider
+			}
+			settings[provider] = SocialBindingRewardSetting{Amount: amount, Name: name, Logo: logo}
+		}
+	}
+	return settings
 }

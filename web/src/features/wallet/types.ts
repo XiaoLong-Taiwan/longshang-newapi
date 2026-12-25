@@ -131,6 +131,8 @@ export interface TopupInfo {
   }[]
   social_binding_rewards?: {
     provider: string
+    name?: string
+    logo?: string
     quota: number
     claimed: boolean
   }[]
