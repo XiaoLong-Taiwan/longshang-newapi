@@ -102,7 +102,13 @@ export function SocialRewardsSection(props: {
           Object.fromEntries(
             values.rewards.map((reward) => [
               reward.provider,
-              { amount: reward.amount, name: reward.name, logo: reward.logo },
+              reward.name || reward.logo
+                ? {
+                    amount: reward.amount,
+                    name: reward.name,
+                    logo: reward.logo,
+                  }
+                : reward.amount,
             ])
           )
         ),

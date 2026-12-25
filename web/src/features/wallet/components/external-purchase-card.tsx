@@ -125,6 +125,7 @@ export function ExternalPurchaseCard(props: { info: TopupInfo | null }) {
             </div>
             <Button
               className='ml-auto'
+              aria-label={t('Manage Bindings')}
               variant='outline'
               render={<Link to='/security' />}
             >
