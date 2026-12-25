@@ -17,6 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { useStatus } from '@/hooks/use-status'
+import { parseCustomSidebarGroups } from '@/lib/custom-sidebar-links'
 
 import type { AnnouncementItem, ApiInfoItem, FAQItem } from '../types'
 
@@ -64,11 +65,19 @@ export function useFAQ() {
 export function useDashboardContentVisibility() {
   const { status } = useStatus()
   const hasStatus = Boolean(status)
+  const customLinks = parseCustomSidebarGroups(status?.CustomSidebarLinks).some(
+    (group) =>
+      group.links.some(
+        (link) =>
+          link.displayLocation === 'overview' || link.displayLocation === 'both'
+      )
+  )
 
   return {
     apiInfo: hasStatus && status?.api_info_enabled !== false,
     announcements: hasStatus && status?.announcements_enabled !== false,
     faq: hasStatus && status?.faq_enabled !== false,
     uptimeKuma: hasStatus && status?.uptime_kuma_enabled !== false,
+    customLinks: hasStatus && customLinks,
   }
 }

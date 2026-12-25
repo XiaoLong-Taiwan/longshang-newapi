@@ -421,6 +421,7 @@ export function OverviewDashboard() {
     announcements: showAnnouncementsPanel,
     faq: showFAQPanel,
     uptimeKuma: showUptimePanel,
+    customLinks: showCustomLinksPanel,
   } = useDashboardContentVisibility()
   const [manualSetupGuideExpanded, setManualSetupGuideExpanded] = useState<
     boolean | null
@@ -579,7 +580,8 @@ export function OverviewDashboard() {
     (manualSetupGuideExpanded ?? (setupStatusReady && !setupComplete))
   const showLeftContentPanels =
     isAdmin || showApiInfoPanel || showAnnouncementsPanel || showFAQPanel
-  const showContentPanels = showLeftContentPanels || showUptimePanel
+  const showRightContentPanels = showUptimePanel || showCustomLinksPanel
+  const showContentPanels = showLeftContentPanels || showRightContentPanels
 
   const handleSetupGuideToggle = () => {
     const nextExpanded = !setupGuideExpanded
@@ -763,14 +765,12 @@ export function OverviewDashboard() {
               </CardStaggerItem>
             </CardStaggerContainer>
           )}
-          <CustomLinksPanel />
-
           {showContentPanels && (
             <CardStaggerContainer
               className={cn(
                 'grid grid-cols-1 gap-4',
                 showLeftContentPanels &&
-                  showUptimePanel &&
+                  showRightContentPanels &&
                   'xl:grid-cols-[minmax(0,1fr)_22rem]'
               )}
             >
@@ -806,10 +806,15 @@ export function OverviewDashboard() {
                   )}
                 </div>
               )}
-              {showUptimePanel && (
-                <CardStaggerItem>
-                  <UptimePanel />
-                </CardStaggerItem>
+              {showRightContentPanels && (
+                <div className='grid min-w-0 gap-4'>
+                  {showUptimePanel && (
+                    <CardStaggerItem>
+                      <UptimePanel />
+                    </CardStaggerItem>
+                  )}
+                  {showCustomLinksPanel && <CustomLinksPanel />}
+                </div>
               )}
             </CardStaggerContainer>
           )}

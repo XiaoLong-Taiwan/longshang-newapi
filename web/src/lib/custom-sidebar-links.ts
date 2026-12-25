@@ -29,6 +29,16 @@ export const customSidebarLinkSchema = z.object({
     .refine((value) => /^https?:\/\//i.test(value)),
   ...iconFields,
   overviewIcon: sidebarIconSchema.optional(),
+  overviewUrl: z
+    .union([
+      z.literal(''),
+      z
+        .string()
+        .trim()
+        .url()
+        .refine((value) => /^https?:\/\//i.test(value)),
+    ])
+    .optional(),
   displayLocation: customSidebarLinkPlacementSchema.optional(),
 })
 export const customSidebarGroupSchema = z.object({
@@ -86,13 +96,15 @@ export function serializeCustomSidebarGroups(
       return {
         ...parsed,
         links: parsed.links.map((link) => {
-          const { displayLocation, overviewIcon, ...legacyLink } = link
+          const { displayLocation, overviewIcon, overviewUrl, ...legacyLink } =
+            link
           return {
             ...legacyLink,
             ...(displayLocation && displayLocation !== 'sidebar'
               ? { displayLocation }
               : {}),
             ...(overviewIcon ? { overviewIcon } : {}),
+            ...(overviewUrl ? { overviewUrl } : {}),
           }
         }),
       }

@@ -196,7 +196,7 @@ function SidebarCategoryFields(props: {
             }}
             onRemove={() => links.remove(index)}
             editor={
-              <div className='grid gap-3 sm:grid-cols-2 xl:grid-cols-[minmax(0,1fr)_minmax(0,2fr)_minmax(0,1fr)_minmax(0,1fr)_minmax(0,1fr)_minmax(0,1fr)_auto] xl:items-end'>
+              <div className='grid gap-3 sm:grid-cols-2 xl:grid-cols-[minmax(0,1fr)_minmax(0,2fr)_minmax(0,1fr)_minmax(0,1fr)_minmax(0,1fr)_minmax(0,1fr)_minmax(0,1fr)_auto] xl:items-end'>
                 <FormField
                   control={props.control}
                   name={`groups.${props.index}.links.${index}.label`}
@@ -274,6 +274,22 @@ function SidebarCategoryFields(props: {
                 />
                 <FormField
                   control={props.control}
+                  name={`groups.${props.index}.links.${index}.overviewUrl`}
+                  render={({ field }) => (
+                    <FormItem>
+                      <FormLabel>{t('Overview URL')}</FormLabel>
+                      <FormControl>
+                        <Input
+                          placeholder='https://example.com/overview'
+                          {...field}
+                        />
+                      </FormControl>
+                      <FormMessage />
+                    </FormItem>
+                  )}
+                />
+                <FormField
+                  control={props.control}
                   name={`groups.${props.index}.links.${index}.displayLocation`}
                   render={({ field }) => (
                     <FormItem>
@@ -323,6 +339,7 @@ function SidebarCategoryFields(props: {
               icon: '',
               iconColor: 'auto',
               overviewIcon: '',
+              overviewUrl: '',
               displayLocation: 'sidebar',
             })
           }

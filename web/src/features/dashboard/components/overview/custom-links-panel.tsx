@@ -53,7 +53,7 @@ export function CustomLinksPanel() {
                 className='h-auto min-w-0 justify-start gap-3 px-3 py-3 text-left'
                 render={
                   <a
-                    href={link.url}
+                    href={link.overviewUrl || link.url}
                     target='_blank'
                     rel='noopener noreferrer'
                   />
