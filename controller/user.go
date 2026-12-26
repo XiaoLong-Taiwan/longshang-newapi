@@ -315,12 +315,10 @@ func Register(c *gin.Context) {
 		InviterId:   inviterId,
 		Role:        common.RoleCommonUser, // 明确设置角色为普通用户
 	}
-	err = model.WithRegistrationLimit(pairHash, func(tx *gorm.DB) error {
-		if verifiedEmail != "" {
-			cleanUser.RegistrationSource = "email"
-		}
-		return cleanUser.InsertWithTx(tx, inviterId)
-	})
+	if verifiedEmail != "" {
+		cleanUser.RegistrationSource = "email"
+	}
+	err = cleanUser.Register(pairHash, inviterId, nil)
 	if err != nil {
 		if writeRegistrationLimitError(c, err) {
 			return
@@ -333,7 +331,6 @@ func Register(c *gin.Context) {
 		return
 	}
 
-	cleanUser.FinishInsert(inviterId)
 	insertedUser := cleanUser
 	// 生成默认令牌
 	if constant.GenerateDefaultToken {

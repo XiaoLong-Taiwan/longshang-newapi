@@ -589,70 +589,31 @@ func findOrCreateOAuthUser(c *gin.Context, provider oauth.Provider, oauthUser *o
 		}
 	}
 
-	// Use transaction to ensure user creation and OAuth binding are atomic
-	if genericProvider, ok := provider.(*oauth.GenericOAuthProvider); ok {
-		// Custom provider: create user and binding in a transaction
-		err := model.WithRegistrationLimit(pairHash, func(tx *gorm.DB) error {
-			// Create user
-			if err := user.InsertWithTx(tx, inviterId); err != nil {
-				return err
-			}
-
-			// Create OAuth binding
-			binding := &model.UserOAuthBinding{
-				UserId:         user.Id,
-				ProviderId:     genericProvider.GetProviderId(),
-				ProviderUserId: oauthUser.ProviderUserID,
-			}
-			if err := model.CreateUserOAuthBindingWithTx(tx, binding); err != nil {
-				return err
-			}
-
-			return nil
-		})
-		if err != nil {
-			return nil, nil, err
+	registrationErr := user.Register(pairHash, inviterId, func(tx *gorm.DB) error {
+		if genericProvider, ok := provider.(*oauth.GenericOAuthProvider); ok {
+			return model.CreateUserOAuthBindingWithTx(tx, &model.UserOAuthBinding{
+				UserId: user.Id, ProviderId: genericProvider.GetProviderId(), ProviderUserId: oauthUser.ProviderUserID,
+			})
 		}
-
-		// Perform post-transaction tasks (logs, sidebar config, inviter rewards)
-		user.FinalizeOAuthUserCreation(inviterId)
-	} else {
-		// Built-in provider: create user and update provider ID in a transaction
-		err := model.WithRegistrationLimit(pairHash, func(tx *gorm.DB) error {
-			// Create user
-			if err := user.InsertWithTx(tx, inviterId); err != nil {
+		if provider.ProviderUserIDColumn() == "google_id" {
+			if err := model.ClaimExternalIdentityWithTx(tx, "google", oauthUser.ProviderUserID, user.Id); err != nil {
 				return err
 			}
-
-			// Set the provider user ID on the user model and update
-			if provider.ProviderUserIDColumn() == "google_id" {
-				if err := model.ClaimExternalIdentityWithTx(tx, "google", oauthUser.ProviderUserID, user.Id); err != nil {
-					return err
-				}
-			}
-			provider.SetProviderUserID(user, oauthUser.ProviderUserID)
-			if err := tx.Model(user).Updates(map[string]any{
-				"github_id":   user.GitHubId,
-				"discord_id":  user.DiscordId,
-				"oidc_id":     user.OidcId,
-				"google_id":   user.GoogleId,
-				"linux_do_id": user.LinuxDOId,
-				"wechat_id":   user.WeChatId,
-				"telegram_id": user.TelegramId,
-			}).Error; err != nil {
-				return err
-			}
-
-			return nil
-		})
-		if err != nil {
-			return nil, nil, err
 		}
-
-		// Perform post-transaction tasks
-		user.FinalizeOAuthUserCreation(inviterId)
+		provider.SetProviderUserID(user, oauthUser.ProviderUserID)
+		return tx.Model(user).Updates(map[string]any{
+			"github_id":   user.GitHubId,
+			"discord_id":  user.DiscordId,
+			"oidc_id":     user.OidcId,
+			"google_id":   user.GoogleId,
+			"linux_do_id": user.LinuxDOId,
+			"wechat_id":   user.WeChatId,
+			"telegram_id": user.TelegramId,
+		}).Error
+	})
+	if registrationErr != nil {
+		return nil, nil, registrationErr
 	}
-
 	return user, nil, nil
 }
 

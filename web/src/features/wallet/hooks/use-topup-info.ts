@@ -16,11 +16,11 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { useState, useEffect, useCallback } from 'react'
+import { useQuery } from '@tanstack/react-query'
 
-import { handleServerError } from '@/lib/handle-server-error'
+import { useAuthStore } from '@/stores/auth-store'
 
-import { getTopupInfo } from '../api'
+import { topupInfoOptions } from '../api'
 import {
   generatePresetAmounts,
   mergePresetAmounts,
@@ -28,7 +28,6 @@ import {
 } from '../lib'
 import type {
   TopupInfo,
-  PresetAmount,
   CreemProduct,
   PaymentMethod,
   WaffoPayMethod,
@@ -166,72 +165,32 @@ function parseDiscountMap(data: unknown): Record<number, number> {
   )
 }
 
+function walletTopupData(info: TopupInfo | null) {
+  if (!info) return null
+  const topupInfo = {
+    ...info,
+    pay_methods: parsePaymentMethods(info.pay_methods, info.stripe_min_topup),
+    amount_options: parseAmountOptions(info.amount_options),
+    discount: parseDiscountMap(info.discount),
+    creem_products: parseCreemProducts(info.creem_products),
+    waffo_pay_methods: parseWaffoPayMethods(info.waffo_pay_methods),
+  }
+  const presetAmounts = topupInfo.amount_options.length
+    ? mergePresetAmounts(topupInfo.amount_options, topupInfo.discount)
+    : generatePresetAmounts(getMinTopupAmount(topupInfo))
+  return { topupInfo, presetAmounts }
+}
+
 export function useTopupInfo() {
-  const [topupInfo, setTopupInfo] = useState<TopupInfo | null>(null)
-  const [presetAmounts, setPresetAmounts] = useState<PresetAmount[]>([])
-  const [loading, setLoading] = useState(true)
-
-  const fetchTopupInfo = useCallback(async () => {
-    try {
-      setLoading(true)
-
-      const response = await getTopupInfo()
-
-      if (!response.success || !response.data) {
-        handleServerError(response)
-        return
-      }
-
-      const processedData: TopupInfo = {
-        ...response.data,
-        pay_methods: parsePaymentMethods(
-          response.data.pay_methods,
-          response.data.stripe_min_topup
-        ),
-        amount_options: parseAmountOptions(response.data.amount_options),
-        discount: parseDiscountMap(response.data.discount),
-        creem_products: parseCreemProducts(response.data.creem_products),
-        waffo_pay_methods: parseWaffoPayMethods(
-          response.data.waffo_pay_methods
-        ),
-      }
-
-      setTopupInfo(processedData)
-
-      if (processedData.amount_options.length > 0) {
-        const customPresets = mergePresetAmounts(
-          processedData.amount_options,
-          processedData.discount || {}
-        )
-        setPresetAmounts(customPresets)
-      } else {
-        const minTopup = getMinTopupAmount(processedData)
-        const defaultPresets = generatePresetAmounts(minTopup)
-        setPresetAmounts(defaultPresets)
-      }
-    } catch (err) {
-      handleServerError(err)
-    } finally {
-      setLoading(false)
-    }
-  }, [])
-
-  useEffect(() => {
-    let cancelled = false
-
-    queueMicrotask(() => {
-      if (!cancelled) void fetchTopupInfo()
-    })
-
-    return () => {
-      cancelled = true
-    }
-  }, [fetchTopupInfo])
-
+  const userId = useAuthStore((state) => state.auth.user?.id)
+  const query = useQuery({
+    ...topupInfoOptions(userId),
+    select: walletTopupData,
+  })
   return {
-    topupInfo,
-    presetAmounts,
-    loading,
-    refetch: fetchTopupInfo,
+    topupInfo: query.data?.topupInfo ?? null,
+    presetAmounts: query.data?.presetAmounts ?? [],
+    loading: query.isLoading,
+    refetch: query.refetch,
   }
 }

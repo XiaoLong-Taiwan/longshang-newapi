@@ -16,7 +16,10 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import { queryOptions } from '@tanstack/react-query'
+
 import { api } from '@/lib/api'
+import { requireServerSuccess } from '@/lib/server-error-message'
 
 import type {
   RedemptionRequest,
@@ -58,6 +61,17 @@ export function isApiSuccess(response: ApiResponse): boolean {
 export async function getTopupInfo(): Promise<TopupInfoResponse> {
   const res = await api.get('/api/user/topup/info')
   return res.data
+}
+
+// Rewards and the list of available gateways are scoped to the signed-in user.
+export function topupInfoOptions(userId?: number) {
+  return queryOptions({
+    queryKey: ['wallet', 'topup-info', userId],
+    enabled: Boolean(userId),
+    staleTime: 60_000,
+    queryFn: async () =>
+      requireServerSuccess(await getTopupInfo()).data ?? null,
+  })
 }
 
 /**
@@ -253,12 +267,20 @@ export async function completeOrder(
   return res.data
 }
 
-export async function calculatePayPalAmount(request: AmountRequest): Promise<AmountResponse> {
-  const response = await api.post('/api/user/paypal/amount', request, { skipBusinessError: true } as Record<string, unknown>)
+export async function calculatePayPalAmount(
+  request: AmountRequest
+): Promise<AmountResponse> {
+  const response = await api.post('/api/user/paypal/amount', request, {
+    skipBusinessError: true,
+  } as Record<string, unknown>)
   return response.data
 }
 
-export async function requestPayPalPayment(request: PaymentRequest): Promise<StripePaymentResponse> {
-  const response = await api.post('/api/user/paypal/pay', request, { skipBusinessError: true } as Record<string, unknown>)
+export async function requestPayPalPayment(
+  request: PaymentRequest
+): Promise<StripePaymentResponse> {
+  const response = await api.post('/api/user/paypal/pay', request, {
+    skipBusinessError: true,
+  } as Record<string, unknown>)
   return response.data
 }

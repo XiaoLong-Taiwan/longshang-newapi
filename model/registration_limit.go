@@ -10,6 +10,7 @@ import (
 )
 
 const RegistrationWindowSeconds = int64(7 * 24 * 60 * 60)
+const registrationsPerWindow = 5
 
 var ErrRegistrationLimit = errors.New("registration limit reached for this IP and device")
 
@@ -39,13 +40,13 @@ func WithRegistrationLimit(pairHash string, create func(tx *gorm.DB) error) erro
 			return err
 		}
 		now := time.Now().Unix()
-		recent := make([]int64, 0, 5)
+		recent := make([]int64, 0, registrationsPerWindow)
 		for _, timestamp := range timestamps {
 			if timestamp > now-RegistrationWindowSeconds {
 				recent = append(recent, timestamp)
 			}
 		}
-		if len(recent) >= 5 {
+		if len(recent) >= registrationsPerWindow {
 			return ErrRegistrationLimit
 		}
 		if err := create(tx); err != nil {
@@ -57,4 +58,23 @@ func WithRegistrationLimit(pairHash string, create func(tx *gorm.DB) error) erro
 		}
 		return tx.Model(&entry).Update("registrations", string(encoded)).Error
 	})
+}
+
+// Register commits the account, optional provider binding and registration slot
+// together. Existing logins and administrator-created accounts do not use slots.
+func (user *User) Register(pairHash string, inviterID int, bind func(*gorm.DB) error) error {
+	err := WithRegistrationLimit(pairHash, func(tx *gorm.DB) error {
+		if err := user.InsertWithTx(tx, inviterID); err != nil {
+			return err
+		}
+		if bind != nil {
+			return bind(tx)
+		}
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	user.FinishInsert(inviterID)
+	return nil
 }

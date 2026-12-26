@@ -16,6 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import { useQueryClient } from '@tanstack/react-query'
 import { Link2 } from 'lucide-react'
 import type { ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -31,6 +32,7 @@ import {
 import { Skeleton } from '@/components/ui/skeleton'
 import { TitledCard } from '@/components/ui/titled-card'
 import { useProfile } from '@/features/profile/hooks/use-profile'
+import { topupInfoOptions } from '@/features/wallet/api'
 
 import { AccessTokensCard } from './components/access-tokens-card'
 import { AccountActionCard } from './components/account-action-card'
@@ -43,6 +45,7 @@ import { TwoFACard } from './components/two-fa-card'
 export function Security() {
   const { t } = useTranslation()
   const { profile, loading, refreshProfile, fetchProfile } = useProfile()
+  const queryClient = useQueryClient()
 
   let content: ReactNode
   if (loading) {
@@ -97,7 +100,15 @@ export function Security() {
               iconClassName='size-7 rounded-md sm:size-7'
               disableHoverEffect
             >
-              <AccountBindings profile={profile} onUpdate={refreshProfile} />
+              <AccountBindings
+                profile={profile}
+                onUpdate={() => {
+                  void queryClient.invalidateQueries({
+                    queryKey: topupInfoOptions(profile.id).queryKey,
+                  })
+                  return refreshProfile()
+                }}
+              />
             </TitledCard>
           </section>
           <section aria-labelledby='security-access' className='space-y-4'>

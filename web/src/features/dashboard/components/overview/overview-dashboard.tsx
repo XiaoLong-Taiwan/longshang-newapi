@@ -50,7 +50,7 @@ import { Button } from '@/components/ui/button'
 import { IconBadge, type IconBadgeTone } from '@/components/ui/icon-badge'
 import { fetchTokenKey, getApiKeys } from '@/features/keys/api'
 import type { ApiKey } from '@/features/keys/types'
-import { getTopupInfo } from '@/features/wallet/api'
+import { topupInfoOptions } from '@/features/wallet/api'
 import { PlatformRewardGuide } from '@/features/wallet/components/external-purchase-card'
 import { useCopyToClipboard } from '@/hooks/use-copy-to-clipboard'
 import { getUserModels } from '@/lib/api'
@@ -406,15 +406,7 @@ export function OverviewDashboard() {
   const setupGuideId = useId()
   const setupGuideToggleRef = useRef<HTMLButtonElement>(null)
   const user = useAuthStore((state) => state.auth.user)
-  const topupInfoQuery = useQuery({
-    queryKey: ['dashboard', 'platform-reward-info', user?.id],
-    queryFn: async () => {
-      const response = await getTopupInfo()
-      return response.data ?? null
-    },
-    enabled: Boolean(user?.id),
-    staleTime: 60 * 1000,
-  })
+  const topupInfoQuery = useQuery(topupInfoOptions(user?.id))
   const { items: apiInfoItems } = useApiInfo()
   const {
     apiInfo: showApiInfoPanel,

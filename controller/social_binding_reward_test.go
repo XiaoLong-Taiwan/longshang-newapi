@@ -28,7 +28,7 @@ func TestSocialBindingRewardsAreAtomicAndOncePerIdentity(t *testing.T) {
 		common.OptionMap = make(map[string]string)
 	}
 	previous := common.OptionMap[operation_setting.SocialBindingRewardsOptionKey]
-	common.OptionMap[operation_setting.SocialBindingRewardsOptionKey] = `{"discord":"0.5","github":"1"}`
+	common.OptionMap[operation_setting.SocialBindingRewardsOptionKey] = `{"discord":"0.5","github":{"name":"GitHub","amount":"1","logo":"https://example.com/github.png"},"google":{"amount":"2","enabled":false}}`
 	common.OptionMapRWMutex.Unlock()
 	t.Cleanup(func() {
 		common.OptionMapRWMutex.Lock()
@@ -42,6 +42,13 @@ func TestSocialBindingRewardsAreAtomicAndOncePerIdentity(t *testing.T) {
 	require.NoError(t, err)
 	user := model.User{Username: "email-reward", RegistrationSource: "email", Status: common.UserStatusEnabled, AffCode: "reward-aff"}
 	require.NoError(t, db.Create(&user).Error)
+	offers, err := model.GetSocialBindingRewardOffers(user.Id)
+	require.NoError(t, err)
+	require.Len(t, offers, 2)
+	assert.Equal(t, "discord", offers[0].Provider)
+	assert.Equal(t, "GitHub", offers[1].Name)
+	assert.Equal(t, "https://example.com/github.png", offers[1].Logo)
+	assert.Equal(t, rewards["github"].Quota, offers[1].Quota)
 	grant := func(userID int, provider, subject string) (int, error) {
 		amount := 0
 		err := db.Transaction(func(tx *gorm.DB) error {
@@ -61,7 +68,7 @@ func TestSocialBindingRewardsAreAtomicAndOncePerIdentity(t *testing.T) {
 	}), failure)
 	amount, err := grant(user.Id, "discord", "subject-a")
 	require.NoError(t, err)
-	assert.Equal(t, rewards["discord"], amount)
+	assert.Equal(t, rewards["discord"].Quota, amount)
 	for _, subject := range []string{"subject-a", "subject-b"} {
 		amount, err = grant(user.Id, "discord", subject)
 		require.NoError(t, err)
@@ -69,10 +76,10 @@ func TestSocialBindingRewardsAreAtomicAndOncePerIdentity(t *testing.T) {
 	}
 	amount, err = grant(user.Id, "github", "github-subject")
 	require.NoError(t, err)
-	assert.Equal(t, rewards["github"], amount)
+	assert.Equal(t, rewards["github"].Quota, amount)
 	var stored model.User
 	require.NoError(t, db.First(&stored, user.Id).Error)
-	assert.Equal(t, rewards["discord"]+rewards["github"], stored.Quota)
+	assert.Equal(t, rewards["discord"].Quota+rewards["github"].Quota, stored.Quota)
 	other := model.User{Username: "other-reward", RegistrationSource: "email", Status: common.UserStatusEnabled, AffCode: "other-reward-aff"}
 	require.NoError(t, db.Create(&other).Error)
 	require.NoError(t, db.Unscoped().Delete(&user).Error)
@@ -89,7 +96,7 @@ func TestSocialBindingRewardsAreAtomicAndOncePerIdentity(t *testing.T) {
 	require.NoError(t, db.Model(&other).Update("quota", 0).Error)
 	amount, err = grant(other.Id, "github", "new-subject")
 	require.NoError(t, err)
-	assert.Equal(t, rewards["github"], amount)
+	assert.Equal(t, rewards["github"].Quota, amount)
 	for range 2 {
 		require.NoError(t, db.AutoMigrate(&model.SocialBindingReward{}))
 	}
@@ -139,11 +146,11 @@ func TestSocialBindingRewardConcurrentCallbacksCreditOnce(t *testing.T) {
 	rewards, err := operation_setting.GetSocialBindingRewards()
 	require.NoError(t, err)
 	require.NoError(t, db.First(&user, user.Id).Error)
-	assert.Equal(t, rewards["discord"], user.Quota)
+	assert.Equal(t, rewards["discord"].Quota, user.Quota)
 }
 
 func TestSocialRewardAndExternalPurchaseOptionsRejectInvalidValues(t *testing.T) {
-	for _, value := range []string{`null`, `{"discord":"-1"}`, `{"discord":"NaN"}`, `{"discord":"999999999999999999999"}`, `{"email":"1"}`} {
+	for _, value := range []string{`null`, `{"discord":"-1"}`, `{"discord":"NaN"}`, `{"discord":"999999999999999999999"}`, `{"email":"1"}`, `{"github":{"amount":"1","enabled":"false"}}`, `{"discord":{"amount":"1","logo":"data:text/plain,icon"}}`} {
 		_, err := operation_setting.ParseSocialBindingRewards(value)
 		assert.Error(t, err, value)
 	}

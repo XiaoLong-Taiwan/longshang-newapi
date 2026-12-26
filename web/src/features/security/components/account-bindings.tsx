@@ -17,8 +17,9 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { Google } from '@lobehub/icons'
+import { useQuery } from '@tanstack/react-query'
 import { Mail, Shield, Send, Link2, Unlink } from 'lucide-react'
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
@@ -57,6 +58,7 @@ import {
   authRequestOptions,
   authResult,
 } from '@/lib/secure-verification'
+import { requireServerSuccess } from '@/lib/server-error-message'
 
 import { useAccountSecurity } from '../hooks/use-account-security'
 import { EmailBindDialog } from './dialogs/email-bind-dialog'
@@ -79,15 +81,32 @@ type PreparedOAuthBinding = AccountSecurityResult & {
   url: string
 }
 
-export function AccountBindings({ profile, onUpdate }: AccountBindingsProps) {
+// The security page loads profile and provider data after router hash scrolling.
+function revealLinkedBinding(row: HTMLLIElement | null) {
+  if (row && window.location.hash === `#${row.id}`) {
+    row.scrollIntoView?.({ block: 'center' })
+    row.focus({ preventScroll: true })
+  }
+}
+
+export function AccountBindings(props: AccountBindingsProps) {
+  const security = useAccountSecurity()
+  return (
+    <SessionBindings key={security.sessionKey} {...props} security={security} />
+  )
+}
+
+function SessionBindings({
+  profile,
+  onUpdate,
+  security,
+}: AccountBindingsProps & { security: ReturnType<typeof useAccountSecurity> }) {
   const { t } = useTranslation()
   const dialogs = useDialogs<DialogKey>()
   const { status, loading } = useStatus()
-  const [customBindings, setCustomBindings] = useState<CustomOAuthBinding[]>([])
   const [unbindTarget, setUnbindTarget] = useState<CustomOAuthBinding | null>(
     null
   )
-  const security = useAccountSecurity()
   const unbinding = security.pending
   const [preparedBinding, setPreparedBinding] =
     useState<PreparedOAuthBinding | null>(null)
@@ -97,26 +116,13 @@ export function AccountBindings({ profile, onUpdate }: AccountBindingsProps) {
   const customProviders = status?.custom_oauth_providers as
     | CustomOAuthProviderInfo[]
     | undefined
-  const customBindingsByProviderId = useMemo(
-    () => indexCustomOAuthBindings(customBindings),
-    [customBindings]
-  )
-
-  const fetchCustomBindings = useCallback(async () => {
-    if (!customProviders || customProviders.length === 0) return
-    try {
-      const res = await getSelfOAuthBindings()
-      if (res.success && res.data) {
-        setCustomBindings(res.data)
-      }
-    } catch {
-      // ignore
-    }
-  }, [customProviders])
-
-  useEffect(() => {
-    fetchCustomBindings()
-  }, [fetchCustomBindings])
+  const customBindings = useQuery({
+    queryKey: ['account-bindings', profile?.id],
+    enabled: Boolean(profile?.id && customProviders?.length),
+    queryFn: async () =>
+      requireServerSuccess(await getSelfOAuthBindings()).data ?? [],
+    select: indexCustomOAuthBindings,
+  })
 
   const handleUnbindCustom = async () => {
     if (!unbindTarget) return
@@ -136,7 +142,7 @@ export function AccountBindings({ profile, onUpdate }: AccountBindingsProps) {
       toast.success(
         t('Unbound {{provider}}', { provider: target.provider_name })
       )
-      await fetchCustomBindings()
+      if (customProviders?.length) await customBindings.refetch()
       onUpdate()
     }
   }
@@ -214,19 +220,12 @@ export function AccountBindings({ profile, onUpdate }: AccountBindingsProps) {
     if (result) {
       toast.success(t('Binding successful!'))
       onUpdate()
-      await fetchCustomBindings()
+      if (customProviders?.length) await customBindings.refetch()
     }
   }
 
   const handleBindCustomOAuth = (provider: CustomOAuthProviderInfo) =>
     startOAuthBinding(provider.slug)
-
-  const closeDialogs = dialogs.closeAll
-  useEffect(() => {
-    setPreparedBinding(null)
-    setUnbindTarget(null)
-    closeDialogs()
-  }, [security.sessionKey, closeDialogs])
 
   if (!profile || !status || loading) return null
 
@@ -342,7 +341,10 @@ export function AccountBindings({ profile, onUpdate }: AccountBindingsProps) {
           return (
             <li
               key={binding.id}
-              className='flex min-w-0 items-center justify-between gap-2 rounded-md border px-2.5 py-2'
+              ref={revealLinkedBinding}
+              id={`binding-${binding.id}`}
+              tabIndex={-1}
+              className='target:ring-primary flex min-w-0 scroll-mt-20 items-center justify-between gap-2 rounded-md border px-2.5 py-2 target:ring-2'
             >
               <div className='flex min-w-0 items-center gap-2'>
                 <div className='bg-muted shrink-0 rounded-md p-1.5'>
@@ -384,12 +386,15 @@ export function AccountBindings({ profile, onUpdate }: AccountBindingsProps) {
           )
         })}
         {customProviders?.map((provider) => {
-          const binding = customBindingsByProviderId.get(provider.id)
+          const binding = customBindings.data?.get(provider.id)
           const isBound = !!binding
           return (
             <li
               key={provider.id}
-              className='flex min-w-0 items-center justify-between gap-2 rounded-md border px-2.5 py-2'
+              ref={revealLinkedBinding}
+              id={`binding-custom:${provider.id}`}
+              tabIndex={-1}
+              className='target:ring-primary flex min-w-0 scroll-mt-20 items-center justify-between gap-2 rounded-md border px-2.5 py-2 target:ring-2'
             >
               <div className='flex min-w-0 items-center gap-2'>
                 <div className='bg-muted shrink-0 rounded-md p-1.5'>

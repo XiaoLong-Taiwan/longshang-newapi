@@ -197,6 +197,7 @@ it('refreshes Telegram bindings from the server result after the callback popup 
   )
   const telegram = (await screen.findByText('Telegram')).closest('li')
   if (!telegram) throw new Error('Telegram binding entry is missing')
+  expect(telegram).toHaveAttribute('id', 'binding-telegram')
   await user.click(within(telegram).getByRole('button', { name: 'Bind' }))
   const verification = await screen.findByRole('dialog', {
     name: 'Security verification',

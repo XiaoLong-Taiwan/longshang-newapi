@@ -3,6 +3,7 @@ package model
 import (
 	"cmp"
 	"encoding/hex"
+	"errors"
 	"slices"
 	"time"
 
@@ -38,10 +39,10 @@ func GetSocialBindingRewardOffers(userID int) ([]SocialBindingRewardOffer, error
 		return offers, err
 	}
 	var user User
-	if err := DB.Select("registration_source").First(&user, userID).Error; err != nil {
+	if err := DB.Select("registration_source", "status").First(&user, userID).Error; err != nil {
 		return nil, err
 	}
-	if user.RegistrationSource != "email" {
+	if user.RegistrationSource != "email" || user.Status != common.UserStatusEnabled {
 		return offers, nil
 	}
 	var claimed []SocialBindingReward
@@ -52,10 +53,9 @@ func GetSocialBindingRewardOffers(userID int) ([]SocialBindingRewardOffer, error
 	for _, reward := range claimed {
 		received[reward.Provider] = true
 	}
-	for provider, quota := range rewards {
-		if quota > 0 {
-			setting := operation_setting.GetSocialBindingRewardSettings()[provider]
-			offers = append(offers, SocialBindingRewardOffer{Provider: provider, Name: setting.Name, Logo: setting.Logo, Quota: quota, Claimed: received[provider]})
+	for provider, setting := range rewards {
+		if setting.Quota > 0 {
+			offers = append(offers, SocialBindingRewardOffer{Provider: provider, Name: setting.Name, Logo: setting.Logo, Quota: setting.Quota, Claimed: received[provider]})
 		}
 	}
 	slices.SortFunc(offers, func(a, b SocialBindingRewardOffer) int { return cmp.Compare(a.Provider, b.Provider) })
@@ -69,7 +69,7 @@ func GrantSocialBindingRewardWithTx(tx *gorm.DB, userID int, provider, subject s
 	if err != nil {
 		return 0, err
 	}
-	quota := rewards[provider]
+	quota := rewards[provider].Quota
 	if quota <= 0 || subject == "" {
 		return 0, nil
 	}
@@ -88,12 +88,11 @@ func GrantSocialBindingRewardWithTx(tx *gorm.DB, userID int, provider, subject s
 	if result.RowsAffected == 0 {
 		return 0, nil
 	}
-	result = tx.Model(&User{}).Where("id = ? AND quota <= ?", userID, common.MaxWalletQuota-quota).Update("quota", gorm.Expr("quota + ?", quota))
-	if result.Error != nil {
-		return 0, result.Error
-	}
-	if result.RowsAffected != 1 {
-		return 0, ErrWalletQuotaLimitExceeded
+	if err := creditTopUpQuota(tx, userID, quota, nil); err != nil {
+		if errors.Is(err, ErrTopUpQuotaLimitExceeded) {
+			return 0, ErrWalletQuotaLimitExceeded
+		}
+		return 0, err
 	}
 	return quota, nil
 }
