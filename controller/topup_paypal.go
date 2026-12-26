@@ -208,87 +208,53 @@ func paypalAPIRequest(ctx context.Context, settings operation_setting.PayPalSett
 	return common.DecodeJson(io.LimitReader(response.Body, 2<<20), target)
 }
 
-func getPayPalMinTopup(settings operation_setting.PayPalSetting) int64 {
-	if operation_setting.GetQuotaDisplayType() != operation_setting.QuotaDisplayTypeTokens {
-		return settings.MinTopUp
-	}
-	quota, err := common.WalletQuotaFromDecimalStrict(decimal.NewFromInt(settings.MinTopUp).Mul(decimal.NewFromFloat(common.QuotaPerUnit)))
-	if err != nil {
-		return common.MaxWalletQuota
-	}
-	return int64(quota)
-}
-
-func getPayPalMoney(ctx context.Context, amount int64, group string, settings operation_setting.PayPalSetting) decimal.Decimal {
-	units := decimal.NewFromInt(amount)
-	if operation_setting.GetQuotaDisplayType() == operation_setting.QuotaDisplayTypeTokens {
-		units = units.Div(decimal.NewFromFloat(common.QuotaPerUnit))
-	}
-	unitPrice := decimal.NewFromFloat(settings.UnitPrice)
+func (q topUpQuantity) paypalMoney(ctx context.Context, group string, settings operation_setting.PayPalSetting) decimal.Decimal {
+	_, total := q.paymentTerms(settings.UnitPrice, group)
 	if settings.PriceCurrency == "CNY" {
-		unitPrice = unitPrice.Div(getPayPalExchangeRate(ctx))
+		total = total.Div(getPayPalExchangeRate(ctx))
 	}
-	ratio := common.GetTopupGroupRatio(group)
-	if ratio == 0 {
-		ratio = 1
-	}
-	discount := 1.0
-	if configured := operation_setting.GetPaymentSetting().AmountDiscount[int(amount)]; configured > 0 {
-		discount = configured
-	}
-	return units.Mul(unitPrice).Mul(decimal.NewFromFloat(ratio)).Mul(decimal.NewFromFloat(discount)).Round(2)
+	return total.Round(2)
 }
 
-func RequestPayPalAmount(c *gin.Context) {
+func paypalQuote(c *gin.Context, settings operation_setting.PayPalSetting) (topUpQuantity, decimal.Decimal, bool) {
 	if !isPayPalTopUpEnabled() {
 		paymentError(c, common.NewMessage("Payment information has not been configured by administrator"))
-		return
+		return topUpQuantity{}, decimal.Zero, false
 	}
 	var request AmountRequest
-	settings := operation_setting.GetPayPalSetting()
-	if c.ShouldBindJSON(&request) != nil || request.Amount < getPayPalMinTopup(settings) {
+	if c.ShouldBindJSON(&request) != nil {
 		paymentError(c, common.NewMessage("Invalid top-up amount"))
-		return
-	}
-	if rejectInvalidTopUpQuota(c, c.GetInt("id"), request.Amount) {
-		return
-	}
-	group, err := model.GetUserGroup(c.GetInt("id"), true)
-	if err != nil {
-		paymentError(c, common.NewMessage("Failed to get the user group"))
-		return
-	}
-	money := getPayPalMoney(c.Request.Context(), request.Amount, group, settings)
-	if !money.IsPositive() {
-		paymentError(c, common.NewMessage("Payment amount is too low"))
-		return
-	}
-	c.JSON(http.StatusOK, gin.H{"message": "success", "data": money.StringFixed(2)})
-}
-
-func RequestPayPalPay(c *gin.Context) {
-	if !isPayPalTopUpEnabled() {
-		paymentError(c, common.NewMessage("Payment information has not been configured by administrator"))
-		return
-	}
-	var request AmountRequest
-	settings := operation_setting.GetPayPalSetting()
-	if c.ShouldBindJSON(&request) != nil || request.Amount < getPayPalMinTopup(settings) {
-		paymentError(c, common.NewMessage("Invalid top-up amount"))
-		return
+		return topUpQuantity{}, decimal.Zero, false
 	}
 	userID := c.GetInt("id")
-	if rejectInvalidTopUpQuota(c, userID, request.Amount) {
-		return
+	quantity, ok := checkedTopUpQuantity(c, userID, request.Amount, minimumTopUp(settings.MinTopUp))
+	if !ok {
+		return topUpQuantity{}, decimal.Zero, false
 	}
 	group, err := model.GetUserGroup(userID, true)
 	if err != nil {
 		paymentError(c, common.NewMessage("Failed to get the user group"))
-		return
+		return topUpQuantity{}, decimal.Zero, false
 	}
-	money := getPayPalMoney(c.Request.Context(), request.Amount, group, settings)
-	if !money.IsPositive() {
-		paymentError(c, common.NewMessage("Payment amount is too low"))
+	money := quantity.paypalMoney(c.Request.Context(), group, settings)
+	if checkoutMoney(money) <= 0 {
+		paymentError(c, common.NewMessage("Invalid top-up amount"))
+		return topUpQuantity{}, decimal.Zero, false
+	}
+	return quantity, money, true
+}
+
+func RequestPayPalAmount(c *gin.Context) {
+	_, money, ok := paypalQuote(c, operation_setting.GetPayPalSetting())
+	if ok {
+		c.JSON(http.StatusOK, gin.H{"message": "success", "data": money.StringFixed(2)})
+	}
+}
+
+func RequestPayPalPay(c *gin.Context) {
+	settings := operation_setting.GetPayPalSetting()
+	quantity, money, ok := paypalQuote(c, settings)
+	if !ok {
 		return
 	}
 	prefix := "PPL"
@@ -296,10 +262,6 @@ func RequestPayPalPay(c *gin.Context) {
 		prefix = "PPS"
 	}
 	tradeNo := prefix + common.GetRandomString(30)
-	amount := request.Amount
-	if operation_setting.GetQuotaDisplayType() == operation_setting.QuotaDisplayTypeTokens {
-		amount = decimal.NewFromInt(amount).Div(decimal.NewFromFloat(common.QuotaPerUnit)).IntPart()
-	}
 	var order paypalOrder
 	payload := gin.H{
 		"intent":         "CAPTURE",
@@ -319,7 +281,7 @@ func RequestPayPalPay(c *gin.Context) {
 		return
 	}
 	// Bind the credit to the remote order created by this server.
-	topUp := &model.TopUp{UserId: userID, Amount: amount, Money: money.InexactFloat64(), TradeNo: paypalTradeNo(order.ID, settings.Sandbox), PaymentMethod: "paypal", PaymentProvider: model.PaymentProviderPayPal, CreateTime: time.Now().Unix(), Status: common.TopUpStatusPending}
+	topUp := quantity.pendingOrder(c.GetInt("id"), paypalTradeNo(order.ID, settings.Sandbox), model.PaymentProviderPayPal, "paypal", money.InexactFloat64())
 	if err := topUp.Insert(); err != nil {
 		paymentError(c, common.NewMessage("Failed to create order"))
 		return
