@@ -1013,6 +1013,7 @@
     "Binding Information": "绑定信息",
     "Binding successful": "绑定成功",
     "Binding successful!": "绑定成功！",
+    "Binding successful! {{amount}} was credited to your wallet.": "绑定成功！{{amount}} 已存入钱包。",
     "Binding Type": "绑定类型",
     "Binding your {{provider}} account": "正在绑定您的 {{provider}} 账号",
     "Binding...": "绑定中...",

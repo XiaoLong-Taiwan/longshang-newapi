@@ -1013,6 +1013,7 @@
     "Binding Information": "Информация о привязке",
     "Binding successful": "Привязка выполнена",
     "Binding successful!": "Привязка успешна!",
+    "Binding successful! {{amount}} was credited to your wallet.": "Привязка выполнена! На ваш кошелёк зачислено {{amount}}.",
     "Binding Type": "Тип привязки",
     "Binding your {{provider}} account": "Привязка вашего аккаунта {{provider}}",
     "Binding...": "Привязка...",

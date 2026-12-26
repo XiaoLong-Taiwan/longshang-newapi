@@ -1013,6 +1013,7 @@
     "Binding Information": "Binding Information",
     "Binding successful": "Binding successful",
     "Binding successful!": "Binding successful!",
+    "Binding successful! {{amount}} was credited to your wallet.": "Binding successful! {{amount}} was credited to your wallet.",
     "Binding Type": "Binding Type",
     "Binding your {{provider}} account": "Binding your {{provider}} account",
     "Binding...": "Binding...",

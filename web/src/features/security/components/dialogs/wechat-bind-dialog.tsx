@@ -20,7 +20,6 @@ import { zodResolver } from '@hookform/resolvers/zod'
 import { useEffect } from 'react'
 import { useForm } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
-import { toast } from 'sonner'
 import { z } from 'zod'
 
 import { Dialog } from '@/components/dialog'
@@ -37,6 +36,7 @@ import { Input } from '@/components/ui/input'
 import { Spinner } from '@/components/ui/spinner'
 import { SecureVerificationDialog } from '@/features/auth/secure-verification'
 import { bindWeChat } from '@/features/profile/api'
+import type { AccountSecurityResult } from '@/features/profile/types'
 
 import { useAccountSecurity } from '../../hooks/use-account-security'
 
@@ -52,7 +52,7 @@ interface WeChatBindDialogProps {
   open: boolean
   qrCodeUrl: string
   onOpenChange: (open: boolean) => void
-  onSuccess: () => void
+  onSuccess: (result: AccountSecurityResult) => void
 }
 
 export function WeChatBindDialog(props: WeChatBindDialogProps) {
@@ -93,9 +93,8 @@ export function WeChatBindDialog(props: WeChatBindDialogProps) {
       return bindWeChat(values.code, proof, signal)
     })
     if (!result) return
-    toast.success(t('Binding successful!'))
     handleOpenChange(false)
-    props.onSuccess()
+    props.onSuccess(result)
   }
 
   return (

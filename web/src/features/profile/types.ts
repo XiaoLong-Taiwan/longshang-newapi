@@ -138,6 +138,8 @@ export interface UpdateUserRequest {
 
 export interface AccountSecurityResult {
   notification_warning?: boolean
+  reward_quota?: number
+  wallet_quota?: number
 }
 
 export interface EmailBindingFlow extends AccountSecurityResult {

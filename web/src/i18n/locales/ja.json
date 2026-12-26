@@ -1013,6 +1013,7 @@
     "Binding Information": "連携情報",
     "Binding successful": "連携が完了しました",
     "Binding successful!": "紐付けが成功しました！",
+    "Binding successful! {{amount}} was credited to your wallet.": "連携が完了しました。ウォレットに {{amount}} が加算されました。",
     "Binding Type": "連携の種類",
     "Binding your {{provider}} account": "{{provider}} アカウントをバインド中",
     "Binding...": "連携中...",

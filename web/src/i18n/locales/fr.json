@@ -1013,6 +1013,7 @@
     "Binding Information": "Informations de liaison",
     "Binding successful": "Liaison réussie",
     "Binding successful!": "Liaison réussie !",
+    "Binding successful! {{amount}} was credited to your wallet.": "Association réussie ! Votre portefeuille a été crédité de {{amount}}.",
     "Binding Type": "Type de liaison",
     "Binding your {{provider}} account": "Liaison de votre compte {{provider}}",
     "Binding...": "Liaison en cours...",

@@ -178,7 +178,7 @@ func WeChatBind(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{
 		"success": true,
 		"message": "",
-		"data":    gin.H{"notification_warning": notificationFailed},
+		"data":    gin.H{"notification_warning": notificationFailed, "reward_quota": rewardQuota, "wallet_quota": user.Quota},
 	})
 	return
 }

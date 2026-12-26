@@ -219,13 +219,24 @@ func TestSocialBindingRewardRequiresSuccessfulSingleUseOAuthFlow(t *testing.T) {
 	callback := func() *httptest.ResponseRecorder {
 		return securityEnrollmentRequest(http.MethodGet, "/api/oauth/github?state="+flow.Data.FlowToken+"&code=provider-code", "", "", identity, func(c *gin.Context) { c.Params = gin.Params{{Key: "provider", Value: "github"}}; HandleOAuth(c) })
 	}
+	before := user.Quota
 	response := callback()
 	require.Contains(t, response.Body.String(), `"success":true`)
 	require.NoError(t, model.DB.First(user, user.Id).Error)
 	balance := user.Quota
 	assert.Positive(t, balance)
+	var receipt struct {
+		Data struct {
+			RewardQuota int `json:"reward_quota"`
+			WalletQuota int `json:"wallet_quota"`
+		} `json:"data"`
+	}
+	require.NoError(t, common.Unmarshal(response.Body.Bytes(), &receipt))
+	assert.Equal(t, balance-before, receipt.Data.RewardQuota)
+	assert.Equal(t, balance, receipt.Data.WalletQuota)
 	response = callback()
 	assert.True(t, strings.Contains(response.Body.String(), `"success":false`))
+	assert.NotContains(t, response.Body.String(), "reward_quota")
 	require.NoError(t, model.DB.First(user, user.Id).Error)
 	assert.Equal(t, balance, user.Quota)
 	offers, err := model.GetSocialBindingRewardOffers(user.Id)

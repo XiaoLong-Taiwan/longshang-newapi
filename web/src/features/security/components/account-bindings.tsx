@@ -48,6 +48,7 @@ import type {
 import { useDialogs } from '@/hooks/use-dialog'
 import { useStatus } from '@/hooks/use-status'
 import { api } from '@/lib/api'
+import { formatQuota } from '@/lib/format'
 import {
   buildOAuthAuthorizationUrl,
   indexCustomOAuthBindings,
@@ -59,6 +60,7 @@ import {
   authResult,
 } from '@/lib/secure-verification'
 import { requireServerSuccess } from '@/lib/server-error-message'
+import { useAuthStore } from '@/stores/auth-store'
 
 import { useAccountSecurity } from '../hooks/use-account-security'
 import { EmailBindDialog } from './dialogs/email-bind-dialog'
@@ -147,6 +149,36 @@ function SessionBindings({
     }
   }
 
+  const bindingSucceeded = (result: AccountSecurityResult) => {
+    const amount = result.reward_quota ?? 0
+    const balance = result.wallet_quota
+    if (Number.isSafeInteger(amount) && amount > 0) {
+      const { auth } = useAuthStore.getState()
+      if (
+        auth.user &&
+        auth.user.id === profile?.id &&
+        typeof balance === 'number' &&
+        Number.isSafeInteger(balance)
+      ) {
+        auth.setUser({ ...auth.user, quota: balance })
+      }
+      toast.success(
+        t('Binding successful! {{amount}} was credited to your wallet.', {
+          amount: formatQuota(amount),
+        }),
+        {
+          action: {
+            label: t('Wallet'),
+            onClick: () => window.location.assign('/wallet'),
+          },
+        }
+      )
+    } else {
+      toast.success(t('Binding successful!'))
+    }
+    onUpdate()
+  }
+
   const startOAuthBinding = async (provider: string) => {
     const prepared = await security.run(async (signal) => {
       const proof = await security.verify(
@@ -218,8 +250,7 @@ function SessionBindings({
       }
     })
     if (result) {
-      toast.success(t('Binding successful!'))
-      onUpdate()
+      bindingSucceeded(result)
       if (customProviders?.length) await customBindings.refetch()
     }
   }
@@ -501,7 +532,7 @@ function SessionBindings({
         onOpenChange={(open) =>
           open ? dialogs.open('wechat') : dialogs.close('wechat')
         }
-        onSuccess={onUpdate}
+        onSuccess={bindingSucceeded}
       />
     </>
   )

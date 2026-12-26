@@ -1013,6 +1013,7 @@
     "Binding Information": "Thông tin Ràng buộc",
     "Binding successful": "Liên kết thành công",
     "Binding successful!": "Liên kết thành công!",
+    "Binding successful! {{amount}} was credited to your wallet.": "Liên kết thành công! {{amount}} đã được cộng vào ví của bạn.",
     "Binding Type": "Loại liên kết",
     "Binding your {{provider}} account": "Đang liên kết tài khoản {{provider}} của bạn",
     "Binding...": "Đang liên kết...",

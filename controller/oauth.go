@@ -452,7 +452,7 @@ func handleOAuthBind(c *gin.Context, providerName string, provider oauth.Provide
 		return true, true
 	}
 	notificationFailed := service.NotifyAccountSecurityChange(service.AccountMailLanguage(c, user.Id), user.Email, i18n.MsgSecurityEventLoginLinked, map[string]any{"Provider": provider.GetName()}) != nil
-	common.ApiSuccessT(c, "Binding successful", gin.H{"action": "bind", "notification_warning": notificationFailed})
+	common.ApiSuccessT(c, "Binding successful", gin.H{"action": "bind", "notification_warning": notificationFailed, "reward_quota": rewardQuota, "wallet_quota": user.Quota})
 	return true, notificationFailed
 }
 
