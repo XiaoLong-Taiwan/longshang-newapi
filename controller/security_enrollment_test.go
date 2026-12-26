@@ -788,6 +788,10 @@ func TestSecurityEnrollmentOperationContext(t *testing.T) {
 		{"admin manage", "admin.user.manage", `{"user_id":7,"action":"promote"}`, nil},
 		{"admin manage quota", "admin.user.manage", `{"user_id":7,"action":"add_quota"}`, service.ErrVerificationContextInvalid},
 		{"admin manage delete", "admin.user.manage", `{"user_id":7,"action":"delete"}`, service.ErrVerificationContextInvalid},
+		{"managed key delete", "admin.user.token.manage", `{"user_id":7,"token_id":3,"action":"delete"}`, nil},
+		{"managed key missing target", "admin.user.token.manage", `{"user_id":7,"action":"disable"}`, service.ErrVerificationContextInvalid},
+		{"managed key invalid target", "admin.user.token.manage", `{"user_id":7,"token_id":0,"action":"enable"}`, service.ErrVerificationContextInvalid},
+		{"managed key invalid action", "admin.user.token.manage", `{"user_id":7,"token_id":3,"action":"promote"}`, service.ErrVerificationContextInvalid},
 		{"admin binding type", "admin.user.binding.clear", `{"user_id":7,"binding_type":"github"}`, nil},
 		{"admin binding provider", "admin.user.binding.clear", `{"user_id":7,"provider_id":3}`, nil},
 		{"admin binding both", "admin.user.binding.clear", `{"user_id":7,"binding_type":"github","provider_id":3}`, service.ErrVerificationContextInvalid},
@@ -1111,7 +1115,7 @@ func TestSecurityEnrollmentPasskeyProofProtectsChannelKeyRead(t *testing.T) {
 		name, path, proof, code, key string
 		status                       int
 	}{
-		{"active root session", "/api/channel/123/key", "", "", "first-channel-secret", http.StatusOK},
+		{"login token only", "/api/channel/123/key", "", "SECURITY_PROOF_REQUIRED", "", http.StatusForbidden},
 		{"access token as proof", "/api/channel/123/key", rotation.AccessToken, "SECURITY_PROOF_INVALID", "", http.StatusForbidden},
 		{"other channel", "/api/channel/456/key", proof.ProofToken, "SECURITY_PROOF_CONTEXT_MISMATCH", "", http.StatusForbidden},
 		{"authorized channel", "/api/channel/123/key", proof.ProofToken, "", "first-channel-secret", http.StatusOK},
@@ -1136,7 +1140,7 @@ func TestSecurityEnrollmentPasskeyProofProtectsChannelKeyRead(t *testing.T) {
 	}
 	var logs []model.AuditLog
 	require.NoError(t, model.LOG_DB.Where("action = ?", "channel.key_view").Find(&logs).Error)
-	require.Len(t, logs, 2)
+	require.Len(t, logs, 1)
 	encodedLogs, err := common.Marshal(logs)
 	require.NoError(t, err)
 	assert.NotContains(t, string(encodedLogs), "first-channel-secret")

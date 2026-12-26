@@ -71,11 +71,13 @@ func AdminManageUserToken(c *gin.Context) {
 		common.ApiErrorT(c, "Invalid parameters")
 		return
 	}
-	if request.Action != "enable" && request.Action != "disable" && request.Action != "delete" {
+	operation := service.AdminUserTokenContext{UserID: user.Id, TokenID: token.Id, Action: request.Action}
+	if !operation.Valid() {
 		common.ApiErrorT(c, "Invalid parameters")
 		return
 	}
-	if requireAdminUserProof(c, service.VerificationScopeAdminUserManage, service.AdminUserManageContext{UserID: user.Id, Action: request.Action}) == nil {
+	authorization := requireAdminUserProof(c, service.VerificationScopeAdminUserTokenManage, operation)
+	if authorization == nil {
 		return
 	}
 	if request.Action == "delete" {
@@ -99,6 +101,9 @@ func AdminManageUserToken(c *gin.Context) {
 		common.ApiError(c, err)
 		return
 	}
-	recordManageAuditFor(c, user.Id, "user.token.manage", map[string]any{"action": request.Action, "token_id": token.Id, "name": token.Name, "username": user.Username})
+	recordManageAuditFor(c, user.Id, "user.token.manage", map[string]any{
+		"action": request.Action, "token_id": token.Id, "name": token.Name,
+		"username": user.Username, "verification_method": authorization.Method,
+	})
 	common.ApiSuccess(c, buildMaskedTokenResponse(token))
 }

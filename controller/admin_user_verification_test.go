@@ -50,7 +50,7 @@ func adminUserRequest(method, path, body, proof string, identity service.AuthIde
 	return response
 }
 
-func TestAdminUserRiskOperationsRejectInactiveSessionBeforeMutation(t *testing.T) {
+func TestAdminUserRiskOperationsRequireProofBeforeMutation(t *testing.T) {
 	for _, test := range []struct {
 		name, method, path string
 		body               func(target *model.User) string
@@ -176,12 +176,11 @@ func TestAdminUserRiskOperationsRejectInactiveSessionBeforeMutation(t *testing.T
 			if test.params != nil {
 				params = test.params(target)
 			}
-			identity.SessionVersion++
 			response := adminUserRequest(test.method, test.path, body, "", identity, common.RoleRootUser, params, test.handler)
 			var result securityEnrollmentResponse
 			require.NoError(t, common.Unmarshal(response.Body.Bytes(), &result))
-			assert.False(t, result.Success)
-			assert.GreaterOrEqual(t, response.Code, http.StatusBadRequest)
+			assert.Equal(t, http.StatusForbidden, response.Code)
+			assert.Equal(t, "SECURITY_PROOF_REQUIRED", result.Code)
 			test.unchanged(t, target)
 			var flows int64
 			require.NoError(t, model.DB.Model(&model.AuthFlow{}).Count(&flows).Error)
@@ -386,5 +385,12 @@ func TestAdminUserVerificationPolicy(t *testing.T) {
 		var flows int64
 		require.NoError(t, model.DB.Model(&model.AuthFlow{}).Count(&flows).Error)
 		assert.Zero(t, flows)
+	})
+	t.Run("managed key changes require an interactive administrator session", func(t *testing.T) {
+		operator, _, target := setupAdminUserTest(t)
+		raw, _ := createScopedAccessToken(t, operator.Id, 0, "user:write")
+		response := accessTokenRequest(newAccessTokenTestRouter(), http.MethodPost, "/api/verify", raw, "", fmt.Sprintf(`{"scope":"admin.user.token.manage","method":"password","password":"enrollment-password","context":{"user_id":%d,"token_id":1,"action":"delete"}}`, target.Id))
+		assert.Equal(t, http.StatusForbidden, response.Code)
+		assert.Equal(t, "SECURITY_ACTION_FORBIDDEN", decodeSecurityEnrollmentResponse(t, response).Code)
 	})
 }

@@ -146,32 +146,68 @@ func TestAdminUserTokensMaskSecretsAndEnforceOwnership(t *testing.T) {
 	response := adminUserRequest(http.MethodGet, "/api/user/2/tokens", "", "", identity, common.RoleRootUser, params, AdminListUserTokens)
 	assert.Contains(t, response.Body.String(), "**********")
 	assert.NotContains(t, response.Body.String(), token.Key)
-	response = adminUserRequest(http.MethodPost, "/api/user/2/tokens/1", `{"action":"disable"}`, "", identity, common.RoleRootUser, params, AdminManageUserToken)
-	assert.Contains(t, response.Body.String(), `"success":true`)
+	proofFor := func(tokenID int, action string) string {
+		t.Helper()
+		return issueSecurityEnrollmentProof(t, identity, service.VerificationOperation{
+			Scope:   service.VerificationScopeAdminUserTokenManage,
+			Context: []byte(fmt.Sprintf(`{"user_id":%d,"token_id":%d,"action":%q}`, target.Id, tokenID, action)),
+		}, service.VerificationMethodPassword)
+	}
+	manage := func(action, proof string) securityEnrollmentResponse {
+		t.Helper()
+		result := adminUserRequest(http.MethodPost, "/api/user/2/tokens/"+params[1].Value, fmt.Sprintf(`{"action":%q}`, action), proof, identity, common.RoleRootUser, params, AdminManageUserToken)
+		assert.NotContains(t, result.Body.String(), token.Key)
+		return decodeSecurityEnrollmentResponse(t, result)
+	}
+	disable := proofFor(token.Id, "disable")
+	accountProof := issueSecurityEnrollmentProof(t, identity, service.VerificationOperation{
+		Scope:   service.VerificationScopeAdminUserManage,
+		Context: []byte(fmt.Sprintf(`{"user_id":%d,"action":"disable"}`, target.Id)),
+	}, service.VerificationMethodPassword)
+	assert.Equal(t, "SECURITY_PROOF_REQUIRED", manage("disable", "").Code)
+	assert.Equal(t, "SECURITY_PROOF_SCOPE_MISMATCH", manage("disable", accountProof).Code)
+	assert.Equal(t, "SECURITY_PROOF_CONTEXT_MISMATCH", manage("disable", proofFor(token.Id+1, "disable")).Code)
+	assert.Equal(t, "SECURITY_PROOF_CONTEXT_MISMATCH", manage("delete", disable).Code)
+	stale := identity
+	stale.SessionVersion++
+	response = adminUserRequest(http.MethodPost, "/api/user/2/tokens/1", `{"action":"disable"}`, disable, stale, common.RoleRootUser, params, AdminManageUserToken)
+	assert.Equal(t, "SECURITY_PROOF_INVALID", decodeSecurityEnrollmentResponse(t, response).Code)
+	response = adminUserRequest(http.MethodPost, "/api/user/2/tokens/1", `{"action":"disable"}`, disable, identity, common.RoleCommonUser, params, AdminManageUserToken)
+	assert.Equal(t, http.StatusForbidden, response.Code)
+	require.True(t, manage("disable", disable).Success)
 	stored, err := model.GetTokenByIds(token.Id, target.Id)
 	require.NoError(t, err)
 	assert.Equal(t, common.TokenStatusDisabled, stored.Status)
-	response = adminUserRequest(http.MethodPost, "/api/user/2/tokens/1", `{"action":"enable"}`, "", identity, common.RoleRootUser, params, AdminManageUserToken)
-	assert.Contains(t, response.Body.String(), `"success":true`)
+	assert.Equal(t, "SECURITY_PROOF_CONSUMED", manage("disable", disable).Code)
+	require.True(t, manage("enable", proofFor(token.Id, "enable")).Success)
 	stored, err = model.GetTokenByIds(token.Id, target.Id)
 	require.NoError(t, err)
 	assert.Equal(t, common.TokenStatusEnabled, stored.Status)
 	foreign := model.Token{UserId: identity.UserID, Key: "foreign-managed-secret", Name: "Foreign"}
 	require.NoError(t, model.DB.Create(&foreign).Error)
 	params[1].Value = fmt.Sprint(foreign.Id)
-	response = adminUserRequest(http.MethodPost, "/api/user/2/tokens/2", `{"action":"delete"}`, "", identity, common.RoleRootUser, params, AdminManageUserToken)
-	assert.Contains(t, response.Body.String(), `"success":false`)
+	assert.False(t, manage("delete", proofFor(foreign.Id, "delete")).Success)
 	_, err = model.GetTokenByIds(foreign.Id, identity.UserID)
 	assert.NoError(t, err)
 	params[1].Value = fmt.Sprint(token.Id)
-	response = adminUserRequest(http.MethodPost, "/api/user/2/tokens/1", `{"action":"delete"}`, "", service.AuthIdentity{}, common.RoleRootUser, params, AdminManageUserToken)
-	assert.Equal(t, http.StatusUnauthorized, response.Code)
+	expired := proofFor(token.Id, "delete")
+	require.NoError(t, model.DB.Model(&model.AuthFlow{}).Where("purpose = ?", model.AuthFlowPurposeSecurityProof).Update("expires_at", time.Now().Add(-time.Minute)).Error)
+	assert.Equal(t, "SECURITY_PROOF_EXPIRED", manage("delete", expired).Code)
 	_, err = model.GetTokenByIds(token.Id, target.Id)
-	assert.NoError(t, err)
-	response = adminUserRequest(http.MethodPost, "/api/user/2/tokens/1", `{"action":"delete"}`, "", identity, common.RoleRootUser, params, AdminManageUserToken)
-	assert.Contains(t, response.Body.String(), `"success":true`)
+	require.NoError(t, err)
+	deletion := proofFor(token.Id, "delete")
+	require.True(t, manage("delete", deletion).Success)
 	_, err = model.GetTokenByIds(token.Id, target.Id)
 	assert.Error(t, err)
+	var logs []model.AuditLog
+	require.NoError(t, model.LOG_DB.Where("action = ?", "user.token.manage").Find(&logs).Error)
+	require.Len(t, logs, 3)
+	encoded, err := common.Marshal(logs)
+	require.NoError(t, err)
+	assert.Contains(t, string(encoded), "verification_method")
+	for _, secret := range []string{token.Key, disable, deletion} {
+		assert.NotContains(t, string(encoded), secret)
+	}
 }
 
 func TestOAuthRegistrationLimitAllowsExistingUserLogin(t *testing.T) {

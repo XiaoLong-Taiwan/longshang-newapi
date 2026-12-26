@@ -23,9 +23,11 @@ import { useTranslation } from 'react-i18next'
 import { ConfirmDialog } from '@/components/confirm-dialog'
 import { Dialog } from '@/components/dialog'
 import { Button } from '@/components/ui/button'
+import type { AdminUserTokenAction } from '@/features/auth/secure-verification'
 import type { ApiKey } from '@/features/keys/types'
 
 import { getManagedUserTokens, manageUserToken } from '../api'
+import { useUsers } from './users-provider'
 
 type Props = {
   open: boolean
@@ -36,6 +38,7 @@ type Props = {
 export function UserTokensDialog(props: Props) {
   const { t } = useTranslation()
   const client = useQueryClient()
+  const { requestVerification, verificationActive } = useUsers()
   const [page, setPage] = useState(1)
   const [deleting, setDeleting] = useState<ApiKey | null>(null)
   const query = useQuery({
@@ -44,11 +47,35 @@ export function UserTokensDialog(props: Props) {
     enabled: props.open,
   })
   const mutation = useMutation({
-    mutationFn: (input: {
+    mutationFn: async (input: {
       token: ApiKey
-      action: 'enable' | 'disable' | 'delete'
-    }) => manageUserToken(props.user.id, input.token.id, input.action),
-    onSuccess: async (_data, input) => {
+      action: AdminUserTokenAction
+    }) => {
+      const labels = {
+        enable: t('Enable'),
+        disable: t('Disable'),
+        delete: t('Delete'),
+      }
+      const proof = await requestVerification({
+        scope: 'admin.user.token.manage',
+        context: {
+          user_id: props.user.id,
+          token_id: input.token.id,
+          action: input.action,
+        },
+        title: `${labels[input.action]} · ${t('API Key')}`,
+        description: `${props.user.username} · ${input.token.name} (#${input.token.id})`,
+      })
+      if (!proof) return null
+      return manageUserToken(
+        props.user.id,
+        input.token.id,
+        input.action,
+        proof.proof_token
+      )
+    },
+    onSuccess: async (result, input) => {
+      if (!result) return
       if (
         input.action === 'delete' &&
         query.data?.data?.items.length === 1 &&
@@ -140,7 +167,7 @@ export function UserTokensDialog(props: Props) {
         )}
       </Dialog>
       <ConfirmDialog
-        open={Boolean(deleting)}
+        open={Boolean(deleting) && !verificationActive}
         onOpenChange={(open) => !open && setDeleting(null)}
         title={t('Delete API key')}
         desc={deleting?.name ?? ''}

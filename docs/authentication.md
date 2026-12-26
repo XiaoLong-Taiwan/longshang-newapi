@@ -171,6 +171,7 @@ OAuth state、2FA pending、Passkey ceremony、Telegram bind 等临时状态存�
 
 - `admin.user.delete`（`{"user_id"}`）：`DELETE /api/user/:id` 与 `POST /api/user/manage` 的 `delete`；
 - `admin.user.manage`（`{"user_id","action"}`，action 为 `disable` / `enable` / `promote` / `demote`）：`POST /api/user/manage`；额度调整 `add_quota` 不要求 Proof；
+- `admin.user.token.manage`（`{"user_id","token_id","action"}`，action 为 `disable` / `enable` / `delete`）：`POST /api/user/:id/tokens/:token_id`。仅支持登录会话，Proof 绑定到目标用户、API 密钥和操作，不能与账户管理操作互换；
 - `admin.user.update`（`{"user_id"}`）：`PUT /api/user/` 在请求包含新密码或 `admin_permissions` 时要求；仅修改显示名、分组、备注不要求；
 - `admin.user.create`（`{"role"}`）：`POST /api/user/` 创建管理员角色时要求；创建普通用户不要求；
 - `admin.user.passkey.reset`（`{"user_id"}`）：`DELETE /api/user/:id/reset_passkey`；

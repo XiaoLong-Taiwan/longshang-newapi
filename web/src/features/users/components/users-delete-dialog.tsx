@@ -32,7 +32,14 @@ import { useUsers } from './users-provider'
 
 export function UsersDeleteDialog(props: { onSuccess?: () => void }) {
   const { t } = useTranslation()
-  const { open, setOpen, currentRow, triggerRefresh } = useUsers()
+  const {
+    open,
+    setOpen,
+    currentRow,
+    triggerRefresh,
+    requestVerification,
+    verificationActive,
+  } = useUsers()
   const [isDeleting, setIsDeleting] = useState(false)
   const [reason, setReason] = useState('')
 
@@ -41,7 +48,21 @@ export function UsersDeleteDialog(props: { onSuccess?: () => void }) {
 
     setIsDeleting(true)
     try {
-      const result = await deleteUser(currentRow.id, undefined, reason.trim())
+      const proof = await requestVerification({
+        scope: 'admin.user.delete',
+        context: { user_id: currentRow.id },
+        title: t('Verify to delete user'),
+        description: t(
+          'Confirm your identity before permanently deleting the account {{username}}.',
+          { username: currentRow.username }
+        ),
+      })
+      if (!proof) return
+      const result = await deleteUser(
+        currentRow.id,
+        proof.proof_token,
+        reason.trim()
+      )
       if (result.success) {
         toast.success(t(getUserActionMessage('delete')))
         setOpen(null)
@@ -63,8 +84,13 @@ export function UsersDeleteDialog(props: { onSuccess?: () => void }) {
 
   return (
     <ConfirmDialog
-      open={open === 'delete'}
-      onOpenChange={(open) => !open && setOpen(null)}
+      open={open === 'delete' && !verificationActive}
+      onOpenChange={(open) => {
+        if (!open) {
+          setReason('')
+          setOpen(null)
+        }
+      }}
       title={t('Are you sure?')}
       desc={
         <>
@@ -80,6 +106,7 @@ export function UsersDeleteDialog(props: { onSuccess?: () => void }) {
       handleConfirm={handleDelete}
     >
       <Input
+        aria-label={t('Reason')}
         value={reason}
         onChange={(event) => setReason(event.target.value)}
         placeholder={t('Reason')}

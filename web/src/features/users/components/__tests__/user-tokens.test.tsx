@@ -24,8 +24,43 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { api } from '@/lib/api'
 
 import { UserTokensDialog } from '../user-tokens-dialog'
+import { UsersProvider } from '../users-provider'
 
 afterEach(() => vi.restoreAllMocks())
+
+function prepareVerification() {
+  const scope = 'admin.user.token.manage'
+  vi.mocked(api.get).mockResolvedValueOnce({
+    data: {
+      success: true,
+      data: {
+        scope,
+        methods: [{ method: '2fa', available: true }],
+        oauth_providers: [],
+        password_encryption_enabled: false,
+      },
+    },
+  })
+  vi.mocked(api.post).mockResolvedValueOnce({
+    data: {
+      success: true,
+      data: {
+        scope,
+        proof_token: 'key-proof',
+        method: '2fa',
+        expires_at: Math.floor(Date.now() / 1000) + 60,
+      },
+    },
+  })
+}
+
+async function verifyKeyChange() {
+  await userEvent.type(
+    await screen.findByLabelText('Authenticator code or backup code'),
+    '123456'
+  )
+  await userEvent.click(screen.getByRole('button', { name: 'Verify' }))
+}
 
 function renderTokens() {
   const client = new QueryClient({
@@ -33,11 +68,13 @@ function renderTokens() {
   })
   return render(
     <QueryClientProvider client={client}>
-      <UserTokensDialog
-        open
-        onOpenChange={() => undefined}
-        user={{ id: 7, username: 'managed-user' }}
-      />
+      <UsersProvider>
+        <UserTokensDialog
+          open
+          onOpenChange={() => undefined}
+          user={{ id: 7, username: 'managed-user' }}
+        />
+      </UsersProvider>
     </QueryClientProvider>
   )
 }
@@ -68,11 +105,26 @@ it('allows disabling the selected user key and refreshes its visible status', as
   renderTokens()
   await screen.findByText('Production key')
   expect(screen.getByText('sk-abcd**********wxyz')).toBeVisible()
+  prepareVerification()
   await user.click(screen.getByRole('button', { name: 'Disable' }))
+  await verifyKeyChange()
   await screen.findByText('Disabled')
-  expect(post).toHaveBeenCalledWith('/api/user/7/tokens/21', {
-    action: 'disable',
-  })
+  expect(post).toHaveBeenCalledWith(
+    '/api/verify',
+    expect.objectContaining({
+      scope: 'admin.user.token.manage',
+      context: { user_id: 7, token_id: 21, action: 'disable' },
+    }),
+    expect.anything()
+  )
+  expect(post).toHaveBeenCalledWith(
+    '/api/user/7/tokens/21',
+    { action: 'disable' },
+    {
+      headers: { 'X-Security-Proof': 'key-proof' },
+      singleUseAuthorization: true,
+    }
+  )
 })
 
 it('requires confirmation before deleting a key and shows the empty list after success', async () => {
@@ -89,15 +141,30 @@ it('requires confirmation before deleting a key and shows the empty list after s
   await screen.findByText('Production key')
   await user.click(screen.getByRole('button', { name: 'Delete' }))
   expect(post).not.toHaveBeenCalled()
+  prepareVerification()
   await user.click(
     within(screen.getByRole('alertdialog')).getByRole('button', {
       name: 'Delete',
     })
   )
+  await verifyKeyChange()
   await screen.findByText('No API keys found')
-  expect(post).toHaveBeenCalledWith('/api/user/7/tokens/21', {
-    action: 'delete',
-  })
+  expect(post).toHaveBeenCalledWith(
+    '/api/verify',
+    expect.objectContaining({
+      scope: 'admin.user.token.manage',
+      context: { user_id: 7, token_id: 21, action: 'delete' },
+    }),
+    expect.anything()
+  )
+  expect(post).toHaveBeenCalledWith(
+    '/api/user/7/tokens/21',
+    { action: 'delete' },
+    {
+      headers: { 'X-Security-Proof': 'key-proof' },
+      singleUseAuthorization: true,
+    }
+  )
 })
 
 it('retries a failed listing and exposes the server result', async () => {
@@ -140,13 +207,39 @@ it('returns to the previous page after deleting its last key', async () => {
   await user.click(screen.getByRole('button', { name: 'Next' }))
   await screen.findByText('Last page key')
   await user.click(screen.getByRole('button', { name: 'Delete' }))
+  prepareVerification()
   await user.click(
     within(screen.getByRole('alertdialog')).getByRole('button', {
       name: 'Delete',
     })
   )
+  await verifyKeyChange()
   await screen.findByText('First page key')
   expect(
     screen.queryByRole('button', { name: 'Previous' })
   ).not.toBeInTheDocument()
+})
+
+it('leaves an API key disabled when the operator cancels verification', async () => {
+  const user = userEvent.setup()
+  vi.spyOn(api, 'get').mockResolvedValue({
+    data: {
+      success: true,
+      data: {
+        items: [{ id: 21, name: 'Production key', key: 'masked', status: 2 }],
+        total: 1,
+      },
+    },
+  })
+  const post = vi
+    .spyOn(api, 'post')
+    .mockResolvedValue({ data: { success: true } })
+  renderTokens()
+  await screen.findByText('Production key')
+  prepareVerification()
+  await user.click(screen.getByRole('button', { name: 'Enable' }))
+  await screen.findByLabelText('Authenticator code or backup code')
+  await user.keyboard('{Escape}')
+  expect(await screen.findByText('Disabled')).toBeVisible()
+  expect(post).not.toHaveBeenCalled()
 })

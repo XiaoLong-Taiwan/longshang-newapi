@@ -20,14 +20,12 @@ import { useQuery } from '@tanstack/react-query'
 import { Loader2 } from 'lucide-react'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { toast } from 'sonner'
 
-import { ConfirmDialog } from '@/components/confirm-dialog'
 import { Dialog } from '@/components/dialog'
 import { Button } from '@/components/ui/button'
-import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
-import { getUser, manageUser } from '@/features/users/api'
+import { getUser } from '@/features/users/api'
+import { UserStatusDialog } from '@/features/users/components/user-status-dialog'
 import { UserTokensDialog } from '@/features/users/components/user-tokens-dialog'
 import { UsersDeleteDialog } from '@/features/users/components/users-delete-dialog'
 import { UsersMutateDrawer } from '@/features/users/components/users-mutate-drawer'
@@ -35,20 +33,13 @@ import {
   UsersProvider,
   useUsers,
 } from '@/features/users/components/users-provider'
-import {
-  ERROR_MESSAGES,
-  USER_ROLE,
-  USER_STATUS,
-} from '@/features/users/constants'
-import { getUserActionMessage } from '@/features/users/lib'
+import { USER_ROLE, USER_STATUS } from '@/features/users/constants'
 import type { User } from '@/features/users/types'
 import {
   formatQuota,
   formatCompactNumber,
   formatTimestampToDate,
 } from '@/lib/format'
-import { handleServerError } from '@/lib/handle-server-error'
-import { AuthOperationError } from '@/lib/secure-verification'
 import { requireServerSuccess } from '@/lib/server-error-message'
 
 interface UserInfoDialogProps {
@@ -70,39 +61,9 @@ function LogUserActions(props: { user: User }) {
   const { t } = useTranslation()
   const users = useUsers()
   const [tokensOpen, setTokensOpen] = useState(false)
-  const [disableOpen, setDisableOpen] = useState(false)
-  const [reason, setReason] = useState('')
-  const [saving, setSaving] = useState(false)
+  const [statusOpen, setStatusOpen] = useState(false)
   const isDisabled = props.user.status === USER_STATUS.DISABLED
   const isRoot = props.user.role === USER_ROLE.ROOT
-
-  const handleStatusChange = async () => {
-    setSaving(true)
-    try {
-      const action = isDisabled ? 'enable' : 'disable'
-      const result = await manageUser(
-        props.user.id,
-        action,
-        undefined,
-        reason.trim()
-      )
-      if (result.success) {
-        toast.success(t(getUserActionMessage(action)))
-        users.triggerRefresh()
-        setDisableOpen(false)
-        setReason('')
-      } else {
-        handleServerError(result, t('Failed to {{action}} user', { action }))
-      }
-    } catch (error) {
-      handleServerError(
-        AuthOperationError.from(error),
-        t(ERROR_MESSAGES.UNEXPECTED)
-      )
-    } finally {
-      setSaving(false)
-    }
-  }
 
   return (
     <>
@@ -110,10 +71,7 @@ function LogUserActions(props: { user: User }) {
         <Button
           variant='outline'
           disabled={isRoot}
-          onClick={() => {
-            setReason('')
-            setDisableOpen(true)
-          }}
+          onClick={() => setStatusOpen(true)}
         >
           {isDisabled ? t('Enable account') : t('Disable account')}
         </Button>
@@ -131,32 +89,11 @@ function LogUserActions(props: { user: User }) {
           {t('Delete account')}
         </Button>
       </div>
-      <ConfirmDialog
-        open={disableOpen}
-        onOpenChange={(open) => {
-          setDisableOpen(open)
-          if (!open) setReason('')
-        }}
-        title={isDisabled ? t('Enable account') : t('Disable account')}
-        desc={
-          isDisabled
-            ? t('Enable this user account?')
-            : t('Enter a reason. The user will see it at the next login.')
-        }
-        confirmText={isDisabled ? t('Enable') : t('Disable')}
-        destructive={!isDisabled}
-        disabled={!isDisabled && !reason.trim()}
-        isLoading={saving}
-        handleConfirm={() => void handleStatusChange()}
-      >
-        {!isDisabled && (
-          <Input
-            value={reason}
-            onChange={(event) => setReason(event.target.value)}
-            placeholder={t('Reason')}
-          />
-        )}
-      </ConfirmDialog>
+      <UserStatusDialog
+        open={statusOpen}
+        onOpenChange={setStatusOpen}
+        user={props.user}
+      />
       <UserTokensDialog
         open={tokensOpen}
         onOpenChange={setTokensOpen}

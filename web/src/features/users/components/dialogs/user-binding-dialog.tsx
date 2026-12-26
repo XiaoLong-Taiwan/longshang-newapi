@@ -57,6 +57,7 @@ import {
   adminClearUserBinding,
   adminUnbindCustomOAuth,
 } from '../../api'
+import { useUsers } from '../users-provider'
 
 interface Props {
   open: boolean
@@ -164,6 +165,7 @@ function CustomProviderIcon(props: { iconUrl?: string }) {
 
 export function UserBindingDialog(props: Props) {
   const { t } = useTranslation()
+  const { requestVerification, verificationActive } = useUsers()
   const [showBoundOnly, setShowBoundOnly] = useState(true)
   const [unbindTarget, setUnbindTarget] = useState<BindingItem | null>(null)
   const [unbinding, setUnbinding] = useState(false)
@@ -262,11 +264,37 @@ export function UserBindingDialog(props: Props) {
     setUnbinding(true)
     try {
       const userId = props.userId
+      const verification = {
+        scope: 'admin.user.binding.clear',
+        title: t('Verify to unbind account'),
+        description: t(
+          'Confirm your identity before unbinding {{provider}} from this user.',
+          { provider: unbindTarget.label }
+        ),
+      } as const
       let res
       if (unbindTarget.type === 'builtin') {
-        res = await adminClearUserBinding(userId, unbindTarget.key)
+        const proof = await requestVerification({
+          ...verification,
+          context: { user_id: userId, binding_type: unbindTarget.key },
+        })
+        if (!proof) return
+        res = await adminClearUserBinding(
+          userId,
+          unbindTarget.key,
+          proof.proof_token
+        )
       } else if (unbindTarget.providerId) {
-        res = await adminUnbindCustomOAuth(userId, unbindTarget.providerId)
+        const proof = await requestVerification({
+          ...verification,
+          context: { user_id: userId, provider_id: unbindTarget.providerId },
+        })
+        if (!proof) return
+        res = await adminUnbindCustomOAuth(
+          userId,
+          unbindTarget.providerId,
+          proof.proof_token
+        )
       }
       if (res?.success) {
         toast.success(
@@ -408,7 +436,7 @@ export function UserBindingDialog(props: Props) {
       </Dialog>
 
       <ConfirmDialog
-        open={!!unbindTarget}
+        open={!!unbindTarget && !verificationActive}
         onOpenChange={(open) => !open && setUnbindTarget(null)}
         title={t('Confirm Unbind')}
         desc={t(
