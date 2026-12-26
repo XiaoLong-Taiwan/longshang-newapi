@@ -58,6 +58,7 @@ import { Dialog } from '@/components/dialog'
 import { StatusBadge, type StatusBadgeProps } from '@/components/status-badge'
 import { Button } from '@/components/ui/button'
 import { Label } from '@/components/ui/label'
+import { ChannelDiagnostics } from '@/features/channels/components/channel-diagnostics'
 import { DynamicPricingBreakdown } from '@/features/pricing/components/dynamic-pricing-breakdown'
 import { usePricingData } from '@/features/pricing/hooks/use-pricing-data'
 import { BILLING_PRICING_VARS } from '@/features/pricing/lib/billing-expr'
@@ -69,12 +70,16 @@ import {
 import { pluginUsageSchema } from '@/features/pricing/lib/plugin-pricing'
 import { PolicyDecisionRecord } from '@/features/system-settings/request-policies/decision-record'
 import { useCopyToClipboard } from '@/hooks/use-copy-to-clipboard'
+import { useIsSidebarModuleVisible } from '@/hooks/use-sidebar-config'
+import { hasPermission } from '@/lib/admin-permissions'
 import { formatBillingCurrencyFromUSD } from '@/lib/currency'
 import { formatLogQuota, formatTokens, formatUseTime } from '@/lib/format'
 import { translateServerText } from '@/lib/server-error-message'
 import { cn } from '@/lib/utils'
+import { useAuthStore } from '@/stores/auth-store'
 
 import { AuditDetailFields } from '../../audit/components/audit-detail-fields'
+import { LOG_TYPE_ENUM } from '../../constants'
 import type { UsageLog } from '../../data/schema'
 import {
   parseLogOther,
@@ -534,6 +539,39 @@ interface DetailsDialogProps {
   onOpenChange: (open: boolean) => void
 }
 
+function ErrorLogDiagnostics({
+  log,
+  other,
+  retryChain,
+}: {
+  log: UsageLog
+  other?: LogOtherData | null
+  retryChain?: string
+}) {
+  const visible = useIsSidebarModuleVisible('/channels')
+  const canRead = useAuthStore((state) =>
+    hasPermission(state.auth.user, 'channel', 'read')
+  )
+  if (!visible || !canRead) return null
+  const affinity = other?.admin_info?.channel_affinity
+  const group = [
+    affinity?.selected_group,
+    log.group,
+    other?.group,
+    affinity?.using_group,
+  ].find((value) => value && value !== 'auto')
+  return (
+    <ChannelDiagnostics
+      initial={{
+        group: group ?? '',
+        model: log.model_name,
+        path: other?.request_path?.split(/[?#]/)[0] ?? '',
+        retryChain,
+      }}
+    />
+  )
+}
+
 export function DetailsDialog(props: DetailsDialogProps) {
   const { t } = useTranslation()
   const { copiedText, copyToClipboard } = useCopyToClipboard({ notify: false })
@@ -750,6 +788,16 @@ export function DetailsDialog(props: DetailsDialogProps) {
           {channelChain && props.isAdmin && (
             <DetailRow label={t('Retry Chain')} value={channelChain} mono />
           )}
+          {props.open &&
+            props.isAdmin &&
+            props.log.type === LOG_TYPE_ENUM.ERROR && (
+              <ErrorLogDiagnostics
+                key={props.log.id}
+                log={props.log}
+                other={other}
+                retryChain={channelChain}
+              />
+            )}
 
           {props.log.token_name && (
             <DetailRow

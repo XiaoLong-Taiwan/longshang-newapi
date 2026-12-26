@@ -29,6 +29,8 @@ import { afterAll, afterEach, beforeEach, expect, test, vi } from 'vitest'
 
 import en from '@/i18n/locales/en.json'
 import zh from '@/i18n/locales/zh.json'
+import { api } from '@/lib/api'
+import { useAuthStore } from '@/stores/auth-store'
 import {
   DEFAULT_CURRENCY_CONFIG,
   useSystemConfigStore,
@@ -37,6 +39,7 @@ import {
 import type { UsageLog } from '../../data/schema'
 import type { LogOtherData } from '../../types'
 import { useCommonLogsColumns } from '../columns/common-logs-columns'
+import { DetailsDialog } from '../dialogs/details-dialog'
 
 vi.mock('@lobehub/icons', () => ({}))
 vi.hoisted(() => {
@@ -79,6 +82,8 @@ function DetailPreview(props: {
   isAdmin: boolean
   type?: number
 }) {
+  // This fixture renders cells against the live TanStack table.
+  // eslint-disable-next-line react/incompatible-library
   const table = useReactTable({
     data: [makeLog(props.other, props.type)],
     columns: useCommonLogsColumns(props.isAdmin, false),
@@ -131,6 +136,62 @@ function renderPreview(other: LogOtherData, isAdmin = true, type?: number) {
   )
   return screen.getByRole('button', { name: /./ })
 }
+
+test('previews current routing for an error log without replaying the original request', async () => {
+  const get = vi
+    .spyOn(api, 'get')
+    .mockResolvedValue({ data: { success: true, data: { channels: [] } } })
+  const previous = useAuthStore.getState().auth.user
+  useAuthStore.getState().auth.setUser({ id: 1, username: 'root', role: 100 })
+  const log = makeLog(
+    {
+      request_path: '/v1/responses?test=ignored',
+      admin_info: {
+        use_channel: [12, 27],
+        channel_affinity: { selected_group: 'vip' },
+      },
+    },
+    5
+  )
+  try {
+    const wrapper = ({ children }: { children: React.ReactNode }) => (
+      <I18nextProvider i18n={i18n}>
+        <QueryClientProvider client={client}>{children}</QueryClientProvider>
+      </I18nextProvider>
+    )
+    const props = { log, open: true, onOpenChange: vi.fn(), isRoot: false }
+    const { rerender } = render(<DetailsDialog {...props} isAdmin={false} />, {
+      wrapper,
+    })
+    expect(
+      screen.queryByRole('button', { name: 'Channel diagnostics' })
+    ).not.toBeInTheDocument()
+    rerender(<DetailsDialog {...props} isAdmin />)
+    fireEvent.click(screen.getByRole('button', { name: 'Channel diagnostics' }))
+    const dialog = await screen.findByRole('dialog', {
+      name: 'Channel diagnostics',
+    })
+    expect(within(dialog).getByText('12 → 27')).toBeVisible()
+    expect(within(dialog).getByLabelText('Group')).toHaveValue('vip')
+    expect(within(dialog).getByLabelText('Model')).toHaveValue(log.model_name)
+    expect(within(dialog).getByLabelText('Request path')).toHaveValue(
+      '/v1/responses'
+    )
+    expect(get).not.toHaveBeenCalledWith(
+      '/api/channel/routing/preview',
+      expect.anything()
+    )
+    fireEvent.click(
+      within(dialog).getByRole('button', { name: 'Preview routing' })
+    )
+    expect(await within(dialog).findByText('No Channels Found')).toBeVisible()
+    expect(get).toHaveBeenCalledWith('/api/channel/routing/preview', {
+      params: { group: 'vip', model: log.model_name, path: '/v1/responses' },
+    })
+  } finally {
+    useAuthStore.getState().auth.setUser(previous)
+  }
+})
 
 test('keeps log details open when the parent refreshes with unchanged data', async () => {
   const other = { model_price: 0.25 }

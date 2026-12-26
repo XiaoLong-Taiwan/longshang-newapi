@@ -24,13 +24,24 @@ import { Dialog } from '@/components/dialog'
 import { EmptyState } from '@/components/empty-state'
 import { ErrorState } from '@/components/error-state'
 import { LoadingState } from '@/components/loading-state'
+import {
+  Accordion,
+  AccordionContent,
+  AccordionItem,
+  AccordionTrigger,
+} from '@/components/ui/accordion'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { toIntlLocale } from '@/i18n/languages'
+import { hasPermission } from '@/lib/admin-permissions'
 import { formatNumber } from '@/lib/format'
+import { useAuthStore } from '@/stores/auth-store'
 
-import type { ChannelUpstreamUpdateState } from '../../hooks/use-channel-upstream-updates'
+import type {
+  BatchUpdateReport,
+  ChannelUpstreamUpdateState,
+} from '../../hooks/use-channel-upstream-updates'
 import { UpstreamModelSelection } from '../upstream-model-selection'
 
 type UpstreamUpdateDialogProps = {
@@ -59,6 +70,11 @@ function ModelChangeList(props: { title: string; models: string[] }) {
 }
 
 export function UpstreamUpdateDialog(props: UpstreamUpdateDialogProps) {
+  if (!props.upstream.showModal && props.upstream.report) {
+    return (
+      <BatchReport upstream={props.upstream} report={props.upstream.report} />
+    )
+  }
   if (!props.upstream.showModal || !props.upstream.channel) return null
   // Each preview gets fresh selections, including when detection finishes or
   // another channel is opened. Keeping a hidden dialog mounted retained stale state.
@@ -67,6 +83,96 @@ export function UpstreamUpdateDialog(props: UpstreamUpdateDialogProps) {
       key={`${props.upstream.previewVersion}-${props.upstream.result ? 'result' : 'preview'}`}
       upstream={props.upstream}
     />
+  )
+}
+
+function BatchReport({
+  upstream,
+  report,
+}: UpstreamUpdateDialogProps & { report: BatchUpdateReport }) {
+  const { t } = useTranslation()
+  const canRecheck = useAuthStore((state) =>
+    hasPermission(state.auth.user, 'channel', 'operate')
+  )
+  return (
+    <Dialog
+      open
+      onOpenChange={(open) => !open && upstream.setReport(null)}
+      title={t('Batch update report')}
+      description={t(
+        'Batch upstream model updates applied: {{channels}} channels, {{added}} added, {{removed}} removed, {{fails}} failed',
+        {
+          channels: formatNumber(report.processed_channels),
+          added: formatNumber(report.added_models),
+          removed: formatNumber(report.removed_models),
+          fails: formatNumber(report.failed_channel_ids.length),
+        }
+      )}
+      bodyClassName='space-y-3'
+    >
+      {report.failed_channel_ids.length > 0 && (
+        <Alert variant='destructive'>
+          <AlertTitle>{t('Failed')}</AlertTitle>
+          <AlertDescription>
+            <ul className='w-full space-y-1'>
+              {report.failed_channel_ids.map((id) => (
+                <li
+                  key={id}
+                  className='flex flex-wrap items-center justify-between gap-2'
+                >
+                  <span>#{id}</span>
+                  {canRecheck && (
+                    <Button
+                      variant='outline'
+                      size='sm'
+                      onClick={() => upstream.detectChannelUpdates({ id })}
+                    >
+                      {t('Recheck #{{id}}', { id })}
+                    </Button>
+                  )}
+                </li>
+              ))}
+            </ul>
+          </AlertDescription>
+        </Alert>
+      )}
+      {report.results.length === 0 && !report.failed_channel_ids.length && (
+        <p>{t('No changes')}</p>
+      )}
+      <Accordion multiple>
+        {report.results.map((row) => (
+          <AccordionItem key={row.channel_id} value={row.channel_id}>
+            <AccordionTrigger>
+              <span className='min-w-0 break-all'>
+                #{row.channel_id} {row.channel_name}
+              </span>
+              <span className='text-muted-foreground mx-2 shrink-0 tabular-nums'>
+                +{formatNumber(row.added_models?.length ?? 0)} / −
+                {formatNumber(row.removed_models?.length ?? 0)}
+              </span>
+            </AccordionTrigger>
+            <AccordionContent className='grid gap-3 sm:grid-cols-2'>
+              <ModelChangeList
+                title={t('Added models')}
+                models={row.added_models ?? []}
+              />
+              <ModelChangeList
+                title={t('Removed models')}
+                models={row.removed_models ?? []}
+              />
+              <ModelChangeList
+                title={t('Still pending addition')}
+                models={row.remaining_models ?? []}
+              />
+              <ModelChangeList
+                title={t('Still pending removal')}
+                models={row.remaining_remove_models ?? []}
+              />
+            </AccordionContent>
+          </AccordionItem>
+        ))}
+      </Accordion>
+    </Dialog>
   )
 }
 

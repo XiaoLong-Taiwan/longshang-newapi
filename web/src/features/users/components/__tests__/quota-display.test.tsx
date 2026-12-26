@@ -71,6 +71,8 @@ function QuotaTable(props: { remaining: number; used: number }) {
       column.id ?? ('accessorKey' in column ? String(column.accessorKey) : '')
     )
   )
+  // This fixture renders cells against the live TanStack table.
+  // eslint-disable-next-line react/incompatible-library
   const table = useReactTable({
     columns,
     data: [
@@ -254,7 +256,7 @@ function UsersPage() {
   )
 }
 
-async function renderUsersList(emptyInvitation = false) {
+async function renderUsersList(emptyInvitation = false, secondUser = false) {
   useAuthStore.getState().auth.setUser({ id: 1, username: 'admin', role: 100 })
   const usersResponse = {
     data: {
@@ -281,6 +283,18 @@ async function renderUsersList(emptyInvitation = false) {
         total: 1,
       },
     },
+  }
+  if (secondUser) {
+    const result = usersResponse.data.data
+    result.items.push({
+      ...result.items[0],
+      id: 7,
+      username: 'another',
+      quota: 500000,
+      used_quota: 250000,
+      request_count: 21,
+    })
+    result.total = 2
   }
   const get = vi
     .spyOn(api, 'get')
@@ -315,6 +329,34 @@ async function renderUsersList(emptyInvitation = false) {
   await screen.findByText('long-user-name-for-table-layout')
   return get
 }
+
+it('copies selected IDs, compares quota and usage, and links one user to their logs', async () => {
+  const user = userEvent.setup()
+  await renderUsersList(false, true)
+  const rows = screen.getAllByRole('checkbox', { name: 'Select row' })
+  await user.click(rows[0])
+  expect(screen.getByRole('button', { name: 'Usage Logs' })).toHaveAttribute(
+    'href',
+    '/usage-logs/common?username=long-user-name-for-table-layout'
+  )
+  await user.click(rows[1])
+  expect(
+    screen.queryByRole('button', { name: 'Usage Logs' })
+  ).not.toBeInTheDocument()
+  await user.click(screen.getByRole('button', { name: 'Copy user IDs' }))
+  expect(await navigator.clipboard.readText()).toBe('2\n7')
+  await user.click(screen.getByRole('button', { name: 'Compare users' }))
+  const comparison = await screen.findByRole('dialog', {
+    name: 'Compare users',
+  })
+  expect(within(comparison).getByText('another')).toBeVisible()
+  expect(within(comparison).getByText('21')).toBeVisible()
+  expect(within(comparison).getByText(/0\.0038/)).toBeVisible()
+  expect(within(comparison).getByText(/0\.0022/)).toBeVisible()
+  await user.keyboard('{Escape}')
+  expect(rows[0]).toBeChecked()
+  expect(rows[1]).toBeChecked()
+})
 
 it('sends balance sorting to the server and keeps invitation details on two lines', async () => {
   const get = await renderUsersList()

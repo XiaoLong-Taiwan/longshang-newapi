@@ -21,6 +21,7 @@ import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
 import { api, type ApiRequestConfig } from '@/lib/api'
+import { formatNumber } from '@/lib/format'
 import { handleServerError } from '@/lib/handle-server-error'
 import {
   createServerError,
@@ -35,6 +36,24 @@ const upstreamUpdateRequestConfig = {
 } satisfies ApiRequestConfig
 
 type UpstreamUpdateChannel = { id: number; name?: string }
+
+type ChannelModelChanges = {
+  added_models: string[] | null
+  removed_models: string[] | null
+  remaining_models: string[] | null
+  remaining_remove_models: string[] | null
+}
+
+export type BatchUpdateReport = {
+  processed_channels: number
+  added_models: number
+  removed_models: number
+  failed_channel_ids: number[]
+  results: (ChannelModelChanges & {
+    channel_id: number
+    channel_name: string
+  })[]
+}
 
 type UpstreamUpdateResult = {
   addedModels: string[]
@@ -65,6 +84,7 @@ export function useChannelUpstreamUpdates(refresh: () => Promise<void>) {
   const [previewVersion, setPreviewVersion] = useState(0)
   const [detectAllLoading, setDetectAllLoading] = useState(false)
   const [applyAllLoading, setApplyAllLoading] = useState(false)
+  const [report, setReport] = useState<BatchUpdateReport | null>(null)
 
   const applyRef = useRef(false)
   const previewRequestRef = useRef(0)
@@ -139,14 +159,7 @@ export function useChannelUpstreamUpdates(refresh: () => Promise<void>) {
       applyRef.current = true
       setApplyLoading(true)
       try {
-        const res = await api.post<
-          UpstreamUpdateResponse<{
-            added_models: string[] | null
-            removed_models: string[] | null
-            remaining_models: string[] | null
-            remaining_remove_models: string[] | null
-          }>
-        >(
+        const res = await api.post<UpstreamUpdateResponse<ChannelModelChanges>>(
           '/api/channel/upstream_updates/apply',
           {
             id: channel.id,
@@ -196,29 +209,33 @@ export function useChannelUpstreamUpdates(refresh: () => Promise<void>) {
     applyAllRef.current = true
     setApplyAllLoading(true)
     try {
-      const res = await api.post(
+      const res = await api.post<UpstreamUpdateResponse<BatchUpdateReport>>(
         '/api/channel/upstream_updates/apply_all',
         {},
         upstreamUpdateRequestConfig
       )
       const { success, data } = res.data || {}
-      if (!success) {
+      if (!success || !data) {
         handleServerError(res.data, t('Batch processing failed'))
         return
       }
 
-      toast.success(
+      setReport(data)
+      const notify = data.failed_channel_ids.length
+        ? toast.warning
+        : toast.success
+      notify(
         t(
           'Batch upstream model updates applied: {{channels}} channels, {{added}} added, {{removed}} removed, {{fails}} failed',
           {
-            channels: data?.processed_channels || 0,
-            added: data?.added_models || 0,
-            removed: data?.removed_models || 0,
-            fails: (data?.failed_channel_ids || []).length,
+            channels: formatNumber(data.processed_channels),
+            added: formatNumber(data.added_models),
+            removed: formatNumber(data.removed_models),
+            fails: formatNumber(data.failed_channel_ids.length),
           }
         )
       )
-      await refresh()
+      void refresh().catch((error: unknown) => handleServerError(error))
     } catch (e: unknown) {
       handleServerError(e, t('Batch processing failed'))
     } finally {
@@ -318,6 +335,8 @@ export function useChannelUpstreamUpdates(refresh: () => Promise<void>) {
       previewVersion,
       detectAllLoading,
       applyAllLoading,
+      report,
+      setReport,
       openModal,
       closeModal,
       applyUpdates,
@@ -339,6 +358,7 @@ export function useChannelUpstreamUpdates(refresh: () => Promise<void>) {
       previewVersion,
       detectAllLoading,
       applyAllLoading,
+      report,
       openModal,
       closeModal,
       applyUpdates,

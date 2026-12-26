@@ -185,6 +185,7 @@ export function UsersTable() {
   const { table } = useDataTable({
     data: users,
     columns,
+    getRowId: (user) => String(user.id),
     enableRowSelection: true,
     columnFilters,
     globalFilter,

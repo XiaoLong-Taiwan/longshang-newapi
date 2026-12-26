@@ -29,6 +29,7 @@ import { describe, expect, test, vi } from 'vitest'
 
 import { Button } from '@/components/ui/button'
 import { api } from '@/lib/api'
+import { useAuthStore } from '@/stores/auth-store'
 
 import { useChannelUpstreamUpdates } from '../../hooks/use-channel-upstream-updates'
 import { UpstreamUpdateDialog } from '../dialogs/upstream-update-dialog'
@@ -74,12 +75,78 @@ function UpstreamUpdateHarness(props: { refresh?: () => Promise<void> }) {
       >
         Other channel
       </Button>
+      <Button onClick={upstream.applyAllUpdates}>Apply all</Button>
       <UpstreamUpdateDialog upstream={upstream} />
     </>
   )
 }
 
 describe('upstream update preview', () => {
+  test('keeps partial batch results and only detects the failed channel on demand', async () => {
+    const post = vi
+      .spyOn(api, 'post')
+      .mockResolvedValueOnce({
+        data: {
+          success: true,
+          data: {
+            processed_channels: 1,
+            added_models: 1,
+            removed_models: 1,
+            failed_channel_ids: [13],
+            results: [
+              {
+                channel_id: 5,
+                channel_name: 'West',
+                ...applyResponse.data.data,
+                remaining_remove_models: ['old-pending'],
+              },
+            ],
+          },
+        },
+      })
+      .mockResolvedValueOnce(detectionResponse)
+    const user = userEvent.setup()
+    const previous = useAuthStore.getState().auth.user
+    useAuthStore.getState().auth.setUser({ id: 1, username: 'root', role: 100 })
+    try {
+      render(<UpstreamUpdateHarness />)
+      await user.click(screen.getByRole('button', { name: 'Apply all' }))
+      const report = await screen.findByRole('dialog', {
+        name: 'Batch update report',
+      })
+      await user.click(within(report).getByRole('button', { name: /#5 West/ }))
+      for (const text of [
+        '#5 West',
+        'gpt-new',
+        'gpt-old',
+        'gpt-extra',
+        'old-pending',
+        '#13',
+      ]) {
+        expect(within(report).getByText(text)).toBeVisible()
+      }
+      expect(post).toHaveBeenCalledTimes(1)
+      await user.click(
+        within(report).getByRole('button', { name: 'Recheck #13' })
+      )
+      expect(
+        await screen.findByRole('checkbox', { name: 'gpt-extra' })
+      ).toBeChecked()
+      expect(post).toHaveBeenLastCalledWith(
+        '/api/channel/upstream_updates/detect',
+        { id: 13 },
+        expect.anything()
+      )
+      await user.keyboard('{Escape}')
+      expect(
+        await screen.findByRole('dialog', { name: 'Batch update report' })
+      ).toBeVisible()
+      expect(post).toHaveBeenCalledTimes(2)
+    } finally {
+      useAuthStore.getState().auth.setUser(previous)
+    }
+  })
+
   test('detecting changes opens a preview without applying them', async () => {
     const post = vi.spyOn(api, 'post').mockResolvedValue(detectionResponse)
     const { result } = renderHook(() =>

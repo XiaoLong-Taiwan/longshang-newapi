@@ -52,24 +52,43 @@ type Capabilities = {
   }[]
 }
 
-export function ChannelDiagnostics() {
+interface RoutingContext {
+  group: string
+  model: string
+  path: string
+  retryChain?: string
+}
+
+export function ChannelDiagnostics({ initial }: { initial?: RoutingContext }) {
   const { t } = useTranslation()
   const [open, setOpen] = useState(false)
-  const [group, setGroup] = useState('default')
-  const [model, setModel] = useState('')
-  const [path, setPath] = useState('/v1/chat/completions')
+  const [group, setGroup] = useState(initial?.group ?? 'default')
+  const [model, setModel] = useState(initial?.model ?? '')
+  const [path, setPath] = useState(initial?.path ?? '/v1/chat/completions')
+  const [tab, setTab] = useState('routing')
+  const valid =
+    group.trim() !== '' &&
+    group.trim() !== 'auto' &&
+    model.trim() !== '' &&
+    path.trim().startsWith('/')
   const preview = useMutation({
     mutationFn: async () => {
       const response = await api.get<{
         success: boolean
         data: { channels: Diagnostic[]; memory_cache_enabled: boolean }
-      }>('/api/channel/routing/preview', { params: { group, model, path } })
+      }>('/api/channel/routing/preview', {
+        params: {
+          group: group.trim(),
+          model: model.trim(),
+          path: path.trim().split(/[?#]/)[0],
+        },
+      })
       return requireServerSuccess(response.data).data
     },
   })
   const capabilities = useQuery({
     queryKey: ['gateway-capabilities'],
-    enabled: open,
+    enabled: open && tab === 'capabilities',
     queryFn: async () => {
       const response = await api.get<{ success: boolean; data: Capabilities }>(
         '/api/capabilities'
@@ -87,7 +106,11 @@ export function ChannelDiagnostics() {
   }
   return (
     <>
-      <Button variant='outline' onClick={() => setOpen(true)}>
+      <Button
+        variant='outline'
+        size={initial ? 'sm' : 'default'}
+        onClick={() => setOpen(true)}
+      >
         {t('Channel diagnostics')}
       </Button>
       <Dialog
@@ -97,7 +120,7 @@ export function ChannelDiagnostics() {
         contentClassName='sm:max-w-5xl'
         bodyClassName='space-y-4'
       >
-        <Tabs defaultValue='routing'>
+        <Tabs value={tab} onValueChange={(value) => setTab(String(value))}>
           <TabsList className='max-w-full overflow-x-auto'>
             <TabsTrigger value='routing'>{t('Routing preview')}</TabsTrigger>
             <TabsTrigger value='capabilities'>
@@ -105,12 +128,19 @@ export function ChannelDiagnostics() {
             </TabsTrigger>
           </TabsList>
           <TabsContent value='routing' className='space-y-4'>
+            {initial?.retryChain && (
+              <div className='bg-muted/50 rounded-md border p-3 text-sm'>
+                <p className='text-muted-foreground'>{t('Retry Chain')}</p>
+                <p className='font-mono break-words'>{initial.retryChain}</p>
+              </div>
+            )}
             <form
               className='grid gap-3 sm:grid-cols-3'
               onSubmit={(event) => {
                 event.preventDefault()
-                preview.mutate()
+                if (valid && !preview.isPending) preview.mutate()
               }}
+              onChange={() => preview.reset()}
             >
               <div className='space-y-2'>
                 <Label htmlFor='diagnostic-group'>{t('Group')}</Label>
@@ -142,7 +172,7 @@ export function ChannelDiagnostics() {
                   onChange={(event) => setPath(event.target.value)}
                 />
               </div>
-              <Button type='submit' disabled={preview.isPending}>
+              <Button type='submit' disabled={!valid || preview.isPending}>
                 {t('Preview routing')}
               </Button>
             </form>

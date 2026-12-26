@@ -248,7 +248,11 @@ export function ChannelsPrimaryButtons() {
 
             <DropdownMenuItem
               onClick={() => upstream.detectAllUpdates()}
-              disabled={upstream.detectAllLoading}
+              disabled={
+                upstream.detectAllLoading ||
+                upstream.applyAllLoading ||
+                !hasPermission(currentUser, 'channel', 'operate')
+              }
             >
               {t('Detect All Upstream Updates')}
               <DropdownMenuShortcut>
@@ -258,7 +262,11 @@ export function ChannelsPrimaryButtons() {
 
             <DropdownMenuItem
               onClick={() => upstream.applyAllUpdates()}
-              disabled={upstream.applyAllLoading}
+              disabled={
+                upstream.applyAllLoading ||
+                upstream.detectAllLoading ||
+                !hasPermission(currentUser, 'channel', 'write')
+              }
             >
               {t('Apply All Upstream Updates')}
               <DropdownMenuShortcut>
