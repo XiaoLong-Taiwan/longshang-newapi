@@ -17,15 +17,21 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { useQuery } from '@tanstack/react-query'
-import { lazy, Suspense, useMemo } from 'react'
+import { Fragment, lazy, Suspense, useMemo, type ReactNode } from 'react'
 
 import { Skeleton } from '@/components/ui/skeleton'
 import { useUptimeStatus } from '@/features/dashboard/hooks/use-uptime-status'
 import { usePricingData } from '@/features/pricing/hooks/use-pricing-data'
 import { orderCatalogModels } from '@/features/pricing/lib/model-order'
 import { statusQueryOptions } from '@/lib/status-query'
+import { cn } from '@/lib/utils'
 
 import { getHomeAccess } from '../lib/home-access'
+import {
+  defaultHomeLayout,
+  type HomeLayout,
+  type HomeSection,
+} from '../lib/home-layout'
 import { CTA } from './sections/cta'
 import { Features } from './sections/features'
 import { Hero } from './sections/hero'
@@ -42,7 +48,19 @@ const HeroTerminalDemo = lazy(() =>
   import('./hero-terminal-demo').then((m) => ({ default: m.HeroTerminalDemo }))
 )
 
-export function DefaultHome(props: { authenticated: boolean }) {
+export function DefaultHome(props: {
+  authenticated: boolean
+  layout?: HomeLayout
+  preview?: boolean
+}) {
+  const layout = props.layout ?? defaultHomeLayout
+  const visible = layout.sections.filter(
+    (section) => !layout.hidden.includes(section)
+  )
+  const needsCatalog =
+    visible.includes('stats') ||
+    visible.includes('models') ||
+    visible.includes('examples')
   // Only a live status result can grant access, never the persisted placeholder.
   const { data, isError } = useQuery(statusQueryOptions)
   const status = isError ? null : (data ?? null)
@@ -54,7 +72,7 @@ export function DefaultHome(props: { authenticated: boolean }) {
     endpointMap,
     priceRate,
     usdExchangeRate,
-  } = usePricingData(access.pricing)
+  } = usePricingData(access.pricing && needsCatalog)
   const ordered = useMemo(
     () =>
       hasCatalog ? orderCatalogModels(models, modelOrder?.recommended) : [],
@@ -67,7 +85,9 @@ export function DefaultHome(props: { authenticated: boolean }) {
       ).size,
     [ordered]
   )
-  const enabled = status?.uptime_kuma_enabled === true
+  const enabled =
+    status?.uptime_kuma_enabled === true &&
+    (visible.includes('stats') || visible.includes('updates'))
   const uptime = useUptimeStatus(enabled)
   const monitors =
     enabled && !uptime.error
@@ -75,34 +95,50 @@ export function DefaultHome(props: { authenticated: boolean }) {
       : []
   const fallback = <Skeleton className='mx-auto my-6 h-72 w-[90%] max-w-6xl' />
 
-  return (
-    <main className='relative isolate pt-20 pb-6 sm:pt-24'>
-      <div
-        aria-hidden
-        className='public-page-glow pointer-events-none absolute inset-x-0 top-0 -z-10 h-[32rem]'
-      />
-      <Hero access={access} />
+  const sections: Record<HomeSection, ReactNode> = {
+    hero: <Hero access={access} layout={layout} />,
+    stats: (
       <Stats
         catalog={hasCatalog ? { models: ordered.length, vendors } : undefined}
         monitors={monitors}
         siteOnline={!!status}
       />
-      {ordered.length > 0 && (
-        <Suspense fallback={fallback}>
-          <RecommendedModels
-            models={ordered}
-            priceRate={priceRate}
-            usdExchangeRate={usdExchangeRate}
-          />
-        </Suspense>
-      )}
+    ),
+    models: ordered.length > 0 && (
+      <Suspense fallback={fallback}>
+        <RecommendedModels
+          models={ordered}
+          priceRate={priceRate}
+          usdExchangeRate={usdExchangeRate}
+        />
+      </Suspense>
+    ),
+    examples: (
       <Suspense fallback={fallback}>
         <HeroTerminalDemo models={ordered} endpointMap={endpointMap} />
       </Suspense>
-      <Features />
-      <HowItWorks />
-      <Updates showUptime={monitors.length > 0} />
-      <CTA access={access} />
-    </main>
+    ),
+    features: <Features />,
+    steps: <HowItWorks />,
+    updates: <Updates showUptime={monitors.length > 0} />,
+    signup: <CTA access={access} layout={layout} />,
+  }
+  const Container = props.preview ? 'div' : 'main'
+
+  return (
+    <Container
+      className={cn(
+        'relative isolate pb-6',
+        !props.preview && 'pt-20 sm:pt-24'
+      )}
+    >
+      <div
+        aria-hidden
+        className='from-primary/10 pointer-events-none absolute inset-x-0 top-0 -z-10 h-[32rem] bg-radial to-transparent to-75%'
+      />
+      {visible.map((section) => (
+        <Fragment key={section}>{sections[section]}</Fragment>
+      ))}
+    </Container>
   )
 }

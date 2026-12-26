@@ -19,11 +19,17 @@ For commercial licensing, please contact support@quantumnous.com
 import { useTranslation } from 'react-i18next'
 
 import type { HomeAccess } from '../../lib/home-access'
+import type { HomeLayout } from '../../lib/home-layout'
 import { HeroButtons } from '../hero-buttons'
 
-export function CTA(props: { access: HomeAccess }) {
+export function CTA(props: { access: HomeAccess; layout: HomeLayout }) {
   const { t } = useTranslation()
-  if (props.access.primary !== '/sign-up') return null
+  if (
+    props.access.primary !== '/sign-up' ||
+    !props.layout.buttons.register.enabled
+  ) {
+    return null
+  }
 
   return (
     <section className='px-4 py-8 sm:px-6 sm:py-12'>
@@ -31,7 +37,7 @@ export function CTA(props: { access: HomeAccess }) {
         <h2 className='text-2xl font-semibold tracking-tight text-balance sm:text-3xl'>
           {t('Ready to simplify')} {t('your AI integration?')}
         </h2>
-        <HeroButtons access={props.access} />
+        <HeroButtons access={props.access} layout={props.layout} />
       </div>
     </section>
   )

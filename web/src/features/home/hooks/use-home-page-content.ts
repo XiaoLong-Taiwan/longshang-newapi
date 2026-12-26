@@ -28,6 +28,7 @@ import { getHomePageContent } from '../api'
 import type { HomePageContentResult } from '../types'
 
 const STORAGE_KEY = 'home_page_content'
+export const homePageKey = [STORAGE_KEY] as const
 
 function readCachedHome(): string | undefined {
   try {
@@ -38,14 +39,18 @@ function readCachedHome(): string | undefined {
   }
 }
 
-async function loadHome(): Promise<string> {
-  const response = requireServerSuccess(await getHomePageContent())
-  const content = response.data ?? ''
+export function writeCachedHome(content: string): void {
   try {
     localStorage.setItem(STORAGE_KEY, content)
   } catch {
     // Storage is optional in private windows and on devices with full quotas.
   }
+}
+
+async function loadHome(): Promise<string> {
+  const response = requireServerSuccess(await getHomePageContent())
+  const content = response.data ?? ''
+  writeCachedHome(content)
   return content
 }
 
@@ -56,7 +61,7 @@ export function useHomePageContent(): HomePageContentResult {
     isPending,
     error,
   } = useQuery({
-    queryKey: ['home_page_content'],
+    queryKey: homePageKey,
     queryFn: loadHome,
     initialData: readCachedHome,
     initialDataUpdatedAt: 0,

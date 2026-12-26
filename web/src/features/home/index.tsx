@@ -16,7 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { useCallback, useEffect, useRef } from 'react'
+import { useCallback, useEffect, useMemo, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { PublicLayout } from '@/components/layout'
@@ -29,6 +29,7 @@ import { useAuthStore } from '@/stores/auth-store'
 
 import { DefaultHome } from './components/default-home'
 import { useHomePageContent } from './hooks'
+import { parseHomePage } from './lib/home-layout'
 
 export function Home() {
   const { i18n, t } = useTranslation()
@@ -36,6 +37,8 @@ export function Home() {
   const { resolvedTheme } = useTheme()
   const isAuthenticated = useAuthStore((state) => !!state.auth.user)
   const { content, isLoaded, isUrl } = useHomePageContent()
+
+  const source = useMemo(() => parseHomePage(content), [content])
 
   const syncIframePreferences = useCallback(() => {
     try {
@@ -60,7 +63,7 @@ export function Home() {
 
   if (!isLoaded) {
     return (
-      <PublicLayout showMainContainer={false}>
+      <PublicLayout showMainContainer={false} navLinks={[]}>
         <main className='flex min-h-screen items-center justify-center'>
           <LoadingState className='w-full max-w-md' />
         </main>
@@ -68,10 +71,10 @@ export function Home() {
     )
   }
 
-  if (content) {
+  if (source.mode === 'custom') {
     if (isUrl) {
       return (
-        <PublicLayout showMainContainer={false}>
+        <PublicLayout showMainContainer={false} navLinks={[]}>
           {/*
             allow-top-navigation-by-user-activation: the custom home page URL is
             admin-configured (trusted); this lets its target="_top" nav/menu links
@@ -96,7 +99,7 @@ export function Home() {
 
     if (contentIsHtml) {
       return (
-        <PublicLayout showMainContainer={false}>
+        <PublicLayout showMainContainer={false} navLinks={[]}>
           <RichContent
             mode='html'
             htmlVariant='isolated'
@@ -108,7 +111,7 @@ export function Home() {
     }
 
     return (
-      <PublicLayout>
+      <PublicLayout navLinks={[]}>
         <div className='mx-auto max-w-6xl px-4 py-8'>
           <RichContent
             mode='markdown'
@@ -121,8 +124,11 @@ export function Home() {
   }
 
   return (
-    <PublicLayout showMainContainer={false}>
-      <DefaultHome authenticated={isAuthenticated} />
+    <PublicLayout showMainContainer={false} navLinks={[]}>
+      <DefaultHome
+        authenticated={isAuthenticated}
+        layout={source.mode === 'layout' ? source.layout : undefined}
+      />
       <Footer />
     </PublicLayout>
   )

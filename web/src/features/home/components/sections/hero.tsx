@@ -22,9 +22,10 @@ import { HeaderLogo } from '@/components/layout/components/header-logo'
 import { useSystemConfig } from '@/hooks/use-system-config'
 
 import type { HomeAccess } from '../../lib/home-access'
+import type { HomeLayout } from '../../lib/home-layout'
 import { HeroButtons } from '../hero-buttons'
 
-export function Hero(props: { access: HomeAccess }) {
+export function Hero(props: { access: HomeAccess; layout: HomeLayout }) {
   const { t } = useTranslation()
   const { systemName, logo, logoLoaded, loading } = useSystemConfig()
 
@@ -42,16 +43,21 @@ export function Hero(props: { access: HomeAccess }) {
           <span className='truncate'>{systemName}</span>
         </div>
         <h1 className='text-[clamp(2rem,5vw,4rem)] leading-[1.15] font-semibold tracking-tight text-balance [overflow-wrap:anywhere]'>
-          {t('Unified API Gateway for')}
-          <br />
-          <span className='text-primary'>{t('Vast Range of AI Models')}</span>
-        </h1>
-        <p className='text-muted-foreground mt-4 max-w-2xl text-base leading-relaxed text-pretty sm:mt-6 sm:text-lg'>
-          {t(
-            'Connect to AI models, compare prices and track usage with one API.'
+          {props.layout.title.trim() || (
+            <>
+              {t('One API gateway')}
+              <br />
+              <span className='text-primary'>{t('for your AI models')}</span>
+            </>
           )}
+        </h1>
+        <p className='text-muted-foreground mt-4 max-w-2xl text-base leading-relaxed text-pretty [overflow-wrap:anywhere] whitespace-pre-line sm:mt-6 sm:text-lg'>
+          {props.layout.description.trim() ||
+            t(
+              'Connect to AI models, compare prices and track usage with one API.'
+            )}
         </p>
-        <HeroButtons access={props.access} />
+        <HeroButtons access={props.access} layout={props.layout} />
       </div>
     </section>
   )

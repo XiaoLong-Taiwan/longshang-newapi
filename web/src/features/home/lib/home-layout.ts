@@ -1,0 +1,111 @@
+import { z } from 'zod'
+
+import { isHttpUrl } from '@/lib/content-format'
+
+export const homeSections = [
+  'hero',
+  'stats',
+  'models',
+  'examples',
+  'features',
+  'steps',
+  'updates',
+  'signup',
+] as const
+export const homeButtons = [
+  'register',
+  'signin',
+  'dashboard',
+  'pricing',
+  'docs',
+  'community',
+] as const
+export type HomeSection = (typeof homeSections)[number]
+
+export function isCommunityUrl(value: string) {
+  if (
+    !/^https?:\/\//i.test(value) ||
+    !isHttpUrl(value) ||
+    /[\s\\]/.test(value)
+  ) {
+    return false
+  }
+  const url = new URL(value)
+  return !url.username && !url.password
+}
+
+const homeLayoutSchema = z.strictObject({
+  kind: z.literal('modular-home'),
+  version: z.literal(1),
+  title: z.string(),
+  description: z.string(),
+  sections: z
+    .array(z.enum(homeSections))
+    .length(homeSections.length)
+    .refine((sections) => new Set(sections).size === homeSections.length),
+  hidden: z.array(z.enum(homeSections)),
+  buttons: z.record(
+    z.enum(homeButtons),
+    z.strictObject({ label: z.string(), enabled: z.boolean() })
+  ),
+  communityUrl: z.string().refine((url) => !url || isCommunityUrl(url)),
+})
+
+export type HomeLayout = z.infer<typeof homeLayoutSchema>
+
+export const defaultHomeLayout: HomeLayout = {
+  kind: 'modular-home',
+  version: 1,
+  title: '',
+  description: '',
+  sections: [...homeSections],
+  hidden: [],
+  buttons: {
+    register: { label: '', enabled: true },
+    signin: { label: '', enabled: true },
+    dashboard: { label: '', enabled: true },
+    pricing: { label: '', enabled: true },
+    docs: { label: '', enabled: true },
+    community: { label: '', enabled: true },
+  },
+  communityUrl: '',
+}
+
+export type HomePageSource =
+  | { mode: 'layout'; layout: HomeLayout }
+  | { mode: 'custom'; content: string }
+  | { mode: 'unsupported' }
+
+/** The existing public option also contains raw Markdown, HTML or a URL.
+ * Only interpret the reserved envelope, and never render a broken/newer
+ * layout as markup or let this version of the editor overwrite it. */
+export function parseHomePage(content: string): HomePageSource {
+  if (!content) return { mode: 'layout', layout: defaultHomeLayout }
+  if (content.trimStart().startsWith('{')) {
+    let value: unknown
+    try {
+      value = JSON.parse(content)
+    } catch {
+      if (/^\s*\{\s*"kind"\s*:\s*"modular-home"/.test(content)) {
+        return { mode: 'unsupported' }
+      }
+    }
+    if (
+      value &&
+      typeof value === 'object' &&
+      'kind' in value &&
+      value.kind === 'modular-home'
+    ) {
+      const result = homeLayoutSchema.safeParse(value)
+      return result.success
+        ? { mode: 'layout', layout: result.data }
+        : { mode: 'unsupported' }
+    }
+  }
+  return { mode: 'custom', content }
+}
+
+export function serializeHomeLayout(layout: HomeLayout) {
+  const value = JSON.stringify(homeLayoutSchema.parse(layout))
+  return value === JSON.stringify(defaultHomeLayout) ? '' : value
+}

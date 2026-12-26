@@ -17,51 +17,82 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { Link } from '@tanstack/react-router'
-import { ArrowRight, BookOpen } from 'lucide-react'
+import { ArrowRight, BookOpen, Users } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 
 import { Button } from '@/components/ui/button'
+import { cn } from '@/lib/utils'
 
 import type { HomeAccess } from '../lib/home-access'
+import { isCommunityUrl, type HomeLayout } from '../lib/home-layout'
 
-export function HeroButtons(props: { access: HomeAccess }) {
+export function HeroButtons(props: { access: HomeAccess; layout: HomeLayout }) {
   const { t } = useTranslation()
-  const { primary, pricing, docs } = props.access
-  const primaryLabels = {
-    '/dashboard': t('Go to Dashboard'),
-    '/sign-up': t('Get Started'),
-    '/sign-in': t('Sign in'),
+  const { buttons, communityUrl } = props.layout
+  const actions = {
+    '/dashboard': { ...buttons.dashboard, fallback: t('Go to Dashboard') },
+    '/sign-up': { ...buttons.register, fallback: t('Get Started') },
+    '/sign-in': { ...buttons.signin, fallback: t('Sign in') },
   }
+  const primary = props.access.primary
+  const action = primary && actions[primary]
+  const pricing = props.access.pricing && buttons.pricing.enabled
+  const docs = buttons.docs.enabled && props.access.docs
+  const community = buttons.community.enabled && isCommunityUrl(communityUrl)
+  if (!action?.enabled && !pricing && !docs && !community) return null
 
-  if (!primary && !pricing && !docs) return null
+  const secondaryClass =
+    'bg-card max-w-full min-h-12 rounded-md px-4 py-2 whitespace-normal [overflow-wrap:anywhere] sm:px-6'
+
   return (
     <div className='mt-6 flex flex-wrap items-center justify-center gap-2 sm:mt-8 sm:gap-3'>
-      {primary && (
+      {primary && action?.enabled && (
         <Button
-          className='shadow-primary/15 h-12 max-w-full rounded-md px-4 whitespace-normal shadow-md sm:px-6'
+          className='shadow-primary/15 h-auto min-h-12 max-w-full rounded-md px-4 py-2 [overflow-wrap:anywhere] whitespace-normal shadow-md sm:px-6'
           render={<Link to={primary} />}
         >
-          {primaryLabels[primary]}
+          {action.label.trim() || action.fallback}
           <ArrowRight aria-hidden className='size-4' />
         </Button>
       )}
       {pricing && (
         <Button
           variant='outline'
-          className='bg-card h-12 max-w-full rounded-md px-4 whitespace-normal sm:px-6'
+          className={cn(
+            secondaryClass,
+            buttons.pricing.label.trim() ? 'h-auto' : 'h-12'
+          )}
           render={<Link to='/pricing' />}
         >
-          {t('View Pricing')}
+          {buttons.pricing.label.trim() || t('View Pricing')}
         </Button>
       )}
       {docs && (
         <Button
           variant='outline'
-          className='bg-card h-12 max-w-full rounded-md px-4 whitespace-normal sm:px-6'
+          className={cn(
+            secondaryClass,
+            buttons.docs.label.trim() ? 'h-auto' : 'h-12'
+          )}
           render={<a href={docs} target='_blank' rel='noopener noreferrer' />}
         >
           <BookOpen aria-hidden className='size-4' />
-          {t('Docs')}
+          {buttons.docs.label.trim() || t('Docs')}
+        </Button>
+      )}
+      {community && (
+        <Button
+          variant='outline'
+          className={cn(
+            secondaryClass,
+            buttons.community.label.trim() ? 'h-auto' : 'h-12'
+          )}
+          render={
+            <a href={communityUrl} target='_blank' rel='noopener noreferrer' />
+          }
+        >
+          <Users aria-hidden className='size-4' />
+          {buttons.community.label.trim() || t('Community')}
         </Button>
       )}
     </div>
