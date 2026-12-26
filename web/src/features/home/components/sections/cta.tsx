@@ -16,58 +16,23 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { Link } from '@tanstack/react-router'
-import { ArrowRight } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 
-import { AnimateInView } from '@/components/animate-in-view'
-import { Button } from '@/components/ui/button'
+import type { HomeAccess } from '../../lib/home-access'
+import { HeroButtons } from '../hero-buttons'
 
-interface CTAProps {
-  className?: string
-  isAuthenticated?: boolean
-}
-
-export function CTA(props: CTAProps) {
+export function CTA(props: { access: HomeAccess }) {
   const { t } = useTranslation()
-
-  if (props.isAuthenticated) {
-    return null
-  }
+  if (props.access.primary !== '/sign-up') return null
 
   return (
-    <section className='relative z-10 overflow-hidden px-4 pt-2 pb-16 sm:px-6 md:pb-24'>
-      <AnimateInView
-        className='border-primary/15 bg-primary/5 mx-auto max-w-6xl rounded-md border px-6 py-12 text-center sm:py-16'
-        animation='scale-in'
-      >
-        <h2 className='text-2xl leading-tight font-bold tracking-tight md:text-4xl'>
-          {t('Ready to simplify')}
-          <br />
-          <span className='text-foreground'>{t('your AI integration?')}</span>
+    <section className='px-4 py-8 sm:px-6 sm:py-12'>
+      <div className='border-primary/15 bg-primary/5 mx-auto max-w-6xl rounded-md border px-5 py-9 text-center sm:py-12'>
+        <h2 className='text-2xl font-semibold tracking-tight text-balance sm:text-3xl'>
+          {t('Ready to simplify')} {t('your AI integration?')}
         </h2>
-        <p className='text-muted-foreground/80 mx-auto mt-5 max-w-md text-sm leading-relaxed md:text-base'>
-          {t(
-            'Access Claude, ChatGPT, Gemini and DeepSeek through compatible API routes.'
-          )}
-        </p>
-        <div className='mt-8 flex items-center justify-center gap-3'>
-          <Button
-            className='group h-12 rounded-md px-6'
-            render={<Link to='/sign-up' />}
-          >
-            {t('Get Started')}
-            <ArrowRight className='ml-1 size-3.5 transition-transform duration-200 group-hover:translate-x-0.5' />
-          </Button>
-          <Button
-            variant='outline'
-            className='border-border/50 hover:border-border hover:bg-muted/50 h-12 rounded-md px-6'
-            render={<Link to='/pricing' />}
-          >
-            {t('View Pricing')}
-          </Button>
-        </div>
-      </AnimateInView>
+        <HeroButtons access={props.access} />
+      </div>
     </section>
   )
 }

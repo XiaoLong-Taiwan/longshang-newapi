@@ -16,45 +16,13 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import {
-  Code2,
-  Gauge,
-  Globe2,
-  ShieldCheck,
-  Users,
-  Wallet,
-  Zap,
-} from 'lucide-react'
+import { Code2, Gauge, Users, Wallet } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 
 import { AnimateInView } from '@/components/animate-in-view'
 
 export function Features() {
   const { t } = useTranslation()
-  const features = [
-    {
-      icon: Code2,
-      title: t('Claude'),
-      description: t('Claude models for conversation, writing and coding'),
-    },
-    {
-      icon: Zap,
-      title: t('ChatGPT'),
-      description: t(
-        'OpenAI GPT models through compatible chat and Responses APIs'
-      ),
-    },
-    {
-      icon: Globe2,
-      title: t('Gemini'),
-      description: t('Gemini models for text and multimodal applications'),
-    },
-    {
-      icon: ShieldCheck,
-      title: t('DeepSeek'),
-      description: t('DeepSeek models for chat, reasoning and code'),
-    },
-  ]
   const capabilities = [
     {
       icon: Gauge,
@@ -84,7 +52,7 @@ export function Features() {
     },
   ]
   return (
-    <section className='relative z-10 px-4 py-16 text-center sm:px-6 md:py-24'>
+    <section className='px-4 py-8 text-center sm:px-6 sm:py-12'>
       <div className='mx-auto max-w-6xl text-center'>
         <AnimateInView className='mb-10 flex flex-col items-center gap-6 text-center'>
           <div className='text-center'>
@@ -97,46 +65,16 @@ export function Features() {
               {t('designed for scale')}
             </h2>
           </div>
-          <div className='w-full max-w-2xl min-w-0 text-sm leading-7'>
-            <p className='text-muted-foreground mb-3'>
-              {t('Multi-protocol Compatible')}
-            </p>
-            <div className='flex flex-wrap justify-center gap-3 text-base font-semibold'>
-              {features.map((model) => (
-                <div
-                  key={model.title}
-                  className='border-border/70 bg-card max-w-full min-w-0 shrink-0 rounded-md border px-4 py-2 [overflow-wrap:anywhere]'
-                >
-                  {model.title}
-                </div>
-              ))}
-            </div>
-          </div>
         </AnimateInView>
         <div className='grid gap-4 sm:grid-cols-2 lg:grid-cols-4'>
-          {features.map((feature, index) => (
-            <AnimateInView
-              key={feature.title}
-              delay={index * 70}
-              className='border-border/70 bg-card hover:border-primary/40 rounded-md border p-6 text-center transition-colors'
-            >
-              <div className='bg-primary/10 text-primary mx-auto mb-7 flex size-12 items-center justify-center rounded-md'>
-                <feature.icon aria-hidden='true' className='size-5' />
-              </div>
-              <h3 className='mb-3 text-base font-semibold'>{feature.title}</h3>
-              <p className='text-muted-foreground text-sm leading-7'>
-                {feature.description}
-              </p>
-            </AnimateInView>
-          ))}
-        </div>
-        <div className='border-border/70 mt-10 grid gap-7 border-t pt-8 sm:grid-cols-2 lg:grid-cols-4'>
           {capabilities.map((capability) => (
-            <div key={capability.title} className='text-center'>
-              <capability.icon
-                aria-hidden='true'
-                className='text-muted-foreground mx-auto mb-3 size-5'
-              />
+            <div
+              key={capability.title}
+              className='bg-card rounded-md border p-5 text-center'
+            >
+              <span className='bg-primary/10 text-primary mx-auto mb-4 flex size-10 items-center justify-center rounded-md'>
+                <capability.icon aria-hidden className='size-5' />
+              </span>
               <h3 className='mb-2 text-sm font-semibold'>{capability.title}</h3>
               <p className='text-muted-foreground text-sm leading-6'>
                 {capability.description}

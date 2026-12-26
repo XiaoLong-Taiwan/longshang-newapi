@@ -17,17 +17,14 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { Activity, RotateCw } from 'lucide-react'
-import { memo, useEffect, useState } from 'react'
+import { memo } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button } from '@/components/ui/button'
 import { IconBadge } from '@/components/ui/icon-badge'
 import { ScrollArea } from '@/components/ui/scroll-area'
-import { getUptimeStatus } from '@/features/dashboard/api'
-import type {
-  UptimeGroupResult,
-  UptimeMonitor,
-} from '@/features/dashboard/types'
+import { useUptimeStatus } from '@/features/dashboard/hooks/use-uptime-status'
+import type { UptimeMonitor } from '@/features/dashboard/types'
 import { cn } from '@/lib/utils'
 
 import { PanelWrapper } from '../ui/panel-wrapper'
@@ -41,58 +38,33 @@ const STATUS_COLOR_MAP: Record<number, string> = {
 const DEFAULT_STATUS_COLOR = 'bg-muted-foreground/40'
 
 const StatusDot = memo(function StatusDot(props: { status: number }) {
+  const { t } = useTranslation()
+  const labels: Record<number, string> = {
+    0: t('Offline'),
+    1: t('Online'),
+    2: t('Pending'),
+    3: t('Maintenance'),
+  }
+  const label = labels[props.status] ?? t('Unknown')
   const color = STATUS_COLOR_MAP[props.status] ?? DEFAULT_STATUS_COLOR
-  return <span className={cn('inline-block size-2 rounded-full', color)} />
+  return (
+    <span
+      role='img'
+      aria-label={label}
+      title={label}
+      className={cn('inline-block size-2 shrink-0 rounded-full', color)}
+    />
+  )
 })
 
 export function UptimePanel() {
   const { t } = useTranslation()
-  const [groups, setGroups] = useState<UptimeGroupResult[]>([])
-  const [loading, setLoading] = useState(true)
-  const [refreshing, setRefreshing] = useState(false)
-
-  useEffect(() => {
-    const abortController = new AbortController()
-
-    void getUptimeStatus()
-      .then((res) => {
-        if (abortController.signal.aborted) return
-        setGroups(res?.data || [])
-      })
-      .catch(() => {
-        if (abortController.signal.aborted) return
-        setGroups([])
-      })
-      .finally(() => {
-        if (!abortController.signal.aborted) {
-          setLoading(false)
-        }
-      })
-
-    return () => {
-      abortController.abort()
-    }
-  }, [])
-
-  const handleRefresh = () => {
-    const abortController = new AbortController()
-    setRefreshing(true)
-
-    void getUptimeStatus()
-      .then((res) => {
-        if (abortController.signal.aborted) return
-        setGroups(res?.data || [])
-      })
-      .catch(() => {
-        if (abortController.signal.aborted) return
-        setGroups([])
-      })
-      .finally(() => {
-        if (!abortController.signal.aborted) {
-          setRefreshing(false)
-        }
-      })
-  }
+  const {
+    data: groups = [],
+    isLoading: loading,
+    isFetching: refreshing,
+    refetch,
+  } = useUptimeStatus()
 
   return (
     <PanelWrapper
@@ -114,14 +86,12 @@ export function UptimePanel() {
         <Button
           variant='ghost'
           size='sm'
-          onClick={handleRefresh}
+          onClick={() => void refetch()}
           disabled={refreshing}
+          aria-label={t('Refresh')}
           className='size-7 p-0'
         >
-          <RotateCw
-            className={cn('size-3.5', refreshing && 'animate-spin')}
-            aria-label={t('Refresh')}
-          />
+          <RotateCw className={cn('size-3.5', refreshing && 'animate-spin')} />
         </Button>
       }
     >

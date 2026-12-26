@@ -36,6 +36,7 @@ import {
   isUnconfiguredTaskUsageModel,
 } from './dynamic-price'
 import { isTokenBasedModel } from './model-helpers'
+import { orderCatalogModels } from './model-order'
 import { withBasePricing } from './plugin-pricing'
 import { calculateTokenPrice } from './price'
 
@@ -217,6 +218,10 @@ export function sortModels(
   sortBy: string,
   modelOrder?: ModelOrder
 ): PricingModel[] {
+  if (MODEL_ORDER_SORTS.has(sortBy)) {
+    return orderCatalogModels(models, modelOrder?.[sortBy as keyof ModelOrder])
+  }
+
   const sorted = [...models]
 
   const priceSort = PRICE_SORTS[sortBy as SortOption]
@@ -234,18 +239,6 @@ export function sortModels(
       }
       return priceSort.dir * (priceA - priceB)
     })
-    return sorted
-  }
-
-  if (MODEL_ORDER_SORTS.has(sortBy)) {
-    // Models missing from the order follow it by name
-    const order = modelOrder?.[sortBy as keyof ModelOrder] ?? []
-    const rank = new Map(order.map((name, index) => [name, index]))
-    sorted.sort(
-      (a, b) =>
-        (rank.get(a.model_name) ?? order.length) -
-          (rank.get(b.model_name) ?? order.length) || compareModelNames(a, b)
-    )
     return sorted
   }
 

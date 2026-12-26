@@ -16,89 +16,42 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { Link } from '@tanstack/react-router'
-import { ArrowRight, BookOpen } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 
-import { Button } from '@/components/ui/button'
-import { useStatus } from '@/hooks/use-status'
-import { cn } from '@/lib/utils'
+import { HeaderLogo } from '@/components/layout/components/header-logo'
+import { useSystemConfig } from '@/hooks/use-system-config'
 
-import { HeroTerminalDemo } from '../hero-terminal-demo'
+import type { HomeAccess } from '../../lib/home-access'
+import { HeroButtons } from '../hero-buttons'
 
-interface HeroProps {
-  className?: string
-  isAuthenticated?: boolean
-}
-
-export function Hero(props: HeroProps) {
+export function Hero(props: { access: HomeAccess }) {
   const { t } = useTranslation()
-  const { status } = useStatus()
-  const docsUrl =
-    (status?.docs_link as string | undefined) || 'https://docs.newapi.pro'
+  const { systemName, logo, logoLoaded, loading } = useSystemConfig()
 
   return (
-    <section
-      className={cn(
-        'relative overflow-hidden px-4 pt-28 pb-16 sm:px-6 sm:pt-36 sm:pb-24 lg:pt-40 lg:pb-28',
-        props.className
-      )}
-    >
-      <div
-        aria-hidden='true'
-        className='bg-primary/10 pointer-events-none absolute -top-32 left-1/2 size-[32rem] -translate-x-1/2 rounded-full blur-3xl'
-      />
-      <div className='mx-auto grid max-w-6xl items-center gap-12 text-center lg:gap-16'>
-        <div className='mx-auto max-w-4xl min-w-0'>
-          <p className='text-primary mb-6 text-sm font-medium'>
-            {t('AI Application Infrastructure Foundation')}
-          </p>
-          <h1 className='text-[clamp(2.5rem,5vw,4.5rem)] leading-[1.05] font-semibold tracking-[-0.04em] [text-wrap:balance]'>
-            {t('Unified API Gateway for')}
-            <br />
-            <span className='text-primary'>{t('Vast Range of AI Models')}</span>
-          </h1>
-          <p className='text-muted-foreground mx-auto mt-7 max-w-2xl text-base leading-8 sm:text-lg'>
-            {t(
-              'Access Claude, ChatGPT, Gemini and DeepSeek through compatible API routes.'
-            )}
-          </p>
-          <div className='mt-9 flex flex-wrap justify-center gap-3'>
-            <Button
-              className='shadow-primary/20 h-12 rounded-md px-6 shadow-lg'
-              render={
-                <Link to={props.isAuthenticated ? '/dashboard' : '/sign-up'} />
-              }
-            >
-              {props.isAuthenticated ? t('Go to Dashboard') : t('Get Started')}
-              <ArrowRight aria-hidden='true' className='size-4' />
-            </Button>
-            <Button
-              variant='outline'
-              className='bg-card h-12 rounded-md px-6'
-              render={<Link to='/pricing' />}
-            >
-              {t('View Pricing')}
-            </Button>
-            <Button
-              variant='outline'
-              className='bg-card h-12 rounded-md px-6'
-              render={
-                docsUrl.startsWith('http') ? (
-                  <a href={docsUrl} target='_blank' rel='noopener noreferrer' />
-                ) : (
-                  <Link to={docsUrl} />
-                )
-              }
-            >
-              <BookOpen aria-hidden='true' className='size-4' />
-              {t('Docs')}
-            </Button>
-          </div>
+    <section className='relative px-4 py-7 text-center sm:px-6 sm:py-14 lg:py-16'>
+      <div className='mx-auto flex max-w-4xl flex-col items-center'>
+        <div className='bg-card/90 border-border/70 mb-5 inline-flex max-w-full items-center gap-2.5 rounded-md border p-1.5 pr-3 text-sm font-semibold shadow-xs sm:mb-7'>
+          <HeaderLogo
+            src={logo}
+            loading={loading}
+            logoLoaded={logoLoaded}
+            alt=''
+            className='size-7 object-contain sm:size-8'
+          />
+          <span className='truncate'>{systemName}</span>
         </div>
-      </div>
-      <div className='mx-auto mt-12 max-w-4xl'>
-        <HeroTerminalDemo />
+        <h1 className='text-[clamp(2rem,5vw,4rem)] leading-[1.15] font-semibold tracking-tight text-balance [overflow-wrap:anywhere]'>
+          {t('Unified API Gateway for')}
+          <br />
+          <span className='text-primary'>{t('Vast Range of AI Models')}</span>
+        </h1>
+        <p className='text-muted-foreground mt-4 max-w-2xl text-base leading-relaxed text-pretty sm:mt-6 sm:text-lg'>
+          {t(
+            'Connect to AI models, compare prices and track usage with one API.'
+          )}
+        </p>
+        <HeroButtons access={props.access} />
       </div>
     </section>
   )

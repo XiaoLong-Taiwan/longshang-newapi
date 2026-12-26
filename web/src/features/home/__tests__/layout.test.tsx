@@ -23,31 +23,142 @@ import {
   createRouter,
   RouterProvider,
 } from '@tanstack/react-router'
-import { render, screen } from '@testing-library/react'
-import { expect, it } from 'vitest'
+import { render, renderHook, screen, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { afterAll, afterEach, beforeAll, expect, it, vi } from 'vitest'
 
+import { api } from '@/lib/api'
+
+import { DefaultHome } from '../components/default-home'
 import { HeroTerminalDemo } from '../components/hero-terminal-demo'
 import { Features } from '../components/sections/features'
-import { Hero } from '../components/sections/hero'
 import { HowItWorks } from '../components/sections/how-it-works'
+import { useHomePageContent } from '../hooks'
+import { getHomeAccess } from '../lib/home-access'
 
-it('keeps API example tabs, method badge and panel at the shared theme radius', () => {
-  render(<HeroTerminalDemo />)
-  for (const name of ['Chat', 'Responses', 'Claude', 'Gemini']) {
-    expect(screen.getByRole('button', { name })).toHaveClass('rounded-md')
-  }
-  const method = screen.getByText('POST', {
-    selector: 'span[class*="rounded-"]',
+const getAnimationsDescriptor = Object.getOwnPropertyDescriptor(
+  HTMLElement.prototype,
+  'getAnimations'
+)
+
+beforeAll(() => {
+  Object.defineProperty(HTMLElement.prototype, 'getAnimations', {
+    configurable: true,
+    value: () => [],
   })
-  expect(method).toHaveClass('rounded-md')
-  expect(method.parentElement?.parentElement).toHaveClass('rounded-md')
 })
 
-it('shows the documentation action with a visible background, border and shared theme corners', async () => {
+afterAll(() => {
+  if (getAnimationsDescriptor) {
+    Object.defineProperty(
+      HTMLElement.prototype,
+      'getAnimations',
+      getAnimationsDescriptor
+    )
+  } else {
+    Reflect.deleteProperty(HTMLElement.prototype, 'getAnimations')
+  }
+})
+
+afterEach(() => {
+  vi.restoreAllMocks()
+  vi.unstubAllGlobals()
+})
+
+it('copies samples for the selected language, model and site URL', async () => {
+  const user = userEvent.setup()
+  const write = vi
+    .spyOn(navigator.clipboard, 'writeText')
+    .mockResolvedValue(undefined)
   const client = new QueryClient()
-  client.setQueryData(['status'], { docs_link: 'https://docs.newapi.pro' })
+  client.setQueryData(['status'], {
+    server_address: 'https://gateway.example/api/',
+  })
+  const view = render(
+    <QueryClientProvider client={client}>
+      <HeroTerminalDemo
+        models={[
+          { model_name: 'text-model', supported_endpoint_types: ['openai'] },
+        ]}
+        endpointMap={{ openai: { path: '/v1/chat/completions' } }}
+      />
+    </QueryClientProvider>
+  )
+  try {
+    for (const [name, snippet] of [
+      ['cURL', 'curl https://gateway.example/api/v1/chat/completions'],
+      ['Python', 'base_url="https://gateway.example/api/v1"'],
+      ['JavaScript', "fetch('https://gateway.example/api/v1/chat/completions'"],
+    ]) {
+      const tab = screen.getByRole('tab', { name })
+      expect(tab).toHaveClass('rounded-md')
+      await user.click(tab)
+      await user.click(
+        screen.getByRole('button', { name: /Copy code|Copied!/ })
+      )
+      expect(write).toHaveBeenLastCalledWith(expect.stringContaining(snippet))
+      expect(write).toHaveBeenLastCalledWith(
+        expect.stringContaining('text-model')
+      )
+    }
+  } finally {
+    view.unmount()
+    client.clear()
+  }
+})
+
+it('gates actions until status resolves and respects configured destinations', () => {
+  expect(getHomeAccess(null, false)).toEqual({
+    primary: null,
+    pricing: false,
+    docs: null,
+  })
+  expect(
+    getHomeAccess(
+      {
+        register_enabled: true,
+        docs_link: 'javascript:alert(1)',
+        HeaderNavModules: '{"pricing":false}',
+      },
+      false
+    )
+  ).toEqual({ primary: '/sign-up', pricing: false, docs: null })
+  expect(
+    getHomeAccess(
+      {
+        docs_link: 'https://docs.example',
+        HeaderNavModules: {
+          docs: false,
+          pricing: { enabled: true, requireAuth: true },
+        },
+      },
+      true
+    )
+  ).toEqual({ primary: '/dashboard', pricing: true, docs: null })
+})
+
+it('hides registration and private catalog data, even when prices are cached', async () => {
+  const client = new QueryClient()
+  client.setQueryData(['status'], {
+    docs_link: 'https://docs.newapi.pro',
+    register_enabled: false,
+    HeaderNavModules: { pricing: { enabled: true, requireAuth: true } },
+    uptime_kuma_enabled: false,
+  })
+  client.setQueryData(['notice'], {
+    success: true,
+    data: 'Planned maintenance',
+  })
+  client.setQueryData(['pricing'], {
+    success: true,
+    data: [{ model_name: 'restricted-model' }],
+    vendors: [],
+  })
+  const request = vi.spyOn(api, 'get')
   const router = createRouter({
-    routeTree: createRootRoute({ component: Hero }),
+    routeTree: createRootRoute({
+      component: () => <DefaultHome authenticated={false} />,
+    }),
     history: createMemoryHistory({ initialEntries: ['/'] }),
   })
   await router.load()
@@ -60,44 +171,162 @@ it('shows the documentation action with a visible background, border and shared 
     const docs = await screen.findByRole('button', { name: 'Docs' })
     expect(docs).toHaveClass('bg-card', 'border-border', 'rounded-md', 'h-12')
     expect(docs).toHaveAttribute('href', 'https://docs.newapi.pro')
-    expect(screen.queryByText('Supported Applications')).not.toBeInTheDocument()
-    expect(screen.queryByText('Cherry Studio')).not.toBeInTheDocument()
-    expect(screen.queryByText('CC Switch')).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Sign in' })).toHaveAttribute(
+      'href',
+      '/sign-in'
+    )
+    expect(screen.queryByText('Get Started')).not.toBeInTheDocument()
+    expect(screen.queryByText('View Pricing')).not.toBeInTheDocument()
+    expect(screen.getByText('Planned maintenance')).toBeInTheDocument()
+    expect(
+      await screen.findByText(
+        'Replace MODEL_ID with a model available to your account.'
+      )
+    ).toBeInTheDocument()
+    expect(view.container).not.toHaveTextContent('restricted-model')
+    expect(request).not.toHaveBeenCalled()
   } finally {
     view.unmount()
     client.clear()
   }
 })
 
-it('centers feature headings, descriptions and model capabilities', () => {
-  const { container } = render(<Features />)
-  expect(container.querySelector('section')).toHaveClass('text-center')
-  for (const model of ['Claude', 'ChatGPT', 'Gemini', 'DeepSeek']) {
-    expect(screen.getByRole('heading', { name: model })).toBeVisible()
+it('shows models and providers only from the visible catalog in recommended order', async () => {
+  const client = new QueryClient()
+  client.setQueryData(['status'], { uptime_kuma_enabled: true })
+  client.setQueryData(
+    ['uptime', 'status'],
+    [
+      {
+        categoryName: 'Public',
+        monitors: [
+          { name: 'Chat', status: 1 },
+          { name: 'Images', status: 3 },
+        ],
+      },
+    ]
+  )
+  client.setQueryData(['notice'], { success: true, data: '' })
+  client.setQueryData(['pricing'], {
+    success: true,
+    data: ['small', 'compact', 'vision', 'large'].map((model_name, index) => ({
+      model_name,
+      vendor_id: 1,
+      quota_type: 0,
+      model_ratio: 1,
+      completion_ratio: 2,
+      enable_groups: ['default'],
+      capabilities: index === 2 ? ['vision'] : [],
+    })),
+    vendors: [
+      { id: 1, name: 'public' },
+      { id: 2, name: 'unused' },
+    ],
+    model_order: { recommended: ['vision', 'small', 'large'] },
+  })
+  const router = createRouter({
+    routeTree: createRootRoute({
+      component: () => <DefaultHome authenticated={false} />,
+    }),
+    history: createMemoryHistory({ initialEntries: ['/'] }),
+  })
+  await router.load()
+  const view = render(
+    <QueryClientProvider client={client}>
+      <RouterProvider router={router} />
+    </QueryClientProvider>
+  )
+  try {
+    expect(
+      await screen.findByRole('heading', { name: 'vision' })
+    ).toBeInTheDocument()
+    expect(screen.getByText('Providers').nextElementSibling).toHaveTextContent(
+      '1'
+    )
+    expect(screen.getByText('Models').nextElementSibling).toHaveTextContent('4')
+    expect(
+      screen.getByText('Monitors online').nextElementSibling
+    ).toHaveTextContent('1 / 2')
+    expect(screen.getByRole('img', { name: 'Maintenance' })).toBeInTheDocument()
+    expect(
+      screen.queryByRole('heading', { name: 'compact' })
+    ).not.toBeInTheDocument()
+    expect(screen.getByText('Vision')).toBeVisible()
+  } finally {
+    view.unmount()
+    client.clear()
   }
 })
 
-it('centers each setup step on mobile and desktop', () => {
-  render(<HowItWorks />)
-  const title = screen.getByRole('heading', { name: 'Configure' })
-  expect(title.parentElement).toHaveClass('items-center', 'text-center')
+it('centers feature headings and setup steps without fixed model claims', () => {
+  const { container } = render(
+    <>
+      <Features />
+      <HowItWorks />
+    </>
+  )
+  expect(container.querySelector('section')).toHaveClass('text-center')
+  expect(
+    screen.getByRole('heading', { name: 'Developer Friendly' })
+  ).toBeVisible()
+  expect(
+    screen.getByRole('heading', { name: 'Configure' }).parentElement
+  ).toHaveClass('items-center', 'text-center')
 })
 
-it('lets model labels fit their text and wrap into centered rows on narrow screens', () => {
-  render(<Features />)
+it.each(['', '# Cached', 'https://home.example'])(
+  'shows cached %j immediately while refreshing',
+  async (cached) => {
+    const client = new QueryClient()
+    const setItem = vi.fn()
+    vi.stubGlobal('localStorage', { getItem: () => cached, setItem })
+    vi.spyOn(api, 'get').mockResolvedValueOnce({
+      data: { success: true, data: 'Updated' },
+    })
+    const hook = renderHook(useHomePageContent, {
+      wrapper: ({ children }) => (
+        <QueryClientProvider client={client}>{children}</QueryClientProvider>
+      ),
+    })
+    try {
+      expect(hook.result.current).toEqual({
+        content: cached,
+        isLoaded: true,
+        isUrl: cached.startsWith('https:'),
+      })
+      await waitFor(() => expect(hook.result.current.content).toBe('Updated'))
+      expect(setItem).toHaveBeenCalledWith('home_page_content', 'Updated')
+    } finally {
+      hook.unmount()
+      client.clear()
+    }
+  }
+)
 
-  for (const model of ['Claude', 'ChatGPT', 'Gemini', 'DeepSeek']) {
-    const label = screen.getByText(model, { selector: 'div' })
-    expect(label).toHaveClass(
-      'shrink-0',
-      'max-w-full',
-      '[overflow-wrap:anywhere]',
-      'rounded-md'
+it('still shows refreshed content when browser storage is blocked', async () => {
+  const client = new QueryClient()
+  const blocked = () => {
+    throw new Error('Storage unavailable')
+  }
+  vi.stubGlobal('localStorage', { getItem: blocked, setItem: blocked })
+  vi.spyOn(api, 'get').mockResolvedValueOnce({
+    data: { success: true, data: '# Fresh' },
+  })
+  const hook = renderHook(useHomePageContent, {
+    wrapper: ({ children }) => (
+      <QueryClientProvider client={client}>{children}</QueryClientProvider>
+    ),
+  })
+  try {
+    await waitFor(() =>
+      expect(hook.result.current).toEqual({
+        content: '# Fresh',
+        isLoaded: true,
+        isUrl: false,
+      })
     )
-    expect(label.parentElement).toHaveClass(
-      'flex',
-      'flex-wrap',
-      'justify-center'
-    )
+  } finally {
+    hook.unmount()
+    client.clear()
   }
 })

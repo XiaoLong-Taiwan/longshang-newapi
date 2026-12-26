@@ -50,7 +50,7 @@ export function HowItWorks() {
   ]
 
   return (
-    <section className='relative z-10 px-4 py-16 sm:px-6 md:py-24'>
+    <section className='px-4 py-8 sm:px-6 sm:py-12'>
       <div className='mx-auto max-w-6xl'>
         <AnimateInView className='mx-auto mb-10 max-w-xl text-center'>
           <p className='text-muted-foreground mb-3 text-xs font-medium tracking-widest uppercase'>

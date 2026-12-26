@@ -27,7 +27,7 @@ import { getLobeIcon } from '@/lib/lobe-icon'
 import { cn } from '@/lib/utils'
 import { useSystemConfigStore } from '@/stores/system-config-store'
 
-import { DEFAULT_TOKEN_UNIT } from '../constants'
+import { CAPABILITY_LABEL_KEYS, DEFAULT_TOKEN_UNIT } from '../constants'
 import { useBillingTime } from '../hooks/use-billing-time'
 import {
   getCardExamplePrice,
@@ -54,6 +54,7 @@ export interface ModelCardProps {
   showRechargePrice?: boolean
   selectedGroup?: string
   perf?: ModelPerfBadgeData
+  compact?: boolean
 }
 
 export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
@@ -69,7 +70,16 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
   const tags = parseTags(props.model.tags)
   const groups = props.model.enable_groups || []
   const endpoints = props.model.supported_endpoint_types || []
-  const modelIconKey = props.model.icon || props.model.vendor_icon
+  const modelIconKey = props.compact
+    ? props.model.vendor_icon || props.model.icon
+    : props.model.icon || props.model.vendor_icon
+  const capabilities =
+    props.compact && props.model.capabilities?.length
+      ? props.model.capabilities.map((key) =>
+          t(CAPABILITY_LABEL_KEYS[key] ?? key)
+        )
+      : []
+  const highlights = capabilities.length ? capabilities : endpoints
   const modelIcon = modelIconKey ? getLobeIcon(modelIconKey, 28) : null
   const initial = props.model.model_name?.charAt(0).toUpperCase() || '?'
   const isUnconfiguredTaskUsage = isUnconfiguredTaskUsageModel(model)
@@ -309,28 +319,41 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
         />
       </CardHeader>
       <CardContent className='flex flex-1 flex-col gap-4 px-5'>
-        <div className='flex min-w-0 flex-col gap-1.5'>
-          <p className='text-muted-foreground line-clamp-2 text-[13px] leading-5 break-words'>
-            {props.model.description || t('No description available.')}
-          </p>
-          {tags.length > 0 && (
-            <div
-              role='group'
-              aria-label={t('Tags')}
-              className='text-muted-foreground flex min-w-0 items-baseline gap-1.5 text-xs'
-            >
-              <span className='shrink-0'>{t('Tags')}</span>
-              <span className='truncate' title={tags.join(', ')}>
-                {tags.slice(0, 2).join(', ')}
+        {props.compact ? (
+          <div className='flex flex-wrap justify-center gap-1.5 text-xs'>
+            {(highlights.length ? highlights : tags).slice(0, 3).map((item) => (
+              <span
+                key={item}
+                className='bg-muted text-muted-foreground max-w-full rounded-md px-2 py-1 [overflow-wrap:anywhere]'
+              >
+                {item}
               </span>
-              {tags.length > 2 && (
-                <span className='shrink-0' title={tags.slice(2).join(', ')}>
-                  +{tags.length - 2}
+            ))}
+          </div>
+        ) : (
+          <div className='flex min-w-0 flex-col gap-1.5'>
+            <p className='text-muted-foreground line-clamp-2 text-[13px] leading-5 break-words'>
+              {props.model.description || t('No description available.')}
+            </p>
+            {tags.length > 0 && (
+              <div
+                role='group'
+                aria-label={t('Tags')}
+                className='text-muted-foreground flex min-w-0 items-baseline gap-1.5 text-xs'
+              >
+                <span className='shrink-0'>{t('Tags')}</span>
+                <span className='truncate' title={tags.join(', ')}>
+                  {tags.slice(0, 2).join(', ')}
                 </span>
-              )}
-            </div>
-          )}
-        </div>
+                {tags.length > 2 && (
+                  <span className='shrink-0' title={tags.slice(2).join(', ')}>
+                    +{tags.length - 2}
+                  </span>
+                )}
+              </div>
+            )}
+          </div>
+        )}
         <div
           role='group'
           aria-label={t('Pricing')}
@@ -350,7 +373,7 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
             {priceSummary}
           </div>
         </div>
-        {(groups.length > 0 || endpoints.length > 0) && (
+        {!props.compact && (groups.length > 0 || endpoints.length > 0) && (
           <dl className='grid min-w-0 gap-3 text-xs'>
             {groups.length > 0 && (
               <div className='grid min-w-0 grid-cols-[4.5rem_minmax(0,1fr)] items-baseline gap-3'>
@@ -396,7 +419,7 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
         )}
       </CardContent>
       <CardFooter className='border-border/60 mt-auto flex-col items-stretch gap-4 bg-transparent px-5 py-4'>
-        <ModelPerfBadge perf={props.perf} />
+        {!props.compact && <ModelPerfBadge perf={props.perf} />}
         <Button
           variant='outline'
           size='sm'

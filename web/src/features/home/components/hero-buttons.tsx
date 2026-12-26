@@ -17,37 +17,53 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { Link } from '@tanstack/react-router'
-import { ArrowRight } from 'lucide-react'
+import { ArrowRight, BookOpen } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 
 import { Button } from '@/components/ui/button'
 
-interface HeroButtonsProps {
-  isAuthenticated: boolean
-}
+import type { HomeAccess } from '../lib/home-access'
 
-/**
- * Hero section action buttons
- */
-export function HeroButtons({ isAuthenticated }: HeroButtonsProps) {
+export function HeroButtons(props: { access: HomeAccess }) {
   const { t } = useTranslation()
-  if (isAuthenticated) {
-    return (
-      <Button size='lg' render={<Link to='/dashboard' />}>
-        {t('Go to Dashboard')} <ArrowRight className='ml-2 h-5 w-5' />
-      </Button>
-    )
+  const { primary, pricing, docs } = props.access
+  const primaryLabels = {
+    '/dashboard': t('Go to Dashboard'),
+    '/sign-up': t('Get Started'),
+    '/sign-in': t('Sign in'),
   }
 
+  if (!primary && !pricing && !docs) return null
   return (
-    <>
-      <Button size='lg' render={<Link to='/sign-up' />}>
-        {t('Get Started')}
-        <ArrowRight className='ml-2 h-5 w-5' />
-      </Button>
-      <Button size='lg' variant='outline' render={<Link to='/sign-in' />}>
-        {t('Sign In')}
-      </Button>
-    </>
+    <div className='mt-6 flex flex-wrap items-center justify-center gap-2 sm:mt-8 sm:gap-3'>
+      {primary && (
+        <Button
+          className='shadow-primary/15 h-12 max-w-full rounded-md px-4 whitespace-normal shadow-md sm:px-6'
+          render={<Link to={primary} />}
+        >
+          {primaryLabels[primary]}
+          <ArrowRight aria-hidden className='size-4' />
+        </Button>
+      )}
+      {pricing && (
+        <Button
+          variant='outline'
+          className='bg-card h-12 max-w-full rounded-md px-4 whitespace-normal sm:px-6'
+          render={<Link to='/pricing' />}
+        >
+          {t('View Pricing')}
+        </Button>
+      )}
+      {docs && (
+        <Button
+          variant='outline'
+          className='bg-card h-12 max-w-full rounded-md px-4 whitespace-normal sm:px-6'
+          render={<a href={docs} target='_blank' rel='noopener noreferrer' />}
+        >
+          <BookOpen aria-hidden className='size-4' />
+          {t('Docs')}
+        </Button>
+      )}
+    </div>
   )
 }

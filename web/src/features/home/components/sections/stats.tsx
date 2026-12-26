@@ -16,113 +16,70 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { useRef, useEffect, useCallback } from 'react'
 import { useTranslation } from 'react-i18next'
 
-interface CounterProps {
-  end: number
-  suffix?: string
-  prefix?: string
-  duration?: number
-  decimals?: number
-}
+import type { UptimeMonitor } from '@/features/dashboard/types'
+import { toIntlLocale } from '@/i18n/languages'
+import { formatNumber } from '@/lib/format'
+import { cn } from '@/lib/utils'
 
-function Counter(props: CounterProps) {
-  const { end, suffix = '', prefix = '', duration = 1600, decimals = 0 } = props
-  const ref = useRef<HTMLSpanElement>(null)
-  const startedRef = useRef(false)
-
-  const formatValue = useCallback(
-    (v: number) =>
-      decimals > 0 ? v.toFixed(decimals) : Math.round(v).toLocaleString(),
-    [decimals]
-  )
-
-  const animate = useCallback(() => {
-    const el = ref.current
-    if (!el) return
-    const start = performance.now()
-    const step = (now: number) => {
-      const progress = Math.min((now - start) / duration, 1)
-      const eased = 1 - Math.pow(1 - progress, 3)
-      el.textContent = `${prefix}${formatValue(eased * end)}${suffix}`
-      if (progress < 1) requestAnimationFrame(step)
-    }
-    requestAnimationFrame(step)
-  }, [end, duration, prefix, suffix, formatValue])
-
-  useEffect(() => {
-    const el = ref.current
-    if (!el) return
-
-    const mq = window.matchMedia('(prefers-reduced-motion: reduce)')
-    if (mq.matches) {
-      el.textContent = `${prefix}${formatValue(end)}${suffix}`
-      return
-    }
-
-    const observer = new IntersectionObserver(
-      ([entry]) => {
-        if (entry.isIntersecting && !startedRef.current) {
-          startedRef.current = true
-          animate()
-          observer.unobserve(el)
-        }
-      },
-      { threshold: 0.5 }
-    )
-
-    observer.observe(el)
-    return () => observer.disconnect()
-  }, [animate, end, prefix, suffix, formatValue])
-
-  return (
-    <span ref={ref} className='tabular-nums'>
-      {prefix}0{suffix}
-    </span>
-  )
-}
+import { StatItem } from '../stat-item'
 
 interface StatsProps {
-  className?: string
+  catalog?: { models: number; vendors: number }
+  monitors: UptimeMonitor[]
+  siteOnline: boolean
 }
 
-interface StatItem {
-  end: number
-  suffix: string
-  label: string
-  decimals?: number
-}
-
-export function Stats(_props: StatsProps) {
-  const { t } = useTranslation()
-
-  const stats: StatItem[] = [
-    { end: 50, suffix: '+', label: t('upstream services integrated') },
-    { end: 100, suffix: '+', label: t('model billing support') },
-    { end: 50, suffix: '+', label: t('compatible API routes') },
-    { end: 10, suffix: '+', label: t('scheduling controls') },
-  ]
+export function Stats(props: StatsProps) {
+  const { t, i18n } = useTranslation()
+  const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
+  const hasMonitoring = props.monitors.length > 0
+  const online = props.monitors.filter((monitor) => monitor.status === 1).length
+  const allOnline = hasMonitoring
+    ? online === props.monitors.length
+    : props.siteOnline
+  let status = props.siteOnline ? t('Online') : t('Unknown')
+  if (hasMonitoring) {
+    status = `${formatNumber(online, locale)} / ${formatNumber(
+      props.monitors.length,
+      locale
+    )}`
+  }
 
   return (
-    <div className='border-border/70 bg-card relative z-10 mx-4 rounded-md border sm:mx-6 lg:mx-auto lg:max-w-6xl'>
-      <div className='mx-auto max-w-6xl px-6 py-8 md:py-10'>
-        <div className='grid grid-cols-2 gap-8 md:grid-cols-4 md:gap-12'>
-          {stats.map((s) => (
-            <div
-              key={s.label}
-              className='flex flex-col items-center text-center'
-            >
-              <span className='text-2xl font-bold tracking-tight md:text-3xl'>
-                <Counter end={s.end} suffix={s.suffix} decimals={s.decimals} />
-              </span>
-              <span className='text-muted-foreground mt-1.5 text-xs'>
-                {s.label}
-              </span>
-            </div>
-          ))}
-        </div>
-      </div>
-    </div>
+    <section className='relative px-4 py-4 sm:px-6 sm:py-6'>
+      <dl className='bg-border border-border/70 mx-auto grid max-w-6xl auto-cols-fr grid-flow-col gap-px overflow-hidden rounded-md border shadow-xs'>
+        {props.catalog && (
+          <>
+            <StatItem
+              value={formatNumber(props.catalog.models, locale)}
+              description={t('Models')}
+            />
+            {props.catalog.vendors > 0 && (
+              <StatItem
+                value={formatNumber(props.catalog.vendors, locale)}
+                description={t('Providers')}
+              />
+            )}
+          </>
+        )}
+        <StatItem
+          description={hasMonitoring ? t('Monitors online') : t('Site API')}
+          value={
+            <>
+              <span
+                aria-hidden
+                className={cn(
+                  'size-2 shrink-0 rounded-full',
+                  allOnline ? 'bg-emerald-500' : 'bg-amber-500'
+                )}
+              />
+              {status}
+            </>
+          }
+        />
+      </dl>
+    </section>
   )
 }
