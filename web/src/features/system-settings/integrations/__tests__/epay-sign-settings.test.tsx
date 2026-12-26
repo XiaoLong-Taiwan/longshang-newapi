@@ -17,7 +17,13 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { render, screen, waitFor } from '@testing-library/react'
+import {
+  createMemoryHistory,
+  createRootRoute,
+  createRouter,
+  RouterProvider,
+} from '@tanstack/react-router'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { useState, type ComponentProps } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -195,5 +201,77 @@ describe('Epay signature type', () => {
       })
     )
     expect(request).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('payment provider settings', () => {
+  it('saves only the changed Stripe and Creem switches after changing tabs', async () => {
+    const request = vi
+      .spyOn(api, 'put')
+      .mockResolvedValue({ data: { success: true } })
+    const user = await openEpayTab()
+    expect(screen.getByRole('tablist')).toHaveClass('min-w-full', 'w-max')
+    await user.click(screen.getByRole('tab', { name: 'Stripe' }))
+    await user.click(screen.getByRole('switch', { name: 'Promotion codes' }))
+    await user.click(screen.getByRole('tab', { name: 'Creem' }))
+    await user.click(screen.getByRole('switch', { name: 'Test Mode' }))
+    await user.click(screen.getByRole('button', { name: 'Save settings' }))
+    await waitFor(() => expect(request).toHaveBeenCalledTimes(2))
+    expect(request.mock.calls.map((call) => call[1])).toEqual([
+      { key: 'StripePromotionCodesEnabled', value: true },
+      { key: 'CreemTestMode', value: true },
+    ])
+  })
+
+  it('validates purchase platforms with other tabs and saves a valid draft exactly once', async () => {
+    const request = vi
+      .spyOn(api, 'put')
+      .mockResolvedValue({ data: { success: true } })
+    const router = createRouter({
+      routeTree: createRootRoute({
+        component: () => <PaymentFixture values={defaults} />,
+      }),
+      history: createMemoryHistory({ initialEntries: ['/'] }),
+    })
+    const client = new QueryClient()
+    render(
+      <QueryClientProvider client={client}>
+        <RouterProvider router={router} />
+      </QueryClientProvider>
+    )
+    const user = userEvent.setup()
+    await user.click(
+      await screen.findByRole('tab', { name: 'Third-party purchase platforms' })
+    )
+    await user.click(screen.getByRole('button', { name: 'Add platform' }))
+    fireEvent.change(screen.getByLabelText('Platform name'), {
+      target: { value: 'Shop' },
+    })
+    await user.click(screen.getByRole('tab', { name: 'Stripe' }))
+    await user.click(screen.getByRole('switch', { name: 'Promotion codes' }))
+    await user.click(screen.getByRole('button', { name: 'Save settings' }))
+    expect(await screen.findByLabelText('Purchase URL')).toHaveAttribute(
+      'aria-invalid',
+      'true'
+    )
+    expect(screen.getByLabelText('Platform name')).toHaveValue('Shop')
+    expect(request).not.toHaveBeenCalled()
+    fireEvent.change(screen.getByLabelText('Purchase URL'), {
+      target: { value: 'https://shop.example.com' },
+    })
+    await user.click(screen.getByRole('button', { name: 'Save settings' }))
+    await waitFor(() => expect(request).toHaveBeenCalledTimes(2))
+    expect(request.mock.calls[0][1]).toEqual({
+      key: 'StripePromotionCodesEnabled',
+      value: true,
+    })
+    const saved = request.mock.calls[1][1] as { key: string; value: string }
+    expect(saved.key).toBe('ExternalPurchasePlatforms')
+    expect(JSON.parse(saved.value)).toEqual([
+      expect.objectContaining({
+        name: 'Shop',
+        url: 'https://shop.example.com',
+      }),
+    ])
   })
 })
