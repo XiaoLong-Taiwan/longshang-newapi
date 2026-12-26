@@ -178,7 +178,9 @@ OAuth state、2FA pending、Passkey ceremony、Telegram bind 等临时状态存�
 - `admin.user.2fa.disable`（`{"user_id"}`）：`DELETE /api/user/:id/2fa`；
 - `admin.user.binding.clear`（`{"user_id","binding_type"}` 或 `{"user_id","provider_id"}`）：`DELETE /api/user/:id/bindings/:binding_type` 与 `DELETE /api/user/:id/oauth/bindings/:provider_id`。
 
-这些 `admin.user.*` scope 只对管理员及以上角色签发；已启用 2FA 或 Passkey 的管理员必须使用其中之一，未启用时回退到密码（或已绑定的 OAuth）重新认证；密码登录被关闭时不接受密码验证。通过 PAT 调用上述接口时，令牌需持有 `user:write` 并完成二次验证；旧版令牌不能调用。
+这些 `admin.user.*` scope 只对管理员及以上角色签发；已启用 2FA 或 Passkey 的管理员必须使用其中之一，未启用时回退到密码（或已绑定的 OAuth）重新认证；密码登录被关闭时不接受密码验证。除仅支持登录会话的 `admin.user.token.manage` 外，使用 PAT 时，令牌需持有 `user:write` 并完成二次验证；旧版令牌不能调用。
+
+绑定验证器、登录和操作验证共用同一个 TOTP 使用记录。每个 30 秒时间段的验证码只能成功使用一次，重复提交不增加失败次数。如刚完成登录或绑定，请等待验证器显示下一组验证码再继续，或使用已绑定的 Passkey。
 
 Proof 同时绑定用户、登录会话、用户鉴权版本、会话版本和 scope，不能跨用户、跨会话或跨用途复用。对 PAT 而言，Proof 绑定的“登录会话”就是令牌本身。
 

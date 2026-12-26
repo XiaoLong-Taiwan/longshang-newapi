@@ -270,10 +270,11 @@ export async function adminUnbindCustomOAuth(
 
 export async function getManagedUserTokens(
   userId: number,
-  page: number
+  page: number,
+  pageSize = 10
 ): Promise<GetApiKeysResponse> {
   const response = await api.get(`/api/user/${userId}/tokens`, {
-    params: { p: page, page_size: 10 },
+    params: { p: page, page_size: pageSize },
   })
   return requireServerSuccess(response.data)
 }

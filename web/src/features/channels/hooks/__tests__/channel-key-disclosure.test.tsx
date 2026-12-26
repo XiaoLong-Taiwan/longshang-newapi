@@ -60,7 +60,7 @@ function channelVerification() {
       },
     },
   })
-  return {
+  return () => ({
     data: {
       success: true,
       data: {
@@ -70,7 +70,7 @@ function channelVerification() {
         expires_at: Math.floor(Date.now() / 1000) + 60,
       },
     },
-  }
+  })
 }
 
 afterEach(() => vi.restoreAllMocks())
@@ -83,7 +83,7 @@ it.each(['switch', 'close'] as const)(
       data: { success: boolean; data: { key: string } }
     }>()
     const post = vi.spyOn(api, 'post').mockImplementation((url) => {
-      if (url === '/api/verify') return Promise.resolve(proof)
+      if (url === '/api/verify') return Promise.resolve(proof())
       if (url === '/api/channel/123/key') return keyReply.promise
       throw new Error(`Unexpected POST ${url}`)
     })

@@ -127,7 +127,7 @@ it.each([undefined, true])(
     const put = vi
       .spyOn(api, 'put')
       .mockResolvedValue({ data: { success: true } })
-    vi.spyOn(api, 'post').mockResolvedValue({
+    vi.spyOn(api, 'post').mockImplementation(async () => ({
       data: {
         success: true,
         data: {
@@ -137,7 +137,7 @@ it.each([undefined, true])(
           expires_at: Math.floor(Date.now() / 1000) + 60,
         },
       },
-    })
+    }))
     renderPermissions(100, allowed)
     await screen.findByDisplayValue('Managed admin')
     const toggle = await screen.findByRole('button', { name: label })

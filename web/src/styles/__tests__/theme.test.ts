@@ -147,34 +147,14 @@ describe('shared theme appearance', () => {
       expect(radii.get(`--radius-${size}`)).toBe(`var(--ui-radius-${size})`)
       expect(values.get(`--ui-radius-${size}`)).toBe('var(--radius)')
     }
-    presets.walkDecls(/^--radius/, (declaration) => {
-      expect(declaration.value).toMatch(/^(?:0|[\d.]+px)$/)
+    // Legacy saved preferences must inherit the root value, including when a
+    // new preset is added. No preset should carry a second set of dimensions.
+    const overrides: string[] = []
+    presets.walkDecls(/^--(?:ui-)?radius(?:-|$)/, (declaration) => {
+      overrides.push(declaration.prop)
     })
+    expect(overrides).toEqual([])
   })
-
-  it.each(['none', 'sm', 'md', 'lg', 'xl'])(
-    'uses 8px corners when the saved radius preference is %s',
-    (preference) => {
-      const values = new Map<string, string>()
-      presets.walkRules((rule) => {
-        const matchesPreference = rule.selector
-          .split(',')
-          .some(
-            (selector) =>
-              selector.trim() === `[data-theme-radius='${preference}']`
-          )
-        if (!matchesPreference) return
-        rule.walkDecls((declaration) => {
-          values.set(declaration.prop, declaration.value)
-        })
-      })
-
-      expect(values.get('--radius')).toBe('8px')
-      for (const size of ['xs', 'sm', 'md', 'lg', 'xl', '2xl', '3xl', '4xl']) {
-        expect(values.get(`--ui-radius-${size}`)).toBe('var(--radius)')
-      }
-    }
-  )
 
   it.each(palettes)(
     'maintains readable text in the %s %s palette',

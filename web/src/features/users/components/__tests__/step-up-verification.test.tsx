@@ -68,7 +68,7 @@ function mockVerification(scope: string, proofToken: string) {
       data: { success: true, data: url === '/api/user/2' ? target : [] },
     }
   })
-  return {
+  return () => ({
     data: {
       success: true,
       data: {
@@ -78,7 +78,7 @@ function mockVerification(scope: string, proofToken: string) {
         expires_at: Math.floor(Date.now() / 1000) + 60,
       },
     },
-  }
+  })
 }
 
 function OpenDeleteDialog() {
@@ -134,7 +134,7 @@ it('opens API key management from the log user information dialog', async () => 
 
 it('deleting a user sends the request only with a single-use proof for that user', async () => {
   const proof = mockVerification('admin.user.delete', 'delete-proof')
-  const post = vi.spyOn(api, 'post').mockResolvedValue(proof)
+  const post = vi.spyOn(api, 'post').mockImplementation(async () => proof())
   const del = vi
     .spyOn(api, 'delete')
     .mockResolvedValue({ data: { success: true } })
@@ -194,7 +194,7 @@ it('cancelling verification leaves the user untouched and returns to the confirm
 it('disabling a user from the row menu binds the proof to the user and action', async () => {
   const proof = mockVerification('admin.user.manage', 'manage-proof')
   const post = vi.spyOn(api, 'post').mockImplementation(async (url) => {
-    if (url === '/api/verify') return proof
+    if (url === '/api/verify') return proof()
     if (url === '/api/user/manage') return { data: { success: true } }
     throw new Error(`Unexpected POST ${url}`)
   })
@@ -238,7 +238,7 @@ it('disabling a user from the row menu binds the proof to the user and action', 
 it('binds the log dialog confirmation to the same account action as the users table', async () => {
   const proof = mockVerification('admin.user.manage', 'manage-proof')
   const post = vi.spyOn(api, 'post').mockImplementation(async (url) => {
-    if (url === '/api/verify') return proof
+    if (url === '/api/verify') return proof()
     if (url === '/api/user/manage') return { data: { success: true } }
     throw new Error('Unexpected POST')
   })

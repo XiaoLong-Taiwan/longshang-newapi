@@ -178,6 +178,10 @@ describe('searchable single selection', () => {
     )
     const user = userEvent.setup()
     expect(screen.getByRole('combobox', { name: 'Provider' })).toBeDisabled()
+    const trigger = screen.getByRole('button', { name: 'Provider' })
+    expect(trigger).toHaveAttribute('type', 'button')
+    expect(trigger).toHaveClass('rounded-md')
+    expect(trigger).toBeDisabled()
     view.rerender(
       <Combobox
         options={options}

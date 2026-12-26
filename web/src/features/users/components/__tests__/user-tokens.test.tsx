@@ -41,7 +41,7 @@ function prepareVerification() {
       },
     },
   })
-  vi.mocked(api.post).mockResolvedValueOnce({
+  vi.mocked(api.post).mockImplementationOnce(async () => ({
     data: {
       success: true,
       data: {
@@ -51,7 +51,7 @@ function prepareVerification() {
         expires_at: Math.floor(Date.now() / 1000) + 60,
       },
     },
-  })
+  }))
 }
 
 async function verifyKeyChange() {
@@ -105,6 +105,11 @@ it('allows disabling the selected user key and refreshes its visible status', as
   renderTokens()
   await screen.findByText('Production key')
   expect(screen.getByText('sk-abcd**********wxyz')).toBeVisible()
+  const actions = screen.getByRole('button', { name: 'Disable' }).closest('td')
+  expect(actions).toHaveClass('sticky', 'bg-inherit', 'right-0')
+  expect(screen.getByText('Production key')).toHaveClass(
+    '[overflow-wrap:anywhere]'
+  )
   prepareVerification()
   await user.click(screen.getByRole('button', { name: 'Disable' }))
   await verifyKeyChange()
@@ -204,8 +209,18 @@ it('returns to the previous page after deleting its last key', async () => {
   })
   renderTokens()
   await screen.findByText('First page key')
-  await user.click(screen.getByRole('button', { name: 'Next' }))
+  expect(screen.getByRole('navigation', { name: 'Page' })).toHaveTextContent(
+    '1 / 2'
+  )
+  expect(
+    screen.getByRole('button', { name: 'Go to previous page' })
+  ).toBeDisabled()
+  await user.click(screen.getByRole('button', { name: 'Go to next page' }))
   await screen.findByText('Last page key')
+  expect(screen.getByRole('navigation', { name: 'Page' })).toHaveTextContent(
+    '2 / 2'
+  )
+  expect(screen.getByRole('button', { name: 'Go to next page' })).toBeDisabled()
   await user.click(screen.getByRole('button', { name: 'Delete' }))
   prepareVerification()
   await user.click(
@@ -216,7 +231,7 @@ it('returns to the previous page after deleting its last key', async () => {
   await verifyKeyChange()
   await screen.findByText('First page key')
   expect(
-    screen.queryByRole('button', { name: 'Previous' })
+    screen.queryByRole('button', { name: 'Go to previous page' })
   ).not.toBeInTheDocument()
 })
 
