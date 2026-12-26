@@ -37,11 +37,11 @@ import {
   type LucideIcon,
 } from 'lucide-react'
 import { motion, useReducedMotion } from 'motion/react'
-import { useId, useMemo, useRef, useState } from 'react'
+import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
-import { SectionPageLayout } from '@/components/layout'
+import type { NavGroup } from '@/components/layout/types'
 import {
   CardStaggerContainer,
   CardStaggerItem,
@@ -49,13 +49,19 @@ import {
 import { Button } from '@/components/ui/button'
 import { IconBadge, type IconBadgeTone } from '@/components/ui/icon-badge'
 import { fetchTokenKey, getApiKeys } from '@/features/keys/api'
+import { API_KEY_STATUS } from '@/features/keys/constants'
 import type { ApiKey } from '@/features/keys/types'
 import { topupInfoOptions } from '@/features/wallet/api'
 import { PlatformRewardGuide } from '@/features/wallet/components/external-purchase-card'
 import { useCopyToClipboard } from '@/hooks/use-copy-to-clipboard'
+import { useSidebarConfig } from '@/hooks/use-sidebar-config'
+import { useStatus } from '@/hooks/use-status'
+import { hasPermission } from '@/lib/admin-permissions'
 import { getUserModels } from '@/lib/api'
+import { formatNumber } from '@/lib/format'
 import { handleServerError } from '@/lib/handle-server-error'
 import { MOTION_TRANSITION } from '@/lib/motion'
+import { getModuleAccessFromStatus } from '@/lib/nav-modules'
 import { ROLE } from '@/lib/roles'
 import { requireServerSuccess } from '@/lib/server-error-message'
 import { cn } from '@/lib/utils'
@@ -65,11 +71,13 @@ import {
   useApiInfo,
   useDashboardContentVisibility,
 } from '../../hooks/use-status-data'
+import { useUptimeStatus } from '../../hooks/use-uptime-status'
 import { useSetupGuidePreferences } from '../../lib/setup-guide-preferences'
 import { AnnouncementsPanel } from './announcements-panel'
 import { ApiInfoPanel } from './api-info-panel'
 import { CustomLinksPanel } from './custom-links-panel'
 import { FAQPanel } from './faq-panel'
+import { OverviewLayout, type OverviewPanel } from './overview-layout'
 import { PerformanceHealthPanel } from './performance-health-panel'
 import { SummaryCards } from './summary-cards'
 import { UptimePanel } from './uptime-panel'
@@ -81,6 +89,15 @@ type DashboardActionPath =
   | '/channels'
   | '/usage-logs'
   | '/pricing'
+
+const guideModules: NavGroup[] = [
+  {
+    title: 'Overview',
+    items: ['/keys', '/wallet', '/playground', '/channels', '/usage-logs'].map(
+      (url) => ({ title: url, url })
+    ),
+  },
+]
 
 interface StartStep {
   title: string
@@ -105,6 +122,7 @@ interface RequestExample {
   keyId?: number
   displayKey: string
   ready: boolean
+  showCreateKey: boolean
 }
 
 interface HeroSignal {
@@ -134,8 +152,16 @@ function normalizeEndpoint(sourceUrl?: string): string {
   return `${withoutTrailingSlash}/v1/chat/completions`
 }
 
-function getPreferredKey(keys: ApiKey[]): ApiKey | null {
-  return keys.find((item) => item.status === 1) ?? keys[0] ?? null
+function getPreferredKey(keys: ApiKey[], now: number): ApiKey | undefined {
+  return keys.find(
+    (key) =>
+      key.id > 0 &&
+      key.status === API_KEY_STATUS.ENABLED &&
+      (key.expired_time == null ||
+        key.expired_time === -1 ||
+        key.expired_time * 1000 > now) &&
+      (key.unlimited_quota || key.remain_quota == null || key.remain_quota > 0)
+  )
 }
 
 function formatDisplayKey(key?: string): string {
@@ -229,7 +255,7 @@ function RequestPreview(props: {
   })
   const previewLines = previewCurl.split('\n')
   const handleCopyRequest = async () => {
-    if (!props.example.keyId || isCopying) return
+    if (!props.example.ready || !props.example.keyId || isCopying) return
 
     setIsCopying(true)
     try {
@@ -284,13 +310,11 @@ function RequestPreview(props: {
               {t('First API request')}
             </div>
             <div className='text-muted-foreground truncate text-xs'>
-              {props.example.ready
-                ? props.example.keyName
-                : t('Create an API key to unlock the real request')}
+              {props.example.keyName}
             </div>
           </div>
         </div>
-        {props.example.ready ? (
+        {props.example.ready && (
           <Button
             variant='outline'
             size='sm'
@@ -302,33 +326,36 @@ function RequestPreview(props: {
             <Copy data-icon='inline-start' />
             {isCopying ? t('Loading') : t('Copy')}
           </Button>
-        ) : (
+        )}
+        {props.example.showCreateKey && (
           <Button size='sm' variant='outline' render={<Link to='/keys' />}>
             {t('Create API Key')}
           </Button>
         )}
       </div>
 
-      <div className='bg-foreground/[0.035] my-3 rounded-md p-3 font-mono text-xs'>
-        <div className='mb-2 flex items-center gap-1.5'>
-          <span className='bg-destructive size-2 rounded-full' />
-          <span className='bg-warning size-2 rounded-full' />
-          <span className='bg-success size-2 rounded-full' />
+      {props.example.model && (
+        <div className='bg-foreground/[0.035] my-3 rounded-md p-3 font-mono text-xs'>
+          <div className='mb-2 flex items-center gap-1.5'>
+            <span className='bg-destructive size-2 rounded-full' />
+            <span className='bg-warning size-2 rounded-full' />
+            <span className='bg-success size-2 rounded-full' />
+          </div>
+          <div className='flex flex-col gap-1 overflow-hidden'>
+            {previewLines.map((line) => (
+              <code
+                key={line}
+                className='text-muted-foreground truncate'
+                title={line}
+              >
+                {line}
+              </code>
+            ))}
+          </div>
         </div>
-        <div className='flex flex-col gap-1 overflow-hidden'>
-          {previewLines.map((line) => (
-            <code
-              key={line}
-              className='text-muted-foreground truncate'
-              title={line}
-            >
-              {line}
-            </code>
-          ))}
-        </div>
-      </div>
+      )}
 
-      <div className='grid gap-2'>
+      <div className='mt-3 grid gap-2'>
         {props.signals.map((signal) => {
           const Icon = signal.icon
 
@@ -345,7 +372,7 @@ function RequestPreview(props: {
                   {signal.label}
                 </span>
               </span>
-              <span className='text-muted-foreground shrink-0 text-xs'>
+              <span className='text-muted-foreground max-w-1/2 text-right text-xs wrap-anywhere'>
                 {signal.value}
               </span>
             </div>
@@ -401,7 +428,14 @@ export function OverviewDashboard() {
   const setupGuideId = useId()
   const setupGuideToggleRef = useRef<HTMLButtonElement>(null)
   const user = useAuthStore((state) => state.auth.user)
-  const topupInfoQuery = useQuery(topupInfoOptions(user?.id))
+  const { status, loading: statusLoading, error: statusError } = useStatus()
+  const modules = useSidebarConfig(guideModules)
+  const paths = new Set(modules[0]?.items.map((item) => item.url))
+  const keysVisible = paths.has('/keys')
+  const walletVisible = paths.has('/wallet')
+  const topupInfoQuery = useQuery(
+    topupInfoOptions(walletVisible ? user?.id : undefined)
+  )
   const { items: apiInfoItems } = useApiInfo()
   const {
     apiInfo: showApiInfoPanel,
@@ -410,7 +444,7 @@ export function OverviewDashboard() {
     uptimeKuma: showUptimePanel,
     customLinkGroups,
   } = useDashboardContentVisibility()
-  const showCustomLinksPanel = customLinkGroups.length > 0
+
   const guide = useSetupGuidePreferences(user?.id)
 
   const requestCount = Number(user?.request_count ?? 0)
@@ -418,8 +452,17 @@ export function OverviewDashboard() {
   const usedQuota = Number(user?.used_quota ?? 0)
   const isAdmin = Boolean(user?.role && user.role >= ROLE.ADMIN)
 
+  const [now, setNow] = useState(() => Date.now())
+  const lookupKeys = Boolean(user?.id && guide.visible && keysVisible)
+  useEffect(() => {
+    if (!lookupKeys) return
+    const timer = window.setInterval(() => setNow(Date.now()), 30_000)
+    return () => window.clearInterval(timer)
+  }, [lookupKeys])
+
   const apiKeysQuery = useQuery({
-    queryKey: ['dashboard', 'overview', 'api-keys'],
+    enabled: lookupKeys,
+    queryKey: ['dashboard', 'overview', 'api-keys', user?.id],
     queryFn: async () => {
       const result = requireServerSuccess(await getApiKeys({ p: 1, size: 10 }))
       return result.success ? (result.data?.items ?? []) : []
@@ -427,21 +470,31 @@ export function OverviewDashboard() {
     staleTime: 60 * 1000,
   })
 
+  const preferredKey =
+    lookupKeys && !apiKeysQuery.isError
+      ? getPreferredKey(apiKeysQuery.data ?? [], now)
+      : undefined
+  const group = preferredKey?.group || user?.group
   const modelsQuery = useQuery({
-    queryKey: ['dashboard', 'overview', 'user-models'],
+    enabled: lookupKeys && apiKeysQuery.isFetched,
+    queryKey: ['dashboard', 'overview', 'user-models', user?.id, group],
     queryFn: async () => {
-      const result = requireServerSuccess(await getUserModels())
+      const result = requireServerSuccess(await getUserModels(group))
       return result.success ? (result.data ?? []) : []
     },
     staleTime: 5 * 60 * 1000,
   })
 
-  const preferredKey = useMemo(
-    () => getPreferredKey(apiKeysQuery.data ?? []),
-    [apiKeysQuery.data]
-  )
+  const limits = preferredKey?.model_limits_enabled
+    ? new Set(preferredKey.model_limits?.split(',').map((name) => name.trim()))
+    : null
+  const model =
+    !modelsQuery.isError &&
+    modelsQuery.data?.find(
+      (name) => name.trim() && (!limits || limits.has(name))
+    )
 
-  const startSteps = useMemo<StartStep[]>(
+  const allSteps = useMemo<StartStep[]>(
     () => [
       {
         title: t('Create API Key'),
@@ -468,6 +521,7 @@ export function OverviewDashboard() {
     [preferredKey, remainQuota, requestCount, t, usedQuota]
   )
 
+  const startSteps = allSteps.filter((step) => paths.has(step.to))
   const quickActions = useMemo<QuickAction[]>(
     () => [
       {
@@ -499,69 +553,80 @@ export function OverviewDashboard() {
     [t]
   )
 
-  const visibleQuickActions = useMemo(
-    () => quickActions.filter((action) => !action.adminOnly || isAdmin),
-    [isAdmin, quickActions]
-  )
-
-  const heroSignals = useMemo<HeroSignal[]>(
-    () => [
-      {
-        label: t('Route active'),
-        value: apiInfoItems.length > 0 ? t('Online') : t('Current domain'),
-        icon: RadioTower,
-        tone: 'info',
-      },
-      {
-        label: t('Auth configured'),
-        value: preferredKey ? t('Secured') : t('Needs API key'),
-        icon: ShieldCheck,
-        tone: 'success',
-      },
-      {
-        label: t('Model selected'),
-        value: modelsQuery.data?.[0] ?? t('Loading'),
-        icon: Timer,
-        tone: 'chart-4',
-      },
-    ],
-    [apiInfoItems.length, modelsQuery.data, preferredKey, t]
-  )
-
-  const requestExample = useMemo<RequestExample>(() => {
-    const endpoint = normalizeEndpoint(apiInfoItems[0]?.url)
-    const model = modelsQuery.data?.[0] ?? 'gpt-4o-mini'
-    const keyName = preferredKey?.name ?? t('No API key yet')
-    const ready = Boolean(preferredKey?.id && model)
-
-    return {
-      endpoint,
-      model,
-      keyName,
-      keyId: preferredKey?.id,
-      displayKey: preferredKey
-        ? formatDisplayKey(`sk-${preferredKey.key}`)
-        : 'sk-...',
-      ready,
+  const visibleQuickActions = quickActions.filter((action) => {
+    if (action.to === '/pricing') {
+      return !!status && getModuleAccessFromStatus(status, 'pricing').enabled
     }
-  }, [apiInfoItems, modelsQuery.data, preferredKey, t])
+    if (!paths.has(action.to)) return false
+    return (
+      !action.adminOnly || (isAdmin && hasPermission(user, 'channel', 'read'))
+    )
+  })
+
+  const uptime = useUptimeStatus(showUptimePanel && lookupKeys)
+  const monitors =
+    showUptimePanel && !uptime.error
+      ? (uptime.data?.flatMap((item) => item.monitors ?? []) ?? [])
+      : []
+  const online = monitors.filter((item) => item.status === 1).length
+  let serviceStatus = t('Not configured')
+  let serviceTone: IconBadgeTone = 'neutral'
+  if (statusLoading || (showUptimePanel && uptime.isLoading)) {
+    serviceStatus = t('Loading')
+  } else if (statusError || (showUptimePanel && uptime.error)) {
+    serviceStatus = t('Unknown')
+  } else if (monitors.length) {
+    serviceStatus = `${formatNumber(online)} / ${formatNumber(monitors.length)}`
+    serviceTone = online === monitors.length ? 'success' : 'warning'
+  }
+  let keyStatus = preferredKey ? t('Secured') : t('Needs API key')
+  if (apiKeysQuery.isLoading) keyStatus = t('Loading')
+  if (apiKeysQuery.isError) keyStatus = t('Failed to load API keys')
+  let modelStatus = model || t('No available models')
+  if (modelsQuery.isPending) modelStatus = t('Loading')
+  if (modelsQuery.isError) modelStatus = t('Failed to load models')
+
+  const heroSignals: HeroSignal[] = [
+    {
+      label: t('Monitors online'),
+      value: serviceStatus,
+      icon: RadioTower,
+      tone: serviceTone,
+    },
+    {
+      label: t('Auth configured'),
+      value: keyStatus,
+      icon: ShieldCheck,
+      tone: preferredKey ? 'success' : 'neutral',
+    },
+    {
+      label: t('Model selected'),
+      value: modelStatus,
+      icon: Timer,
+      tone: model ? 'chart-4' : 'neutral',
+    },
+  ]
+
+  const requestExample: RequestExample = {
+    endpoint: normalizeEndpoint(apiInfoItems[0]?.url),
+    model: model || '',
+    keyName: preferredKey?.name || t('First request example'),
+    keyId: preferredKey?.id,
+    displayKey: preferredKey
+      ? formatDisplayKey(`sk-${preferredKey.key}`)
+      : 'sk-...',
+    ready: Boolean(preferredKey?.id && model),
+    showCreateKey: apiKeysQuery.isSuccess && !preferredKey,
+  }
 
   const completedStepCount = startSteps.filter((step) => step.completed).length
   const setupComplete = completedStepCount === startSteps.length
-  const setupStatusReady = apiKeysQuery.isFetched && Boolean(user)
+  const setupStatusReady =
+    (!keysVisible || apiKeysQuery.isFetched) && Boolean(user)
   const setupGuideDismissed = !guide.visible
   const setupGuideExpanded =
     !setupGuideDismissed &&
     (guide.expanded ?? (setupStatusReady && !setupComplete))
-  const showLeftContentPanels =
-    isAdmin ||
-    showApiInfoPanel ||
-    showAnnouncementsPanel ||
-    showFAQPanel ||
-    showCustomLinksPanel
-  const showRightContentPanels = showUptimePanel
-  const showContentPanels = showLeftContentPanels || showRightContentPanels
-
   const handleSetupGuideToggle = () => {
     const nextExpanded = !setupGuideExpanded
     guide.setExpanded(nextExpanded)
@@ -573,232 +638,235 @@ export function OverviewDashboard() {
     guide.setVisible(false)
   }
 
-  return (
-    <SectionPageLayout>
-      <SectionPageLayout.Title>{t('Overview')}</SectionPageLayout.Title>
-      <SectionPageLayout.Actions>
-        {setupStatusReady && setupComplete && !setupGuideDismissed && (
-          <Button
-            ref={setupGuideToggleRef}
-            variant='ghost'
-            size='sm'
-            className='text-muted-foreground hover:text-foreground h-auto min-h-7 max-w-[60vw] whitespace-normal'
-            aria-expanded={setupGuideExpanded}
-            aria-controls={setupGuideId}
-            onClick={handleSetupGuideToggle}
-          >
-            {t('Setup guide')}
-          </Button>
-        )}
-      </SectionPageLayout.Actions>
-      <SectionPageLayout.Content>
-        <div className='flex min-w-0 flex-col gap-5 sm:gap-6'>
-          <SummaryCards />
-          <PlatformRewardGuide
-            userId={user?.id ?? 0}
-            info={topupInfoQuery.data ?? null}
-          />
-          <div id={setupGuideId} hidden={!setupGuideExpanded}>
-            {setupGuideExpanded && (
-              <CardStaggerContainer className='grid items-stretch gap-4 xl:grid-cols-[minmax(0,1fr)_22rem]'>
-                <CardStaggerItem className='bg-card h-full overflow-hidden rounded-md border shadow-[var(--surface-shadow)]'>
-                  <div className='relative h-full overflow-hidden p-4 sm:p-5'>
-                    <div className='relative grid gap-5 lg:grid-cols-[minmax(0,1fr)_21rem]'>
-                      <div className='flex min-w-0 flex-col gap-5'>
-                        <div className='flex flex-wrap items-start justify-between gap-3'>
-                          <div className='flex max-w-2xl flex-col gap-1'>
-                            <div className='text-muted-foreground flex items-center gap-2 text-xs font-medium tracking-wider uppercase'>
-                              <ListChecks
-                                className='size-3.5'
-                                aria-hidden='true'
-                              />
-                              {t('Get started')}
-                            </div>
-                            <h3 className='text-xl font-semibold tracking-tight sm:text-2xl'>
-                              {t('Build on your API gateway in minutes')}
-                            </h3>
-                            <p className='text-muted-foreground max-w-xl text-sm leading-relaxed'>
-                              {t(
-                                'A focused home for keys, balance, routing, and service health.'
-                              )}
-                            </p>
-                          </div>
-                          <div className='flex flex-wrap items-center gap-2'>
-                            <Button
-                              variant='outline'
-                              size='sm'
-                              aria-expanded={setupGuideExpanded}
-                              aria-controls={setupGuideId}
-                              onClick={handleSetupGuideToggle}
-                            >
-                              <ChevronUp data-icon='inline-start' />
-                              {t('Hide setup guide')}
-                            </Button>
-                            <Button size='sm' render={<Link to='/keys' />}>
-                              <KeyRound data-icon='inline-start' />
-                              {t('Create API Key')}
-                            </Button>
-                            <Button
-                              variant='ghost'
-                              size='sm'
-                              onClick={handleNeverShowSetupGuide}
-                            >
-                              {t('Never show again')}
-                            </Button>
-                          </div>
-                        </div>
-
-                        <ol className='bg-background/45 rounded-md border p-2 backdrop-blur'>
-                          {startSteps.map((step, index) => (
-                            <StartStepItem
-                              key={step.title}
-                              step={step}
-                              index={index}
-                              isLast={index === startSteps.length - 1}
-                            />
-                          ))}
-                        </ol>
-                      </div>
-
-                      <RequestPreview
-                        example={requestExample}
-                        signals={heroSignals}
-                      />
-                    </div>
-                  </div>
-                </CardStaggerItem>
-
-                <CardStaggerItem className='bg-card h-full rounded-md border p-4 shadow-[var(--surface-shadow)] sm:p-5'>
-                  <div className='flex h-full flex-col gap-4'>
-                    <div className='flex flex-col gap-1'>
-                      <div className='text-muted-foreground text-xs font-medium tracking-wider uppercase'>
-                        {t('Recommended actions')}
-                      </div>
-                      <h3 className='text-lg font-semibold tracking-tight'>
-                        {t('Keep the platform ready')}
-                      </h3>
-                    </div>
-                    <div className='grid gap-2'>
-                      {visibleQuickActions.map((action) => (
-                        <QuickActionItem key={action.title} action={action} />
-                      ))}
-                    </div>
-                  </div>
-                </CardStaggerItem>
-              </CardStaggerContainer>
+  const guideActions = setupStatusReady &&
+    setupComplete &&
+    !setupGuideDismissed && (
+      <Button
+        ref={setupGuideToggleRef}
+        variant='ghost'
+        size='sm'
+        className='text-muted-foreground hover:text-foreground h-auto min-h-7 max-w-[60vw] whitespace-normal'
+        aria-expanded={setupGuideExpanded}
+        aria-controls={setupGuideId}
+        onClick={handleSetupGuideToggle}
+      >
+        {t('Setup guide')}
+      </Button>
+    )
+  const setupGuide = (
+    <>
+      <div id={setupGuideId} hidden={!setupGuideExpanded}>
+        {setupGuideExpanded && (
+          <CardStaggerContainer
+            className={cn(
+              'grid items-stretch gap-4',
+              visibleQuickActions.length > 0 &&
+                'xl:grid-cols-[minmax(0,1fr)_22rem]'
             )}
-          </div>
-          {!setupGuideDismissed && !setupGuideExpanded && !setupComplete && (
-            <CardStaggerContainer>
-              <CardStaggerItem className='bg-card overflow-hidden rounded-md border shadow-[var(--surface-shadow)]'>
-                <div className='relative overflow-hidden px-4 py-3 sm:px-5'>
-                  <div className='relative flex flex-wrap items-center justify-between gap-3'>
-                    <div className='flex min-w-0 items-center gap-3'>
-                      <span className='bg-background/70 flex size-9 shrink-0 items-center justify-center rounded-md border shadow-xs'>
-                        <Check
-                          className='text-success size-4'
-                          aria-hidden='true'
-                        />
-                      </span>
-                      <div className='min-w-0'>
-                        <div className='flex items-center gap-2'>
-                          <h3 className='truncate text-sm font-semibold'>
-                            {t('Setup guide')}
-                          </h3>
-                          <span className='text-muted-foreground bg-background/60 rounded-md border px-2 py-0.5 text-xs'>
-                            {t('Setup progress: {{completed}}/{{total}}', {
-                              completed: completedStepCount,
-                              total: startSteps.length,
-                            })}
-                          </span>
+          >
+            <CardStaggerItem className='bg-card h-full overflow-hidden rounded-md border shadow-[var(--surface-shadow)]'>
+              <div className='relative h-full overflow-hidden p-4 sm:p-5'>
+                <div
+                  className={cn(
+                    'relative grid gap-5',
+                    keysVisible && 'lg:grid-cols-[minmax(0,1fr)_21rem]'
+                  )}
+                >
+                  <div className='flex min-w-0 flex-col gap-5'>
+                    <div className='flex flex-wrap items-start justify-between gap-3'>
+                      <div className='flex max-w-2xl flex-col gap-1'>
+                        <div className='text-muted-foreground flex items-center gap-2 text-xs font-medium tracking-wider uppercase'>
+                          <ListChecks className='size-3.5' aria-hidden='true' />
+                          {t('Get started')}
                         </div>
-                        <p className='text-muted-foreground line-clamp-1 text-xs'>
-                          {t('Setup guide is collapsed. Expand it anytime.')}
+                        <h3 className='text-xl font-semibold tracking-tight sm:text-2xl'>
+                          {t('Build on your API gateway in minutes')}
+                        </h3>
+                        <p className='text-muted-foreground max-w-xl text-sm leading-relaxed'>
+                          {t(
+                            'A focused home for keys, balance, routing, and service health.'
+                          )}
                         </p>
                       </div>
+                      <div className='flex flex-wrap items-center gap-2'>
+                        <Button
+                          variant='outline'
+                          size='sm'
+                          aria-expanded={setupGuideExpanded}
+                          aria-controls={setupGuideId}
+                          onClick={handleSetupGuideToggle}
+                        >
+                          <ChevronUp data-icon='inline-start' />
+                          {t('Hide setup guide')}
+                        </Button>
+
+                        <Button
+                          variant='ghost'
+                          size='sm'
+                          onClick={handleNeverShowSetupGuide}
+                        >
+                          {t('Never show again')}
+                        </Button>
+                      </div>
                     </div>
 
-                    <div className='flex flex-wrap items-center gap-2'>
-                      {visibleQuickActions.map((action) => (
-                        <CompactQuickAction
-                          key={action.title}
-                          action={action}
+                    <ol className='bg-background/45 rounded-md border p-2 backdrop-blur'>
+                      {startSteps.map((step, index) => (
+                        <StartStepItem
+                          key={step.title}
+                          step={step}
+                          index={index}
+                          isLast={index === startSteps.length - 1}
                         />
                       ))}
-                      <Button
-                        variant='outline'
-                        size='sm'
-                        className='bg-background/70 h-8 min-w-28'
-                        aria-expanded={setupGuideExpanded}
-                        aria-controls={setupGuideId}
-                        onClick={handleSetupGuideToggle}
-                      >
-                        <ChevronDown data-icon='inline-start' />
-                        {t('Show setup guide')}
-                      </Button>
+                    </ol>
+                  </div>
+
+                  {keysVisible && (
+                    <RequestPreview
+                      example={requestExample}
+                      signals={heroSignals}
+                    />
+                  )}
+                </div>
+              </div>
+            </CardStaggerItem>
+
+            {visibleQuickActions.length > 0 && (
+              <CardStaggerItem className='bg-card h-full rounded-md border p-4 shadow-[var(--surface-shadow)] sm:p-5'>
+                <div className='flex h-full flex-col gap-4'>
+                  <div className='flex flex-col gap-1'>
+                    <div className='text-muted-foreground text-xs font-medium tracking-wider uppercase'>
+                      {t('Recommended actions')}
                     </div>
+                    <h3 className='text-lg font-semibold tracking-tight'>
+                      {t('Keep the platform ready')}
+                    </h3>
+                  </div>
+                  <div className='grid gap-2'>
+                    {visibleQuickActions.map((action) => (
+                      <QuickActionItem key={action.title} action={action} />
+                    ))}
                   </div>
                 </div>
               </CardStaggerItem>
-            </CardStaggerContainer>
-          )}
-          {showContentPanels && (
-            <CardStaggerContainer
-              className={cn(
-                'grid grid-cols-1 gap-4',
-                showLeftContentPanels &&
-                  showRightContentPanels &&
-                  'xl:grid-cols-[minmax(0,1fr)_22rem]'
-              )}
-            >
-              {showLeftContentPanels && (
-                <div
-                  className={cn(
-                    'grid min-w-0 grid-cols-1 gap-4',
-                    (showApiInfoPanel ||
-                      showAnnouncementsPanel ||
-                      showFAQPanel) &&
-                      'lg:grid-cols-2'
-                  )}
-                >
-                  {isAdmin && (
-                    <CardStaggerItem className='lg:col-span-2'>
-                      <PerformanceHealthPanel />
-                    </CardStaggerItem>
-                  )}
-                  {showApiInfoPanel && (
-                    <CardStaggerItem>
-                      <ApiInfoPanel />
-                    </CardStaggerItem>
-                  )}
-                  {showAnnouncementsPanel && (
-                    <CardStaggerItem>
-                      <AnnouncementsPanel />
-                    </CardStaggerItem>
-                  )}
-                  {showFAQPanel && (
-                    <CardStaggerItem>
-                      <FAQPanel />
-                    </CardStaggerItem>
-                  )}
-                  {showCustomLinksPanel && (
-                    <CustomLinksPanel groups={customLinkGroups} />
-                  )}
+            )}
+          </CardStaggerContainer>
+        )}
+      </div>
+      {!setupGuideDismissed && !setupGuideExpanded && !setupComplete && (
+        <CardStaggerContainer>
+          <CardStaggerItem className='bg-card overflow-hidden rounded-md border shadow-[var(--surface-shadow)]'>
+            <div className='relative overflow-hidden px-4 py-3 sm:px-5'>
+              <div className='relative flex flex-wrap items-center justify-between gap-3'>
+                <div className='flex min-w-0 items-center gap-3'>
+                  <span className='bg-background/70 flex size-9 shrink-0 items-center justify-center rounded-md border shadow-xs'>
+                    <Check className='text-success size-4' aria-hidden='true' />
+                  </span>
+                  <div className='min-w-0'>
+                    <div className='flex items-center gap-2'>
+                      <h3 className='truncate text-sm font-semibold'>
+                        {t('Setup guide')}
+                      </h3>
+                      <span className='text-muted-foreground bg-background/60 rounded-md border px-2 py-0.5 text-xs'>
+                        {t('Setup progress: {{completed}}/{{total}}', {
+                          completed: completedStepCount,
+                          total: startSteps.length,
+                        })}
+                      </span>
+                    </div>
+                    <p className='text-muted-foreground line-clamp-1 text-xs'>
+                      {t('Setup guide is collapsed. Expand it anytime.')}
+                    </p>
+                  </div>
                 </div>
-              )}
-              {showRightContentPanels && (
-                <div className='grid min-w-0 gap-4'>
-                  {showUptimePanel && (
-                    <CardStaggerItem>
-                      <UptimePanel />
-                    </CardStaggerItem>
-                  )}
+
+                <div className='flex flex-wrap items-center gap-2'>
+                  {visibleQuickActions.map((action) => (
+                    <CompactQuickAction key={action.title} action={action} />
+                  ))}
+                  <Button
+                    variant='outline'
+                    size='sm'
+                    className='bg-background/70 h-8 min-w-28'
+                    aria-expanded={setupGuideExpanded}
+                    aria-controls={setupGuideId}
+                    onClick={handleSetupGuideToggle}
+                  >
+                    <ChevronDown data-icon='inline-start' />
+                    {t('Show setup guide')}
+                  </Button>
                 </div>
-              )}
-            </CardStaggerContainer>
-          )}
-        </div>
-      </SectionPageLayout.Content>
-    </SectionPageLayout>
+              </div>
+            </div>
+          </CardStaggerItem>
+        </CardStaggerContainer>
+      )}
+    </>
+  )
+  const panels: OverviewPanel[] = [
+    {
+      id: 'summary',
+      title: t('Usage at a glance'),
+      width: 'fixed',
+      content: <SummaryCards />,
+    },
+    {
+      id: 'guide',
+      title: t('Setup guide'),
+      width: 'fixed',
+      content: setupGuide,
+      collapsed: setupComplete && !setupGuideExpanded,
+    },
+  ]
+  if (isAdmin) {
+    panels.push({
+      id: 'performance',
+      title: t('Performance health'),
+      width: 'full',
+      content: <PerformanceHealthPanel />,
+    })
+  }
+  if (showApiInfoPanel) {
+    panels.push({ id: 'api', title: t('API Info'), content: <ApiInfoPanel /> })
+  }
+  if (showAnnouncementsPanel) {
+    panels.push({
+      id: 'announcements',
+      title: t('Announcements'),
+      content: <AnnouncementsPanel />,
+    })
+  }
+  if (showFAQPanel) {
+    panels.push({ id: 'faq', title: t('FAQ'), content: <FAQPanel /> })
+  }
+  if (showUptimePanel) {
+    panels.push({ id: 'uptime', title: t('Uptime'), content: <UptimePanel /> })
+  }
+  if (customLinkGroups.length > 0) {
+    panels.push({
+      id: 'links',
+      title: t('Custom links'),
+      content: <CustomLinksPanel groups={customLinkGroups} />,
+    })
+  }
+
+  return (
+    <>
+      <OverviewLayout
+        key={user?.id}
+        userId={user?.id ?? 0}
+        panels={panels}
+        actions={guideActions}
+        guideVisible={guide.visible}
+        setGuideVisible={guide.setVisible}
+      />
+      {walletVisible && (
+        <PlatformRewardGuide
+          userId={user?.id ?? 0}
+          info={topupInfoQuery.data ?? null}
+        />
+      )}
+    </>
   )
 }

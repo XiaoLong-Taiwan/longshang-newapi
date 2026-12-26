@@ -25,7 +25,16 @@ import {
 } from '@tanstack/react-router'
 import { act, cleanup, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from 'vitest'
 
 import { api } from '@/lib/api'
 import { useAuthStore } from '@/stores/auth-store'
@@ -33,9 +42,45 @@ import { useSystemConfigStore } from '@/stores/system-config-store'
 
 import { OverviewDashboard } from '../overview-dashboard'
 
+const getAnimationsDescriptor = Object.getOwnPropertyDescriptor(
+  HTMLElement.prototype,
+  'getAnimations'
+)
+
+beforeAll(() => {
+  Object.defineProperty(HTMLElement.prototype, 'getAnimations', {
+    configurable: true,
+    value: () => [],
+  })
+})
+
+afterAll(() => {
+  if (getAnimationsDescriptor) {
+    Object.defineProperty(
+      HTMLElement.prototype,
+      'getAnimations',
+      getAnimationsDescriptor
+    )
+  } else {
+    Reflect.deleteProperty(HTMLElement.prototype, 'getAnimations')
+  }
+})
+
 const storageKey = 'dashboard_overview_setup_guide_expanded'
 let client: QueryClient
 let keyLookupError: Error | null
+let keys: {
+  id: number
+  name: string
+  key: string
+  status: number
+  expired_time?: number
+  remain_quota?: number
+  model_limits_enabled?: boolean
+  model_limits?: string
+}[]
+let models: string[]
+let monitors: number[] | null
 
 beforeEach(() => {
   window.localStorage.clear()
@@ -52,6 +97,9 @@ beforeEach(() => {
     defaultOptions: { queries: { retry: false } },
   })
   keyLookupError = null
+  keys = [{ id: 1, name: 'App key', key: 'masked', status: 1 }]
+  models = ['gpt-4o-mini']
+  monitors = null
   vi.spyOn(api, 'get').mockImplementation(async (url) => {
     switch (url) {
       case '/api/token/?p=1&size=10':
@@ -60,25 +108,42 @@ beforeEach(() => {
           data: {
             success: true,
             data: {
-              items: [{ id: 1, name: 'App key', key: 'masked', status: 1 }],
+              items: keys,
             },
           },
         }
       case '/api/status':
         return {
           data: {
+            success: true,
             data: {
               api_info_enabled: false,
               announcements_enabled: false,
               faq_enabled: false,
-              uptime_kuma_enabled: false,
+              uptime_kuma_enabled: monitors !== null,
             },
           },
         }
       case '/api/user/topup/info':
         return { data: { success: true, data: { social_binding_rewards: [] } } }
       case '/api/user/models':
-        return { data: { success: true, data: ['gpt-4o-mini'] } }
+        return { data: { success: true, data: models } }
+      case '/api/uptime/status':
+        return {
+          data: {
+            success: true,
+            data: [
+              {
+                categoryName: 'Production',
+                monitors: monitors?.map((status, index) => ({
+                  name: `Monitor ${index}`,
+                  status,
+                  uptime: 0.9,
+                })),
+              },
+            ],
+          },
+        }
       case '/api/data/self':
         return { data: { success: true, data: [] } }
       default:
@@ -109,6 +174,97 @@ async function renderOverview() {
 }
 
 describe('overview setup guide', () => {
+  it('saves panel order, visibility and width by account and can restore defaults', async () => {
+    monitors = [1]
+    const user = userEvent.setup()
+    const view = await renderOverview()
+    await screen.findByText('Production')
+    await user.click(
+      screen.getByRole('button', { name: 'Customize dashboard' })
+    )
+    expect(
+      screen.queryByRole('switch', { name: 'Performance health' })
+    ).not.toBeInTheDocument()
+    await user.click(
+      screen.getByRole('button', { name: 'Uptime · Full width' })
+    )
+    await user.click(screen.getByRole('button', { name: 'Move Uptime up' }))
+    await user.click(screen.getByRole('button', { name: 'Move Uptime up' }))
+    await user.click(screen.getByRole('switch', { name: 'Usage at a glance' }))
+    await user.click(screen.getByRole('button', { name: 'Done' }))
+    view.unmount()
+    await renderOverview()
+    expect(await screen.findByText('Production')).toBeVisible()
+    expect(
+      screen.queryByRole('heading', { name: 'Usage at a glance' })
+    ).not.toBeInTheDocument()
+    await user.click(
+      screen.getByRole('button', { name: 'Customize dashboard' })
+    )
+    expect(
+      screen.getByRole('button', { name: 'Uptime · Full width' })
+    ).toHaveAttribute('aria-pressed', 'true')
+    expect(
+      screen.getByRole('button', { name: 'Move Uptime up' })
+    ).toBeDisabled()
+    await user.click(screen.getByRole('button', { name: 'Reset to default' }))
+    expect(
+      screen.getByRole('switch', { name: 'Usage at a glance' })
+    ).toBeChecked()
+    expect(screen.getByRole('button', { name: 'Move Uptime up' })).toBeEnabled()
+    await user.click(screen.getByRole('switch', { name: 'Usage at a glance' }))
+    await user.click(screen.getByRole('button', { name: 'Done' }))
+    act(() =>
+      useAuthStore
+        .getState()
+        .auth.setUser({ id: 2, role: 1, username: 'other' })
+    )
+    expect(
+      await screen.findByRole('heading', { name: 'Usage at a glance' })
+    ).toBeVisible()
+  })
+
+  it('uses the monitored service count and skips disabled, expired and exhausted keys', async () => {
+    window.localStorage.setItem(storageKey, 'expanded')
+    monitors = [1, 0]
+    keys = [
+      { ...keys[0], status: 2 },
+      { ...keys[0], id: 2, expired_time: 1 },
+      { ...keys[0], id: 3, remain_quota: 0 },
+    ]
+    await renderOverview()
+    expect(await screen.findByText('1 / 2')).toBeVisible()
+    expect(await screen.findByText('Needs API key')).toBeVisible()
+    expect(
+      screen.queryByRole('button', { name: 'Copy ready-to-run curl' })
+    ).not.toBeInTheDocument()
+  })
+
+  it('does not turn an empty model list or disabled monitoring into a ready request', async () => {
+    window.localStorage.setItem(storageKey, 'expanded')
+    models = []
+    await renderOverview()
+    expect(await screen.findByText('No available models')).toBeVisible()
+    expect(screen.queryByText('Online')).not.toBeInTheDocument()
+    expect(screen.queryByText(/gpt-4o-mini/)).not.toBeInTheDocument()
+    expect(
+      screen.queryByRole('button', { name: 'Copy ready-to-run curl' })
+    ).not.toBeInTheDocument()
+    expect(api.get).not.toHaveBeenCalledWith('/api/uptime/status')
+  })
+
+  it('selects a model allowed by the preferred key', async () => {
+    window.localStorage.setItem(storageKey, 'expanded')
+    keys = [{ ...keys[0], model_limits_enabled: true, model_limits: 'second' }]
+    models = ['first', 'second']
+    await renderOverview()
+    expect(
+      await screen.findByRole('button', { name: 'Copy ready-to-run curl' })
+    ).toBeVisible()
+    expect(screen.getByText('second')).toBeVisible()
+    expect(screen.getByText(/"model":"second"/)).toBeVisible()
+  })
+
   it('uses shared theme corners for the expanded setup cards, request preview, and status rows', async () => {
     window.localStorage.setItem(storageKey, 'expanded')
     await renderOverview()
@@ -122,6 +278,7 @@ describe('overview setup guide', () => {
       expect(task.closest('ol')).toHaveClass('rounded-md')
     }
 
+    await screen.findByRole('button', { name: 'Copy ready-to-run curl' })
     const preview = screen
       .getByText('First API request')
       .closest('.backdrop-blur')
@@ -129,7 +286,11 @@ describe('overview setup guide', () => {
     expect(
       preview?.querySelector('code')?.parentElement?.parentElement
     ).toHaveClass('rounded-md')
-    for (const label of ['Route active', 'Auth configured', 'Model selected']) {
+    for (const label of [
+      'Monitors online',
+      'Auth configured',
+      'Model selected',
+    ]) {
       expect(screen.getByText(label).parentElement?.parentElement).toHaveClass(
         'rounded-md'
       )
@@ -171,8 +332,8 @@ describe('overview setup guide', () => {
     for (const name of ['API Keys', 'Channels', 'Usage Logs', 'Pricing']) {
       expect(screen.queryByRole('button', { name })).not.toBeInTheDocument()
     }
-    const panel = document.getElementById(
-      toggle.getAttribute('aria-controls') ?? ''
+    const panel = document.querySelector(
+      `[id="${toggle.getAttribute('aria-controls')}"]`
     )
     expect(panel).toBeInTheDocument()
     expect(panel).not.toBeVisible()
@@ -190,7 +351,7 @@ describe('overview setup guide', () => {
     const headings = screen.getAllByRole('heading')
     expect(headings[1]).toHaveTextContent('Usage at a glance')
     expect(
-      document.getElementById(toggle.getAttribute('aria-controls') ?? '')
+      document.querySelector(`[id="${toggle.getAttribute('aria-controls')}"]`)
     ).toBeVisible()
     expect(
       screen.getByRole('heading', {

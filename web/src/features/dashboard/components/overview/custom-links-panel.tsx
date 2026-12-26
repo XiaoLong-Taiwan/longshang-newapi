@@ -14,11 +14,10 @@ GNU Affero General Public License for more details.
 You should have received a copy of the GNU Affero General Public License
 along with this program. If not, see <https://www.gnu.org/licenses/>.
 */
-import { Link2 } from 'lucide-react'
+import { ExternalLink, Link2 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 
 import { CustomSidebarIcon } from '@/components/custom-sidebar-icon'
-import { CardStaggerItem } from '@/components/page-transition'
 import { Button } from '@/components/ui/button'
 import { IconBadge } from '@/components/ui/icon-badge'
 import type { CustomSidebarGroup } from '@/lib/custom-sidebar-links'
@@ -30,25 +29,40 @@ export function CustomLinksPanel(props: { groups: CustomSidebarGroup[] }) {
   if (!props.groups.length) return null
 
   return (
-    <CardStaggerItem>
-      <PanelWrapper
-        title={
-          <span className='flex items-center gap-2'>
-            <IconBadge tone='chart-4' size='sm'>
-              <Link2 />
-            </IconBadge>
-            {t('Custom links')}
-          </span>
-        }
-        contentClassName='p-0'
-      >
-        <div>
-          {props.groups.flatMap((group) =>
-            group.links.map((link) => (
+    <PanelWrapper
+      title={
+        <span className='flex items-center gap-2'>
+          <IconBadge tone='chart-4' size='sm'>
+            <Link2 />
+          </IconBadge>
+          {t('Custom links')}
+        </span>
+      }
+      contentClassName='p-0'
+    >
+      <div className='divide-y'>
+        {props.groups.map((group) => (
+          <section
+            key={`${group.label}-${group.links[0]?.url}`}
+            aria-label={group.label || undefined}
+            className='min-w-0 space-y-1 p-2'
+          >
+            {group.label && (
+              <h4 className='text-muted-foreground flex items-center gap-2 px-2 pt-1 text-xs font-medium wrap-anywhere'>
+                {group.icon && (
+                  <CustomSidebarIcon
+                    name={group.icon}
+                    color={group.iconColor}
+                  />
+                )}
+                {group.label}
+              </h4>
+            )}
+            {group.links.map((link) => (
               <Button
-                key={`${group.label}-${link.label}-${link.url}`}
+                key={`${link.label}-${link.overviewUrl || link.url}`}
                 variant='ghost'
-                className='h-auto min-h-14 w-full justify-start gap-3 rounded-none border-0 px-4 py-3 text-left sm:px-5'
+                className='bg-muted/30 h-auto min-h-12 w-full justify-start gap-3 px-2 py-2 text-left'
                 render={
                   <a
                     href={link.overviewUrl || link.url}
@@ -63,19 +77,22 @@ export function CustomLinksPanel(props: { groups: CustomSidebarGroup[] }) {
                     className='size-8 rounded-md'
                   />
                 ) : (
-                  <span
-                    className='bg-muted size-8 shrink-0 rounded-md'
-                    aria-hidden='true'
-                  />
+                  <IconBadge tone='neutral'>
+                    <Link2 />
+                  </IconBadge>
                 )}
-                <span className='min-w-0 flex-1 truncate font-medium'>
+                <span className='min-w-0 flex-1 font-medium wrap-anywhere whitespace-normal'>
                   {link.label}
                 </span>
+                <ExternalLink
+                  className='text-muted-foreground size-3.5'
+                  aria-hidden
+                />
               </Button>
-            ))
-          )}
-        </div>
-      </PanelWrapper>
-    </CardStaggerItem>
+            ))}
+          </section>
+        ))}
+      </div>
+    </PanelWrapper>
   )
 }

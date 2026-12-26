@@ -15,7 +15,7 @@ You should have received a copy of the GNU Affero General Public License
 along with this program. If not, see <https://www.gnu.org/licenses/>.
 */
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { render, screen } from '@testing-library/react'
+import { render, screen, within } from '@testing-library/react'
 import { expect, it } from 'vitest'
 
 import { useDashboardContentVisibility } from '../../../hooks/use-status-data'
@@ -54,6 +54,17 @@ it('shows overview links with their independent icons and hides sidebar-only lin
             },
           ],
         },
+        {
+          label: 'Support',
+          icon: 'telegram',
+          links: [
+            {
+              label: 'Technical support and integration documentation',
+              url: 'https://example.com/docs',
+              displayLocation: 'overview',
+            },
+          ],
+        },
       ],
     }),
   })
@@ -65,6 +76,16 @@ it('shows overview links with their independent icons and hides sidebar-only lin
   )
 
   const link = screen.getByRole('button', { name: 'Discord' })
+  expect(
+    within(screen.getByRole('region', { name: 'Community' })).getByText(
+      'Discord'
+    )
+  ).toBeVisible()
+  const support = screen.getByRole('region', { name: 'Support' })
+  expect(
+    within(support).getByText('Technical support and integration documentation')
+  ).toHaveClass('whitespace-normal')
+  expect(within(support).queryByText('Discord')).not.toBeInTheDocument()
   expect(link).toHaveAttribute('href', 'https://discord.com/invite/community')
   expect(link).toHaveAttribute('rel', 'noopener noreferrer')
   expect(screen.getByRole('button', { name: 'Status' })).toHaveAttribute(
