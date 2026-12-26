@@ -1,4 +1,7 @@
-import { sidebarIconSchema } from '@/lib/custom-sidebar-links'
+import {
+  sidebarIconLabels,
+  sidebarIconSchema,
+} from '@/lib/custom-sidebar-links'
 import { cn } from '@/lib/utils'
 
 /** Social SVGs from Simple Icons, https://github.com/simple-icons/simple-icons (CC0-1.0). */
@@ -7,16 +10,12 @@ export function CustomSidebarIcon(props: {
   color?: 'auto' | 'black' | 'white'
   className?: string
 }) {
-  const builtin = /^(discord|telegram|qq|wechat|whatsapp|github)$/.test(
-    props.name
-  )
-  if (!props.name || !sidebarIconSchema.safeParse(props.name).success) {
-    return null
-  }
-  let source = props.name
-  if (builtin) {
+  const icon = sidebarIconSchema.safeParse(props.name)
+  if (!icon.success || !icon.data) return null
+  let source = icon.data
+  if (Object.hasOwn(sidebarIconLabels, icon.data)) {
     const variant = props.color === 'white' ? 'white' : 'black'
-    source = `/icons/social/${props.name}-${variant}.svg`
+    source = `/icons/social/${icon.data}-${variant}.svg`
   }
   return (
     <img

@@ -38,7 +38,7 @@ import {
   Wallet,
   Workflow,
 } from 'lucide-react'
-import { createElement } from 'react'
+import { createElement, useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { CustomSidebarIcon } from '@/components/custom-sidebar-icon'
@@ -56,36 +56,33 @@ import { ROLE } from '@/lib/roles'
 export function useSidebarData(badges: SidebarBadges = {}): SidebarData {
   const { t } = useTranslation()
   const { status } = useStatus()
-  const customGroups = parseCustomSidebarGroups(status?.CustomSidebarLinks)
-  const customNavGroups = customGroups.flatMap((group, index) => {
-    const sidebarLinks = group.links.filter(
-      (link) => link.displayLocation !== 'overview'
+  const customNavGroups = useMemo(() => {
+    const groups = parseCustomSidebarGroups(
+      status?.CustomSidebarLinks,
+      'sidebar'
     )
-    if (sidebarLinks.length === 0) return []
-    return [
-      {
-        id: `custom-links-${index}`,
-        title: group.label || t('Links'),
-        customIcon: group.icon
+    return groups.map((group, index) => ({
+      id: `custom-links-${index}`,
+      title: group.label || t('Links'),
+      customIcon: group.icon
+        ? createElement(CustomSidebarIcon, {
+            name: group.icon,
+            color: group.iconColor,
+          })
+        : undefined,
+      items: group.links.map((link) => ({
+        title: link.label,
+        url: link.url,
+        external: true,
+        customIcon: link.icon
           ? createElement(CustomSidebarIcon, {
-              name: group.icon,
-              color: group.iconColor,
+              name: link.icon,
+              color: link.iconColor,
             })
           : undefined,
-        items: sidebarLinks.map((link) => ({
-          title: link.label,
-          url: link.url,
-          external: true,
-          customIcon: link.icon
-            ? createElement(CustomSidebarIcon, {
-                name: link.icon,
-                color: link.iconColor,
-              })
-            : undefined,
-        })),
-      },
-    ]
-  })
+      })),
+    }))
+  }, [status?.CustomSidebarLinks, t])
 
   return {
     navGroups: [

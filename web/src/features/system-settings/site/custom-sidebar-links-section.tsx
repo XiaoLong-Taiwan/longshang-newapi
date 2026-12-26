@@ -13,6 +13,7 @@ import { Combobox } from '@/components/ui/combobox'
 import {
   Form,
   FormControl,
+  FormDescription,
   FormField,
   FormItem,
   FormLabel,
@@ -23,10 +24,14 @@ import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select'
 import {
   customSidebarGroupSchema,
   serializeCustomSidebarGroups,
+  sidebarIconLabels,
   type CustomSidebarGroup,
 } from '@/lib/custom-sidebar-links'
 
-import { SettingsForm } from '../components/settings-form-layout'
+import {
+  SettingsForm,
+  SettingsFormGrid,
+} from '../components/settings-form-layout'
 import { SettingsPageFormActions } from '../components/settings-page-context'
 import { SettingsSection } from '../components/settings-section'
 import { useUpdateOption } from '../hooks/use-update-option'
@@ -47,33 +52,33 @@ function SidebarIconField(
   const { t } = useTranslation()
   const options = [
     { value: '', label: t('No icon') },
-    ...['Discord', 'Telegram', 'QQ', 'WeChat', 'WhatsApp', 'GitHub'].map(
-      (label) => ({
-        value: label.toLowerCase(),
-        label,
-        icon: <CustomSidebarIcon name={label.toLowerCase()} />,
-      })
-    ),
+    ...Object.entries(sidebarIconLabels).map(([value, label]) => ({
+      value,
+      label,
+      icon: <CustomSidebarIcon name={value} />,
+    })),
   ]
   return (
-    <div className='flex min-w-0 items-center gap-2'>
-      <Combobox
-        id={props.id}
-        aria-invalid={props['aria-invalid']}
-        aria-describedby={props['aria-describedby']}
-        value={props.value || ''}
-        onValueChange={(value) => props.onChange(value || '')}
-        options={options}
-        allowCustomValue
-        searchPlaceholder={t('Select an icon or enter an image URL')}
-        className='min-w-0 flex-1'
-      />
-      {props.value && (
-        <CustomSidebarIcon name={props.value} color={props.color} />
-      )}
-      <p className='text-muted-foreground min-w-0 text-xs'>
+    <div className='grid min-w-0 gap-1.5'>
+      <div className='flex min-w-0 items-center gap-2'>
+        <Combobox
+          id={props.id}
+          aria-invalid={props['aria-invalid']}
+          aria-describedby={props['aria-describedby']}
+          value={props.value || ''}
+          onValueChange={(value) => props.onChange(value || '')}
+          options={options}
+          allowCustomValue
+          searchPlaceholder={t('Select an icon or enter an image URL')}
+          className='min-w-0 flex-1'
+        />
+        {props.value && (
+          <CustomSidebarIcon name={props.value} color={props.color} />
+        )}
+      </div>
+      <FormDescription className='text-xs'>
         {t('Choose a built-in icon or paste a custom image URL')}
-      </p>
+      </FormDescription>
     </div>
   )
 }
@@ -199,7 +204,7 @@ function SidebarCategoryFields(props: {
             }}
             onRemove={() => links.remove(index)}
             editor={
-              <div className='grid gap-3 sm:grid-cols-2 xl:grid-cols-[minmax(0,1fr)_minmax(0,2fr)_minmax(0,1fr)_minmax(0,1fr)_minmax(0,1fr)_minmax(0,1fr)_minmax(0,1fr)_auto] xl:items-end'>
+              <SettingsFormGrid className='items-start sm:grid-cols-2'>
                 <FormField
                   control={props.control}
                   name={`groups.${props.index}.links.${index}.label`}
@@ -208,68 +213,6 @@ function SidebarCategoryFields(props: {
                       <FormLabel>{t('Button name')}</FormLabel>
                       <FormControl>
                         <Input placeholder={t('Community')} {...field} />
-                      </FormControl>
-                      <FormMessage />
-                    </FormItem>
-                  )}
-                />
-                <FormField
-                  control={props.control}
-                  name={`groups.${props.index}.links.${index}.url`}
-                  render={({ field }) => (
-                    <FormItem>
-                      <FormLabel>{t('URL')}</FormLabel>
-                      <FormControl>
-                        <Input placeholder='https://example.com' {...field} />
-                      </FormControl>
-                      <FormMessage />
-                    </FormItem>
-                  )}
-                />
-                <FormField
-                  control={props.control}
-                  name={`groups.${props.index}.links.${index}.icon`}
-                  render={({ field }) => (
-                    <FormItem>
-                      <FormLabel>{t('Icon')}</FormLabel>
-                      <FormControl>
-                        <SidebarIconField
-                          value={field.value}
-                          onChange={field.onChange}
-                          color={category?.links[index]?.iconColor}
-                        />
-                      </FormControl>
-                      <FormMessage />
-                    </FormItem>
-                  )}
-                />
-                <FormField
-                  control={props.control}
-                  name={`groups.${props.index}.links.${index}.iconColor`}
-                  render={({ field }) => (
-                    <FormItem>
-                      <FormLabel>{t('Icon color')}</FormLabel>
-                      <FormControl>
-                        <SidebarIconColorField
-                          value={field.value}
-                          onChange={field.onChange}
-                        />
-                      </FormControl>
-                      <FormMessage />
-                    </FormItem>
-                  )}
-                />
-                <FormField
-                  control={props.control}
-                  name={`groups.${props.index}.links.${index}.overviewIcon`}
-                  render={({ field }) => (
-                    <FormItem>
-                      <FormLabel>{t('Overview icon link')}</FormLabel>
-                      <FormControl>
-                        <SidebarIconField
-                          value={field.value}
-                          onChange={field.onChange}
-                        />
                       </FormControl>
                       <FormMessage />
                     </FormItem>
@@ -301,16 +244,101 @@ function SidebarCategoryFields(props: {
                     </FormItem>
                   )}
                 />
+                <FormField
+                  control={props.control}
+                  name={`groups.${props.index}.links.${index}.url`}
+                  render={({ field }) => (
+                    <FormItem>
+                      <FormLabel>{t('URL')}</FormLabel>
+                      <FormControl>
+                        <Input placeholder='https://example.com' {...field} />
+                      </FormControl>
+                      <FormMessage />
+                    </FormItem>
+                  )}
+                />
+                <FormField
+                  control={props.control}
+                  name={`groups.${props.index}.links.${index}.overviewUrl`}
+                  render={({ field }) => (
+                    <FormItem>
+                      <FormLabel>{t('Overview URL')}</FormLabel>
+                      <FormControl>
+                        <Input
+                          {...field}
+                          value={field.value ?? ''}
+                          placeholder={
+                            category?.links[index]?.url || 'https://example.com'
+                          }
+                        />
+                      </FormControl>
+                      <FormDescription className='text-xs'>
+                        {t('Leave blank to use the main URL.')}
+                      </FormDescription>
+                      <FormMessage />
+                    </FormItem>
+                  )}
+                />
+                <FormField
+                  control={props.control}
+                  name={`groups.${props.index}.links.${index}.icon`}
+                  render={({ field }) => (
+                    <FormItem>
+                      <FormLabel>{t('Icon')}</FormLabel>
+                      <FormControl>
+                        <SidebarIconField
+                          value={field.value}
+                          onChange={field.onChange}
+                          color={category?.links[index]?.iconColor}
+                        />
+                      </FormControl>
+                      <FormMessage />
+                    </FormItem>
+                  )}
+                />
+                <FormField
+                  control={props.control}
+                  name={`groups.${props.index}.links.${index}.overviewIcon`}
+                  render={({ field }) => (
+                    <FormItem>
+                      <FormLabel>{t('Overview icon link')}</FormLabel>
+                      <FormControl>
+                        <SidebarIconField
+                          value={field.value}
+                          onChange={field.onChange}
+                        />
+                      </FormControl>
+                      <FormMessage />
+                    </FormItem>
+                  )}
+                />
+                <FormField
+                  control={props.control}
+                  name={`groups.${props.index}.links.${index}.iconColor`}
+                  render={({ field }) => (
+                    <FormItem>
+                      <FormLabel>{t('Icon color')}</FormLabel>
+                      <FormControl>
+                        <SidebarIconColorField
+                          value={field.value}
+                          onChange={field.onChange}
+                        />
+                      </FormControl>
+                      <FormMessage />
+                    </FormItem>
+                  )}
+                />
                 <Button
                   type='button'
                   variant='outline'
                   size='icon-sm'
+                  className='self-end justify-self-end'
                   aria-label={t('Delete link')}
                   onClick={() => links.remove(index)}
                 >
                   <Trash2 aria-hidden='true' />
                 </Button>
-              </div>
+              </SettingsFormGrid>
             }
           />
         ))}
@@ -326,6 +354,7 @@ function SidebarCategoryFields(props: {
               icon: '',
               iconColor: 'auto',
               overviewIcon: '',
+              overviewUrl: '',
               displayLocation: 'sidebar',
             })
           }

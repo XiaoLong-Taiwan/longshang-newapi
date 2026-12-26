@@ -21,25 +21,13 @@ import { CustomSidebarIcon } from '@/components/custom-sidebar-icon'
 import { CardStaggerItem } from '@/components/page-transition'
 import { Button } from '@/components/ui/button'
 import { IconBadge } from '@/components/ui/icon-badge'
-import { useStatus } from '@/hooks/use-status'
-import { parseCustomSidebarGroups } from '@/lib/custom-sidebar-links'
+import type { CustomSidebarGroup } from '@/lib/custom-sidebar-links'
 
 import { PanelWrapper } from '../ui/panel-wrapper'
 
-export function CustomLinksPanel() {
+export function CustomLinksPanel(props: { groups: CustomSidebarGroup[] }) {
   const { t } = useTranslation()
-  const { status } = useStatus()
-  const groups = parseCustomSidebarGroups(status?.CustomSidebarLinks)
-    .map((group) => ({
-      ...group,
-      links: group.links.filter(
-        (link) =>
-          link.displayLocation === 'overview' || link.displayLocation === 'both'
-      ),
-    }))
-    .filter((group) => group.links.length > 0)
-
-  if (groups.length === 0) return null
+  if (!props.groups.length) return null
 
   return (
     <CardStaggerItem>
@@ -55,7 +43,7 @@ export function CustomLinksPanel() {
         contentClassName='p-0'
       >
         <div>
-          {groups.flatMap((group) =>
+          {props.groups.flatMap((group) =>
             group.links.map((link) => (
               <Button
                 key={`${group.label}-${link.label}-${link.url}`}
@@ -63,7 +51,7 @@ export function CustomLinksPanel() {
                 className='h-auto min-h-14 w-full justify-start gap-3 rounded-none border-0 px-4 py-3 text-left sm:px-5'
                 render={
                   <a
-                    href={link.url}
+                    href={link.overviewUrl || link.url}
                     target='_blank'
                     rel='noopener noreferrer'
                   />

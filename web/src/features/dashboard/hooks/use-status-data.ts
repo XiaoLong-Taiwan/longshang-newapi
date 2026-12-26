@@ -16,6 +16,8 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import { useMemo } from 'react'
+
 import { useStatus } from '@/hooks/use-status'
 import { parseCustomSidebarGroups } from '@/lib/custom-sidebar-links'
 
@@ -65,12 +67,9 @@ export function useFAQ() {
 export function useDashboardContentVisibility() {
   const { status } = useStatus()
   const hasStatus = Boolean(status)
-  const customLinks = parseCustomSidebarGroups(status?.CustomSidebarLinks).some(
-    (group) =>
-      group.links.some(
-        (link) =>
-          link.displayLocation === 'overview' || link.displayLocation === 'both'
-      )
+  const customLinkGroups = useMemo(
+    () => parseCustomSidebarGroups(status?.CustomSidebarLinks, 'overview'),
+    [status?.CustomSidebarLinks]
   )
 
   return {
@@ -78,6 +77,6 @@ export function useDashboardContentVisibility() {
     announcements: hasStatus && status?.announcements_enabled !== false,
     faq: hasStatus && status?.faq_enabled !== false,
     uptimeKuma: hasStatus && status?.uptime_kuma_enabled !== false,
-    customLinks: hasStatus && customLinks,
+    customLinkGroups,
   }
 }

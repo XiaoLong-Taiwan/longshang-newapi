@@ -1,14 +1,31 @@
 import { z } from 'zod'
 
+import { isHttpUrl } from './content-format'
+
+export const sidebarIconLabels = {
+  discord: 'Discord',
+  telegram: 'Telegram',
+  qq: 'QQ',
+  wechat: 'WeChat',
+  whatsapp: 'WhatsApp',
+  github: 'GitHub',
+}
+
+function isExternalLink(value: string): boolean {
+  return /^https?:\/\//i.test(value) && isHttpUrl(value)
+}
+
+const urlError = 'Provide a valid URL starting with http:// or https://'
 export const sidebarIconSchema = z
   .string()
   .trim()
   .refine(
     (value) =>
       value === '' ||
-      /^(discord|telegram|qq|wechat|whatsapp|github)$/.test(value) ||
-      /^https?:\/\/[^\s]+$/i.test(value) ||
-      /^\/icons\/social\/[a-z-]+\.svg$/.test(value)
+      Object.hasOwn(sidebarIconLabels, value) ||
+      isExternalLink(value) ||
+      /^\/icons\/social\/[a-z-]+\.svg$/.test(value),
+    'Select an icon or enter an image URL'
   )
 export const sidebarIconColorSchema = z.enum(['auto', 'black', 'white'])
 export const customSidebarLinkPlacementSchema = z.enum([
@@ -22,24 +39,31 @@ const iconFields = {
 }
 export const customSidebarLinkSchema = z.object({
   label: z.string().trim().min(1),
-  url: z
-    .string()
-    .trim()
-    .url()
-    .refine((value) => /^https?:\/\//i.test(value)),
+  url: z.string().trim().refine(isExternalLink, urlError),
   ...iconFields,
   overviewIcon: sidebarIconSchema.optional(),
+  overviewUrl: z
+    .string()
+    .trim()
+    .refine((value) => !value || isExternalLink(value), urlError)
+    .optional(),
   displayLocation: customSidebarLinkPlacementSchema.optional(),
 })
-export const customSidebarGroupSchema = z.object({
+const categorySchema = z.object({
   label: z.string().trim(),
   ...iconFields,
+})
+export const customSidebarGroupSchema = categorySchema.extend({
   links: z.array(customSidebarLinkSchema),
 })
 export type CustomSidebarLink = z.infer<typeof customSidebarLinkSchema>
 export type CustomSidebarGroup = z.infer<typeof customSidebarGroupSchema>
 
-export function parseCustomSidebarGroups(value: unknown): CustomSidebarGroup[] {
+/** Omit placement when editing to preserve empty categories and hidden links. */
+export function parseCustomSidebarGroups(
+  value: unknown,
+  placement?: 'sidebar' | 'overview'
+): CustomSidebarGroup[] {
   if (typeof value !== 'string' || value.trim() === '') return []
   try {
     const parsed: unknown = JSON.parse(value)
@@ -65,12 +89,18 @@ export function parseCustomSidebarGroups(value: unknown): CustomSidebarGroup[] {
       ) {
         return []
       }
-      const links = item.links.flatMap((link: unknown) => {
+      const category = categorySchema.safeParse(item)
+      if (!category.success) return []
+      const links: CustomSidebarLink[] = []
+      for (const link of item.links) {
         const result = customSidebarLinkSchema.safeParse(link)
-        return result.success ? [result.data] : []
-      })
-      const result = customSidebarGroupSchema.safeParse({ ...item, links })
-      return result.success ? [result.data] : []
+        if (!result.success) continue
+        const location = result.data.displayLocation ?? 'sidebar'
+        if (placement && location !== 'both' && location !== placement) continue
+        links.push(result.data)
+      }
+      if (placement && !links.length) return []
+      return [{ ...category.data, links }]
     })
   } catch {
     return []
@@ -86,13 +116,15 @@ export function serializeCustomSidebarGroups(
       return {
         ...parsed,
         links: parsed.links.map((link) => {
-          const { displayLocation, overviewIcon, ...legacyLink } = link
+          const { displayLocation, overviewIcon, overviewUrl, ...legacyLink } =
+            link
           return {
             ...legacyLink,
             ...(displayLocation && displayLocation !== 'sidebar'
               ? { displayLocation }
               : {}),
             ...(overviewIcon ? { overviewIcon } : {}),
+            ...(overviewUrl ? { overviewUrl } : {}),
           }
         }),
       }

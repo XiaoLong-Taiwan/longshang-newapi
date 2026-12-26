@@ -91,7 +91,13 @@ test('reorders links and categories from their handles and saves each link with 
   const community: CustomSidebarGroup = {
     label: 'Community',
     links: [
-      { label: 'Discord', url: 'https://discord.com', icon: 'discord' },
+      {
+        label: 'Discord',
+        url: 'https://discord.com',
+        icon: 'discord',
+        overviewUrl: 'https://example.com/invite',
+        displayLocation: 'both',
+      },
       { label: 'Telegram', url: 'https://t.me/community', icon: 'telegram' },
     ],
   }
@@ -292,6 +298,8 @@ test('saved categories render their names and black or white SVG icons on extern
           {
             label: 'QQ 官方群組',
             url: 'https://qm.qq.com/q/community',
+            overviewUrl: 'https://example.com/overview',
+            displayLocation: 'both',
             icon: 'qq',
             iconColor: 'black',
           },
@@ -399,6 +407,48 @@ test('custom overview icon URLs can be saved independently from the sidebar icon
               label: 'Help',
               url: 'https://example.com',
               overviewIcon: 'https://example.com/overview-icon.svg',
+            },
+          ],
+        },
+      ]),
+    })
+  )
+})
+
+test('validates an independent overview URL and keeps the primary destination intact', async () => {
+  const put = vi
+    .spyOn(api, 'put')
+    .mockResolvedValue({ data: { success: true } })
+  const link = { label: 'Help', url: 'https://example.com' }
+  const user = renderSettings([{ label: 'Support', links: [link] }])
+  await user.selectOptions(screen.getByLabelText('Display location'), 'both')
+  const override = screen.getByLabelText('Overview URL')
+  expect(override.closest('[data-settings-form-span="full"]')).toHaveClass(
+    'grid',
+    'min-w-0',
+    'sm:grid-cols-2'
+  )
+  expect(override).toHaveAccessibleDescription(
+    'Leave blank to use the main URL.'
+  )
+  await user.type(override, 'javascript:alert(1)')
+  await user.click(screen.getByRole('button', { name: 'Save changes' }))
+  await waitFor(() => expect(override).toHaveAttribute('aria-invalid', 'true'))
+  expect(put).not.toHaveBeenCalled()
+  await user.clear(override)
+  await user.type(override, 'https://example.com/guide')
+  await user.click(screen.getByRole('button', { name: 'Save changes' }))
+  await waitFor(() =>
+    expect(put).toHaveBeenCalledWith('/api/option/', {
+      key: 'CustomSidebarLinks',
+      value: serializeCustomSidebarGroups([
+        {
+          label: 'Support',
+          links: [
+            {
+              ...link,
+              displayLocation: 'both',
+              overviewUrl: 'https://example.com/guide',
             },
           ],
         },

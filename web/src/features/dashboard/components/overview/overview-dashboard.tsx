@@ -421,8 +421,9 @@ export function OverviewDashboard() {
     announcements: showAnnouncementsPanel,
     faq: showFAQPanel,
     uptimeKuma: showUptimePanel,
-    customLinks: showCustomLinksPanel,
+    customLinkGroups,
   } = useDashboardContentVisibility()
+  const showCustomLinksPanel = customLinkGroups.length > 0
   const [manualSetupGuideExpanded, setManualSetupGuideExpanded] = useState<
     boolean | null
   >(() => getSavedSetupGuideExpanded(user?.id))
@@ -808,7 +809,9 @@ export function OverviewDashboard() {
                       <FAQPanel />
                     </CardStaggerItem>
                   )}
-                  {showCustomLinksPanel && <CustomLinksPanel />}
+                  {showCustomLinksPanel && (
+                    <CustomLinksPanel groups={customLinkGroups} />
+                  )}
                 </div>
               )}
               {showRightContentPanels && (

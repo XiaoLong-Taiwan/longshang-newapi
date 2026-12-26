@@ -18,7 +18,13 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { render, screen } from '@testing-library/react'
 import { expect, it } from 'vitest'
 
+import { useDashboardContentVisibility } from '../../../hooks/use-status-data'
 import { CustomLinksPanel } from '../custom-links-panel'
+
+function DashboardLinks() {
+  const { customLinkGroups } = useDashboardContentVisibility()
+  return <CustomLinksPanel groups={customLinkGroups} />
+}
 
 it('shows overview links with their independent icons and hides sidebar-only links', () => {
   const client = new QueryClient()
@@ -33,7 +39,14 @@ it('shows overview links with their independent icons and hides sidebar-only lin
               url: 'https://discord.com',
               icon: 'github',
               overviewIcon: 'discord',
+              overviewUrl: 'https://discord.com/invite/community',
               displayLocation: 'both',
+            },
+            {
+              label: 'Status',
+              url: 'https://status.example.com',
+              overviewUrl: '   ',
+              displayLocation: 'overview',
             },
             {
               label: 'Sidebar only',
@@ -47,12 +60,17 @@ it('shows overview links with their independent icons and hides sidebar-only lin
 
   render(
     <QueryClientProvider client={client}>
-      <CustomLinksPanel />
+      <DashboardLinks />
     </QueryClientProvider>
   )
 
   const link = screen.getByRole('button', { name: 'Discord' })
-  expect(link).toHaveAttribute('href', 'https://discord.com')
+  expect(link).toHaveAttribute('href', 'https://discord.com/invite/community')
+  expect(link).toHaveAttribute('rel', 'noopener noreferrer')
+  expect(screen.getByRole('button', { name: 'Status' })).toHaveAttribute(
+    'href',
+    'https://status.example.com'
+  )
   expect(link).toHaveClass('w-full', 'justify-start')
   expect(
     screen.queryByRole('button', { name: 'Sidebar only' })
