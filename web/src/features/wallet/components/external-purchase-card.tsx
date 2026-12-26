@@ -120,17 +120,17 @@ export function ExternalPurchaseCard(props: { info: TopupInfo | null }) {
                     {formatQuota(reward.quota)} ·{' '}
                     {reward.claimed ? t('Claimed') : t('Available')}
                   </span>
+                  {!reward.claimed && (
+                    <Button
+                      variant='outline'
+                      size='sm'
+                      render={<Link to='/security' />}
+                    >
+                      {t('Bind')}
+                    </Button>
+                  )}
                 </div>
               ))}
-            </div>
-            <div className='flex justify-end'>
-              <Button
-                aria-label={t('Manage Bindings')}
-                variant='outline'
-                render={<Link to='/security' />}
-              >
-                {t('Go to binding')}
-              </Button>
             </div>
           </CardContent>
         </Card>
@@ -212,7 +212,7 @@ export function PlatformRewardGuide(props: {
                   size='sm'
                   render={<Link to='/security' />}
                 >
-                  {t('Go to binding')}
+                  {t('Bind')}
                 </Button>
               </div>
             ))}

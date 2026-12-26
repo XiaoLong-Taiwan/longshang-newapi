@@ -14,14 +14,17 @@ GNU Affero General Public License for more details.
 You should have received a copy of the GNU Affero General Public License
 along with this program. If not, see <https://www.gnu.org/licenses/>.
 */
+import { Link2 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 
 import { CustomSidebarIcon } from '@/components/custom-sidebar-icon'
 import { CardStaggerItem } from '@/components/page-transition'
 import { Button } from '@/components/ui/button'
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
+import { IconBadge } from '@/components/ui/icon-badge'
 import { useStatus } from '@/hooks/use-status'
 import { parseCustomSidebarGroups } from '@/lib/custom-sidebar-links'
+
+import { PanelWrapper } from '../ui/panel-wrapper'
 
 export function CustomLinksPanel() {
   const { t } = useTranslation()
@@ -40,17 +43,24 @@ export function CustomLinksPanel() {
 
   return (
     <CardStaggerItem>
-      <Card>
-        <CardHeader>
-          <CardTitle>{t('Custom links')}</CardTitle>
-        </CardHeader>
-        <CardContent className='grid gap-3 sm:grid-cols-2'>
+      <PanelWrapper
+        title={
+          <span className='flex items-center gap-2'>
+            <IconBadge tone='chart-4' size='sm'>
+              <Link2 />
+            </IconBadge>
+            {t('Custom links')}
+          </span>
+        }
+        contentClassName='p-0'
+      >
+        <div>
           {groups.flatMap((group) =>
             group.links.map((link) => (
               <Button
                 key={`${group.label}-${link.label}-${link.url}`}
-                variant='outline'
-                className='h-auto min-w-0 justify-start gap-3 px-3 py-3 text-left'
+                variant='ghost'
+                className='h-auto min-h-14 w-full justify-start gap-3 rounded-none border-0 px-4 py-3 text-left sm:px-5'
                 render={
                   <a
                     href={link.overviewUrl || link.url}
@@ -76,8 +86,8 @@ export function CustomLinksPanel() {
               </Button>
             ))
           )}
-        </CardContent>
-      </Card>
+        </div>
+      </PanelWrapper>
     </CardStaggerItem>
   )
 }

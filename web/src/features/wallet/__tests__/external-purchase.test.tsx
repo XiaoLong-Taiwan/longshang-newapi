@@ -78,9 +78,11 @@ it('shows platform links, fees and logos alongside cumulative binding offers', a
   expect(screen.queryByText('github')).not.toBeInTheDocument()
   expect(screen.getAllByText('Platform reward')).toHaveLength(2)
   expect(screen.getByText(/Claimed/)).toBeVisible()
-  expect(
-    screen.getByRole('button', { name: 'Manage Bindings' })
-  ).toHaveAttribute('href', '/security')
+  expect(screen.getAllByRole('button', { name: 'Bind' })).toHaveLength(1)
+  expect(screen.getByRole('button', { name: 'Bind' })).toHaveAttribute(
+    'href',
+    '/security'
+  )
   const logo = document.querySelector('img')
   expect(logo).not.toBeNull()
   if (!logo) throw new Error('Platform logo is missing')
@@ -131,12 +133,10 @@ it('shows each available platform reward in one row with its own binding action'
   expect(await screen.findByText('Discord')).toBeVisible()
   expect(screen.getByText('GitHub')).toBeVisible()
   expect(screen.queryByText('Google')).not.toBeInTheDocument()
-  expect(screen.getAllByRole('button', { name: 'Go to binding' })).toHaveLength(
-    2
-  )
+  expect(screen.getAllByRole('button', { name: 'Bind' })).toHaveLength(2)
   expect(
     screen
-      .getAllByRole('button', { name: 'Go to binding' })
+      .getAllByRole('button', { name: 'Bind' })
       .every((button) => button.getAttribute('href') === '/security')
   ).toBe(true)
   expect(

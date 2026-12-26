@@ -54,6 +54,7 @@ it('shows overview links with their independent icons and hides sidebar-only lin
 
   const link = screen.getByRole('button', { name: 'Discord' })
   expect(link).toHaveAttribute('href', 'https://discord.com/overview')
+  expect(link).toHaveClass('w-full', 'justify-start')
   expect(
     screen.queryByRole('button', { name: 'Sidebar only' })
   ).not.toBeInTheDocument()
