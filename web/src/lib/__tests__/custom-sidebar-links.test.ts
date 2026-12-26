@@ -92,7 +92,6 @@ describe('custom sidebar categories', () => {
             url: 'https://discord.com',
             icon: 'discord',
             overviewIcon: 'https://example.com/discord.svg',
-            overviewUrl: 'https://example.com/discord-overview',
             displayLocation: 'both',
           },
           {
@@ -113,7 +112,6 @@ describe('custom sidebar categories', () => {
             url: 'https://discord.com',
             icon: 'discord',
             overviewIcon: 'https://example.com/discord.svg',
-            overviewUrl: 'https://example.com/discord-overview',
             displayLocation: 'both',
           },
           {

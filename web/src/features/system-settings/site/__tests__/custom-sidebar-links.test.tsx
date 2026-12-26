@@ -373,3 +373,36 @@ test('custom SVG URLs can be saved and unsafe image schemes show a field error',
     })
   )
 })
+
+test('custom overview icon URLs can be saved independently from the sidebar icon', async () => {
+  const put = vi
+    .spyOn(api, 'put')
+    .mockResolvedValue({ data: { success: true } })
+  const user = renderSettings([
+    {
+      label: 'Support',
+      links: [{ label: 'Help', url: 'https://example.com' }],
+    },
+  ])
+  const overviewIcon = screen.getByLabelText('Overview icon link')
+  await user.type(overviewIcon, 'https://example.com/overview-icon.svg')
+  await user.click(screen.getByRole('button', { name: 'Save changes' }))
+
+  await waitFor(() =>
+    expect(put).toHaveBeenCalledWith('/api/option/', {
+      key: 'CustomSidebarLinks',
+      value: serializeCustomSidebarGroups([
+        {
+          label: 'Support',
+          links: [
+            {
+              label: 'Help',
+              url: 'https://example.com',
+              overviewIcon: 'https://example.com/overview-icon.svg',
+            },
+          ],
+        },
+      ]),
+    })
+  )
+})

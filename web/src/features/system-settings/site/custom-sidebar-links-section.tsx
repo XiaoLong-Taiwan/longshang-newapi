@@ -71,6 +71,9 @@ function SidebarIconField(
       {props.value && (
         <CustomSidebarIcon name={props.value} color={props.color} />
       )}
+      <p className='text-muted-foreground min-w-0 text-xs'>
+        {t('Choose a built-in icon or paste a custom image URL')}
+      </p>
     </div>
   )
 }
@@ -261,27 +264,11 @@ function SidebarCategoryFields(props: {
                   name={`groups.${props.index}.links.${index}.overviewIcon`}
                   render={({ field }) => (
                     <FormItem>
-                      <FormLabel>{t('Overview icon')}</FormLabel>
+                      <FormLabel>{t('Overview icon link')}</FormLabel>
                       <FormControl>
                         <SidebarIconField
                           value={field.value}
                           onChange={field.onChange}
-                        />
-                      </FormControl>
-                      <FormMessage />
-                    </FormItem>
-                  )}
-                />
-                <FormField
-                  control={props.control}
-                  name={`groups.${props.index}.links.${index}.overviewUrl`}
-                  render={({ field }) => (
-                    <FormItem>
-                      <FormLabel>{t('Overview URL')}</FormLabel>
-                      <FormControl>
-                        <Input
-                          placeholder='https://example.com/overview'
-                          {...field}
                         />
                       </FormControl>
                       <FormMessage />
@@ -339,7 +326,6 @@ function SidebarCategoryFields(props: {
               icon: '',
               iconColor: 'auto',
               overviewIcon: '',
-              overviewUrl: '',
               displayLocation: 'sidebar',
             })
           }

@@ -579,8 +579,12 @@ export function OverviewDashboard() {
     !setupGuideDismissed &&
     (manualSetupGuideExpanded ?? (setupStatusReady && !setupComplete))
   const showLeftContentPanels =
-    isAdmin || showApiInfoPanel || showAnnouncementsPanel || showFAQPanel
-  const showRightContentPanels = showUptimePanel || showCustomLinksPanel
+    isAdmin ||
+    showApiInfoPanel ||
+    showAnnouncementsPanel ||
+    showFAQPanel ||
+    showCustomLinksPanel
+  const showRightContentPanels = showUptimePanel
   const showContentPanels = showLeftContentPanels || showRightContentPanels
 
   const handleSetupGuideToggle = () => {
@@ -804,6 +808,7 @@ export function OverviewDashboard() {
                       <FAQPanel />
                     </CardStaggerItem>
                   )}
+                  {showCustomLinksPanel && <CustomLinksPanel />}
                 </div>
               )}
               {showRightContentPanels && (
@@ -813,7 +818,6 @@ export function OverviewDashboard() {
                       <UptimePanel />
                     </CardStaggerItem>
                   )}
-                  {showCustomLinksPanel && <CustomLinksPanel />}
                 </div>
               )}
             </CardStaggerContainer>
