@@ -2162,6 +2162,7 @@
     "Disclaimer: Personal use only. Do not distribute or share any credentials. This channel has prerequisites and requires prior setup; use it only if you understand the flow and risks, and comply with OpenAI's terms and policies. Credentials and configuration are for Codex CLI integration only, and are not intended for any other client, platform, or channel.": "Tuyên bố miễn trừ: Chỉ dùng cho mục đích cá nhân. Không phân phối hoặc chia sẻ bất kỳ thông tin xác thực nào. Kênh này có điều kiện tiên quyết và yêu cầu thiết lập trước; chỉ sử dụng khi bạn hiểu rõ quy trình và rủi ro, và tuân thủ điều khoản và chính sách của OpenAI. Thông tin xác thực và cấu hình chỉ dành cho tích hợp Codex CLI, không áp dụng cho các client, nền tảng hoặc kênh khác.",
     "Discord": "Discord",
     "Discord destinations cannot have a chat ID": "Đích nhận Discord không thể có ID cuộc trò chuyện",
+    "Discord embeds show labeled fields. Plain text joins details on one line with “ · ”.": "Tin nhắn nhúng Discord hiển thị các trường có nhãn. Văn bản thuần gộp chi tiết trên một dòng, phân tách bằng “ · ”.",
     "Discord ID is empty!": "ID Discord trống!",
     "Discount": "Giảm giá",
     "Discount map by recharge amount (JSON object)": "Ánh xạ giảm giá theo số tiền nạp (đối tượng JSON)",

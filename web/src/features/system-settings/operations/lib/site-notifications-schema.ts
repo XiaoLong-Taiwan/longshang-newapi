@@ -96,8 +96,13 @@ const TEMPLATE_PREVIEW_SAMPLES: Record<
 
 export function previewNotificationTemplate(
   event: NotificationEvent,
-  template: { title: string; body: string }
-): { title: string; body: string } {
+  template: { title: string; body: string },
+  plainDiscord = false
+): {
+  title: string
+  body: string
+  messages?: { offset: number; content: string }[]
+} {
   const sample = TEMPLATE_PREVIEW_SAMPLES[event]
   const render = (text: string) =>
     text.replaceAll(
@@ -107,12 +112,52 @@ export function previewNotificationTemplate(
           ? (sample.values.get(variable) ?? '')
           : placeholder
     )
-  const title = render(template.title)
-  const body = render(template.body)
-  return {
-    title: title.trim() ? title : sample.title,
-    body: body.trim() ? body : render(sample.body),
+  const customTitle = render(template.title)
+  const customBody = render(template.body)
+  const title = customTitle.trim() ? customTitle : sample.title
+  let body = customBody.trim() ? customBody : render(sample.body)
+  if (!plainDiscord) return { title, body }
+  // The Discord sender uses the embed field order for default request errors.
+  if (event === 'request_error' && !customBody.trim()) {
+    body = render(`請求: {{method}} {{route}}
+狀態碼: {{status}}
+上游狀態碼: {{upstream_status}}
+錯誤代碼: {{error_code}}
+渠道: {{channel_name}} · {{channel_id}}
+上游服務: {{upstream}}
+上游錯誤類型: {{upstream_type}}
+模型: {{model}}
+請求 ID: {{request_id}}`)
   }
+  const text = `${title}\n${body}`
+    .replaceAll(
+      /<(?:[@#:/]|[a-z]+:)|@(?:everyone|here)\b/gi,
+      breakDiscordSyntax
+    )
+    .replaceAll(/\]\s*\(|(?:https?|ftp):\/\/|www\./gi, breakDiscordSyntax)
+    .split(/[\r\n\u2028\u2029]+/)
+    .map((line) => line.trim())
+    .filter(Boolean)
+    .join(' · ')
+  const messages = []
+  // Discord counts UTF-16 units. Keep surrogate pairs in the same message.
+  for (let offset = 0; offset < text.length;) {
+    let end = Math.min(offset + 2000, text.length)
+    if (
+      end < text.length &&
+      text.charCodeAt(end) >= 0xdc00 &&
+      text.charCodeAt(end) <= 0xdfff
+    ) {
+      end--
+    }
+    messages.push({ offset, content: text.slice(offset, end) })
+    offset = end
+  }
+  return { title, body, messages }
+}
+
+function breakDiscordSyntax(match: string) {
+  return `${match[0]}\u200b${match.slice(1)}`
 }
 
 export function createSiteNotificationsSchema(t: TFunction) {

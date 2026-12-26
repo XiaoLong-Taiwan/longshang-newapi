@@ -2162,6 +2162,7 @@
     "Disclaimer: Personal use only. Do not distribute or share any credentials. This channel has prerequisites and requires prior setup; use it only if you understand the flow and risks, and comply with OpenAI's terms and policies. Credentials and configuration are for Codex CLI integration only, and are not intended for any other client, platform, or channel.": "Avertissement : usage personnel uniquement. Ne distribuez ni ne partagez aucun identifiant. Ce canal a des prerequis et necessite une configuration prealable ; utilisez-le uniquement si vous comprenez la procedure et les risques, et respectez les conditions et politiques d'OpenAI. Les identifiants et la configuration sont reserves a l'integration Codex CLI et ne sont pas destines a d'autres clients, plateformes ou canaux.",
     "Discord": "Discord",
     "Discord destinations cannot have a chat ID": "Une destination Discord ne peut pas avoir d’ID de discussion",
+    "Discord embeds show labeled fields. Plain text joins details on one line with “ · ”.": "Les messages enrichis Discord affichent des champs nommés. Le texte brut regroupe les détails sur une ligne, séparés par « · ».",
     "Discord ID is empty!": "L’ID Discord est vide !",
     "Discount": "Remise",
     "Discount map by recharge amount (JSON object)": "Mappage des réductions par montant de recharge (objet JSON)",

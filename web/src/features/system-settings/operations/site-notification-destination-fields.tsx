@@ -99,7 +99,10 @@ export function SiteNotificationDestinationFields(
     { field: 'announcements', label: t('Announcement sync') },
     { field: 'request_errors', label: t('Request errors') },
   ] as const
-  const useEmbeds = useWatch({ control: form.control, name: `${path}.use_embeds` })
+  const useEmbeds = useWatch({
+    control: form.control,
+    name: `${path}.use_embeds`,
+  })
 
   return (
     <fieldset
@@ -267,7 +270,7 @@ export function SiteNotificationDestinationFields(
                 onCheckedChange={field.onChange}
                 label={t('Display notifications as embeds')}
                 description={t(
-                  'When enabled, Discord displays notifications as rich cards with labeled fields. Turn it off to send a plain-text log with each detail on its own line.'
+                  'Discord embeds show labeled fields. Plain text joins details on one line with “ · ”.'
                 )}
                 disabled={props.locked}
               />
@@ -285,6 +288,7 @@ export function SiteNotificationDestinationFields(
       <NotificationTemplateFields
         index={props.index}
         labels={templateLabels}
+        plainDiscord={platform === 'discord' && !useEmbeds}
         locked={props.locked}
       />
     </fieldset>
@@ -294,6 +298,7 @@ export function SiteNotificationDestinationFields(
 function NotificationTemplateFields(props: {
   index: number
   labels: Record<NotificationEvent, string>
+  plainDiscord: boolean
   locked: boolean
 }) {
   const { t } = useTranslation()
@@ -356,6 +361,7 @@ function NotificationTemplateFields(props: {
                 <NotificationTemplateEditor
                   path={`${path}.${event}`}
                   event={event}
+                  plainDiscord={props.plainDiscord}
                 />
               )}
             </TabsContent>
@@ -369,6 +375,7 @@ function NotificationTemplateFields(props: {
 function NotificationTemplateEditor(props: {
   path: `destinations.${number}.templates.${NotificationEvent}`
   event: NotificationEvent
+  plainDiscord: boolean
 }) {
   const { t } = useTranslation()
   const form = useFormContext<SiteNotificationsFormValues>()
@@ -380,7 +387,11 @@ function NotificationTemplateEditor(props: {
     control: form.control,
     name: [`${props.path}.title`, `${props.path}.body`],
   })
-  const preview = previewNotificationTemplate(props.event, { title, body })
+  const preview = previewNotificationTemplate(
+    props.event,
+    { title, body },
+    props.plainDiscord
+  )
 
   function insertVariable(token: string): void {
     const target = lastFocused.current
@@ -499,8 +510,18 @@ function NotificationTemplateEditor(props: {
         >
           {t('Live sample preview')}
         </h4>
-        <p className='font-semibold whitespace-pre-wrap'>{preview.title}</p>
-        <p className='whitespace-pre-wrap'>{preview.body}</p>
+        {preview.messages ? (
+          preview.messages.map(({ offset, content }) => (
+            <p key={offset} className='wrap-anywhere whitespace-pre-wrap'>
+              {content}
+            </p>
+          ))
+        ) : (
+          <>
+            <p className='font-semibold whitespace-pre-wrap'>{preview.title}</p>
+            <p className='whitespace-pre-wrap'>{preview.body}</p>
+          </>
+        )}
       </section>
     </div>
   )

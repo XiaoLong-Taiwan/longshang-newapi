@@ -576,3 +576,53 @@ test('at 30 saved destinations the add action is disabled', async () => {
     ).closest('button')
   ).toBeDisabled()
 }, 180000)
+
+test('plain Discord preview uses the delivery field order and switches back to the separate embed body', async () => {
+  vi.spyOn(api, 'get').mockResolvedValue(
+    destinationsResponse([{ ...discord, use_embeds: false }])
+  )
+  const user = renderSettings()
+  await user.click(
+    await screen.findByRole('button', { name: 'Notification templates' })
+  )
+  await user.click(screen.getByRole('tab', { name: 'Request errors' }))
+  const preview = within(
+    screen.getByRole('region', { name: 'Live sample preview' })
+  )
+  expect(
+    preview.getByText(
+      /^API 請求錯誤 · 請求: POST \/v1\/chat\/completions · 狀態碼: 502 · 上游狀態碼: 503/
+    )
+  ).toHaveTextContent('請求 ID: example-request-id')
+  await user.click(
+    screen.getByRole('switch', { name: 'Display notifications as embeds' })
+  )
+  expect(preview.getByText('API 請求錯誤')).toBeVisible()
+  expect(preview.getByText(/上游狀態碼：503/)).toBeVisible()
+})
+
+test('a long custom Discord message folds newlines and preserves emoji at the 2000-unit boundary', async () => {
+  vi.spyOn(api, 'get').mockResolvedValue(
+    destinationsResponse([
+      {
+        ...discord,
+        use_embeds: false,
+        templates: {
+          announcement: {
+            title: 'A',
+            body: `${'x'.repeat(1995)}🎉\n\n hello\u2028  world`,
+          },
+        },
+      },
+    ])
+  )
+  const user = renderSettings()
+  await user.click(
+    await screen.findByRole('button', { name: 'Notification templates' })
+  )
+  const preview = within(
+    screen.getByRole('region', { name: 'Live sample preview' })
+  )
+  expect(preview.getByText(`A · ${'x'.repeat(1995)}`)).toBeVisible()
+  expect(preview.getByText('🎉 · hello · world')).toBeVisible()
+})
