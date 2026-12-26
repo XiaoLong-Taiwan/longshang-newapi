@@ -22,12 +22,12 @@ import { describe, expect, test, vi } from 'vitest'
 import { api } from '@/lib/api'
 
 import { PAYMENT_TYPES } from '../constants'
-import { requestPaymentAmount, usePayment } from './use-payment'
+import { requestPaymentQuote, usePayment } from './use-payment'
 
 describe('payment amount routing', () => {
   test('uses the dedicated Waffo amount calculator', async () => {
     const calls: string[] = []
-    const amount = await requestPaymentAmount(120, PAYMENT_TYPES.WAFFO, {
+    const { amount } = await requestPaymentQuote(120, PAYMENT_TYPES.WAFFO, {
       regular: async () => {
         calls.push('regular')
         return { success: true, data: '1' }
@@ -101,4 +101,38 @@ test('clears the preview without requesting a quote below all channel minimums',
   })
   expect(result.current.amount).toBe(0)
   expect(post).toHaveBeenCalledTimes(1)
+})
+
+test('uses the returned USD quote only for its PayPal confirmation and clears the exchange rate for other methods', async () => {
+  const conversion = {
+    cny_amount: '70.123',
+    usd_cny: '7.0123',
+    source: 'frankfurter',
+    published: '2026-01-12',
+  }
+  const post = vi
+    .spyOn(api, 'post')
+    .mockResolvedValueOnce({
+      data: { message: 'success', data: '10.00', conversion },
+    })
+    .mockResolvedValueOnce({ data: { message: 'success', data: {} } })
+    .mockResolvedValueOnce({ data: { message: 'success', data: '15.00' } })
+  const { result } = renderHook(usePayment)
+  await act(async () => {
+    await result.current.calculatePaymentAmount(10, PAYMENT_TYPES.PAYPAL, true)
+  })
+  expect(result.current.conversion).toEqual(conversion)
+  await act(async () => {
+    await result.current.processPayment(10, PAYMENT_TYPES.PAYPAL)
+  })
+  expect(post).toHaveBeenNthCalledWith(
+    2,
+    '/api/user/paypal/pay',
+    { amount: 10, payment_method: 'paypal', quoted_amount: '10.00' },
+    expect.anything()
+  )
+  await act(async () => {
+    await result.current.calculatePaymentAmount(15, PAYMENT_TYPES.STRIPE, true)
+  })
+  expect(result.current.conversion).toBeUndefined()
 })

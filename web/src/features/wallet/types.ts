@@ -34,16 +34,35 @@ export interface ApiResponse<T = unknown> {
  */
 export type TopupInfoResponse = ApiResponse<TopupInfo>
 export type RedemptionResponse = ApiResponse<number>
-export type AmountResponse = ApiResponse<string>
+export interface PayPalConversion {
+  cny_amount: string
+  usd_cny: string
+  source: 'frankfurter' | 'configured' | 'default'
+  published?: string
+}
+export type AmountResponse = ApiResponse<string> & {
+  conversion?: PayPalConversion
+}
+export type TrackCheckout = (
+  tradeNo: string,
+  kind?: 'topup' | 'subscription'
+) => void
 export type PaymentResponse = ApiResponse<Record<string, unknown>> & {
   url?: string
+  order_id?: string
 }
-export type StripePaymentResponse = ApiResponse<{ pay_link: string }>
+export type StripePaymentResponse = ApiResponse<{
+  pay_link: string
+  order_id?: string
+}>
 export type AffiliateCodeResponse = ApiResponse<string>
 export type AffiliateTransferResponse = ApiResponse
-export type CreemPaymentResponse = ApiResponse<{ checkout_url: string }>
+export type CreemPaymentResponse = ApiResponse<{
+  checkout_url: string
+  order_id?: string
+}>
 export type WaffoPaymentResponse = ApiResponse<
-  { payment_url?: string } | string
+  { payment_url?: string; order_id?: string } | string
 >
 export type WaffoPancakePaymentResponse = ApiResponse<
   | {
@@ -203,6 +222,7 @@ export interface PaymentRequest {
   /** Payment method identifier */
   payment_method: string
   payment_provider?: string
+  quoted_amount?: string
 }
 
 /**

@@ -65,7 +65,7 @@ import { requireServerSuccess } from '@/lib/server-error-message'
 import { cn } from '@/lib/utils'
 import { useAuthStore } from '@/stores/auth-store'
 
-import type { PaymentMethod, TopupInfo } from '../types'
+import type { PaymentMethod, TopupInfo, TrackCheckout } from '../types'
 
 const emptyPlans: PlanRecord[] = []
 const emptySubscriptions: UserSubscriptionRecord[] = []
@@ -75,6 +75,7 @@ interface SubscriptionPlansCardProps {
   onAvailabilityChange?: (available: boolean) => void
   userQuota?: number
   onPurchaseSuccess?: () => void | Promise<void>
+  trackCheckout?: TrackCheckout
 }
 
 function getEpayMethods(payMethods: PaymentMethod[] = []): PaymentMethod[] {
@@ -112,6 +113,7 @@ export function SubscriptionPlansCard({
   onAvailabilityChange,
   userQuota,
   onPurchaseSuccess,
+  trackCheckout,
 }: SubscriptionPlansCardProps) {
   const { t } = useTranslation()
 
@@ -666,6 +668,9 @@ export function SubscriptionPlansCard({
         epayMethods={epayMethods}
         userQuota={userQuota}
         onPurchaseSuccess={onPurchaseSuccess}
+        onCheckoutStarted={(tradeNo) =>
+          trackCheckout?.(tradeNo, 'subscription')
+        }
         purchaseLimit={
           selectedPlan?.plan?.max_purchase_per_user
             ? Number(selectedPlan.plan.max_purchase_per_user)

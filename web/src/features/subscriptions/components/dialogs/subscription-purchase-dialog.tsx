@@ -17,7 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { Crown, CalendarClock, Package } from 'lucide-react'
-import { useState, useEffect } from 'react'
+import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
@@ -27,6 +27,7 @@ import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Combobox } from '@/components/ui/combobox'
 import { Separator } from '@/components/ui/separator'
+import { submitPaymentForm } from '@/features/wallet/lib/payment'
 import { useSystemConfig } from '@/hooks/use-system-config'
 import { formatQuota } from '@/lib/format'
 import { handleServerError } from '@/lib/handle-server-error'
@@ -60,21 +61,23 @@ interface Props {
   purchaseCount?: number
   userQuota?: number
   onPurchaseSuccess?: () => void | Promise<void>
+  onCheckoutStarted?: (tradeNo: string) => void
 }
 
 export function SubscriptionPurchaseDialog(props: Props) {
+  if (!props.open || !props.plan) return null
+  return <PurchaseDialogContent key={props.plan.plan.id} {...props} />
+}
+
+function PurchaseDialogContent(props: Props) {
   const { t } = useTranslation()
   const { currency } = useSystemConfig()
   const [paying, setPaying] = useState(false)
-  const [selectedEpayMethod, setSelectedEpayMethod] = useState('')
-
-  useEffect(() => {
-    if (props.open && props.epayMethods && props.epayMethods.length > 0) {
-      setSelectedEpayMethod(props.epayMethods[0].type)
-    } else if (!props.open) {
-      setSelectedEpayMethod('')
-    }
-  }, [props.open, props.epayMethods])
+  const [epayMethod, setSelectedEpayMethod] = useState('')
+  const selectedEpayMethod =
+    props.epayMethods?.find((method) => method.type === epayMethod)?.type ??
+    props.epayMethods?.[0]?.type ??
+    ''
 
   const plan = props.plan?.plan
   if (!plan) return null
@@ -108,6 +111,7 @@ export function SubscriptionPurchaseDialog(props: Props) {
     try {
       const res = await paySubscriptionStripe({ plan_id: plan.id })
       if (res.message === 'success' && res.data?.pay_link) {
+        if (res.data.order_id) props.onCheckoutStarted?.(res.data.order_id)
         window.open(res.data.pay_link, '_blank')
         toast.success(t('Payment page opened'))
         props.onOpenChange(false)
@@ -126,6 +130,7 @@ export function SubscriptionPurchaseDialog(props: Props) {
     try {
       const res = await paySubscriptionCreem({ plan_id: plan.id })
       if (res.message === 'success' && res.data?.checkout_url) {
+        if (res.data.order_id) props.onCheckoutStarted?.(res.data.order_id)
         window.open(res.data.checkout_url, '_blank')
         toast.success(t('Payment page opened'))
         props.onOpenChange(false)
@@ -147,6 +152,7 @@ export function SubscriptionPurchaseDialog(props: Props) {
       const res = await paySubscriptionWaffoPancake({ plan_id: plan.id })
       if (res.message === 'success' && res.data?.checkout_url) {
         toast.success(t('Redirecting to payment page...'))
+        if (res.data.order_id) props.onCheckoutStarted?.(res.data.order_id)
         window.location.href = res.data.checkout_url
       } else {
         handleServerError(res, t('Payment request failed'))
@@ -157,10 +163,6 @@ export function SubscriptionPurchaseDialog(props: Props) {
       setPaying(false)
     }
   }
-
-  const isSafari =
-    typeof navigator !== 'undefined' &&
-    /^((?!chrome|android).)*safari/i.test(navigator.userAgent)
 
   const handlePayEpay = async () => {
     if (!selectedEpayMethod) {
@@ -174,22 +176,8 @@ export function SubscriptionPurchaseDialog(props: Props) {
         payment_method: selectedEpayMethod,
       })
       if (res.message === 'success' && res.url) {
-        const form = document.createElement('form')
-        form.action = res.url
-        form.method = 'POST'
-        if (!isSafari) {
-          form.target = '_blank'
-        }
-        Object.entries(res.data || {}).forEach(([key, value]) => {
-          const input = document.createElement('input')
-          input.type = 'hidden'
-          input.name = key
-          input.value = String(value)
-          form.appendChild(input)
-        })
-        document.body.appendChild(form)
-        form.submit()
-        document.body.removeChild(form)
+        if (res.order_id) props.onCheckoutStarted?.(res.order_id)
+        submitPaymentForm(res.url, res.data ?? {})
         toast.success(t('Payment initiated'))
         props.onOpenChange(false)
       } else {

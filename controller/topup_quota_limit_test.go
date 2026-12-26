@@ -35,7 +35,7 @@ func TestPayPalPricingCurrencyPreservesWalletUnits(t *testing.T) {
 	common.QuotaPerUnit = 500000
 	operation_setting.GetPaymentSetting().AmountDiscount = map[int]float64{}
 	require.NoError(t, common.UpdateTopupGroupRatioByJSONString("{}"))
-	paypalFXCache.date, paypalFXCache.rate = time.Now().UTC().Format("2006-01-02"), decimal.RequireFromString("7.0123")
+	paypalFXCache.date, paypalFXCache.rate = time.Now().UTC().Format("2006-01-02"), paypalRate{Value: decimal.RequireFromString("7.0123"), Source: "frankfurter", Published: "2026-01-12"}
 	t.Cleanup(func() {
 		operation_setting.GetGeneralSetting().QuotaDisplayType = previousDisplay
 		operation_setting.GetPaymentSetting().AmountDiscount = previousDiscount
@@ -57,8 +57,17 @@ func TestPayPalPricingCurrencyPreservesWalletUnits(t *testing.T) {
 				}
 				quantity, err := parseTopUpQuantity(amount)
 				require.NoError(t, err)
-				money := quantity.paypalMoney(context.Background(), "default", operation_setting.PayPalSetting{UnitPrice: price, PriceCurrency: currency})
+				money, conversion := quantity.paypalMoney(context.Background(), "default", operation_setting.PayPalSetting{UnitPrice: price, PriceCurrency: currency})
 				assert.Equal(t, "100.00", money.StringFixed(2), currency)
+				if currency == "CNY" {
+					require.NotNil(t, conversion)
+					assert.Equal(t, "701.23", conversion.CNYAmount)
+					assert.Equal(t, "7.0123", conversion.Value.String())
+					assert.Equal(t, "frankfurter", conversion.Source)
+					assert.Equal(t, "2026-01-12", conversion.Published)
+				} else {
+					assert.Nil(t, conversion)
+				}
 			}
 		})
 	}
@@ -67,7 +76,10 @@ func TestPayPalPricingCurrencyPreservesWalletUnits(t *testing.T) {
 	require.NoError(t, common.UpdateTopupGroupRatioByJSONString(`{"vip":1.2}`))
 	quantity, err := parseTopUpQuantity(100)
 	require.NoError(t, err)
-	assert.Equal(t, "108.00", quantity.paypalMoney(context.Background(), "vip", operation_setting.PayPalSetting{UnitPrice: 7.0123, PriceCurrency: "CNY"}).StringFixed(2))
+	money, conversion := quantity.paypalMoney(context.Background(), "vip", operation_setting.PayPalSetting{UnitPrice: 7.0123, PriceCurrency: "CNY"})
+	assert.Equal(t, "108.00", money.StringFixed(2))
+	require.NotNil(t, conversion)
+	assert.Equal(t, "757.3284", conversion.CNYAmount)
 }
 
 func TestPayPalReferenceRateValidationAndFallback(t *testing.T) {
@@ -105,14 +117,25 @@ func TestPayPalReferenceRateValidationAndFallback(t *testing.T) {
 			rate, err := getPayPalUSDToCNY(context.Background())
 			if test.valid {
 				require.NoError(t, err)
-				assert.Equal(t, "7.0123", rate.String())
-				_, err = getPayPalUSDToCNY(context.Background())
+				assert.Equal(t, "7.0123", rate.Value.String())
+				assert.Equal(t, "frankfurter", rate.Source)
+				assert.NotEmpty(t, rate.Published)
+				assert.Contains(t, test.body, rate.Published)
+				cached, err := getPayPalUSDToCNY(context.Background())
 				require.NoError(t, err)
+				assert.Equal(t, rate, cached)
 				assert.Equal(t, 1, calls)
 			} else {
 				require.Error(t, err)
 				operation_setting.USDExchangeRate = 7.5
-				assert.Equal(t, "7.5", getPayPalExchangeRate(context.Background()).String())
+				fallback := getPayPalExchangeRate(context.Background())
+				assert.Equal(t, "7.5", fallback.Value.String())
+				assert.Equal(t, "configured", fallback.Source)
+				assert.Empty(t, fallback.Published)
+				operation_setting.USDExchangeRate = 0
+				backup := getPayPalExchangeRate(context.Background())
+				assert.Equal(t, "default", backup.Source)
+				assert.Equal(t, "7.3", backup.Value.String())
 			}
 		})
 	}
@@ -858,9 +881,25 @@ func TestPayPalAndNamedEpayPreserveTokenCredits(t *testing.T) {
 		handler(c)
 		return rec.Body.String()
 	}
-	require.Contains(t, send(RequestPayPalAmount), `"data":"1.50"`)
-	require.Contains(t, send(RequestPayPalPay), `"pay_link"`)
-	require.Contains(t, send(RequestEpay), `"money":"1.50"`)
+	require.JSONEq(t, `{"message":"success","data":"1.50"}`, send(RequestPayPalAmount))
+	previousDate, previousRate := paypalFXCache.date, paypalFXCache.rate
+	t.Cleanup(func() { paypalFXCache.date, paypalFXCache.rate = previousDate, previousRate })
+	paypalFXCache.date = time.Now().UTC().Format("2006-01-02")
+	paypalFXCache.rate = paypalRate{Value: decimal.NewFromInt(7), Source: "frankfurter", Published: "2026-01-12"}
+	settings.PayPal.UnitPrice, settings.PayPal.PriceCurrency = 7, "CNY"
+	require.JSONEq(t, `{"message":"success","data":"1.50","conversion":{"cny_amount":"10.5","usd_cny":"7","source":"frankfurter","published":"2026-01-12"}}`, send(RequestPayPalAmount))
+	rec := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(rec)
+	c.Set("id", user.Id)
+	c.Request = httptest.NewRequest(http.MethodPost, "/", strings.NewReader(`{"amount":750000,"quoted_amount":"1.51"}`))
+	RequestPayPalPay(c)
+	assert.Contains(t, rec.Body.String(), "The payment amount has changed")
+	checkout := send(RequestPayPalPay)
+	require.Contains(t, checkout, `"pay_link"`)
+	require.Contains(t, checkout, paypalTradeNo("EXACTPAYPAL", true))
+	epay := send(RequestEpay)
+	require.Contains(t, epay, `"money":"1.50"`)
+	require.Contains(t, epay, `"order_id":"USR`)
 	var orders []model.TopUp
 	require.NoError(t, db.Order("id").Find(&orders).Error)
 	require.Len(t, orders, 2)
@@ -871,6 +910,9 @@ func TestPayPalAndNamedEpayPreserveTokenCredits(t *testing.T) {
 		assert.Equal(t, 1.5, *order.FractionalUnits)
 	}
 	require.Equal(t, "epay:backup:alipay", orders[1].PaymentMethod)
+	history := topUpHistory([]*model.TopUp{&orders[0], &orders[1]})
+	assert.Equal(t, "USD", history[0].PaymentCurrency)
+	assert.Empty(t, history[1].PaymentCurrency)
 	params := map[string]string{"out_trade_no": orders[1].TradeNo, "money": "1.50", "type": "alipay", "pid": "backup-id"}
 	require.NotNil(t, epayCallbackClient("backup", params, false))
 	assert.Nil(t, epayCallbackClient("other", params, false))
@@ -887,4 +929,30 @@ func TestPayPalAndNamedEpayPreserveTokenCredits(t *testing.T) {
 	}
 	require.NoError(t, db.First(&user, user.Id).Error)
 	assert.Equal(t, 1500007, user.Quota)
+}
+
+func TestCheckoutStatusIsScopedToOwnerAndOrderType(t *testing.T) {
+	db := setupModelListControllerTestDB(t)
+	require.NoError(t, db.AutoMigrate(&model.TopUp{}, &model.SubscriptionOrder{}))
+	require.NoError(t, db.Create(&model.TopUp{UserId: 10, TradeNo: "local-order", Status: common.TopUpStatusPending, CreateTime: common.GetTimestamp()}).Error)
+	require.NoError(t, db.Create(&model.TopUp{UserId: 10, TradeNo: "old-order", Status: common.TopUpStatusSuccess, CreateTime: common.GetTimestamp() - 24*60*60 - 1}).Error)
+	require.NoError(t, db.Create(&model.SubscriptionOrder{UserId: 11, TradeNo: "local-order", Status: common.TopUpStatusSuccess, CreateTime: common.GetTimestamp(), ProviderPayload: "private"}).Error)
+	request := func(userID int, kind, tradeNo string) string {
+		rec := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(rec)
+		c.Set("id", userID)
+		c.Request = httptest.NewRequest(http.MethodGet, "/api/user/topup/status?kind="+kind+"&trade_no="+tradeNo, nil)
+		GetCheckoutStatus(c)
+		assert.Equal(t, "no-store", rec.Header().Get("Cache-Control"))
+		return rec.Body.String()
+	}
+	assert.JSONEq(t, `{"success":true,"message":"","data":{"status":"pending"}}`, request(10, "topup", "local-order"))
+	assert.JSONEq(t, `{"success":true,"message":"","data":{"status":"success"}}`, request(11, "subscription", "local-order"))
+	missing := request(10, "topup", "not-found")
+	assert.Contains(t, missing, `"success":false`)
+	assert.JSONEq(t, missing, request(10, "topup", "old-order"))
+	assert.JSONEq(t, missing, request(11, "topup", "local-order"))
+	assert.JSONEq(t, missing, request(10, "subscription", "local-order"))
+	assert.Contains(t, request(10, "other", "local-order"), `"success":false`)
+	assert.Contains(t, request(0, "topup", "local-order"), `"success":false`)
 }

@@ -55,10 +55,21 @@ var paypalHTTPClient = &http.Client{
 
 const paypalFXEndpoint = "https://api.frankfurter.dev/v1/latest?base=USD&symbols=CNY"
 
+type paypalRate struct {
+	Value     decimal.Decimal `json:"usd_cny"`
+	Source    string          `json:"source"`
+	Published string          `json:"published,omitempty"`
+}
+
+type paypalConversion struct {
+	paypalRate
+	CNYAmount string `json:"cny_amount"`
+}
+
 var paypalFXCache struct {
 	sync.Mutex
 	date string
-	rate decimal.Decimal
+	rate paypalRate
 }
 
 var paypalTokenCache struct {
@@ -70,10 +81,10 @@ var paypalTokenCache struct {
 	sandbox      bool
 }
 
-func getPayPalUSDToCNY(ctx context.Context) (decimal.Decimal, error) {
+func getPayPalUSDToCNY(ctx context.Context) (paypalRate, error) {
 	today := time.Now().UTC().Format("2006-01-02")
 	paypalFXCache.Lock()
-	if paypalFXCache.date == today && paypalFXCache.rate.IsPositive() {
+	if paypalFXCache.date == today && paypalFXCache.rate.Value.IsPositive() {
 		rate := paypalFXCache.rate
 		paypalFXCache.Unlock()
 		return rate, nil
@@ -83,15 +94,15 @@ func getPayPalUSDToCNY(ctx context.Context) (decimal.Decimal, error) {
 	defer cancel()
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, paypalFXEndpoint, nil)
 	if err != nil {
-		return decimal.Zero, err
+		return paypalRate{}, err
 	}
 	response, err := paypalHTTPClient.Do(request)
 	if err != nil {
-		return decimal.Zero, err
+		return paypalRate{}, err
 	}
 	defer response.Body.Close()
 	if response.StatusCode != http.StatusOK {
-		return decimal.Zero, errors.New("PayPal exchange-rate request failed")
+		return paypalRate{}, errors.New("PayPal exchange-rate request failed")
 	}
 	var payload struct {
 		Base  string                     `json:"base"`
@@ -99,29 +110,32 @@ func getPayPalUSDToCNY(ctx context.Context) (decimal.Decimal, error) {
 		Rates map[string]decimal.Decimal `json:"rates"`
 	}
 	if err := common.DecodeJson(io.LimitReader(response.Body, 1<<20), &payload); err != nil {
-		return decimal.Zero, err
+		return paypalRate{}, err
 	}
 	rate, ok := payload.Rates["CNY"]
 	published, dateErr := time.Parse("2006-01-02", payload.Date)
 	todayDate, _ := time.Parse("2006-01-02", today)
 	if !ok || !rate.IsPositive() || rate.GreaterThan(decimal.NewFromInt(1000)) || payload.Base != "USD" || dateErr != nil || published.After(todayDate) || todayDate.Sub(published) > 7*24*time.Hour {
-		return decimal.Zero, errors.New("invalid PayPal exchange rate")
+		return paypalRate{}, errors.New("invalid PayPal exchange rate")
 	}
-	paypalFXCache.date, paypalFXCache.rate = today, rate
-	return rate, nil
+	paypalFXCache.date = today
+	paypalFXCache.rate = paypalRate{Value: rate, Source: "frankfurter", Published: payload.Date}
+	return paypalFXCache.rate, nil
 }
 
-func getPayPalExchangeRate(ctx context.Context) decimal.Decimal {
+func getPayPalExchangeRate(ctx context.Context) paypalRate {
 	rate, err := getPayPalUSDToCNY(ctx)
 	if err == nil {
 		return rate
 	}
 	fallback := operation_setting.USDExchangeRate
+	source := "configured"
 	if fallback <= 0 || fallback > 1000 || math.IsNaN(fallback) || math.IsInf(fallback, 0) {
 		fallback = 7.3
+		source = "default"
 	}
 	common.SysError(common.LogText("PayPal daily exchange rate unavailable, using configured fallback"))
-	return decimal.NewFromFloat(fallback)
+	return paypalRate{Value: decimal.NewFromFloat(fallback), Source: source}
 }
 
 func isPayPalTopUpEnabled() bool {
@@ -208,55 +222,76 @@ func paypalAPIRequest(ctx context.Context, settings operation_setting.PayPalSett
 	return common.DecodeJson(io.LimitReader(response.Body, 2<<20), target)
 }
 
-func (q topUpQuantity) paypalMoney(ctx context.Context, group string, settings operation_setting.PayPalSetting) decimal.Decimal {
+func (q topUpQuantity) paypalMoney(ctx context.Context, group string, settings operation_setting.PayPalSetting) (decimal.Decimal, *paypalConversion) {
 	_, total := q.paymentTerms(settings.UnitPrice, group)
-	if settings.PriceCurrency == "CNY" {
-		total = total.Div(getPayPalExchangeRate(ctx))
+	if settings.PriceCurrency != "CNY" {
+		return total.Round(2), nil
 	}
-	return total.Round(2)
+	rate := getPayPalExchangeRate(ctx)
+	return total.Div(rate.Value).Round(2), &paypalConversion{paypalRate: rate, CNYAmount: total.String()}
 }
 
-func paypalQuote(c *gin.Context, settings operation_setting.PayPalSetting) (topUpQuantity, decimal.Decimal, bool) {
+type paypalCheckoutQuote struct {
+	Quantity   topUpQuantity
+	Money      decimal.Decimal
+	Conversion *paypalConversion
+}
+
+func paypalQuote(c *gin.Context, settings operation_setting.PayPalSetting) *paypalCheckoutQuote {
 	if !isPayPalTopUpEnabled() {
 		paymentError(c, common.NewMessage("Payment information has not been configured by administrator"))
-		return topUpQuantity{}, decimal.Zero, false
+		return nil
 	}
-	var request AmountRequest
+	var request struct {
+		AmountRequest
+		QuotedAmount string `json:"quoted_amount"`
+	}
 	if c.ShouldBindJSON(&request) != nil {
 		paymentError(c, common.NewMessage("Invalid top-up amount"))
-		return topUpQuantity{}, decimal.Zero, false
+		return nil
 	}
 	userID := c.GetInt("id")
 	quantity, ok := checkedTopUpQuantity(c, userID, request.Amount, minimumTopUp(settings.MinTopUp))
 	if !ok {
-		return topUpQuantity{}, decimal.Zero, false
+		return nil
 	}
 	group, err := model.GetUserGroup(userID, true)
 	if err != nil {
 		paymentError(c, common.NewMessage("Failed to get the user group"))
-		return topUpQuantity{}, decimal.Zero, false
+		return nil
 	}
-	money := quantity.paypalMoney(c.Request.Context(), group, settings)
+	money, conversion := quantity.paypalMoney(c.Request.Context(), group, settings)
 	if checkoutMoney(money) <= 0 {
 		paymentError(c, common.NewMessage("Invalid top-up amount"))
-		return topUpQuantity{}, decimal.Zero, false
+		return nil
 	}
-	return quantity, money, true
+	// The client may pin its displayed total but can never choose a charge.
+	if request.QuotedAmount != "" && request.QuotedAmount != money.StringFixed(2) {
+		paymentError(c, common.NewMessage("The payment amount has changed. Please review the new quote."))
+		return nil
+	}
+	return &paypalCheckoutQuote{Quantity: quantity, Money: money, Conversion: conversion}
 }
 
 func RequestPayPalAmount(c *gin.Context) {
-	_, money, ok := paypalQuote(c, operation_setting.GetPayPalSetting())
-	if ok {
-		c.JSON(http.StatusOK, gin.H{"message": "success", "data": money.StringFixed(2)})
+	quote := paypalQuote(c, operation_setting.GetPayPalSetting())
+	if quote == nil {
+		return
 	}
+	response := gin.H{"message": "success", "data": quote.Money.StringFixed(2)}
+	if quote.Conversion != nil {
+		response["conversion"] = quote.Conversion
+	}
+	c.JSON(http.StatusOK, response)
 }
 
 func RequestPayPalPay(c *gin.Context) {
 	settings := operation_setting.GetPayPalSetting()
-	quantity, money, ok := paypalQuote(c, settings)
-	if !ok {
+	quote := paypalQuote(c, settings)
+	if quote == nil {
 		return
 	}
+	quantity, money := quote.Quantity, quote.Money
 	prefix := "PPL"
 	if settings.Sandbox {
 		prefix = "PPS"
@@ -298,7 +333,7 @@ func RequestPayPalPay(c *gin.Context) {
 		if err != nil || parsed.Scheme != "https" || parsed.Host != host || parsed.User != nil {
 			continue
 		}
-		c.JSON(http.StatusOK, gin.H{"message": "success", "data": gin.H{"pay_link": link.Href}})
+		c.JSON(http.StatusOK, gin.H{"message": "success", "data": gin.H{"pay_link": link.Href, "order_id": topUp.TradeNo}})
 		return
 	}
 	paymentError(c, common.NewMessage("Failed to start payment"))
@@ -428,6 +463,9 @@ func PayPalWebhook(c *gin.Context) {
 	default:
 		c.Status(http.StatusOK)
 		return
+	}
+	if orderID != "" && len(orderID) <= 64 {
+		c.Set("payment_webhook_trade_no", paypalTradeNo(orderID, settings.Sandbox))
 	}
 	if err := completePayPalOrder(c.Request.Context(), settings, orderID, c.ClientIP()); err != nil {
 		c.Status(http.StatusServiceUnavailable)

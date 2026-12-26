@@ -42,6 +42,7 @@ import {
   submitPaymentForm,
 } from '../lib'
 import type {
+  TrackCheckout,
   AmountRequest,
   AmountResponse,
   PaymentResponse,
@@ -70,11 +71,11 @@ const defaultPaymentAmountCalculators: PaymentAmountCalculators = {
   waffoPancake: calculateWaffoPancakeAmount,
 }
 
-export async function requestPaymentAmount(
+export async function requestPaymentQuote(
   topupAmount: number,
   paymentType: string,
   calculators: PaymentAmountCalculators = defaultPaymentAmountCalculators
-): Promise<number> {
+) {
   let calculator = calculators.regular
   if (paymentType === PAYMENT_TYPES.PAYPAL) {
     calculator = calculators.paypal ?? calculatePayPalAmount
@@ -91,11 +92,17 @@ export async function requestPaymentAmount(
   if (!isApiSuccess(response) || !Number.isFinite(amount) || amount <= 0) {
     throw createServerError(response, i18next.t('Payment request failed'))
   }
-  return amount
+  return {
+    amount,
+    conversion:
+      paymentType === PAYMENT_TYPES.PAYPAL ? response.conversion : undefined,
+    quotedUSD: paymentType === PAYMENT_TYPES.PAYPAL ? response.data : undefined,
+  }
 }
 
-export function usePayment() {
-  const [amount, setAmount] = useState<number>(0)
+export function usePayment(track?: TrackCheckout) {
+  const [quote, setQuote] =
+    useState<Awaited<ReturnType<typeof requestPaymentQuote>>>()
   const [calculating, setCalculating] = useState(false)
   const [processing, setProcessing] = useState(false)
 
@@ -108,20 +115,19 @@ export function usePayment() {
       confirm = false
     ) => {
       const id = ++latestQuote.current
+      setQuote(undefined)
       if (!paymentType || topupAmount <= 0) {
-        setAmount(0)
         setCalculating(false)
         return 0
       }
       setCalculating(true)
       try {
-        const quote = await requestPaymentAmount(topupAmount, paymentType)
+        const result = await requestPaymentQuote(topupAmount, paymentType)
         if (id !== latestQuote.current) return 0
-        setAmount(quote)
-        return quote
+        setQuote(result)
+        return result.amount
       } catch (error) {
         if (id === latestQuote.current) {
-          setAmount(0)
           if (confirm) {
             handleServerError(error, i18next.t('Payment request failed'))
           }
@@ -134,6 +140,7 @@ export function usePayment() {
     []
   )
 
+  const quotedUSD = quote?.quotedUSD
   // Process payment
   const processPayment = useCallback(
     async (topupAmount: number, paymentType: string) => {
@@ -148,6 +155,7 @@ export function usePayment() {
           response = await requestPayPalPayment({
             amount,
             payment_method: PAYMENT_TYPES.PAYPAL,
+            quoted_amount: quotedUSD,
           })
         } else {
           response = isStripe
@@ -171,6 +179,9 @@ export function usePayment() {
           (isStripe || paymentType === PAYMENT_TYPES.PAYPAL) &&
           response.data?.pay_link
         ) {
+          if (typeof response.data.order_id === 'string') {
+            track?.(response.data.order_id)
+          }
           if (paymentType === PAYMENT_TYPES.PAYPAL) {
             window.location.assign(response.data.pay_link as string)
           } else {
@@ -186,8 +197,9 @@ export function usePayment() {
           paymentType !== PAYMENT_TYPES.PAYPAL &&
           response.data
         ) {
-          const url = (response as unknown as { url?: string }).url
+          const { url, order_id } = response as PaymentResponse
           if (url) {
+            if (order_id) track?.(order_id)
             submitPaymentForm(url, response.data)
             toast.success(i18next.t('Redirecting to payment page...'))
             return true
@@ -202,15 +214,15 @@ export function usePayment() {
         setProcessing(false)
       }
     },
-    []
+    [track, quotedUSD]
   )
 
   return {
-    amount,
+    amount: quote?.amount ?? 0,
+    conversion: quote?.conversion,
     calculating,
     processing,
     calculatePaymentAmount,
     processPayment,
-    setAmount,
   }
 }

@@ -39,6 +39,7 @@ import {
 // ============================================================================
 
 interface UseBillingHistoryOptions {
+  initialKeyword?: string
   tradeNo?: string
   /** Initial page number */
   initialPage?: number
@@ -54,7 +55,7 @@ export function useBillingHistory(options: UseBillingHistoryOptions = {}) {
   const linkedOrder = isAdmin ? options.tradeNo : undefined
   const [page, setPage] = useState(initialPage)
   const [pageSize, setPageSize] = useState(initialPageSize)
-  const [keyword, setKeyword] = useState('')
+  const [keyword, setKeyword] = useState(options.initialKeyword ?? '')
   const [status, setStatus] = useState('')
   const [provider, setProvider] = useState('')
   const [stale, setStale] = useState(false)

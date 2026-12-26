@@ -19,6 +19,7 @@ For commercial licensing, please contact support@quantumnous.com
 import { Loader2 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 
+import { Alert, AlertDescription } from '@/components/ui/alert'
 import {
   AlertDialog,
   AlertDialogAction,
@@ -30,11 +31,15 @@ import {
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog'
 import { Skeleton } from '@/components/ui/skeleton'
-import { formatLocalCurrencyAmount } from '@/lib/currency'
+import {
+  formatCurrencyFromUSD,
+  formatQuotaWithCurrency,
+  getCurrencyDisplay,
+} from '@/lib/currency'
 
 import { DEFAULT_DISCOUNT_RATE } from '../../constants'
 import { formatCurrency, getPaymentIcon } from '../../lib'
-import type { PaymentMethod } from '../../types'
+import type { PaymentMethod, PayPalConversion } from '../../types'
 
 interface PaymentConfirmDialogProps {
   open: boolean
@@ -42,11 +47,11 @@ interface PaymentConfirmDialogProps {
   onConfirm: () => void
   topupAmount: number
   paymentAmount: number
+  conversion?: PayPalConversion
   paymentMethod: PaymentMethod | undefined
   calculating: boolean
   processing: boolean
   discountRate?: number
-  usdExchangeRate?: number
 }
 
 export function PaymentConfirmDialog({
@@ -55,13 +60,17 @@ export function PaymentConfirmDialog({
   onConfirm,
   topupAmount,
   paymentAmount,
+  conversion,
   paymentMethod,
   calculating,
   processing,
   discountRate = DEFAULT_DISCOUNT_RATE,
-  usdExchangeRate = 1,
 }: PaymentConfirmDialogProps) {
   const { t } = useTranslation()
+  const formatCredit =
+    getCurrencyDisplay().meta.kind === 'tokens'
+      ? formatQuotaWithCurrency
+      : formatCurrencyFromUSD
   const hasDiscount = discountRate > 0 && discountRate < 1 && paymentAmount > 0
   const originalAmount = hasDiscount ? paymentAmount / discountRate : 0
   const discountAmount = hasDiscount ? originalAmount - paymentAmount : 0
@@ -84,7 +93,7 @@ export function PaymentConfirmDialog({
               {t('Topup Amount')}
             </span>
             <span className='text-lg font-semibold'>
-              {formatLocalCurrencyAmount(topupAmount * usdExchangeRate, {
+              {formatCredit(topupAmount, {
                 digitsLarge: 2,
                 digitsSmall: 2,
                 abbreviate: false,
@@ -101,7 +110,11 @@ export function PaymentConfirmDialog({
             ) : (
               <div className='flex items-baseline gap-2'>
                 <span className='text-2xl font-semibold'>
-                  {paymentMethod?.currency && <span className='mr-1 text-sm'>{paymentMethod.currency}</span>}
+                  {paymentMethod?.currency && (
+                    <span className='mr-1 text-sm'>
+                      {paymentMethod.currency}
+                    </span>
+                  )}
                   {formatCurrency(paymentAmount)}
                 </span>
                 {hasDiscount && (
@@ -112,6 +125,35 @@ export function PaymentConfirmDialog({
               </div>
             )}
           </div>
+
+          {paymentMethod?.type === 'paypal' && conversion && !calculating && (
+            <Alert role='status' className='space-y-1 p-3'>
+              <div className='flex flex-wrap justify-between gap-2 text-sm tabular-nums'>
+                <span>{t('CNY subtotal')}</span>
+                <strong className='wrap-anywhere'>
+                  CNY {conversion.cny_amount}
+                </strong>
+              </div>
+              <AlertDescription className='space-y-1 wrap-anywhere'>
+                <p>1 USD = {conversion.usd_cny} CNY</p>
+                {conversion.source === 'frankfurter' && (
+                  <p>Frankfurter · {conversion.published}</p>
+                )}
+                {conversion.source === 'configured' && (
+                  <p className='text-warning'>
+                    {t(
+                      'Reference rate unavailable. Using the configured rate.'
+                    )}
+                  </p>
+                )}
+                {conversion.source === 'default' && (
+                  <p className='text-warning'>
+                    {t('Reference rate unavailable. Using the default rate.')}
+                  </p>
+                )}
+              </AlertDescription>
+            </Alert>
+          )}
 
           {hasDiscount && !calculating && (
             <div className='bg-muted/50 rounded-lg p-3'>

@@ -223,6 +223,7 @@ func (*StripeAdaptor) RequestPay(c *gin.Context, req *StripePayRequest) {
 		"message": "success",
 		"data": gin.H{
 			"pay_link": checkout.URL,
+			"order_id": referenceId,
 		},
 	})
 }
@@ -546,10 +547,10 @@ func createStripeTopUpSession(ctx context.Context, customerId, email string, quo
 
 	// Use custom URLs if provided, otherwise use defaults
 	if successURL == "" {
-		successURL = paymentReturnPath("/usage-logs")
+		successURL = paymentReturnPath("/wallet?pay=pending")
 	}
 	if cancelURL == "" {
-		cancelURL = paymentReturnPath("/wallet")
+		cancelURL = paymentReturnPath("/wallet?pay=cancel")
 	}
 
 	params := &stripe.CheckoutSessionParams{

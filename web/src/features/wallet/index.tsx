@@ -23,8 +23,10 @@ import { SectionPageLayout } from '@/components/layout'
 import { useStatus } from '@/hooks/use-status'
 import { useSystemConfig } from '@/hooks/use-system-config'
 import { getSelf } from '@/lib/api'
+import { useAuthStore } from '@/stores/auth-store'
 
 import { AffiliateRewardsCard } from './components/affiliate-rewards-card'
+import { CheckoutNotice } from './components/checkout-notice'
 import { BillingHistoryDialog } from './components/dialogs/billing-history-dialog'
 import { CreemConfirmDialog } from './components/dialogs/creem-confirm-dialog'
 import { PaymentConfirmDialog } from './components/dialogs/payment-confirm-dialog'
@@ -47,6 +49,10 @@ import {
   useWaffoPancakePayment,
 } from './hooks'
 import {
+  useCheckoutStatus,
+  type CheckoutReturn,
+} from './hooks/use-checkout-status'
+import {
   getDefaultPaymentType,
   getMinTopupAmount,
   getPaymentMinimum,
@@ -61,10 +67,16 @@ import type {
 } from './types'
 
 interface WalletProps {
+  checkoutReturn?: CheckoutReturn
   initialShowHistory?: boolean
 }
 
 export function Wallet(props: WalletProps) {
+  const userId = useAuthStore((state) => state.auth.user?.id) ?? 0
+  return <WalletContent key={userId} userId={userId} {...props} />
+}
+
+function WalletContent(props: WalletProps & { userId: number }) {
   const { t } = useTranslation()
   const [user, setUser] = useState<UserWalletData | null>(null)
   const [userLoading, setUserLoading] = useState(true)
@@ -78,6 +90,7 @@ export function Wallet(props: WalletProps) {
   const [paymentLoading, setPaymentLoading] = useState<string | null>(null)
   const [confirmDialogOpen, setConfirmDialogOpen] = useState(false)
   const [transferDialogOpen, setTransferDialogOpen] = useState(false)
+  const [billingOrder, setBillingOrder] = useState<string>()
   const [billingDialogOpen, setBillingDialogOpen] = useState(
     Boolean(props.initialShowHistory)
   )
@@ -91,44 +104,32 @@ export function Wallet(props: WalletProps) {
   const { currency } = useSystemConfig()
   const { topupInfo, presetAmounts, loading: topupLoading } = useTopupInfo()
 
-  // Calculate effective exchange rate - when display type is USD, use rate of 1
+  // Token presets already use raw quota units.
   const effectiveUsdExchangeRate = useMemo(() => {
-    return currency?.quotaDisplayType === 'USD'
+    return currency?.quotaDisplayType === 'USD' ||
+      currency?.quotaDisplayType === 'TOKENS'
       ? 1
       : currency?.usdExchangeRate || 1
   }, [currency?.quotaDisplayType, currency?.usdExchangeRate])
-  const {
-    amount: paymentAmount,
-    calculating,
-    processing,
-    calculatePaymentAmount,
-    processPayment,
-  } = usePayment()
-  const {
-    affiliateLink,
-    loading: affiliateLoading,
-    transferQuota,
-    transferring,
-  } = useAffiliate()
-  const { redeeming, redeemCode } = useRedemption()
-  const { processing: creemProcessing, processCreemPayment } = useCreemPayment()
-  const { processing: waffoProcessing, processWaffoPayment } = useWaffoPayment()
-  const { processing: pancakeProcessing, processWaffoPancakePayment } =
-    useWaffoPancakePayment()
-
   // Fetch and refresh user data
+  const userRequest = useRef(0)
   const fetchUser = useCallback(async () => {
+    const request = ++userRequest.current
     try {
       setUserLoading(true)
       const response = await getSelf()
-      if (response.success && response.data) {
+      if (
+        request === userRequest.current &&
+        response.success &&
+        response.data
+      ) {
         setUser(response.data as UserWalletData)
       }
     } catch (error) {
       // eslint-disable-next-line no-console
       console.error('Failed to fetch user data:', error)
     } finally {
-      setUserLoading(false)
+      if (request === userRequest.current) setUserLoading(false)
     }
   }, [])
 
@@ -141,6 +142,39 @@ export function Wallet(props: WalletProps) {
       cancelled = true
     }
   }, [fetchUser])
+
+  const checkout = useCheckoutStatus(
+    props.userId,
+    fetchUser,
+    props.checkoutReturn
+  )
+  const showBilling = (tradeNo?: string) => {
+    setBillingOrder(tradeNo)
+    setBillingDialogOpen(true)
+  }
+  const {
+    amount: paymentAmount,
+    conversion,
+    calculating,
+    processing,
+    calculatePaymentAmount,
+    processPayment,
+  } = usePayment(checkout.track)
+  const {
+    affiliateLink,
+    loading: affiliateLoading,
+    transferQuota,
+    transferring,
+  } = useAffiliate()
+  const { redeeming, redeemCode } = useRedemption()
+  const { processing: creemProcessing, processCreemPayment } = useCreemPayment(
+    checkout.track
+  )
+  const { processing: waffoProcessing, processWaffoPayment } = useWaffoPayment(
+    checkout.track
+  )
+  const { processing: pancakeProcessing, processWaffoPancakePayment } =
+    useWaffoPancakePayment(checkout.track)
 
   // Initialize topup amount when topup info is loaded
   const topupAmountInitializedRef = useRef(false)
@@ -218,7 +252,6 @@ export function Wallet(props: WalletProps) {
 
     if (success) {
       setConfirmDialogOpen(false)
-      await fetchUser()
     }
   }
 
@@ -256,7 +289,6 @@ export function Wallet(props: WalletProps) {
     if (success) {
       setCreemDialogOpen(false)
       setSelectedCreemProduct(null)
-      await fetchUser()
     }
   }
 
@@ -284,6 +316,7 @@ export function Wallet(props: WalletProps) {
         <SectionPageLayout.Title>{t('Wallet')}</SectionPageLayout.Title>
         <SectionPageLayout.Content>
           <div className='mx-auto flex w-full max-w-7xl flex-col gap-4 sm:gap-5'>
+            <CheckoutNotice checkout={checkout} onHistory={showBilling} />
             <WalletStatsCard user={user} loading={userLoading} />
             <PlatformRewardGuide
               userId={user?.id ?? 0}
@@ -316,7 +349,7 @@ export function Wallet(props: WalletProps) {
                   loading={topupLoading}
                   priceRatio={(status?.price as number) || 1}
                   usdExchangeRate={effectiveUsdExchangeRate}
-                  onOpenBilling={() => setBillingDialogOpen(true)}
+                  onOpenBilling={() => showBilling()}
                   creemProducts={topupInfo?.creem_products}
                   enableCreemTopup={topupInfo?.enable_creem_topup}
                   onCreemProductSelect={handleCreemProductSelect}
@@ -334,6 +367,7 @@ export function Wallet(props: WalletProps) {
                 onAvailabilityChange={handleSubscriptionAvailabilityChange}
                 userQuota={user?.quota}
                 onPurchaseSuccess={fetchUser}
+                trackCheckout={checkout.track}
               />
             </div>
             <ExternalPurchaseCard info={topupInfo} />
@@ -357,10 +391,10 @@ export function Wallet(props: WalletProps) {
         topupAmount={topupAmount}
         paymentAmount={paymentAmount}
         paymentMethod={selectedPaymentMethod}
+        conversion={conversion}
         calculating={calculating}
         processing={processing || waffoProcessing || pancakeProcessing}
         discountRate={getDiscountRate()}
-        usdExchangeRate={effectiveUsdExchangeRate}
       />
 
       <TransferDialog
@@ -372,6 +406,7 @@ export function Wallet(props: WalletProps) {
       />
 
       <BillingHistoryDialog
+        initialKeyword={billingOrder}
         open={billingDialogOpen}
         onOpenChange={setBillingDialogOpen}
       />

@@ -17,12 +17,17 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { createFileRoute } from '@tanstack/react-router'
+import { useEffect } from 'react'
 import { z } from 'zod'
 
 import { Wallet } from '@/features/wallet'
 
 const walletSearchSchema = z.object({
-  show_history: z.boolean().optional(),
+  show_history: z.boolean().optional().catch(undefined),
+  pay: z
+    .enum(['pending', 'success', 'cancel', 'fail'])
+    .optional()
+    .catch(undefined),
 })
 
 export const Route = createFileRoute('/_authenticated/wallet/')({
@@ -31,6 +36,12 @@ export const Route = createFileRoute('/_authenticated/wallet/')({
 })
 
 function RouteComponent() {
-  const { show_history } = Route.useSearch()
-  return <Wallet initialShowHistory={show_history} />
+  const { show_history, pay } = Route.useSearch()
+  const navigate = Route.useNavigate()
+  useEffect(() => {
+    if (pay || show_history != null) {
+      void navigate({ replace: true, search: {} })
+    }
+  }, [navigate, pay, show_history])
+  return <Wallet initialShowHistory={show_history} checkoutReturn={pay} />
 }

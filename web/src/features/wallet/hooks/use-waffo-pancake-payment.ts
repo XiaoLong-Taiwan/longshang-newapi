@@ -24,6 +24,7 @@ import { handleServerError } from '@/lib/handle-server-error'
 
 import { requestWaffoPancakePayment, isApiSuccess } from '../api'
 import { getPaymentErrorTranslation } from '../lib'
+import type { TrackCheckout } from '../types'
 
 function getCheckoutUrl(data: unknown): string | null {
   if (!data || typeof data !== 'object') {
@@ -71,7 +72,7 @@ function getErrorMessage(message: string | undefined, data: unknown): string {
  * Same-tab redirect (window.location.href) rather than window.open: the
  * user-gesture context is lost across the await, so popups get blocked.
  */
-export function useWaffoPancakePayment() {
+export function useWaffoPancakePayment(track?: TrackCheckout) {
   const [processing, setProcessing] = useState(false)
 
   const processWaffoPancakePayment = useCallback(
@@ -92,6 +93,9 @@ export function useWaffoPancakePayment() {
               return false
             }
             toast.success(i18next.t('Redirecting to payment page...'))
+            if (typeof response.data === 'object' && response.data?.order_id) {
+              track?.(response.data.order_id)
+            }
             window.location.href = checkoutUrl
             return true
           }
@@ -110,7 +114,7 @@ export function useWaffoPancakePayment() {
         setProcessing(false)
       }
     },
-    []
+    [track]
   )
 
   return { processing, processWaffoPancakePayment }

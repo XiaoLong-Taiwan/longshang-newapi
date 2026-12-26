@@ -24,6 +24,7 @@ import { handleServerError } from '@/lib/handle-server-error'
 
 import { requestWaffoPayment, isApiSuccess } from '../api'
 import { getPaymentErrorTranslation } from '../lib'
+import type { TrackCheckout } from '../types'
 
 function getPaymentUrl(data: unknown): string | null {
   if (!data || typeof data !== 'object') {
@@ -51,7 +52,7 @@ function getErrorMessage(message: string | undefined, data: unknown): string {
 /**
  * Hook for handling Waffo payment processing
  */
-export function useWaffoPayment() {
+export function useWaffoPayment(track?: TrackCheckout) {
   const [processing, setProcessing] = useState(false)
 
   const processWaffoPayment = useCallback(
@@ -68,6 +69,9 @@ export function useWaffoPayment() {
           const paymentUrl = getPaymentUrl(response.data)
 
           if (paymentUrl) {
+            if (typeof response.data === 'object' && response.data?.order_id) {
+              track?.(response.data.order_id)
+            }
             window.open(paymentUrl, '_blank')
             toast.success(i18next.t('Redirecting to payment page...'))
             return true
@@ -87,7 +91,7 @@ export function useWaffoPayment() {
         setProcessing(false)
       }
     },
-    []
+    [track]
   )
 
   return { processing, processWaffoPayment }

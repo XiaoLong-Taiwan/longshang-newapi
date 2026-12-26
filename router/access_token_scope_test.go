@@ -161,6 +161,7 @@ func TestPayPalRoutesRequireWalletAccessTokenScopes(t *testing.T) {
 	}{
 		{"POST /api/user/paypal/pay", "wallet:write"},
 		{"POST /api/user/paypal/amount", "wallet:read"},
+		{"GET /api/user/topup/status", "wallet:read"},
 	} {
 		t.Run(tc.route, func(t *testing.T) {
 			rule, ok := middleware.AccessTokenRouteRule(tc.route)

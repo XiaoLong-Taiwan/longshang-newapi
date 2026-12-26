@@ -43,6 +43,7 @@ import { BillingHistoryEntry } from '../billing-history-entry'
 import { PaymentWebhookHistory } from './payment-webhook-history'
 
 interface BillingHistoryDialogProps {
+  initialKeyword?: string
   open: boolean
   onOpenChange: (open: boolean) => void
 }
@@ -54,6 +55,7 @@ export function BillingHistoryDialog(props: BillingHistoryDialogProps) {
 }
 
 function BillingHistoryContent({
+  initialKeyword,
   open,
   onOpenChange,
 }: BillingHistoryDialogProps) {
@@ -79,7 +81,7 @@ function BillingHistoryContent({
     handleSearch,
     handleCompleteOrder,
     refresh,
-  } = useBillingHistory({ tradeNo: linkedOrder })
+  } = useBillingHistory({ tradeNo: linkedOrder, initialKeyword })
 
   const [confirmTradeNo, setConfirmTradeNo] = useState<string | null>(null)
 
