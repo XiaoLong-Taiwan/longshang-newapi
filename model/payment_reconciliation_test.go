@@ -80,9 +80,21 @@ func TestPaymentReconciliationDatabaseMatrix(t *testing.T) {
 			assert.EqualValues(t, 1, total)
 			require.Len(t, rows, 1)
 			assert.Equal(t, "old-pending", rows[0].TradeNo)
-			audit := []AuditLog{{EventId: "payment", CreatedAt: 100, ActorRole: common.RoleAdminUser, Category: AuditCategoryOperation, Action: "payment.webhook"}, {EventId: "other", CreatedAt: 101, ActorRole: common.RoleAdminUser, Category: AuditCategoryOperation, Action: "user.update"}}
+			rows, total, err = GetAllTopUps(page, TopUpFilter{TradeNo: "settled"})
+			require.NoError(t, err)
+			require.EqualValues(t, 1, total)
+			require.Len(t, rows, 1)
+			assert.Equal(t, "settled", rows[0].TradeNo)
+			audit := []AuditLog{
+				{EventId: "payment", CreatedAt: 100, ActorRole: common.RoleAdminUser, Category: AuditCategoryOperation, Action: "payment.webhook", Other: AuditOther{Op: &AuditOperation{Params: AuditFields{"trade_no": "ref_A%"}}}},
+				{EventId: "different", CreatedAt: 101, ActorRole: common.RoleAdminUser, Category: AuditCategoryOperation, Action: "payment.webhook", Other: AuditOther{Op: &AuditOperation{Params: AuditFields{"trade_no": "ref_A%extra"}}}},
+				{EventId: "other", CreatedAt: 101, ActorRole: common.RoleAdminUser, Category: AuditCategoryOperation, Action: "user.update", Other: AuditOther{Op: &AuditOperation{Params: AuditFields{"trade_no": "ref_A%"}}}},
+			}
 			require.NoError(t, db.Create(&audit).Error)
-			events, eventTotal, err := GetAuditLogs(AuditLogFilter{Action: "payment.webhook"}, 0, 20, common.RoleAdminUser)
+			_, eventTotal, err := GetAuditLogs(AuditLogFilter{Action: "payment.webhook"}, 0, 20, common.RoleAdminUser)
+			require.NoError(t, err)
+			assert.EqualValues(t, 2, eventTotal)
+			events, eventTotal, err := GetAuditLogs(AuditLogFilter{Action: "payment.webhook", PaymentTradeNo: "ref_A%"}, 0, 20, common.RoleAdminUser)
 			require.NoError(t, err)
 			assert.EqualValues(t, 1, eventTotal)
 			require.Len(t, events, 1)
@@ -118,9 +130,12 @@ func TestPaymentWebhookAuditClickHouse(t *testing.T) {
 	eventID := common.NewRequestId()
 	RecordAuditLog(nil, AuditLog{EventId: eventID, Username: "payment-webhook", ActorRole: common.RoleAdminUser,
 		Category: AuditCategoryOperation, Action: "payment.webhook", RequestId: eventID, Success: true,
-		Other: AuditOther{Op: &AuditOperation{Action: "payment.webhook", Params: AuditFields{"verified": true, "order_status": "pending"}}},
+		Other: AuditOther{Op: &AuditOperation{Action: "payment.webhook", Params: AuditFields{"verified": true, "order_status": "pending", "trade_no": "ref_" + eventID}}},
 	})
-	rows, total, err := GetAuditLogs(AuditLogFilter{Action: "payment.webhook", RequestId: eventID}, 0, 20, common.RoleAdminUser)
+	_, count, err := GetAuditLogs(AuditLogFilter{Action: "payment.webhook", RequestId: eventID, PaymentTradeNo: "ref_" + eventID + "-other"}, 0, 20, common.RoleAdminUser)
+	require.NoError(t, err)
+	assert.Zero(t, count)
+	rows, total, err := GetAuditLogs(AuditLogFilter{Action: "payment.webhook", RequestId: eventID, PaymentTradeNo: "ref_" + eventID}, 0, 20, common.RoleAdminUser)
 	require.NoError(t, err)
 	require.EqualValues(t, 1, total)
 	require.Len(t, rows, 1)

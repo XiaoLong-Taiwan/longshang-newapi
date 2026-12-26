@@ -281,6 +281,9 @@ export interface TopupRecord {
   amount: number
   /** Exact credit on orders created with a quota snapshot. */
   credit_quota?: number
+  /** Historical checkout currency when it can be established. */
+  payment_currency?: string
+  payment_provider?: string
   /** Payment amount (actual money paid) */
   money: number
   /** Trade/order number */

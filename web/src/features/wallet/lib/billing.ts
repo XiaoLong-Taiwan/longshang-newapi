@@ -67,6 +67,11 @@ export const PAYMENT_METHOD_NAMES: Record<string, string> = {
   alipay: 'Alipay',
   wxpay: 'WeChat Pay',
   waffo: 'Waffo',
+  waffo_pancake: 'Waffo Pancake',
+  paypal: 'PayPal',
+  epay: 'Epay',
+  creem: 'Creem',
+  balance: 'Balance',
 }
 
 /**
@@ -76,7 +81,9 @@ export function getPaymentMethodName(
   method: string,
   t?: (key: string) => string
 ): string {
-  const name = PAYMENT_METHOD_NAMES[method] || method
+  if (!method) return '—'
+  if (!Object.hasOwn(PAYMENT_METHOD_NAMES, method)) return method
+  const name = PAYMENT_METHOD_NAMES[method]
   return t ? t(name) : name
 }
 

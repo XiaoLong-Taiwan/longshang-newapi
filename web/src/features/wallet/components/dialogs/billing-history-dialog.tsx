@@ -21,10 +21,9 @@ import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { ConfirmDialog } from '@/components/confirm-dialog'
-import { CopyButton } from '@/components/copy-button'
 import { Dialog } from '@/components/dialog'
+import { EmptyState } from '@/components/empty-state'
 import { ErrorState } from '@/components/error-state'
-import { StatusBadge } from '@/components/status-badge'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -37,37 +36,30 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import { Skeleton } from '@/components/ui/skeleton'
-import {
-  formatCurrencyFromUSD,
-  formatQuotaWithCurrency,
-  getCurrencyDisplay,
-} from '@/lib/currency'
-import { formatNumber } from '@/lib/format'
+import { useAuthStore } from '@/stores/auth-store'
 
 import { useBillingHistory } from '../../hooks/use-billing-history'
-import {
-  getStatusConfig,
-  getPaymentMethodName,
-  formatTimestamp,
-} from '../../lib/billing'
+import { BillingHistoryEntry } from '../billing-history-entry'
 import { PaymentWebhookHistory } from './payment-webhook-history'
-
-const historyAmountOptions = {
-  digitsLarge: 2,
-  digitsSmall: 2,
-  abbreviate: false,
-}
 
 interface BillingHistoryDialogProps {
   open: boolean
   onOpenChange: (open: boolean) => void
 }
 
-export function BillingHistoryDialog({
+export function BillingHistoryDialog(props: BillingHistoryDialogProps) {
+  const user = useAuthStore((state) => state.auth.user)
+  if (!props.open) return null
+  return <BillingHistoryContent key={`${user?.id}-${user?.role}`} {...props} />
+}
+
+function BillingHistoryContent({
   open,
   onOpenChange,
 }: BillingHistoryDialogProps) {
   const { t } = useTranslation()
+  const [webhookScope, setWebhookScope] = useState<string | null>(null)
+  const [linkedOrder, setLinkedOrder] = useState<string>()
   const {
     records,
     total,
@@ -87,12 +79,11 @@ export function BillingHistoryDialog({
     handleSearch,
     handleCompleteOrder,
     refresh,
-  } = useBillingHistory()
+  } = useBillingHistory({ tradeNo: linkedOrder })
 
   const [confirmTradeNo, setConfirmTradeNo] = useState<string | null>(null)
 
   const totalPages = Math.ceil(total / pageSize)
-  const showTokens = getCurrencyDisplay().meta.kind === 'tokens'
 
   const handleConfirmComplete = async () => {
     if (confirmTradeNo) {
@@ -112,92 +103,120 @@ export function BillingHistoryDialog({
         description={t(
           'View your topup transaction records and payment history'
         )}
-        contentClassName='flex max-h-(--dialog-available-height) flex-col max-sm:w-screen max-sm:max-w-none max-sm:rounded-none max-sm:p-4 sm:max-w-4xl'
+        contentClassName='flex max-h-(--dialog-available-height) flex-col max-sm:w-[calc(100vw-1.5rem)] max-sm:p-4 sm:max-w-4xl'
         contentHeight='auto'
         bodyClassName='space-y-3'
       >
         <div className='min-h-0 space-y-3'>
-          {/* Search and Filter Bar */}
-          <div className='flex items-center gap-2'>
-            <div className='relative flex-1'>
-              <Search className='text-muted-foreground absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2' />
-              <Input
-                placeholder={t('Search by order number...')}
-                value={keyword}
-                onChange={(e) => handleSearch(e.target.value)}
-                className='h-9 pl-10'
-              />
-            </div>
-            <Select
-              items={[
-                { value: '10', label: t('10 / page') },
-                { value: '20', label: t('20 / page') },
-                { value: '50', label: t('50 / page') },
-                { value: '100', label: t('100 / page') },
-              ]}
-              value={pageSize.toString()}
-              onValueChange={(value) =>
-                value !== null && handlePageSizeChange(Number.parseInt(value))
-              }
-            >
-              <SelectTrigger className='h-9 w-[92px] sm:w-32'>
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent alignItemWithTrigger={false}>
-                <SelectGroup>
-                  <SelectItem value='10'>{t('10 / page')}</SelectItem>
-                  <SelectItem value='20'>{t('20 / page')}</SelectItem>
-                  <SelectItem value='50'>{t('50 / page')}</SelectItem>
-                  <SelectItem value='100'>{t('100 / page')}</SelectItem>
-                </SelectGroup>
-              </SelectContent>
-            </Select>
-          </div>
-
-          {/* Records List */}
-          {isAdmin && (
-            <div className='flex flex-wrap items-center gap-2'>
-              <Label htmlFor='billing-status'>{t('Status')}</Label>
-              <Select
-                value={status || 'all'}
-                onValueChange={(value) =>
-                  changeFilters(
-                    value === 'all' ? '' : (value ?? ''),
-                    provider,
-                    stale
-                  )
-                }
-              >
-                <SelectTrigger id='billing-status' className='w-36'>
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value='all'>{t('All')}</SelectItem>
-                  <SelectItem value='pending'>{t('Pending')}</SelectItem>
-                  <SelectItem value='success'>{t('Success')}</SelectItem>
-                  <SelectItem value='expired'>{t('Expired')}</SelectItem>
-                  <SelectItem value='failed'>{t('Failed')}</SelectItem>
-                </SelectContent>
-              </Select>
-              <Label htmlFor='billing-provider'>{t('Provider')}</Label>
-              <Input
-                id='billing-provider'
-                className='w-40'
-                value={provider}
-                maxLength={50}
-                onChange={(event) =>
-                  changeFilters(status, event.target.value, stale)
-                }
-              />
+          {linkedOrder ? (
+            <div className='flex flex-wrap items-center justify-between gap-2'>
+              <span className='font-mono text-sm wrap-anywhere'>
+                {linkedOrder}
+              </span>
               <Button
-                variant={stale ? 'secondary' : 'outline'}
-                aria-pressed={stale}
-                onClick={() => changeFilters(status, provider, !stale)}
+                variant='outline'
+                size='sm'
+                onClick={() => setLinkedOrder(undefined)}
               >
-                {t('Pending over one hour')}
+                {t('Back to webhook history')}
               </Button>
-              <PaymentWebhookHistory onViewOrder={handleSearch} />
             </div>
+          ) : (
+            <>
+              <div className='flex items-center gap-2'>
+                <div className='relative flex-1'>
+                  <Search className='text-muted-foreground absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2' />
+                  <Input
+                    aria-label={t('Order number')}
+                    placeholder={t('Search by order number...')}
+                    value={keyword}
+                    onChange={(e) => handleSearch(e.target.value)}
+                    className='h-9 pl-10'
+                  />
+                </div>
+                <Select
+                  items={[
+                    { value: '10', label: t('10 / page') },
+                    { value: '20', label: t('20 / page') },
+                    { value: '50', label: t('50 / page') },
+                    { value: '100', label: t('100 / page') },
+                  ]}
+                  value={pageSize.toString()}
+                  onValueChange={(value) =>
+                    value !== null &&
+                    handlePageSizeChange(Number.parseInt(value))
+                  }
+                >
+                  <SelectTrigger className='h-9 w-[92px] sm:w-32'>
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent alignItemWithTrigger={false}>
+                    <SelectGroup>
+                      <SelectItem value='10'>{t('10 / page')}</SelectItem>
+                      <SelectItem value='20'>{t('20 / page')}</SelectItem>
+                      <SelectItem value='50'>{t('50 / page')}</SelectItem>
+                      <SelectItem value='100'>{t('100 / page')}</SelectItem>
+                    </SelectGroup>
+                  </SelectContent>
+                </Select>
+              </div>
+
+              {/* Records List */}
+              {isAdmin && (
+                <div className='flex flex-wrap items-center gap-2'>
+                  <Label htmlFor='billing-status'>{t('Status')}</Label>
+                  <Select
+                    value={status || 'all'}
+                    onValueChange={(value) =>
+                      changeFilters(
+                        value === 'all' ? '' : (value ?? ''),
+                        provider,
+                        stale
+                      )
+                    }
+                  >
+                    <SelectTrigger id='billing-status' className='w-36'>
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value='all'>{t('All')}</SelectItem>
+                      <SelectItem value='pending'>{t('Pending')}</SelectItem>
+                      <SelectItem value='success'>{t('Success')}</SelectItem>
+                      <SelectItem value='expired'>{t('Expired')}</SelectItem>
+                      <SelectItem value='failed'>{t('Failed')}</SelectItem>
+                    </SelectContent>
+                  </Select>
+                  <Label htmlFor='billing-provider'>{t('Provider')}</Label>
+                  <Input
+                    id='billing-provider'
+                    className='w-40'
+                    value={provider}
+                    maxLength={50}
+                    onChange={(event) =>
+                      changeFilters(status, event.target.value, stale)
+                    }
+                  />
+                  <Button
+                    variant={stale ? 'secondary' : 'outline'}
+                    aria-pressed={stale}
+                    onClick={() => changeFilters(status, provider, !stale)}
+                  >
+                    {t('Pending over one hour')}
+                  </Button>
+                  <Button variant='outline' onClick={() => setWebhookScope('')}>
+                    {t('Webhook history')}
+                  </Button>
+                </div>
+              )}
+            </>
+          )}
+          {isAdmin && webhookScope != null && (
+            <PaymentWebhookHistory
+              initialTradeNo={webhookScope}
+              open={!linkedOrder}
+              onClose={() => setWebhookScope(null)}
+              onViewOrder={setLinkedOrder}
+            />
           )}
           <div className='max-h-[min(54vh,520px)] overflow-y-auto pr-1'>
             {!loading && error != null && (
@@ -229,117 +248,41 @@ export function BillingHistoryDialog({
               </div>
             )}
             {!loading && error == null && records.length === 0 && (
-              <div className='text-muted-foreground flex min-h-40 flex-col items-center justify-center py-10 text-center'>
-                <p className='text-sm font-medium'>
-                  {t('No billing records found')}
-                </p>
-                <p className='mt-1 text-xs'>
-                  {keyword
+              <EmptyState
+                title={t('No billing records found')}
+                description={
+                  keyword || linkedOrder
                     ? t('Try adjusting your search')
-                    : t('Your transaction history will appear here')}
-                </p>
-              </div>
+                    : t('Your transaction history will appear here')
+                }
+                className='min-h-40'
+              />
             )}
             {!loading && records.length > 0 && (
               <div className='space-y-3'>
-                {records.map((record) => {
-                  const statusConfig = getStatusConfig(record.status)
-                  return (
-                    <div
-                      key={record.id}
-                      className='rounded-lg border p-3 sm:p-4'
-                    >
-                      {/* Header Row */}
-                      <div className='flex items-start justify-between gap-2'>
-                        <div className='min-w-0 flex-1 space-y-1'>
-                          <div className='flex min-w-0 items-center gap-2'>
-                            <code className='text-foreground truncate font-mono text-sm'>
-                              {record.trade_no}
-                            </code>
-                            <CopyButton
-                              value={record.trade_no}
-                              size='icon'
-                              className='h-5 w-5'
-                            />
-                            {isAdmin && record.user_id != null && (
-                              <StatusBadge
-                                label={`${t('User ID')}: ${record.user_id}`}
-                                variant='neutral'
-                                size='sm'
-                                copyText={String(record.user_id)}
-                              />
-                            )}
-                          </div>
-                          <div className='text-muted-foreground text-xs'>
-                            {formatTimestamp(record.create_time)}
-                          </div>
-                        </div>
-                        <StatusBadge
-                          label={t(statusConfig.label)}
-                          variant={statusConfig.variant}
-                          showDot
-                          copyable={false}
-                        />
-                      </div>
-
-                      {/* Details Grid */}
-                      <div className='mt-3 grid grid-cols-2 gap-3 sm:mt-4 sm:grid-cols-3 sm:gap-4'>
-                        <div className='space-y-1'>
-                          <Label className='text-muted-foreground text-xs'>
-                            {t('Payment Method')}
-                          </Label>
-                          <div className='text-sm font-medium'>
-                            {getPaymentMethodName(record.payment_method, t)}
-                          </div>
-                        </div>
-                        <div className='space-y-1'>
-                          <Label className='text-muted-foreground text-xs'>
-                            {t('Amount')}
-                          </Label>
-                          <div className='text-sm font-semibold'>
-                            {showTokens && record.credit_quota != null
-                              ? formatQuotaWithCurrency(
-                                  record.credit_quota,
-                                  historyAmountOptions
-                                )
-                              : formatCurrencyFromUSD(
-                                  record.amount,
-                                  historyAmountOptions
-                                )}
-                          </div>
-                        </div>
-                        <div className='space-y-1'>
-                          <Label className='text-muted-foreground text-xs'>
-                            {t('Payment')}
-                          </Label>
-                          <div className='text-sm font-semibold text-red-600'>
-                            {formatNumber(record.money)}
-                          </div>
-                        </div>
-                      </div>
-
-                      {/* Admin Actions */}
-                      {isAdmin && record.status === 'pending' && (
-                        <div className='mt-4 flex justify-end'>
-                          <Button
-                            size='sm'
-                            variant='outline'
-                            onClick={() => setConfirmTradeNo(record.trade_no)}
-                            disabled={completing}
-                          >
-                            {t('Complete Order')}
-                          </Button>
-                        </div>
-                      )}
-                    </div>
-                  )
-                })}
+                {records.map((record) => (
+                  <BillingHistoryEntry
+                    key={record.id}
+                    record={record}
+                    adminActions={
+                      isAdmin
+                        ? {
+                            completing,
+                            onComplete: setConfirmTradeNo,
+                            onViewWebhooks: (tradeNo) => {
+                              if (!linkedOrder) setWebhookScope(tradeNo)
+                              setLinkedOrder(undefined)
+                            },
+                          }
+                        : undefined
+                    }
+                  />
+                ))}
               </div>
             )}
           </div>
-
           {/* Pagination */}
-          {!loading && records.length > 0 && (
+          {!linkedOrder && !loading && records.length > 0 && (
             <div className='flex flex-col items-center gap-3 border-t pt-4 sm:flex-row sm:items-center sm:justify-between'>
               <div className='text-muted-foreground text-xs sm:text-sm'>
                 {t('Showing')} {(page - 1) * pageSize + 1}-
@@ -350,6 +293,7 @@ export function BillingHistoryDialog({
                   variant='outline'
                   size='sm'
                   onClick={() => handlePageChange(page - 1)}
+                  aria-label={t('Previous')}
                   disabled={page <= 1}
                   className='h-8 w-8 p-0'
                 >
@@ -364,6 +308,7 @@ export function BillingHistoryDialog({
                   variant='outline'
                   size='sm'
                   onClick={() => handlePageChange(page + 1)}
+                  aria-label={t('Next')}
                   disabled={page >= totalPages}
                   className='h-8 w-8 p-0'
                 >

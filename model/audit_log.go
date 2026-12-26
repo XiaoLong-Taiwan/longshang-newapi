@@ -47,6 +47,7 @@ type AuditLog struct {
 
 type AuditLogFilter struct {
 	Action          string
+	PaymentTradeNo  string
 	SelfView        bool // Server-selected metadata projection, independent of the viewer's actual role.
 	UserId          int
 	Username        string
@@ -141,6 +142,20 @@ func GetAuditLogs(filter AuditLogFilter, start, limit, viewerRole int) ([]*Audit
 	query := LOG_DB.Model(&AuditLog{})
 	if filter.Action != "" {
 		query = query.Where("action = ?", filter.Action)
+	}
+	if filter.PaymentTradeNo != "" {
+		// Filter the structured field before counting and paginating. Audit
+		// metadata is native JSON in all log stores except SQLite.
+		switch {
+		case common.UsingLogDatabase(common.DatabaseTypePostgreSQL):
+			query = query.Where("other #>> '{op,params,trade_no}' = ?", filter.PaymentTradeNo)
+		case common.UsingLogDatabase(common.DatabaseTypeMySQL):
+			query = query.Where("JSON_UNQUOTE(JSON_EXTRACT(other, '$.op.params.trade_no')) = ?", filter.PaymentTradeNo)
+		case common.UsingLogDatabase(common.DatabaseTypeClickHouse):
+			query = query.Where("JSONExtractString(toJSONString(other), 'op', 'params', 'trade_no') = ?", filter.PaymentTradeNo)
+		default:
+			query = query.Where("json_extract(other, '$.op.params.trade_no') = ?", filter.PaymentTradeNo)
+		}
 	}
 	if common.UsingLogDatabase(common.DatabaseTypeClickHouse) {
 		// Decode native JSON through database/sql as text for AuditOther.Scan.

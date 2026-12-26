@@ -641,9 +641,10 @@ func RequestAmount(c *gin.Context) {
 // The history API exposes price units, including fractional token purchases.
 type topUpHistoryItem struct {
 	*model.TopUp
-	Amount      float64 `json:"amount"`
-	CreditQuota *int    `json:"credit_quota,omitempty"`
-	Money       float64 `json:"money"`
+	Amount          float64 `json:"amount"`
+	CreditQuota     *int    `json:"credit_quota,omitempty"`
+	Money           float64 `json:"money"`
+	PaymentCurrency string  `json:"payment_currency,omitempty"`
 }
 
 func topUpHistory(orders []*model.TopUp) []topUpHistoryItem {
@@ -660,6 +661,11 @@ func topUpHistory(orders []*model.TopUp) []topUpHistoryItem {
 			Amount:      amount,
 			CreditQuota: order.CreditQuota,
 			Money:       order.PaymentAmount(),
+		}
+		// Only PayPal has an invariant currency. A gateway's current settings
+		// cannot recover the denomination of historical checkout amounts.
+		if order.PaymentProvider == model.PaymentProviderPayPal {
+			items[i].PaymentCurrency = "USD"
 		}
 	}
 	return items
@@ -694,12 +700,12 @@ func GetUserTopUps(c *gin.Context) {
 func GetAllTopUps(c *gin.Context) {
 	pageInfo := common.GetPageQuery(c)
 	keyword := c.Query("keyword")
-	filter := model.TopUpFilter{Status: c.Query("status"), Provider: c.Query("provider")}
+	filter := model.TopUpFilter{Status: c.Query("status"), Provider: c.Query("provider"), TradeNo: c.Query("trade_no")}
 	if filter.Status != "" && filter.Status != "pending" && filter.Status != "success" && filter.Status != "expired" && filter.Status != common.TopUpStatusFailed {
 		common.ApiErrorT(c, "Invalid parameters")
 		return
 	}
-	if len(filter.Provider) > 50 {
+	if len(filter.Provider) > 50 || len(filter.TradeNo) > 255 {
 		common.ApiErrorT(c, "Invalid parameters")
 		return
 	}

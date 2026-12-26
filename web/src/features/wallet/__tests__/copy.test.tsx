@@ -17,7 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { act, render, screen } from '@testing-library/react'
+import { act, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { createInstance } from 'i18next'
 import { I18nextProvider, initReactI18next } from 'react-i18next'
@@ -33,8 +33,8 @@ import {
   useSystemConfigStore,
 } from '@/stores/system-config-store'
 
-import { PaymentWebhookHistory } from '../components/dialogs/payment-webhook-history'
 import { RechargeFormCard } from '../components/recharge-form-card'
+import { SubscriptionPlansCard } from '../components/subscription-plans-card'
 
 const i18n = createInstance()
 
@@ -280,57 +280,205 @@ it.each([
   }
 )
 
-it('keeps webhook verification distinct from pending settlement and paginates events', async () => {
+it('keeps webhook verification separate from settlement and restores both filter contexts', async ({
+  onTestFinished,
+}) => {
   await i18n.changeLanguage('en')
-  const get = vi.spyOn(api, 'get').mockResolvedValue({
+  const originalUser = useAuthStore.getState().auth.user
+  useAuthStore
+    .getState()
+    .auth.setUser({ id: 1001, username: 'admin', role: 10 })
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  })
+  onTestFinished(() => {
+    act(() => useAuthStore.getState().auth.setUser(originalUser))
+    client.clear()
+  })
+  const get = vi.spyOn(api, 'get').mockImplementation(async (url) => {
+    const webhook = url === '/api/user/topup/webhooks'
+    const detail = url.includes('trade_no=pending-order')
+    return {
+      data: {
+        success: true,
+        data: {
+          total: webhook ? 21 : 1,
+          items: webhook
+            ? [
+                {
+                  event_id: 'event-a',
+                  created_at: 1,
+                  status: 200,
+                  request_id: 'request-a',
+                  other: {
+                    op: {
+                      params: {
+                        provider: 'stripe',
+                        verified: true,
+                        trade_no: 'pending-order',
+                        order_status: 'pending',
+                      },
+                    },
+                  },
+                },
+              ]
+            : [
+                {
+                  id: 1,
+                  trade_no: detail ? 'pending-order' : 'order-a',
+                  status: 'pending',
+                  amount: 10,
+                  money: 7.5,
+                  payment_provider: 'epay',
+                  payment_method: 'epay:store:alipay',
+                  create_time: 1,
+                },
+              ],
+        },
+      },
+    }
+  })
+  render(
+    <I18nextProvider i18n={i18n}>
+      <QueryClientProvider client={client}>
+        <BillingHistoryDialog open onOpenChange={vi.fn()} />
+      </QueryClientProvider>
+    </I18nextProvider>
+  )
+  const user = userEvent.setup()
+  expect(await screen.findByText('order-a')).toBeVisible()
+  expect(screen.getByText('Epay · store')).toBeVisible()
+  await user.click(
+    screen.getByRole('button', { name: 'Pending over one hour' })
+  )
+  await user.click(
+    await screen.findByRole('button', { name: 'Order webhooks' })
+  )
+  expect(await screen.findByText('pending-order')).toBeVisible()
+  expect(screen.getByText('Yes')).toBeVisible()
+  await user.click(screen.getByRole('button', { name: 'Next' }))
+  expect(get).toHaveBeenLastCalledWith('/api/user/topup/webhooks', {
+    params: { p: 2, page_size: 20, trade_no: 'order-a' },
+  })
+  await user.click(await screen.findByRole('button', { name: 'pending-order' }))
+  await waitFor(() =>
+    expect(get).toHaveBeenLastCalledWith(
+      '/api/user/topup?p=1&page_size=10&trade_no=pending-order'
+    )
+  )
+  expect(
+    await screen.findByText('pending-order', { selector: 'code' })
+  ).toBeVisible()
+  await user.click(
+    screen.getByRole('button', { name: 'Back to webhook history' })
+  )
+  expect(
+    await screen.findByRole('button', { name: 'pending-order' })
+  ).toBeVisible()
+  expect(screen.getByRole('button', { name: 'Previous' })).toBeEnabled()
+  await user.keyboard('{Escape}')
+  expect(
+    await screen.findByRole('button', { name: 'Pending over one hour' })
+  ).toHaveAttribute('aria-pressed', 'true')
+})
+
+it('reports confirmed PayPal currency and completion without guessing legacy currency', async () => {
+  await i18n.changeLanguage('en')
+  vi.spyOn(api, 'get').mockResolvedValue({
     data: {
       success: true,
       data: {
-        total: 21,
+        total: 2,
         items: [
           {
-            event_id: 'event-a',
-            created_at: 1,
-            status: 200,
-            request_id: 'request-a',
-            other: {
-              op: {
-                params: {
-                  provider: 'stripe',
-                  verified: true,
-                  trade_no: 'pending-order',
-                  order_status: 'pending',
-                },
-              },
-            },
+            id: 1,
+            status: 'success',
+            trade_no: 'order-paypal',
+            payment_provider: 'paypal',
+            payment_currency: 'USD',
+            payment_method: 'paypal',
+            money: 7.5,
+            amount: 10,
+            create_time: 1,
+            complete_time: 123,
+          },
+          {
+            id: 2,
+            status: 'pending',
+            trade_no: 'order-legacy',
+            payment_method: 'stripe',
+            money: 9,
+            amount: 10,
+            create_time: 1,
           },
         ],
       },
     },
   })
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <I18nextProvider i18n={i18n}>
+        <BillingHistoryDialog open onOpenChange={vi.fn()} />
+      </I18nextProvider>
+    </QueryClientProvider>
+  )
+  expect(await screen.findByText('USD 7.5')).toBeVisible()
+  expect(screen.getByText('9')).toBeVisible()
+  expect(screen.getAllByText('Finish Time')).toHaveLength(2)
+  expect(
+    screen.queryByRole('button', { name: 'Order webhooks' })
+  ).not.toBeInTheDocument()
+})
+
+it('separates cancelled and expired subscriptions, and keeps them visible on refresh failure', async () => {
+  await i18n.changeLanguage('en')
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   })
-  const onViewOrder = vi.fn()
-  const view = render(
-    <I18nextProvider i18n={i18n}>
-      <QueryClientProvider client={client}>
-        <PaymentWebhookHistory onViewOrder={onViewOrder} />
-      </QueryClientProvider>
-    </I18nextProvider>
+  let failed = true
+  const subscriptions = ['active', 'expired', 'cancelled'].map(
+    (status, id) => ({
+      subscription: {
+        id: id + 1,
+        status,
+        plan_id: 1,
+        end_time: id === 0 ? 4102444800 : 1,
+      },
+    })
+  )
+  vi.spyOn(api, 'get').mockImplementation(async (url) => {
+    if (url === '/api/subscription/plans') {
+      return { data: { success: true, data: [] } }
+    }
+    if (failed) return { data: { success: false, message: 'Unavailable' } }
+    return {
+      data: {
+        success: true,
+        data: {
+          billing_preference: 'wallet_first',
+          subscriptions: subscriptions.slice(0, 1),
+          all_subscriptions: subscriptions,
+        },
+      },
+    }
+  })
+  render(
+    <QueryClientProvider client={client}>
+      <I18nextProvider i18n={i18n}>
+        <SubscriptionPlansCard topupInfo={null} />
+      </I18nextProvider>
+    </QueryClientProvider>
   )
   const user = userEvent.setup()
-  expect(get).not.toHaveBeenCalled()
-  await user.click(screen.getByRole('button', { name: 'Webhook history' }))
-  expect(await screen.findByText('pending-order')).toBeVisible()
-  expect(screen.getByText('Pending')).toBeVisible()
-  expect(screen.getByText('Yes')).toBeVisible()
-  await user.click(screen.getByRole('button', { name: 'Next' }))
-  expect(get).toHaveBeenLastCalledWith('/api/user/topup/webhooks', {
-    params: { p: 2, page_size: 20 },
-  })
-  await user.click(await screen.findByRole('button', { name: 'pending-order' }))
-  expect(onViewOrder).toHaveBeenCalledWith('pending-order')
-  view.unmount()
-  client.clear()
+  const retry = await screen.findByRole('button', { name: 'Retry' })
+  expect(screen.queryByText('No Active')).not.toBeInTheDocument()
+  failed = false
+  await user.click(retry)
+  expect(await screen.findByText('1 active')).toBeVisible()
+  expect(screen.getByText('1 expired')).toBeVisible()
+  expect(screen.getByText('1 Cancelled')).toBeVisible()
+  failed = true
+  await user.click(screen.getByRole('button', { name: 'Refresh' }))
+  expect(await screen.findByRole('button', { name: 'Retry' })).toBeVisible()
+  expect(screen.getByText('1 active')).toBeVisible()
 })

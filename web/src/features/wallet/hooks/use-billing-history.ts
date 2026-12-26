@@ -39,6 +39,7 @@ import {
 // ============================================================================
 
 interface UseBillingHistoryOptions {
+  tradeNo?: string
   /** Initial page number */
   initialPage?: number
   /** Initial page size */
@@ -50,6 +51,7 @@ export function useBillingHistory(options: UseBillingHistoryOptions = {}) {
   const isAdmin = useIsAdmin()
   const userID = useAuthStore((state) => state.auth.user?.id)
 
+  const linkedOrder = isAdmin ? options.tradeNo : undefined
   const [page, setPage] = useState(initialPage)
   const [pageSize, setPageSize] = useState(initialPageSize)
   const [keyword, setKeyword] = useState('')
@@ -59,36 +61,24 @@ export function useBillingHistory(options: UseBillingHistoryOptions = {}) {
   const debouncedKeyword = useDebounce(keyword)
   const [completing, setCompleting] = useState(false)
 
-  /**
-   * Fetch billing history
-   */
+  const filters = linkedOrder
+    ? { tradeNo: linkedOrder }
+    : { keyword: debouncedKeyword, status, provider, stale }
+  const currentPage = linkedOrder ? 1 : page
   const history = useQuery({
     queryKey: [
       'billing-history',
       userID,
       isAdmin,
-      page,
       pageSize,
-      debouncedKeyword,
-      status,
-      provider,
-      stale,
+      currentPage,
+      filters,
     ],
-    enabled: keyword === debouncedKeyword,
-    placeholderData: (previousData, previousQuery) =>
-      previousQuery?.queryKey[1] === userID ? previousData : undefined,
+    enabled: Boolean(linkedOrder) || keyword === debouncedKeyword,
     queryFn: async () => {
       const response = isAdmin
-        ? await getAllBillingHistory(
-            page,
-            pageSize,
-            debouncedKeyword,
-            status,
-            provider,
-            stale
-          )
+        ? await getAllBillingHistory(currentPage, pageSize, filters)
         : await getUserBillingHistory(page, pageSize, debouncedKeyword)
-
       return requireServerSuccess(response).data
     },
   })
@@ -168,7 +158,7 @@ export function useBillingHistory(options: UseBillingHistoryOptions = {}) {
       setStale(nextStale)
       setPage(1)
     },
-    loading: history.isFetching,
+    loading: history.isFetching || history.isPending,
     error: history.error,
     completing,
     isAdmin,
