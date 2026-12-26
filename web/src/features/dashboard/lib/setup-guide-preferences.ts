@@ -15,74 +15,90 @@ You should have received a copy of the GNU Affero General Public License
 along with this program. If not, see <https://www.gnu.org/licenses/>.
 */
 
+import { useEffect, useSyncExternalStore } from 'react'
+
+import { readGuidePreference, writeGuidePreference } from '@/lib/guide-storage'
+
 export const SETUP_GUIDE_VISIBILITY_STORAGE_KEY =
   'dashboard_overview_setup_guide_expanded'
 export const SETUP_GUIDE_NEVER_SHOW_STORAGE_KEY =
   'dashboard_overview_setup_guide_never_show'
+const changeEvent = 'setup-guide-preferences-changed'
 
-function getAccountStorageKey(baseKey: string, userId?: number): string {
-  return userId ? `${baseKey}:${userId}` : baseKey
+function subscribe(onChange: () => void) {
+  window.addEventListener('storage', onChange)
+  window.addEventListener(changeEvent, onChange)
+  return () => {
+    window.removeEventListener('storage', onChange)
+    window.removeEventListener(changeEvent, onChange)
+  }
 }
 
-function migrateLegacyPreference(
-  baseKey: string,
-  userId?: number
-): string | null {
-  if (typeof window === 'undefined' || !userId) return null
-
-  const legacyValue = window.localStorage.getItem(baseKey)
-  if (legacyValue === null) return null
-
-  const accountKey = getAccountStorageKey(baseKey, userId)
-  window.localStorage.setItem(accountKey, legacyValue)
-  window.localStorage.removeItem(baseKey)
-  return legacyValue
+function readSetupGuide(userId?: number) {
+  if (!userId) return 'auto'
+  const hidden =
+    readGuidePreference(`${SETUP_GUIDE_NEVER_SHOW_STORAGE_KEY}:${userId}`) ??
+    readGuidePreference(SETUP_GUIDE_NEVER_SHOW_STORAGE_KEY)
+  if (hidden === 'true') return 'hidden'
+  const state =
+    readGuidePreference(`${SETUP_GUIDE_VISIBILITY_STORAGE_KEY}:${userId}`) ??
+    readGuidePreference(SETUP_GUIDE_VISIBILITY_STORAGE_KEY)
+  if (state === 'expanded' || state === 'collapsed') return state
+  return 'auto'
 }
 
-export function getSavedSetupGuideExpanded(userId?: number): boolean | null {
-  if (typeof window === 'undefined') return null
-
-  const key = getAccountStorageKey(SETUP_GUIDE_VISIBILITY_STORAGE_KEY, userId)
-  const saved =
-    window.localStorage.getItem(key) ??
-    migrateLegacyPreference(SETUP_GUIDE_VISIBILITY_STORAGE_KEY, userId)
-  if (saved === 'expanded') return true
-  if (saved === 'collapsed') return false
-  return null
-}
-
-export function saveSetupGuideExpanded(
-  expanded: boolean,
-  userId?: number
-): void {
-  if (typeof window === 'undefined') return
-  window.localStorage.setItem(
-    getAccountStorageKey(SETUP_GUIDE_VISIBILITY_STORAGE_KEY, userId),
-    expanded ? 'expanded' : 'collapsed'
+export function useSetupGuidePreferences(userId?: number) {
+  const state = useSyncExternalStore(
+    subscribe,
+    () => readSetupGuide(userId),
+    () => 'auto'
   )
-}
 
-export function getSetupGuideNeverShow(userId?: number): boolean {
-  if (typeof window === 'undefined') return false
+  useEffect(() => {
+    if (!userId) return
+    // Migrate legacy keys only after the account is known, outside render.
+    for (const key of [
+      SETUP_GUIDE_VISIBILITY_STORAGE_KEY,
+      SETUP_GUIDE_NEVER_SHOW_STORAGE_KEY,
+    ]) {
+      const previous = readGuidePreference(key)
+      if (previous === null) continue
+      const accountKey = `${key}:${userId}`
+      if (readGuidePreference(accountKey) === null) {
+        writeGuidePreference(accountKey, previous)
+      }
+      writeGuidePreference(key, null)
+    }
+  }, [userId])
 
-  const key = getAccountStorageKey(SETUP_GUIDE_NEVER_SHOW_STORAGE_KEY, userId)
-  const saved =
-    window.localStorage.getItem(key) ??
-    migrateLegacyPreference(SETUP_GUIDE_NEVER_SHOW_STORAGE_KEY, userId)
-  return saved === 'true'
-}
+  function setVisible(visible: boolean) {
+    if (!userId) return
+    writeGuidePreference(
+      `${SETUP_GUIDE_NEVER_SHOW_STORAGE_KEY}:${userId}`,
+      visible ? null : 'true'
+    )
+    if (visible) {
+      writeGuidePreference(
+        `${SETUP_GUIDE_VISIBILITY_STORAGE_KEY}:${userId}`,
+        'expanded'
+      )
+    }
+    window.dispatchEvent(new Event(changeEvent))
+  }
 
-export function setSetupGuideNeverShow(
-  userId: number | undefined,
-  value: boolean
-): void {
-  if (typeof window === 'undefined') return
+  function setExpanded(expanded: boolean) {
+    if (!userId) return
+    writeGuidePreference(
+      `${SETUP_GUIDE_VISIBILITY_STORAGE_KEY}:${userId}`,
+      expanded ? 'expanded' : 'collapsed'
+    )
+    window.dispatchEvent(new Event(changeEvent))
+  }
 
-  const key = getAccountStorageKey(SETUP_GUIDE_NEVER_SHOW_STORAGE_KEY, userId)
-  if (value) {
-    window.localStorage.setItem(key, 'true')
-  } else {
-    window.localStorage.removeItem(key)
-    window.localStorage.removeItem(SETUP_GUIDE_NEVER_SHOW_STORAGE_KEY)
+  return {
+    visible: state !== 'hidden',
+    expanded: state === 'auto' ? null : state === 'expanded',
+    setVisible,
+    setExpanded,
   }
 }

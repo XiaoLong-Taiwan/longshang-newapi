@@ -75,6 +75,8 @@ beforeEach(() => {
             },
           },
         }
+      case '/api/user/topup/info':
+        return { data: { success: true, data: { social_binding_rewards: [] } } }
       case '/api/user/models':
         return { data: { success: true, data: ['gpt-4o-mini'] } }
       case '/api/data/self':
@@ -282,6 +284,12 @@ describe('overview setup guide', () => {
       screen.queryByRole('button', { name: 'Setup guide' })
     ).not.toBeInTheDocument()
     expect(screen.queryByText(/Setup progress:/)).not.toBeInTheDocument()
+    expect(
+      window.localStorage.getItem('dashboard_overview_setup_guide_never_show')
+    ).toBeNull()
+    expect(
+      window.localStorage.getItem('dashboard_overview_setup_guide_never_show:1')
+    ).toBe('true')
   })
 
   it('removes the collapsed progress banner when the remaining setup step completes', async () => {

@@ -17,17 +17,12 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { Settings } from 'lucide-react'
-import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Card, CardContent, CardHeader } from '@/components/ui/card'
 import { Skeleton } from '@/components/ui/skeleton'
 import { TitledCard } from '@/components/ui/titled-card'
-import {
-  getSetupGuideNeverShow,
-  saveSetupGuideExpanded,
-  setSetupGuideNeverShow,
-} from '@/features/dashboard/lib/setup-guide-preferences'
+import { useSetupGuidePreferences } from '@/features/dashboard/lib/setup-guide-preferences'
 import { SettingsSwitchField } from '@/features/system-settings/components/settings-form-layout'
 
 import type { UserProfile } from '../types'
@@ -53,15 +48,7 @@ export function ProfileSettingsCard({
   quotaRemindThreshold,
 }: ProfileSettingsCardProps) {
   const { t } = useTranslation()
-  const [setupGuideVisible, setSetupGuideVisible] = useState(
-    () => !getSetupGuideNeverShow(profile?.id)
-  )
-
-  useEffect(() => {
-    if (!profile?.id) return
-    // eslint-disable-next-line react/set-state-in-effect
-    setSetupGuideVisible(!getSetupGuideNeverShow(profile.id))
-  }, [profile?.id])
+  const guide = useSetupGuidePreferences(profile?.id)
 
   if (loading) {
     return (
@@ -92,14 +79,9 @@ export function ProfileSettingsCard({
       <div className='mb-4'>
         <SettingsSwitchField
           controlId='profile-setup-guide-visible'
-          checked={setupGuideVisible}
-          onCheckedChange={(checked) => {
-            setSetupGuideVisible(checked)
-            setSetupGuideNeverShow(profile?.id, !checked)
-            if (checked) {
-              saveSetupGuideExpanded(true, profile?.id)
-            }
-          }}
+          checked={guide.visible}
+          disabled={!profile?.id}
+          onCheckedChange={guide.setVisible}
           label={t('Show setup guide')}
           description={t(
             'Control whether the setup guide is shown on your dashboard.'

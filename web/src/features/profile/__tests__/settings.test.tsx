@@ -16,7 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { api } from '@/lib/api'
@@ -56,7 +56,10 @@ const settings = {
   upstream_model_update_notify_enabled: true,
 }
 
-afterEach(() => vi.restoreAllMocks())
+afterEach(() => {
+  vi.restoreAllMocks()
+  window.localStorage.clear()
+})
 
 /** The body a PUT sends over the wire: undefined fields are left out. */
 function sentBody(put: { mock: { calls: unknown[][] } }): unknown {
@@ -92,6 +95,29 @@ describe('user settings saves across profile and security', () => {
     expect(
       window.localStorage.getItem('dashboard_overview_setup_guide_expanded:1')
     ).toBe('expanded')
+  })
+
+  it('uses the current account when the guide is changed in a different tab or the profile switches', () => {
+    const props = {
+      loading: false,
+      onProfileUpdate: vi.fn(),
+      quotaRemindEnabled: false,
+      quotaRemindThreshold: 0,
+    }
+    const view = render(<ProfileSettingsCard {...props} profile={profile} />)
+    const toggle = screen.getByRole('switch', { name: 'Show setup guide' })
+    expect(toggle).toBeChecked()
+    const key = 'dashboard_overview_setup_guide_never_show:1'
+    window.localStorage.setItem(key, 'true')
+    act(() => {
+      window.dispatchEvent(new StorageEvent('storage', { key }))
+    })
+    expect(toggle).not.toBeChecked()
+    view.rerender(
+      <ProfileSettingsCard {...props} profile={{ ...profile, id: 2 }} />
+    )
+    expect(toggle).toBeChecked()
+    expect(window.localStorage.getItem(key)).toBe('true')
   })
 
   it('disabling IP recording sends the latest complete notification settings', async () => {

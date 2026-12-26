@@ -18,15 +18,66 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { Link } from '@tanstack/react-router'
 import { Gift } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Dialog } from '@/components/dialog'
+import { PlatformLogo } from '@/components/platform-logo'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { formatQuota } from '@/lib/format'
+import { readGuidePreference, writeGuidePreference } from '@/lib/guide-storage'
 
 import type { TopupInfo } from '../types'
+
+type PlatformReward = NonNullable<TopupInfo['social_binding_rewards']>[number]
+
+function PlatformRow(props: {
+  name: string
+  logo?: string
+  detail?: ReactNode
+  action?: ReactNode
+}) {
+  return (
+    <li className='flex min-w-0 flex-wrap items-center gap-3 rounded-md border p-3'>
+      <PlatformLogo src={props.logo} />
+      <div className='min-w-0 flex-[1_1_7rem]'>
+        <p className='font-medium [overflow-wrap:anywhere]'>{props.name}</p>
+        {props.detail && (
+          <p className='text-muted-foreground text-sm [overflow-wrap:anywhere] tabular-nums'>
+            {props.detail}
+          </p>
+        )}
+      </div>
+      {props.action}
+    </li>
+  )
+}
+
+function RewardRow(props: { reward: PlatformReward; guide?: boolean }) {
+  const { t } = useTranslation()
+  const reward = props.reward
+  const amount = formatQuota(reward.quota)
+  const status = reward.claimed ? t('Claimed') : t('Available')
+  return (
+    <PlatformRow
+      name={reward.name || t('Platform reward')}
+      logo={reward.logo}
+      detail={props.guide ? amount : `${amount} · ${status}`}
+      action={
+        !reward.claimed && (
+          <Button
+            variant='outline'
+            size='sm'
+            render={<Link to='/security' hash={`binding-${reward.provider}`} />}
+          >
+            {t('Bind')}
+          </Button>
+        )
+      }
+    />
+  )
+}
 
 export function ExternalPurchaseCard(props: { info: TopupInfo | null }) {
   const { t } = useTranslation()
@@ -43,46 +94,34 @@ export function ExternalPurchaseCard(props: { info: TopupInfo | null }) {
           <CardHeader>
             <CardTitle>{t('Third-party purchase platforms')}</CardTitle>
           </CardHeader>
-          <CardContent className='grid gap-3 sm:grid-cols-2'>
-            {platforms.map((platform) => (
-              <div
-                key={platform.id}
-                className='flex min-w-0 flex-wrap items-center gap-3 rounded-md border p-4'
-              >
-                {platform.logo && (
-                  <img
-                    src={platform.logo}
-                    alt=''
-                    className='size-10 rounded-md object-contain'
-                    loading='lazy'
-                    referrerPolicy='no-referrer'
-                    onError={(event) => {
-                      event.currentTarget.hidden = true
-                    }}
-                  />
-                )}
-                <div className='min-w-0 flex-1'>
-                  <p className='font-medium break-words'>{platform.name}</p>
-                  {platform.fee && (
-                    <p className='text-muted-foreground text-sm break-words'>
-                      {t('Handling fee')} {platform.fee}
-                    </p>
-                  )}
-                </div>
-                <Button
-                  variant='outline'
-                  render={
-                    <a
-                      href={platform.url}
-                      target='_blank'
-                      rel='noopener noreferrer'
-                    />
+          <CardContent>
+            <ul className='grid min-w-0 gap-3 sm:grid-cols-2'>
+              {platforms.map((platform) => (
+                <PlatformRow
+                  key={platform.id}
+                  name={platform.name}
+                  logo={platform.logo}
+                  detail={
+                    platform.fee && `${t('Handling fee')} ${platform.fee}`
                   }
-                >
-                  {t('Purchase')}
-                </Button>
-              </div>
-            ))}
+                  action={
+                    <Button
+                      variant='outline'
+                      size='sm'
+                      render={
+                        <a
+                          href={platform.url}
+                          target='_blank'
+                          rel='noopener noreferrer'
+                        />
+                      }
+                    >
+                      {t('Purchase')}
+                    </Button>
+                  }
+                />
+              ))}
+            </ul>
           </CardContent>
         </Card>
       )}
@@ -100,38 +139,11 @@ export function ExternalPurchaseCard(props: { info: TopupInfo | null }) {
                 'Bind social accounts in Security to earn rewards. Each platform can be rewarded once.'
               )}
             </p>
-            <div className='grid gap-2 sm:grid-cols-2'>
+            <ul className='grid min-w-0 gap-3 sm:grid-cols-2'>
               {rewards.map((reward) => (
-                <div
-                  key={reward.provider}
-                  className='flex min-w-0 items-center gap-3 rounded-md border p-3'
-                >
-                  {reward.logo ? (
-                    <img
-                      src={reward.logo}
-                      alt=''
-                      className='size-8 rounded-md object-contain'
-                    />
-                  ) : null}
-                  <span className='min-w-0 flex-1'>
-                    {reward.name || t('Platform reward')}
-                  </span>
-                  <span className='shrink-0'>
-                    {formatQuota(reward.quota)} ·{' '}
-                    {reward.claimed ? t('Claimed') : t('Available')}
-                  </span>
-                  {!reward.claimed && (
-                    <Button
-                      variant='outline'
-                      size='sm'
-                      render={<Link to='/security' />}
-                    >
-                      {t('Bind')}
-                    </Button>
-                  )}
-                </div>
+                <RewardRow key={reward.provider} reward={reward} />
               ))}
-            </div>
+            </ul>
           </CardContent>
         </Card>
       )}
@@ -146,9 +158,10 @@ export function PlatformRewardGuide(props: {
 }) {
   const { t } = useTranslation()
   const rewards = props.info?.social_binding_rewards ?? []
-  const hasAvailableReward = rewards.some((reward) => !reward.claimed)
+  const availableRewards = rewards.filter((reward) => !reward.claimed)
+  const hasAvailableReward = availableRewards.length > 0
   const key = `platform-reward-guide:${props.userId}`
-  const [open, setOpen] = useState(false)
+  const [openFor, setOpenFor] = useState<number | null>(null)
 
   useEffect(() => {
     if (!hasAvailableReward || !props.userId) return
@@ -161,18 +174,18 @@ export function PlatformRewardGuide(props: {
     ) {
       return
     }
-    if (window.localStorage.getItem(key)) {
+    if (readGuidePreference(key)) {
       return
     }
-    window.localStorage.setItem(key, 'shown')
+    writeGuidePreference(key, 'shown')
     // eslint-disable-next-line react/set-state-in-effect
-    setOpen(true)
+    setOpenFor(props.userId)
   }, [hasAvailableReward, key, props.createdAt, props.userId])
 
   return (
     <Dialog
-      open={open}
-      onOpenChange={setOpen}
+      open={openFor === props.userId && hasAvailableReward}
+      onOpenChange={(open) => setOpenFor(open ? props.userId : null)}
       title={t('Get your new-user trial credit')}
       description={t(
         'Bind a supported social account to claim its platform reward. Different platform rewards accumulate.'
@@ -180,44 +193,11 @@ export function PlatformRewardGuide(props: {
       contentClassName='sm:max-w-md'
       contentHeight='auto'
     >
-      <div className='space-y-3'>
-        <div className='space-y-2'>
-          {rewards
-            .filter((reward) => !reward.claimed)
-            .map((reward) => (
-              <div
-                key={reward.provider}
-                className='flex min-w-0 items-center gap-3 rounded-md border p-3 text-sm'
-              >
-                {reward.logo ? (
-                  <img
-                    src={reward.logo}
-                    alt=''
-                    className='size-8 shrink-0 rounded-md object-contain'
-                  />
-                ) : (
-                  <span
-                    className='bg-muted size-8 shrink-0 rounded-md'
-                    aria-hidden='true'
-                  />
-                )}
-                <span className='min-w-0 flex-1 truncate font-medium'>
-                  {reward.name || t('Platform reward')}
-                </span>
-                <span className='shrink-0 font-semibold tabular-nums'>
-                  {formatQuota(reward.quota)}
-                </span>
-                <Button
-                  variant='outline'
-                  size='sm'
-                  render={<Link to='/security' />}
-                >
-                  {t('Bind')}
-                </Button>
-              </div>
-            ))}
-        </div>
-      </div>
+      <ul className='grid min-w-0 gap-2 text-sm'>
+        {availableRewards.map((reward) => (
+          <RewardRow key={reward.provider} reward={reward} guide />
+        ))}
+      </ul>
     </Dialog>
   )
 }

@@ -1,3 +1,4 @@
+import { PlatformLogo } from '@/components/platform-logo'
 import {
   sidebarIconLabels,
   sidebarIconSchema,
@@ -18,20 +19,14 @@ export function CustomSidebarIcon(props: {
     source = `/icons/social/${icon.data}-${variant}.svg`
   }
   return (
-    <img
+    <PlatformLogo
       src={source}
-      alt=''
-      aria-hidden='true'
-      referrerPolicy='no-referrer'
-      className={cn(
-        'size-4 shrink-0 object-contain',
-        {
-          'brightness-0 dark:invert': !props.color || props.color === 'auto',
-          'brightness-0': props.color === 'black',
-          'brightness-0 invert': props.color === 'white',
-        },
-        props.className
-      )}
+      className={cn('size-4', props.className)}
+      imageClassName={cn({
+        'brightness-0 dark:invert': !props.color || props.color === 'auto',
+        'brightness-0': props.color === 'black',
+        'brightness-0 invert': props.color === 'white',
+      })}
     />
   )
 }

@@ -37,7 +37,7 @@ import {
   type LucideIcon,
 } from 'lucide-react'
 import { motion, useReducedMotion } from 'motion/react'
-import { useEffect, useId, useMemo, useRef, useState } from 'react'
+import { useId, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
@@ -65,12 +65,7 @@ import {
   useApiInfo,
   useDashboardContentVisibility,
 } from '../../hooks/use-status-data'
-import {
-  getSavedSetupGuideExpanded,
-  getSetupGuideNeverShow,
-  saveSetupGuideExpanded,
-  setSetupGuideNeverShow,
-} from '../../lib/setup-guide-preferences'
+import { useSetupGuidePreferences } from '../../lib/setup-guide-preferences'
 import { AnnouncementsPanel } from './announcements-panel'
 import { ApiInfoPanel } from './api-info-panel'
 import { CustomLinksPanel } from './custom-links-panel'
@@ -416,20 +411,7 @@ export function OverviewDashboard() {
     customLinkGroups,
   } = useDashboardContentVisibility()
   const showCustomLinksPanel = customLinkGroups.length > 0
-  const [manualSetupGuideExpanded, setManualSetupGuideExpanded] = useState<
-    boolean | null
-  >(() => getSavedSetupGuideExpanded(user?.id))
-  const [neverShowSetupGuide, setNeverShowSetupGuide] = useState(() =>
-    getSetupGuideNeverShow(user?.id)
-  )
-
-  useEffect(() => {
-    if (!user?.id) return
-    // eslint-disable-next-line react/set-state-in-effect
-    setManualSetupGuideExpanded(getSavedSetupGuideExpanded(user.id))
-    // eslint-disable-next-line react/set-state-in-effect
-    setNeverShowSetupGuide(getSetupGuideNeverShow(user.id))
-  }, [user?.id])
+  const guide = useSetupGuidePreferences(user?.id)
 
   const requestCount = Number(user?.request_count ?? 0)
   const remainQuota = Number(user?.quota ?? 0)
@@ -567,10 +549,10 @@ export function OverviewDashboard() {
   const completedStepCount = startSteps.filter((step) => step.completed).length
   const setupComplete = completedStepCount === startSteps.length
   const setupStatusReady = apiKeysQuery.isFetched && Boolean(user)
-  const setupGuideDismissed = neverShowSetupGuide
+  const setupGuideDismissed = !guide.visible
   const setupGuideExpanded =
     !setupGuideDismissed &&
-    (manualSetupGuideExpanded ?? (setupStatusReady && !setupComplete))
+    (guide.expanded ?? (setupStatusReady && !setupComplete))
   const showLeftContentPanels =
     isAdmin ||
     showApiInfoPanel ||
@@ -582,15 +564,13 @@ export function OverviewDashboard() {
 
   const handleSetupGuideToggle = () => {
     const nextExpanded = !setupGuideExpanded
-    setManualSetupGuideExpanded(nextExpanded)
-    saveSetupGuideExpanded(nextExpanded, user?.id)
+    guide.setExpanded(nextExpanded)
     if (!nextExpanded && setupComplete) {
       setupGuideToggleRef.current?.focus()
     }
   }
   const handleNeverShowSetupGuide = () => {
-    setNeverShowSetupGuide(true)
-    setSetupGuideNeverShow(user?.id, true)
+    guide.setVisible(false)
   }
 
   return (

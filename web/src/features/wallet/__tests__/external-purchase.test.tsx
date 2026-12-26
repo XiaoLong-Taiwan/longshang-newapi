@@ -23,13 +23,15 @@ import {
   RouterProvider,
 } from '@tanstack/react-router'
 import { render, screen, fireEvent } from '@testing-library/react'
-import { expect, it } from 'vitest'
+import { afterEach, expect, it } from 'vitest'
 
 import {
   ExternalPurchaseCard,
   PlatformRewardGuide,
 } from '../components/external-purchase-card'
 import type { TopupInfo } from '../types'
+
+afterEach(() => localStorage.clear())
 
 it('shows platform links, fees and logos alongside cumulative binding offers', async () => {
   const info = {
@@ -81,14 +83,24 @@ it('shows platform links, fees and logos alongside cumulative binding offers', a
   expect(screen.getAllByRole('button', { name: 'Bind' })).toHaveLength(1)
   expect(screen.getByRole('button', { name: 'Bind' })).toHaveAttribute(
     'href',
-    '/security'
+    '/security#binding-github'
   )
   const logo = document.querySelector('img')
   expect(logo).not.toBeNull()
   if (!logo) throw new Error('Platform logo is missing')
   expect(logo).toHaveAttribute('src', 'https://shop.example.com/logo.png')
+  expect(logo).toHaveAttribute('referrerpolicy', 'no-referrer')
+  expect(logo).toHaveAttribute('loading', 'lazy')
+  expect(logo).toHaveClass('rounded-md', 'shrink-0')
   fireEvent.error(logo)
   expect(logo).not.toBeVisible()
+  expect(screen.getByText('Example shop').closest('li')).toHaveClass(
+    'min-w-0',
+    'flex-wrap'
+  )
+  expect(screen.getByText('Example shop')).toHaveClass(
+    '[overflow-wrap:anywhere]'
+  )
 })
 
 it('hides the purchase section when no platforms or rewards are available', () => {
@@ -137,12 +149,26 @@ it('shows each available platform reward in one row with its own binding action'
   expect(
     screen
       .getAllByRole('button', { name: 'Bind' })
-      .every((button) => button.getAttribute('href') === '/security')
-  ).toBe(true)
+      .map((button) => button.getAttribute('href'))
+  ).toEqual(['/security#binding-discord', '/security#binding-github'])
   expect(
-    document.querySelector('img[src="https://example.com/discord.png"]')
-  ).toBeInTheDocument()
-  expect(screen.getByText('GitHub').previousElementSibling).toHaveClass(
-    'bg-muted'
-  )
+    screen
+      .getByText('GitHub')
+      .closest('li')
+      ?.querySelector('[aria-hidden=true]')
+  ).toHaveClass('bg-muted')
+  const discordLogo = screen
+    .getByText('Discord')
+    .closest('li')
+    ?.querySelector('img')
+  if (!discordLogo) throw new Error('Discord logo is missing')
+  expect(discordLogo).toHaveAttribute('src', 'https://example.com/discord.png')
+  fireEvent.error(discordLogo)
+  expect(
+    screen
+      .getByText('Discord')
+      .closest('li')
+      ?.querySelector('[aria-hidden=true]')
+  ).toHaveClass('bg-muted')
+  expect(localStorage.getItem('platform-reward-guide:42')).toBe('shown')
 })
