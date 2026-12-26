@@ -353,3 +353,18 @@ it.each([
     screen.queryByRole('button', { name: /^(Collapse|Expand)$/ })
   ).not.toBeInTheDocument()
 })
+
+it('shows the active condition count when collapsed and clears it in one action', async () => {
+  setMobileViewport(true)
+  const user = userEvent.setup()
+  render(<Fixture collapsibleOnMobile />)
+  await user.type(screen.getByRole('textbox', { name: 'Model' }), 'gpt')
+  await user.click(screen.getByRole('button', { name: 'Collapse' }))
+  expect(screen.getByText('Active filters: 2')).toBeVisible()
+  await user.click(screen.getByRole('button', { name: 'Reset' }))
+  expect(screen.queryByText(/Active filters/)).not.toBeInTheDocument()
+  expect(screen.getByRole('button', { name: 'Expand' })).toHaveAttribute(
+    'aria-expanded',
+    'false'
+  )
+})

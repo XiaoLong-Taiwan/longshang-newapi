@@ -16,12 +16,13 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { type Column } from '@tanstack/react-table'
+import type { Column } from '@tanstack/react-table'
 import {
   ArrowDown as ArrowDownIcon,
   ArrowUp as ArrowUpIcon,
   ChevronsUpDown as CaretSortIcon,
   EyeOff as EyeNoneIcon,
+  ArrowUpDown,
 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 
@@ -51,6 +52,10 @@ export function DataTableColumnHeader<TData, TValue>({
     return <div className={cn(className)}>{title}</div>
   }
 
+  const direction = column.getIsSorted()
+  const SortIcon = direction
+    ? { asc: ArrowUpIcon, desc: ArrowDownIcon }[direction]
+    : CaretSortIcon
   return (
     <div className={cn('flex items-center space-x-2', className)}>
       <DropdownMenu>
@@ -64,13 +69,7 @@ export function DataTableColumnHeader<TData, TValue>({
           }
         >
           <span>{title}</span>
-          {column.getIsSorted() === 'desc' ? (
-            <ArrowDownIcon className='ms-2 h-4 w-4' />
-          ) : column.getIsSorted() === 'asc' ? (
-            <ArrowUpIcon className='ms-2 h-4 w-4' />
-          ) : (
-            <CaretSortIcon className='ms-2 h-4 w-4' />
-          )}
+          <SortIcon className='ms-2 h-4 w-4' />
         </DropdownMenuTrigger>
         <DropdownMenuContent align='start'>
           <DropdownMenuItem onClick={() => column.toggleSorting(false)}>
@@ -81,6 +80,12 @@ export function DataTableColumnHeader<TData, TValue>({
             <ArrowDownIcon className='text-muted-foreground/70 size-3.5' />
             {t('Desc')}
           </DropdownMenuItem>
+          {direction && (
+            <DropdownMenuItem onClick={() => column.clearSorting()}>
+              <ArrowUpDown className='text-muted-foreground/70 size-3.5' />
+              {t('Clear sorting')}
+            </DropdownMenuItem>
+          )}
           {column.getCanHide() && (
             <>
               <DropdownMenuSeparator />

@@ -24,7 +24,7 @@ import { useTranslation } from 'react-i18next'
 
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
-import { useDebounce, useMediaQuery } from '@/hooks'
+import { useMediaQuery } from '@/hooks'
 import { cn } from '@/lib/utils'
 
 import { DataTableFacetedFilter } from './faceted-filter'
@@ -172,11 +172,6 @@ export function DataTableToolbar<TData>(props: DataTableToolbarProps<TData>) {
   const hasExpandable = props.expandable != null
   const hasSearch = props.onSearch != null
 
-  const isFiltered =
-    props.table.getState().columnFilters.length > 0 ||
-    !!props.table.getState().globalFilter ||
-    !!props.hasAdditionalFilters
-
   const placeholder = props.searchPlaceholder ?? t('Filter...')
   const currentSearchValue = props.searchKey
     ? ((props.table.getColumn(props.searchKey)?.getFilterValue() as string) ??
@@ -190,8 +185,14 @@ export function DataTableToolbar<TData>(props: DataTableToolbarProps<TData>) {
       ? searchDraft
       : null
   const searchValue = activeSearchDraft?.value ?? currentSearchValue
+  const { columnFilters, globalFilter } = props.table.getState()
+  const activeFilterCount =
+    columnFilters.filter(({ id }) => id !== props.searchKey).length +
+    Number(Boolean(props.searchKey ? globalFilter : searchValue)) +
+    Number(Boolean(props.searchKey && searchValue)) +
+    Number(Boolean(props.hasAdditionalFilters))
+  const isFiltered = activeFilterCount > 0
   const searchDebounceMs = Math.max(0, props.searchDebounceMs ?? 0)
-  const debouncedSearchValue = useDebounce(searchValue, searchDebounceMs)
 
   const commitSearchValue = React.useCallback(
     (value: string) => {
@@ -210,21 +211,17 @@ export function DataTableToolbar<TData>(props: DataTableToolbarProps<TData>) {
   )
 
   React.useEffect(() => {
-    if (
-      searchDebounceMs <= 0 ||
-      isSearchComposing ||
-      debouncedSearchValue !== searchValue
-    ) {
-      return
-    }
-
-    commitSearchValue(debouncedSearchValue)
+    if (searchDebounceMs <= 0 || isSearchComposing || !activeSearchDraft) return
+    const timer = window.setTimeout(
+      () => commitSearchValue(activeSearchDraft.value),
+      searchDebounceMs
+    )
+    return () => window.clearTimeout(timer)
   }, [
     commitSearchValue,
-    debouncedSearchValue,
+    activeSearchDraft,
     isSearchComposing,
     searchDebounceMs,
-    searchValue,
   ])
 
   const queueSearchValue = (value: string) => {
@@ -358,6 +355,7 @@ export function DataTableToolbar<TData>(props: DataTableToolbarProps<TData>) {
     return (
       <DataTableMobileFilterPanel
         compact
+        activeFilterCount={activeFilterCount}
         className={props.className}
         actions={
           <>

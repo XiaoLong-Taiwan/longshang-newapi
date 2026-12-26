@@ -23,9 +23,11 @@ import {
   ChevronsLeft as DoubleArrowLeftIcon,
   ChevronsRight as DoubleArrowRightIcon,
 } from 'lucide-react'
+import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
 import {
   Select,
   SelectContent,
@@ -34,6 +36,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
+import { formatNumber } from '@/lib/format'
 import { cn, getPageNumbers } from '@/lib/utils'
 
 type DataTablePaginationProps<TData> = {
@@ -52,6 +55,19 @@ export function DataTablePagination<TData>({
   compact = false,
 }: DataTablePaginationProps<TData>) {
   const { t } = useTranslation()
+  const navRef = useRef<HTMLElement>(null)
+  const [narrow, setNarrow] = useState(false)
+  const isCompact = compact || narrow
+  useEffect(() => {
+    const nav = navRef.current
+    if (compact || !nav || typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(([entry]) => {
+      if (entry) setNarrow(entry.contentRect.width < 640)
+    })
+    observer.observe(nav)
+    return () => observer.disconnect()
+  }, [compact])
+
   const pagination = table.getState().pagination
   const currentPage = pagination.pageIndex + 1
   const pageSize = pagination.pageSize
@@ -63,151 +79,152 @@ export function DataTablePagination<TData>({
     key: page === '...' ? `gap-after-${pageNumbers[index - 1]}` : String(page),
   }))
 
-  if (compact) {
-    return (
-      <nav
-        aria-label={t('Page')}
-        className='flex w-full min-w-0 flex-wrap items-center justify-between gap-2 text-sm'
-      >
-        <span className='text-muted-foreground min-w-0 [overflow-wrap:anywhere]'>
-          {t('Total:')} {totalRows.toLocaleString()}
-        </span>
-        <div className='flex items-center gap-2'>
-          <Button
-            variant='outline'
-            size='icon'
-            className='size-11'
-            aria-label={t('Go to previous page')}
-            onClick={() => table.previousPage()}
-            disabled={!table.getCanPreviousPage()}
-          >
-            <ChevronLeftIcon />
-          </Button>
-          <span className='tabular-nums' aria-live='polite'>
-            {currentPage} / {Math.max(1, totalPages)}
-          </span>
-          <Button
-            variant='outline'
-            size='icon'
-            className='size-11'
-            aria-label={t('Go to next page')}
-            onClick={() => table.nextPage()}
-            disabled={!table.getCanNextPage()}
-          >
-            <ChevronRightIcon />
-          </Button>
-        </div>
-      </nav>
-    )
-  }
-
+  const pageButtonClass = cn(
+    'text-muted-foreground hover:text-foreground disabled:text-muted-foreground/50 p-0',
+    isCompact ? 'size-11' : 'size-8'
+  )
   return (
-    <div
+    <nav
+      ref={navRef}
+      aria-label={t('Page')}
       className={cn(
-        '@container/pagination flex min-w-0 flex-wrap items-center justify-end overflow-visible'
+        '@container/pagination flex w-full min-w-0 flex-wrap items-center gap-2 text-sm',
+        isCompact ? 'justify-between' : 'justify-end'
       )}
-      style={{ overflowClipMargin: 1 }}
     >
-      <div className='flex min-w-0 flex-wrap items-center justify-end gap-2 @xl/pagination:gap-3'>
-        <div className='flex shrink-0 items-baseline gap-1.5 text-xs font-medium whitespace-nowrap sm:text-sm'>
-          <span className='text-muted-foreground/80'>{t('Total:')}</span>
-          <span className='text-foreground tabular-nums'>
-            {totalRows.toLocaleString()}
-          </span>
-        </div>
-
-        <div className='flex shrink-0 items-center gap-1.5 @lg/pagination:gap-2'>
-          <p className='text-muted-foreground/80 hidden text-sm font-medium whitespace-nowrap @2xl/pagination:block'>
+      <span className='text-muted-foreground min-w-0 text-sm [overflow-wrap:anywhere] tabular-nums'>
+        {t('Total:')} {formatNumber(totalRows)}
+      </span>
+      <div className='flex items-center gap-1.5'>
+        {!isCompact && (
+          <span className='text-muted-foreground hidden @3xl/pagination:inline'>
             {t('Rows per page')}
-          </p>
-          <Select
-            items={PAGE_SIZE_SELECT_ITEMS}
-            value={`${pageSize}`}
-            onValueChange={(value) => {
-              table.setPageSize(Number(value))
-            }}
+          </span>
+        )}
+        <Select
+          items={PAGE_SIZE_SELECT_ITEMS}
+          value={`${pageSize}`}
+          onValueChange={(value) => {
+            if (value) table.setPageSize(Number(value))
+          }}
+        >
+          <SelectTrigger
+            aria-label={t('Rows per page')}
+            className={cn(
+              'text-foreground w-[70px] font-medium tabular-nums',
+              isCompact ? 'h-11' : 'h-8'
+            )}
           >
-            <SelectTrigger className='text-foreground h-8 w-[64px] font-medium tabular-nums sm:w-[70px]'>
-              <SelectValue placeholder={pageSize} />
-            </SelectTrigger>
-            <SelectContent side='top' alignItemWithTrigger={false}>
-              <SelectGroup>
-                {PAGE_SIZE_OPTIONS.map((pageSize) => (
-                  <SelectItem key={pageSize} value={`${pageSize}`}>
-                    {pageSize}
-                  </SelectItem>
-                ))}
-              </SelectGroup>
-            </SelectContent>
-          </Select>
-        </div>
-
-        <div className='flex min-w-0 shrink-0 items-center gap-1 @lg/pagination:gap-1.5 @xl/pagination:gap-2'>
+            <SelectValue placeholder={pageSize} />
+          </SelectTrigger>
+          <SelectContent side='top' alignItemWithTrigger={false}>
+            <SelectGroup>
+              {PAGE_SIZE_OPTIONS.map((pageSize) => (
+                <SelectItem key={pageSize} value={`${pageSize}`}>
+                  {pageSize}
+                </SelectItem>
+              ))}
+            </SelectGroup>
+          </SelectContent>
+        </Select>
+      </div>
+      <div className='flex max-w-full flex-wrap items-center justify-center gap-1.5'>
+        {!isCompact && (
           <Button
             variant='outline'
-            className='text-muted-foreground hover:text-foreground disabled:text-muted-foreground/50 size-8 p-0 @max-lg/pagination:hidden'
+            className={pageButtonClass}
             onClick={() => table.setPageIndex(0)}
             disabled={!table.getCanPreviousPage()}
+            aria-label={t('Go to first page')}
           >
-            <span className='sr-only'>{t('Go to first page')}</span>
-            <DoubleArrowLeftIcon className='h-4 w-4' />
+            <DoubleArrowLeftIcon />
           </Button>
+        )}
+        <Button
+          variant='outline'
+          className={pageButtonClass}
+          onClick={() => table.previousPage()}
+          disabled={!table.getCanPreviousPage()}
+          aria-label={t('Go to previous page')}
+        >
+          <ChevronLeftIcon />
+        </Button>
+        {isCompact ? (
+          <span className='tabular-nums' aria-live='polite' aria-current='page'>
+            {currentPage} / {Math.max(1, totalPages)}
+          </span>
+        ) : (
+          pageItems.map(({ page, key }) =>
+            typeof page === 'number' ? (
+              <Button
+                key={key}
+                variant={currentPage === page ? 'default' : 'outline'}
+                className={cn(
+                  'h-8 min-w-8 px-2 tabular-nums',
+                  currentPage === page
+                    ? 'font-semibold'
+                    : 'text-muted-foreground hover:text-foreground'
+                )}
+                aria-current={currentPage === page ? 'page' : undefined}
+                aria-label={t('Go to page {{page}}', { page })}
+                onClick={() => table.setPageIndex(page - 1)}
+              >
+                {page}
+              </Button>
+            ) : (
+              <span key={key} aria-hidden className='text-muted-foreground/60'>
+                …
+              </span>
+            )
+          )
+        )}
+        <Button
+          variant='outline'
+          className={pageButtonClass}
+          onClick={() => table.nextPage()}
+          disabled={!table.getCanNextPage()}
+          aria-label={t('Go to next page')}
+        >
+          <ChevronRightIcon />
+        </Button>
+        {!isCompact && (
           <Button
             variant='outline'
-            className='text-muted-foreground hover:text-foreground disabled:text-muted-foreground/50 size-8 p-0'
-            onClick={() => table.previousPage()}
-            disabled={!table.getCanPreviousPage()}
-          >
-            <span className='sr-only'>{t('Go to previous page')}</span>
-            <ChevronLeftIcon className='h-4 w-4' />
-          </Button>
-
-          {pageItems.map(({ page: pageNumber, key }) => (
-            <div key={key} className='flex items-center'>
-              {pageNumber === '...' ? (
-                <span className='text-muted-foreground/60 px-0.5 text-sm @lg/pagination:px-1'>
-                  ...
-                </span>
-              ) : (
-                <Button
-                  variant={currentPage === pageNumber ? 'default' : 'outline'}
-                  className={cn(
-                    'h-8 min-w-8 px-2 tabular-nums',
-                    currentPage === pageNumber
-                      ? 'font-semibold'
-                      : 'text-muted-foreground hover:text-foreground'
-                  )}
-                  onClick={() => table.setPageIndex((pageNumber as number) - 1)}
-                >
-                  <span className='sr-only'>
-                    {t('Go to page {{page}}', { page: pageNumber })}
-                  </span>
-                  {pageNumber}
-                </Button>
-              )}
-            </div>
-          ))}
-
-          <Button
-            variant='outline'
-            className='text-muted-foreground hover:text-foreground disabled:text-muted-foreground/50 size-8 p-0'
-            onClick={() => table.nextPage()}
+            className={pageButtonClass}
+            onClick={() => table.setPageIndex(totalPages - 1)}
             disabled={!table.getCanNextPage()}
+            aria-label={t('Go to last page')}
           >
-            <span className='sr-only'>{t('Go to next page')}</span>
-            <ChevronRightIcon className='h-4 w-4' />
+            <DoubleArrowRightIcon />
           </Button>
-          <Button
-            variant='outline'
-            className='text-muted-foreground hover:text-foreground disabled:text-muted-foreground/50 size-8 p-0 @max-lg/pagination:hidden'
-            onClick={() => table.setPageIndex(table.getPageCount() - 1)}
-            disabled={!table.getCanNextPage()}
-          >
-            <span className='sr-only'>{t('Go to last page')}</span>
-            <DoubleArrowRightIcon className='h-4 w-4' />
-          </Button>
-        </div>
+        )}
       </div>
-    </div>
+      {totalPages > 4 && (
+        <Input
+          key={currentPage}
+          inputMode='numeric'
+          enterKeyHint='go'
+          aria-label={t('Jump to page')}
+          placeholder={t('Page')}
+          className={cn('w-20 text-center tabular-nums', isCompact && 'h-11')}
+          onBlur={(event) => {
+            event.currentTarget.value = ''
+          }}
+          onKeyDown={(event) => {
+            if (event.key === 'Escape') event.currentTarget.value = ''
+            if (event.key !== 'Enter' || event.nativeEvent.isComposing) return
+            event.preventDefault()
+            const input = event.currentTarget
+            const page = Number(input.value)
+            if (/^\d+$/.test(input.value) && page >= 1 && page <= totalPages) {
+              table.setPageIndex(page - 1)
+              input.value = ''
+            } else {
+              input.select()
+            }
+          }}
+        />
+      )}
+    </nav>
   )
 }

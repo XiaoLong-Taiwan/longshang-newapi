@@ -48,6 +48,8 @@ export function DataTableHeader<TData>({
 }: DataTableHeaderProps<TData>) {
   const { t } = useTranslation()
 
+  const [primarySort] = table.getState().sorting
+  const direction = primarySort?.desc ? 'descending' : 'ascending'
   return (
     <TableHeader className={className}>
       {table.getHeaderGroups().map((headerGroup) => (
@@ -56,6 +58,11 @@ export function DataTableHeader<TData>({
             <TableHead
               key={header.id}
               colSpan={header.colSpan}
+              aria-sort={
+                !header.isPlaceholder && primarySort?.id === header.column.id
+                  ? direction
+                  : undefined
+              }
               data-column-id={header.column.id}
               className={cn(
                 'relative',

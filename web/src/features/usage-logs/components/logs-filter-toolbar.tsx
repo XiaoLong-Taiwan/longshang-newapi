@@ -144,6 +144,17 @@ export function LogsFilterToolbar<TData>(props: LogsFilterToolbarProps<TData>) {
       <Drawer open={mobileFiltersOpen} onOpenChange={setMobileFiltersOpen}>
         <DataTableMobileFilterPanel
           compact={props.compactMobile}
+          collapsedActions={
+            props.hasActiveFilters && (
+              <Button
+                type='button'
+                variant='outline'
+                onClick={handleMobileReset}
+              >
+                {t('Reset')}
+              </Button>
+            )
+          }
           className={props.className}
           actions={
             <>

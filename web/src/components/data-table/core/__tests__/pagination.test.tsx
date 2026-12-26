@@ -22,18 +22,24 @@ import {
   getPaginationRowModel,
   useReactTable,
 } from '@tanstack/react-table'
-import { render, screen } from '@testing-library/react'
+import { act, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { expect, it } from 'vitest'
+import { expect, it, onTestFinished, vi } from 'vitest'
 
 import { DataTablePagination } from '../pagination'
 
 const rows = [{ id: 1 }, { id: 2 }, { id: 3 }]
 const emptyRows: { id: number }[] = []
 
-function Fixture(props: { empty?: boolean; compact?: boolean }) {
+function Fixture(props: {
+  empty?: boolean
+  compact?: boolean
+  many?: boolean
+}) {
   const table = useReactTable({
     data: props.empty ? emptyRows : rows,
+    pageCount: props.many ? 42 : undefined,
+    manualPagination: props.many,
     columns: [{ accessorKey: 'id' }],
     getCoreRowModel: getCoreRowModel(),
     getPaginationRowModel: getPaginationRowModel(),
@@ -65,10 +71,67 @@ it('shows a valid empty page with navigation disabled', () => {
 it('keeps page controls visible when the result count is smaller than the selected page size', () => {
   render(<Fixture />)
   expect(screen.getByText('3')).toBeVisible()
-  expect(screen.getByRole('button', { name: 'Go to page 11' })).toBeVisible()
+  expect(screen.getByRole('button', { name: 'Go to page 1' })).toHaveAttribute(
+    'aria-current',
+    'page'
+  )
   expect(screen.getByRole('button', { name: 'Go to next page' })).toBeEnabled()
 })
 it('keeps page size selection available in the default layout', () => {
   render(<Fixture />)
   expect(screen.getByRole('combobox')).toBeVisible()
+})
+
+it('switches to compact navigation in a narrow footer without losing the current page or size picker', async () => {
+  const user = userEvent.setup()
+  let resize: (width: number) => void = () => {}
+  vi.stubGlobal(
+    'ResizeObserver',
+    class extends ResizeObserver {
+      constructor(callback: ResizeObserverCallback) {
+        super(callback)
+        this.observe = (element) => {
+          if (element.tagName === 'NAV') {
+            resize = (width) =>
+              callback(
+                [
+                  {
+                    target: element,
+                    contentRect: { width },
+                  } as ResizeObserverEntry,
+                ],
+                this
+              )
+          }
+        }
+      }
+    }
+  )
+  onTestFinished(() => {
+    vi.unstubAllGlobals()
+  })
+  render(<Fixture />)
+  await user.click(screen.getByRole('button', { name: 'Go to next page' }))
+  act(() => resize(315))
+  expect(screen.getByText('2 / 2')).toBeVisible()
+  expect(screen.getByRole('combobox', { name: 'Rows per page' })).toBeVisible()
+  expect(
+    screen.queryByRole('button', { name: 'Go to page 2' })
+  ).not.toBeInTheDocument()
+  act(() => resize(825))
+  expect(screen.getByRole('button', { name: 'Go to page 2' })).toHaveAttribute(
+    'aria-current',
+    'page'
+  )
+})
+
+it('allows a keyboard jump in compact mode and rejects out-of-range pages', async () => {
+  const user = userEvent.setup()
+  render(<Fixture many compact />)
+  const input = screen.getByRole('textbox', { name: 'Jump to page' })
+  await user.type(input, '99{Enter}')
+  expect(screen.getByText('1 / 42')).toBeVisible()
+  await user.clear(input)
+  await user.type(input, '12{Enter}')
+  expect(screen.getByText('12 / 42')).toBeVisible()
 })

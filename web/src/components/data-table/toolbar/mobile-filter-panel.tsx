@@ -20,6 +20,7 @@ import { ChevronDown } from 'lucide-react'
 import { useState, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 
+import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import {
   Collapsible,
@@ -32,6 +33,8 @@ type DataTableMobileFilterPanelProps = {
   children: ReactNode
   actions: ReactNode
   compact?: boolean
+  activeFilterCount?: number
+  collapsedActions?: ReactNode
   className?: string
 }
 
@@ -90,6 +93,18 @@ export function DataTableMobileFilterPanel(
               'min-w-0 flex-wrap [&>button]:h-auto [&>button]:min-h-9 [&>button]:max-w-full [&>button]:[overflow-wrap:anywhere] [&>button]:whitespace-normal'
           )}
         >
+          {!open && !!props.activeFilterCount && (
+            <Badge
+              variant='secondary'
+              role='status'
+              className='max-w-full whitespace-normal'
+            >
+              {t('Active filters: {{count}}', {
+                count: props.activeFilterCount,
+              })}
+            </Badge>
+          )}
+          {!open && props.collapsedActions}
           {props.actions}
         </div>
       </div>
