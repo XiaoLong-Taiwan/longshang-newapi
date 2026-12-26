@@ -9,6 +9,12 @@ var SelfUseModeEnabled = false
 // a configured price. It is managed globally from the administrator settings.
 var AcceptUnsetModelRatioModel = false
 
+// AllowUnpricedModels applies the site policy to both discovery and relay.
+// The legacy per-user preference is retained only for DTO compatibility.
+func AllowUnpricedModels() bool {
+	return SelfUseModeEnabled || AcceptUnsetModelRatioModel
+}
+
 var AutomaticDisableKeywords = []string{
 	"Your credit balance is too low",
 	"This organization has been disabled.",

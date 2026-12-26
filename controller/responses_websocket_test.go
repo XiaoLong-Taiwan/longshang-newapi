@@ -1041,8 +1041,12 @@ func useSequentialResponsesRelay(t *testing.T) {
 }
 
 func TestResponsesHTTP504UsesRemainingPriorityChannelsOnce(t *testing.T) {
-	for _, scenario := range []struct{ hedged, exhausted bool }{{false, false}, {true, false}, {false, true}, {true, true}} {
-		t.Run(fmt.Sprintf("hedged=%t/exhausted=%t", scenario.hedged, scenario.exhausted), func(t *testing.T) {
+	for _, scenario := range []struct{ hedged, exhausted, mapped bool }{
+		{}, {hedged: true},
+		{exhausted: true}, {hedged: true, exhausted: true},
+		{exhausted: true, mapped: true}, {hedged: true, exhausted: true, mapped: true},
+	} {
+		t.Run(fmt.Sprintf("hedged=%t/exhausted=%t/mapped=%t", scenario.hedged, scenario.exhausted, scenario.mapped), func(t *testing.T) {
 			useSequentialResponsesRelay(t)
 			if scenario.hedged {
 				common.OptionMapRWMutex.Lock()
@@ -1063,13 +1067,24 @@ func TestResponsesHTTP504UsesRemainingPriorityChannelsOnce(t *testing.T) {
 				fmt.Fprint(w, `{"error":{"message":"gateway timeout"}}`)
 			}
 			for _, index := range []int{2, 3} {
+				status := http.StatusGatewayTimeout
+				var mapping *string
+				if scenario.mapped {
+					// Retry the original 504 even when its public status is 400.
+					// Neither this source nor the next mapped 504 may be revisited.
+					mapping = common.GetPointer(`{"504":400}`)
+					if index == 3 {
+						status = http.StatusBadGateway
+						mapping = common.GetPointer(`{"502":504}`)
+					}
+				}
 				upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 					callsMu.Lock()
 					calls = append(calls, index)
 					callsMu.Unlock()
 					w.Header().Set("Content-Type", "application/json")
 					if index == 2 || scenario.exhausted {
-						w.WriteHeader(http.StatusGatewayTimeout)
+						w.WriteHeader(status)
 						fmt.Fprint(w, `{"error":{"message":"gateway timeout"}}`)
 						return
 					}
@@ -1077,6 +1092,7 @@ func TestResponsesHTTP504UsesRemainingPriorityChannelsOnce(t *testing.T) {
 				}))
 				t.Cleanup(upstream.Close)
 				channel := model.Channel{Name: fmt.Sprintf("fallback-%d", index), Key: fmt.Sprintf("key-%d", index), Status: common.ChannelStatusEnabled, Type: constant.ChannelTypeOpenAI, Group: "default", Models: "ws-billing", BaseURL: &upstream.URL, Priority: common.GetPointer(-int64(index))}
+				channel.StatusCodeMapping = mapping
 				require.NoError(t, channel.Insert())
 				t.Cleanup(func() { require.NoError(t, channel.Delete()) })
 			}

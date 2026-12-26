@@ -11,9 +11,13 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
+	"github.com/QuantumNous/new-api/i18n"
 	"github.com/QuantumNous/new-api/model"
 	perfmetrics "github.com/QuantumNous/new-api/pkg/perf_metrics"
+	relaycommon "github.com/QuantumNous/new-api/relay/common"
+	"github.com/QuantumNous/new-api/relay/helper"
 	"github.com/QuantumNous/new-api/relaykit/dto"
+	"github.com/QuantumNous/new-api/relaykit/types"
 	"github.com/QuantumNous/new-api/setting"
 	"github.com/QuantumNous/new-api/setting/config"
 	"github.com/QuantumNous/new-api/setting/operation_setting"
@@ -444,6 +448,57 @@ func TestGetUserModelsExpandsAutoGroupsInConfiguredOrder(t *testing.T) {
 	require.Len(t, models, 3)
 	assert.ElementsMatch(t, []string{"zz-vip-model", "zz-shared-model"}, models[:2])
 	assert.Equal(t, "zz-default-model", models[2])
+}
+
+func TestModelListAndRelayShareUnpricedModelPolicy(t *testing.T) {
+	require.NoError(t, i18n.Init())
+	previousSelfUse, previousAllow := operation_setting.SelfUseModeEnabled, operation_setting.AcceptUnsetModelRatioModel
+	previousGroups := ratio_setting.GroupRatio2JSONString()
+	previousMultiplier, previousUnit := operation_setting.GetQuotaSetting().PreConsumeMultiplier, common.QuotaPerUnit
+	t.Cleanup(func() {
+		operation_setting.SelfUseModeEnabled, operation_setting.AcceptUnsetModelRatioModel = previousSelfUse, previousAllow
+		operation_setting.GetQuotaSetting().PreConsumeMultiplier, common.QuotaPerUnit = previousMultiplier, previousUnit
+		require.NoError(t, ratio_setting.UpdateGroupRatioByJSONString(previousGroups))
+	})
+	operation_setting.GetQuotaSetting().PreConsumeMultiplier, common.QuotaPerUnit = 1, 500000
+	require.NoError(t, ratio_setting.UpdateGroupRatioByJSONString(`{"default":1}`))
+
+	const name = "zz-unpriced-policy-model"
+	for _, tc := range []struct {
+		name                         string
+		selfUse, allow, legacy, want bool
+	}{
+		{name: "legacy user opt-in cannot override disabled policy", legacy: true},
+		{name: "administrator opt-in", allow: true, want: true},
+		{name: "self-use mode", selfUse: true, want: true},
+		{name: "both enabled", selfUse: true, allow: true, want: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			operation_setting.SelfUseModeEnabled, operation_setting.AcceptUnsetModelRatioModel = tc.selfUse, tc.allow
+			ctx, _ := gin.CreateTestContext(httptest.NewRecorder())
+			ctx.Request = httptest.NewRequest(http.MethodGet, "/v1/models", nil)
+			user := dto.UserSetting{AcceptUnsetRatioModel: tc.legacy}
+			common.SetContextKey(ctx, constant.ContextKeyUserSetting, user)
+			common.SetContextKey(ctx, constant.ContextKeyTokenModelLimitEnabled, true)
+			common.SetContextKey(ctx, constant.ContextKeyTokenModelLimit, map[string]bool{name: true})
+			policy := requestModelListPolicy(ctx)
+			assert.Equal(t, tc.want, policy.allows(name))
+			assert.False(t, policy.allows("zz-blocked-by-token"))
+
+			info := &relaycommon.RelayInfo{OriginModelName: name, UserSetting: user, UserGroup: "default", UsingGroup: "default"}
+			tokens, tokenErr := helper.ModelPriceHelper(ctx, info, 100, &types.TokenCountMeta{})
+			perCall, callErr := helper.ModelPriceHelperPerCall(ctx, info)
+			if !tc.want {
+				require.Error(t, tokenErr)
+				require.Error(t, callErr)
+				return
+			}
+			require.NoError(t, tokenErr)
+			require.NoError(t, callErr)
+			assert.Equal(t, 3750, tokens.QuotaToPreConsume)
+			assert.Equal(t, 9375000, perCall.Quota)
+		})
+	}
 }
 
 func TestListModelsIncludesTieredBillingModel(t *testing.T) {

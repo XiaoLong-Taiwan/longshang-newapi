@@ -239,11 +239,9 @@ type modelListPolicy struct {
 }
 
 func requestModelListPolicy(c *gin.Context) modelListPolicy {
-	acceptUnsetRatioModel := operation_setting.SelfUseModeEnabled || operation_setting.AcceptUnsetModelRatioModel
-
 	limits, _ := common.GetContextKeyType[map[string]bool](c, constant.ContextKeyTokenModelLimit)
 	return modelListPolicy{
-		acceptUnsetPrice: acceptUnsetRatioModel,
+		acceptUnsetPrice: operation_setting.AllowUnpricedModels(),
 		limited:          common.GetContextKeyBool(c, constant.ContextKeyTokenModelLimitEnabled),
 		models:           limits,
 	}

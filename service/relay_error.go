@@ -72,12 +72,18 @@ func HTTPRelayPayloadError(event, payload string) *types.NewAPIError {
 	return types.WithOpenAIError(types.OpenAIError{Message: message, Type: kind, Code: code}, status)
 }
 
+// IsHTTPRelayGatewayTimeout checks both sides of channel status mapping.
+// A 504 on either side rules out revisiting that source during this request.
+func IsHTTPRelayGatewayTimeout(err *types.NewAPIError) bool {
+	return err != nil && (err.StatusCode == http.StatusGatewayTimeout || err.UpstreamStatusCode == http.StatusGatewayTimeout)
+}
+
 func IsFirstStreamOutputTimeout(err *types.NewAPIError) bool {
 	if err == nil {
 		return false
 	}
 	if err.GetErrorCode() == types.ErrorCodeChannelResponseTimeExceeded &&
-		(err.StatusCode == http.StatusGatewayTimeout || err.UpstreamStatusCode == http.StatusGatewayTimeout || IsUpstreamFirstStreamTimeoutMessage(err.Error())) {
+		(IsHTTPRelayGatewayTimeout(err) || IsUpstreamFirstStreamTimeoutMessage(err.Error())) {
 		return true
 	}
 	return err.UpstreamStatusCode >= 400 && IsUpstreamFirstStreamTimeoutMessage(err.Error())

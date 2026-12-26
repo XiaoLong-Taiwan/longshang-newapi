@@ -207,16 +207,12 @@ func (selection *relayHedgeSelection) next() (*relayHedgeAttempt, *types.NewAPIE
 
 // Only temporary failures are candidates for recovery in a later pass.
 func (selection *relayHedgeSelection) recordRetry(attempt *relayHedgeAttempt, transient bool) {
-	if attempt.err.StatusCode == http.StatusGatewayTimeout || attempt.err.UpstreamStatusCode == http.StatusGatewayTimeout {
+	if service.IsHTTPRelayGatewayTimeout(attempt.err) {
 		if selection.timedOutChannels == nil {
 			selection.timedOutChannels = make(map[int]bool)
 		}
 		selection.timedOutChannels[attempt.channel.Id] = true
-		selection.rejected[attempt.source] = true
-		selection.lastRejection = attempt.err
-		return
-	}
-	if transient {
+	} else if transient {
 		selection.retryable = true
 		return
 	}
@@ -315,8 +311,8 @@ func relayHTTPHedged(c *gin.Context, info *relaycommon.RelayInfo, budget *servic
 		}
 		if first == nil {
 			if !selection.retryable {
-				if selection.lastRejection != nil && (selection.lastRejection.StatusCode == http.StatusBadRequest || selection.lastRejection.StatusCode == http.StatusGatewayTimeout || selection.lastRejection.UpstreamStatusCode == http.StatusGatewayTimeout) {
-					return selection.lastRejection
+				if last := selection.lastRejection; last != nil && (last.StatusCode == http.StatusBadRequest || service.IsHTTPRelayGatewayTimeout(last)) {
+					return last
 				}
 				return types.NewErrorWithStatusCode(errors.New("no eligible upstream channel"), types.ErrorCodeChannelCandidatesExhausted, http.StatusServiceUnavailable)
 			}
