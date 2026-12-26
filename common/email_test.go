@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
@@ -65,7 +66,7 @@ func TestEmailTemplateCatalog(t *testing.T) {
 			}
 			body, err := renderEmailBody(preset.Body, values)
 			require.NoError(t, err)
-			body, err = frameEmailTemplate(values["SystemName"].(string), "A <custom> title", body)
+			body, err = EmailBrandingSnapshot().frame(values["SystemName"].(string), "A <custom> title", body)
 			require.NoError(t, err)
 			require.Contains(t, body, "Example &lt;img src=x&gt;")
 			require.Contains(t, body, "A &lt;custom&gt; title")
@@ -81,7 +82,7 @@ func TestEmailTemplateCatalog(t *testing.T) {
 		})
 	}
 	document := "<!doctype html><html><body>Custom full document {{literal}}</body></html>"
-	framed, err := frameEmailTemplate("Example", "Title", document)
+	framed, err := EmailBrandingSnapshot().frame("Example", "Title", document)
 	require.NoError(t, err)
 	require.Contains(t, framed, "Custom full document {{literal}}")
 	require.Contains(t, framed, "本郵件由系統自動發送")
@@ -118,6 +119,91 @@ func TestEmailBranding(t *testing.T) {
 		require.Contains(t, body, "&lt;script&gt;")
 		require.NotContains(t, body, "<script>")
 		require.NotContains(t, body, "{{.")
+	}
+}
+
+func TestEmailTemplatePreview(t *testing.T) {
+	OptionMapRWMutex.Lock()
+	previous, previousLogo, previousName := OptionMap, Logo, SystemName
+	OptionMap = map[string]string{
+		EmailTemplatesOptionKey: `{"verification":{"subject":"Saved subject","body":"Saved content"}}`,
+		EmailBrandingOptionKey:  `{"logo_url":"https://example.com/saved.png","company_name":"Saved company"}`,
+		"ServerAddress":         "https://example.com",
+		"SMTPToken":             "private-smtp-value",
+	}
+	Logo, SystemName = "/website.png", "網站 & 品牌"
+	OptionMapRWMutex.Unlock()
+	t.Cleanup(func() {
+		OptionMapRWMutex.Lock()
+		defer OptionMapRWMutex.Unlock()
+		OptionMap, Logo, SystemName = previous, previousLogo, previousName
+	})
+
+	for kind := range emailTemplateCatalog.Presets {
+		t.Run(kind, func(t *testing.T) {
+			preview, err := PreviewEmailTemplate(kind, nil, EmailBranding{})
+			require.NoError(t, err)
+			assert.Contains(t, preview.Subject, "網站 & 品牌")
+			assert.Contains(t, preview.Body, `class="email-card"`)
+			assert.Contains(t, preview.Body, "https://example.com/website.png")
+			assert.Contains(t, preview.Body, "網站 &amp; 品牌")
+			assert.Contains(t, preview.Body, "本郵件由系統自動發送")
+			assert.NotContains(t, preview.Body, "private-smtp-value")
+			assert.NotContains(t, preview.Body, "Saved")
+			assert.NotContains(t, preview.Body, "{{.")
+			switch kind {
+			case "verification", "email_binding":
+				assert.Contains(t, preview.Body, "123456")
+			case "password_reset":
+				assert.Contains(t, preview.Body, "https://example.invalid/user/reset")
+				assert.NotContains(t, preview.Body, "token=")
+			case "security_notice":
+				assert.Contains(t, preview.Body, "密碼已修改")
+			case "general_notice":
+				assert.Contains(t, preview.Body, "服務維護")
+			}
+		})
+	}
+
+	branding := EmailBranding{CompanyName: "商務 <公司>", LogoURL: "https://example.com/mail.png", SupportEmail: "help@example.com", BusinessStatement: "服務條款適用。"}
+	draft := EmailTemplate{Subject: "{{.SystemName}} 範例", Body: `<!doctype html><html><body class="notice"><p>{{.Code}}</p></body></html>`}
+	preview, err := PreviewEmailTemplate("verification", &draft, branding)
+	require.NoError(t, err)
+	assert.Equal(t, "網站 & 品牌 範例", preview.Subject)
+	assert.Equal(t, 1, strings.Count(preview.Body, "<html>"))
+	assert.Contains(t, preview.Body, "商務 &lt;公司&gt;")
+	assert.Contains(t, preview.Body, "mailto:help@example.com")
+	assert.Contains(t, preview.Body, "服務條款適用。")
+	assert.Contains(t, preview.Body, "https://example.com/mail.png")
+	assert.Contains(t, preview.Body, "<p>123456</p>")
+	assert.Equal(t, "https://example.com/saved.png", EmailBrandingSnapshot().LogoURL)
+	assert.Equal(t, "Saved subject", configuredEmailTemplates()["verification"].Subject)
+
+	templates, err := Marshal(map[string]EmailTemplate{"verification": draft})
+	require.NoError(t, err)
+	brand, err := Marshal(branding)
+	require.NoError(t, err)
+	OptionMapRWMutex.Lock()
+	OptionMap[EmailTemplatesOptionKey] = string(templates)
+	OptionMap[EmailBrandingOptionKey] = string(brand)
+	OptionMapRWMutex.Unlock()
+	subject, body, err := RenderEmailTemplate("verification", map[string]any{"SystemName": SystemName, "Code": "123456"}, EmailTemplate{})
+	require.NoError(t, err)
+	assert.Equal(t, preview, EmailTemplate{Subject: subject, Body: body})
+
+	for _, tc := range []struct {
+		kind     string
+		draft    *EmailTemplate
+		branding EmailBranding
+	}{
+		{"unknown", nil, EmailBranding{}},
+		{"verification", &EmailTemplate{Subject: "Test", Body: "{{.Link}}"}, EmailBranding{}},
+		{"verification", &EmailTemplate{Subject: "Test\r\nOther", Body: "Test"}, EmailBranding{}},
+		{"verification", nil, EmailBranding{LogoURL: "http://example.com/invalid.png"}},
+	} {
+		result, err := PreviewEmailTemplate(tc.kind, tc.draft, tc.branding)
+		assert.Error(t, err)
+		assert.Empty(t, result)
 	}
 }
 

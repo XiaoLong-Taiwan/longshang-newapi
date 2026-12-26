@@ -47,7 +47,6 @@ import { Textarea } from '@/components/ui/textarea'
 import { getCurrencyDisplay, getCurrencyLabel } from '@/lib/currency'
 import { parseQuotaFromDollars, quotaUnitsToDollars } from '@/lib/format'
 import { handleServerError } from '@/lib/handle-server-error'
-import { useSystemConfigStore } from '@/stores/system-config-store'
 
 import emailTemplateCatalog from '../../../../../common/email_templates.json'
 import {
@@ -65,9 +64,12 @@ import {
   createEmailSchema,
   parseResendSender,
   parseEmailBranding,
-  type EmailBrandingValues,
   type EmailFormValues,
 } from './email-settings-schema'
+import {
+  EmailTemplatePreview,
+  type EmailTemplateDraft,
+} from './email-template-preview'
 
 type EmailSettingsSectionProps = {
   defaultValues: Omit<
@@ -81,18 +83,7 @@ type EmailSettingsSectionProps = {
 
 type SmtpSecurityMode = 'none' | 'ssl_tls' | 'starttls'
 
-type EmailTemplateDraft = { subject: string; body: string }
-
 const emailTemplatePresets = emailTemplateCatalog.presets
-
-const previewVariables: Record<string, string> = {
-  SystemName: 'New API',
-  Code: '123456',
-  Minutes: '10',
-  Link: '#reset',
-  Event: '您的帳戶安全設定已變更。',
-  Intro: '請驗證此電子郵件地址，以完成帳戶綁定或變更。',
-}
 
 function parseEmailTemplates(raw: string): Record<string, EmailTemplateDraft> {
   try {
@@ -108,97 +99,6 @@ function parseEmailTemplates(raw: string): Record<string, EmailTemplateDraft> {
   }
 }
 
-function renderEmailPreview(source: string, systemName: string) {
-  return source.replaceAll(
-    /{{\.([A-Za-z][A-Za-z0-9]*)}}/g,
-    (token, name: string) =>
-      name === 'SystemName' ? systemName : (previewVariables[name] ?? token)
-  )
-}
-
-function escapeEmailPreview(value: string) {
-  return value
-    .replaceAll('&', '&amp;')
-    .replaceAll('<', '&lt;')
-    .replaceAll('>', '&gt;')
-    .replaceAll('"', '&quot;')
-}
-
-function renderEmailBrandingMarkup(
-  source: string[],
-  variables: Record<string, string>
-) {
-  return source
-    .join('\n')
-    .replaceAll(
-      /{{if \.([A-Za-z]+)}}([\s\S]*?){{end}}/g,
-      (_, name: string, content: string) => (variables[name] ? content : '')
-    )
-    .replaceAll(
-      /{{\.([A-Za-z]+)}}/g,
-      (token, name: string) => variables[name] ?? token
-    )
-}
-
-function renderEmailTemplatePreview(
-  subject: string,
-  body: string,
-  systemName: string,
-  branding: EmailBrandingValues,
-  siteLogo: string
-) {
-  const renderedBody = renderEmailPreview(body, escapeEmailPreview(systemName))
-  const logoURL = branding.logo_url || siteLogo
-  const variables: Record<string, string> = {
-    SystemName: escapeEmailPreview(systemName),
-    Title: escapeEmailPreview(renderEmailPreview(subject, systemName)),
-    Body: renderedBody,
-    LogoURL: /^(?:https?:\/\/|\/[^/])/.test(logoURL)
-      ? escapeEmailPreview(logoURL)
-      : '',
-    CompanyName: escapeEmailPreview(branding.company_name || systemName),
-    SupportEmail: escapeEmailPreview(branding.support_email),
-    BusinessStatement: escapeEmailPreview(
-      branding.business_statement || emailTemplateCatalog.businessStatement
-    ),
-  }
-  variables.Header = renderEmailBrandingMarkup(
-    emailTemplateCatalog.header,
-    variables
-  )
-  variables.Footer = renderEmailBrandingMarkup(
-    emailTemplateCatalog.footer,
-    variables
-  )
-  const fullDocument = /^\s*(?:<!doctype html|<html(?:\s|>))/i.test(body)
-  let document = renderEmailBrandingMarkup(
-    emailTemplateCatalog.layout,
-    variables
-  )
-  if (fullDocument) {
-    document = renderedBody
-      .replace(
-        /<body\b[^>]*>/i,
-        (opening) =>
-          `${opening}<table role="presentation" width="100%">${
-            variables.Header
-          }</table>`
-      )
-      .replace(
-        /<\/body\s*>/i,
-        () =>
-          `<table role="presentation" width="100%">${
-            variables.Footer
-          }</table></body>`
-      )
-  }
-  const policy = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src https: http: data:; base-uri 'none'; form-action 'none'"><meta name="referrer" content="no-referrer">`
-  if (/<head[^>]*>/i.test(document)) {
-    return document.replace(/<head[^>]*>/i, (head) => head + policy)
-  }
-  return policy + document
-}
-
 function getSmtpSecurityMode(values: {
   SMTPSSLEnabled: boolean
   SMTPStartTLSEnabled: boolean
@@ -212,8 +112,6 @@ export function EmailSettingsSection({
   defaultValues,
 }: EmailSettingsSectionProps) {
   const { t } = useTranslation()
-  const systemName = useSystemConfigStore((state) => state.config.systemName)
-  const siteLogo = useSystemConfigStore((state) => state.config.logo)
   const updateOption = useUpdateOption()
   const emailSchema = createEmailSchema(t)
   const initialValues = useMemo(
@@ -645,21 +543,10 @@ export function EmailSettingsSection({
                 </code>
               ))}
             </p>
-            <p className='text-sm wrap-anywhere'>
-              {renderEmailPreview(templateDraft.subject, systemName)}
-            </p>
-            <iframe
-              title={t('Email template preview')}
-              sandbox=''
-              referrerPolicy='no-referrer'
-              srcDoc={renderEmailTemplatePreview(
-                templateDraft.subject,
-                templateDraft.body,
-                systemName,
-                branding,
-                siteLogo
-              )}
-              className='bg-muted/40 h-[560px] max-h-[70vh] w-full rounded-md border'
+            <EmailTemplatePreview
+              kind={templateKind}
+              template={templates[templateKind] ?? null}
+              branding={branding}
             />
           </div>
           {provider === 'resend' ? (

@@ -81,7 +81,7 @@ func StartEmailBinding(identity AuthIdentity, authorization *model.AuthFlowAutho
 	if err != nil {
 		return nil, err
 	}
-	if err := sendEmailBindingCodes(lang, state, codes); err != nil {
+	if err := sendEmailBindingCodes(state, codes); err != nil {
 		// A partially delivered pair must not leave a usable change request.
 		_, _ = model.ConsumeAuthFlow(token, model.AuthFlowMatch{Purpose: model.AuthFlowPurposeEmailBinding, UserId: identity.UserID, SessionId: identity.SessionID})
 		return nil, ErrEmailBindingDelivery
@@ -119,7 +119,7 @@ func ResendAccountEmailBinding(identity AuthIdentity, token string, lang string)
 	if err != nil {
 		return nil, err
 	}
-	if err := sendEmailBindingCodes(lang, *state, codes); err != nil {
+	if err := sendEmailBindingCodes(*state, codes); err != nil {
 		_, _ = model.ConsumeAuthFlow(token, model.AuthFlowMatch{Purpose: model.AuthFlowPurposeEmailBinding, UserId: identity.UserID, SessionId: identity.SessionID})
 		return nil, ErrEmailBindingDelivery
 	}
@@ -178,36 +178,32 @@ func generateEmailBindingCodes(requireOld bool) (emailBindingCodes, error) {
 	return codes, nil
 }
 
-func sendEmailBindingCodes(lang string, state model.EmailBindingState, codes emailBindingCodes) error {
-	subject := i18n.Translate(i18n.LangZhTW, i18n.MsgEmailBindingSubject, map[string]any{"SystemName": common.SystemName})
-	minutes := map[string]any{"Minutes": int(model.EmailBindingTTL / time.Minute)}
-	fallbackContent := fmt.Sprintf("<p>%s</p><p>%s</p><p>%s</p>",
-		i18n.Translate(i18n.LangZhTW, i18n.MsgEmailBindingNewIntro),
-		i18n.Translate(i18n.LangZhTW, i18n.MsgEmailBindingCode, map[string]any{"Code": html.EscapeString(codes.New)}),
-		i18n.Translate(i18n.LangZhTW, i18n.MsgEmailBindingNewValidity, minutes))
-	renderedSubject, content, err := common.RenderEmailTemplate("email_binding", map[string]any{"SystemName": common.SystemName, "Intro": i18n.Translate(i18n.LangZhTW, i18n.MsgEmailBindingNewIntro), "Code": codes.New, "Minutes": int(model.EmailBindingTTL / time.Minute)}, common.EmailTemplate{Subject: subject, Body: fallbackContent})
-	if err != nil {
-		content = fallbackContent
-	}
-	if renderedSubject == "" {
-		renderedSubject = subject
-	}
-	if err := common.SendEmail(renderedSubject, state.Email, content); err != nil {
+func sendEmailBindingCodes(state model.EmailBindingState, codes emailBindingCodes) error {
+	if err := sendEmailBindingCode(state.Email, codes.New, i18n.MsgEmailBindingNewIntro, i18n.MsgEmailBindingNewValidity); err != nil {
 		return err
 	}
-	if codes.Old != "" {
-		fallbackContent := fmt.Sprintf("<p>%s</p><p>%s</p><p>%s</p>",
-			i18n.Translate(i18n.LangZhTW, i18n.MsgEmailBindingOldIntro),
-			i18n.Translate(i18n.LangZhTW, i18n.MsgEmailBindingCode, map[string]any{"Code": html.EscapeString(codes.Old)}),
-			i18n.Translate(i18n.LangZhTW, i18n.MsgEmailBindingOldValidity, minutes))
-		renderedSubject, content, err := common.RenderEmailTemplate("email_binding", map[string]any{"SystemName": common.SystemName, "Intro": i18n.Translate(i18n.LangZhTW, i18n.MsgEmailBindingOldIntro), "Code": codes.Old, "Minutes": int(model.EmailBindingTTL / time.Minute)}, common.EmailTemplate{Subject: subject, Body: fallbackContent})
-		if err != nil {
-			content = fallbackContent
-			renderedSubject = subject
-		}
-		return common.SendEmail(renderedSubject, state.CurrentEmail, content)
+	if codes.Old == "" {
+		return nil
 	}
-	return nil
+	return sendEmailBindingCode(state.CurrentEmail, codes.Old, i18n.MsgEmailBindingOldIntro, i18n.MsgEmailBindingOldValidity)
+}
+
+func sendEmailBindingCode(address, code, introKey, validityKey string) error {
+	minutes := int(model.EmailBindingTTL / time.Minute)
+	intro := i18n.Translate(EmailLanguage, introKey)
+	fallback := common.EmailTemplate{
+		Subject: i18n.Translate(EmailLanguage, i18n.MsgEmailBindingSubject, map[string]any{"SystemName": common.SystemName}),
+		Body: fmt.Sprintf("<p>%s</p><p>%s</p><p>%s</p>", intro,
+			i18n.Translate(EmailLanguage, i18n.MsgEmailBindingCode, map[string]any{"Code": html.EscapeString(code)}),
+			i18n.Translate(EmailLanguage, validityKey, map[string]any{"Minutes": minutes})),
+	}
+	subject, content, err := common.RenderEmailTemplate("email_binding", map[string]any{
+		"SystemName": common.SystemName, "Intro": intro, "Code": code, "Minutes": minutes,
+	}, fallback)
+	if err != nil {
+		return common.SendEmail(fallback.Subject, address, fallback.Body)
+	}
+	return common.SendEmail(subject, address, content)
 }
 
 func emailBindingData(token string, flow *model.AuthFlow, state *model.EmailBindingState) *EmailBindingData {

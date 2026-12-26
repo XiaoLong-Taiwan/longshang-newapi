@@ -22,6 +22,16 @@ import (
 	"gorm.io/gorm"
 )
 
+func TestNotificationLanguageByDeliveryChannel(t *testing.T) {
+	for _, channel := range []string{"", dto.NotifyTypeEmail} {
+		assert.Equal(t, i18n.LangZhTW, notificationLanguage(dto.UserSetting{NotifyType: channel, Language: "en"}))
+	}
+	for _, channel := range []string{dto.NotifyTypeWebhook, dto.NotifyTypeBark, dto.NotifyTypeGotify} {
+		assert.Equal(t, "en", notificationLanguage(dto.UserSetting{NotifyType: channel, Language: "en"}))
+		assert.Empty(t, notificationLanguage(dto.UserSetting{NotifyType: channel}))
+	}
+}
+
 // A low-balance reminder goes out once, on the charge that takes a wallet or
 // subscription balance below the threshold. A balance already below it earns
 // nothing more until a top-up lifts it back above the line. The site switch

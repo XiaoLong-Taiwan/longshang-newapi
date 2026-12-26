@@ -184,6 +184,26 @@ func writePasskeyDomainSettingsError(c *gin.Context, err error) {
 	common.ApiError(c, err)
 }
 
+func PreviewEmailTemplate(c *gin.Context) {
+	var request struct {
+		Kind     string                `json:"kind"`
+		Template *common.EmailTemplate `json:"template"`
+		Branding common.EmailBranding  `json:"branding"`
+	}
+	// Bound the draft before decoding, allowing for JSON escaping of the HTML.
+	body := http.MaxBytesReader(c.Writer, c.Request.Body, 256<<10)
+	if err := common.DecodeJsonBody(body, &request); err != nil {
+		common.ApiErrorStatus(c, http.StatusBadRequest, common.NewMessage("Invalid parameters"))
+		return
+	}
+	preview, err := common.PreviewEmailTemplate(request.Kind, request.Template, request.Branding)
+	if err != nil {
+		common.ApiErrorT(c, "Invalid email templates")
+		return
+	}
+	common.ApiSuccess(c, preview)
+}
+
 func UpdateOption(c *gin.Context) {
 	var option OptionUpdateRequest
 	err := common.DecodeJson(c.Request.Body, &option)

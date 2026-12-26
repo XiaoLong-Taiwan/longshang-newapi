@@ -31,28 +31,25 @@ func UnbindAccountOAuth(identity AuthIdentity, providerID int) error {
 	return model.UnbindUserOAuthForSession(identity, providerID, enabled)
 }
 
-// AccountMailLanguage is the language of mail about a user's account: the
-// language the user saved, else the one the request stated.
-func AccountMailLanguage(c *gin.Context, userId int) string {
-	if lang := model.GetUserLanguage(userId); lang != "" {
-		return lang
-	}
-	return i18n.StatedLang(c)
+// AccountMailLanguage keeps the existing caller contract without looking up
+// UI language preferences for mail that always uses the site templates.
+func AccountMailLanguage(_ *gin.Context, _ int) string {
+	return EmailLanguage
 }
 
 // NotifyAccountSecurityChange never includes credentials or tokens. The caller
 // records delivery failure independently from the already-committed change.
 // eventKey names the change. Account notices use the Traditional Chinese
 // email templates. The language parameter remains for existing callers.
-func NotifyAccountSecurityChange(lang, email, eventKey string, eventArgs ...map[string]any) error {
+func NotifyAccountSecurityChange(_, email, eventKey string, eventArgs ...map[string]any) error {
 	if email == "" {
 		return nil
 	}
-	event := i18n.Translate(i18n.LangZhTW, eventKey, eventArgs...)
-	subject := i18n.Translate(i18n.LangZhTW, i18n.MsgEmailSecurityNoticeSubject, map[string]any{"SystemName": common.SystemName})
+	event := i18n.Translate(EmailLanguage, eventKey, eventArgs...)
+	subject := i18n.Translate(EmailLanguage, i18n.MsgEmailSecurityNoticeSubject, map[string]any{"SystemName": common.SystemName})
 	fallbackContent := fmt.Sprintf(`<div class="email-highlight" style="margin:0 0 20px;padding:16px;border:1px solid #dedede;border-left:3px solid #1d4ed8;border-radius:8px;background-color:#f5f5f5;">%s</div><p>%s</p>`,
-		i18n.Translate(i18n.LangZhTW, i18n.MsgEmailSecurityNoticeChanged, map[string]any{"Event": html.EscapeString(event)}),
-		i18n.Translate(i18n.LangZhTW, i18n.MsgEmailSecurityNoticeAdvice))
+		i18n.Translate(EmailLanguage, i18n.MsgEmailSecurityNoticeChanged, map[string]any{"Event": html.EscapeString(event)}),
+		i18n.Translate(EmailLanguage, i18n.MsgEmailSecurityNoticeAdvice))
 	renderedSubject, content, err := common.RenderEmailTemplate("security_notice", map[string]any{"SystemName": common.SystemName, "Event": event}, common.EmailTemplate{Subject: subject, Body: fallbackContent})
 	if err != nil {
 		content = fallbackContent

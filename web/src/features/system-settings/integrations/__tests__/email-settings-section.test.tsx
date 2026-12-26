@@ -59,6 +59,17 @@ function EmailFixture(props: { values: EmailValues }) {
   )
 }
 function renderEmail(values: Partial<EmailValues> = {}) {
+  if (!vi.isMockFunction(api.post)) {
+    vi.spyOn(api, 'post').mockResolvedValue({
+      data: {
+        success: true,
+        data: {
+          subject: '範例網站 電子郵件驗證',
+          body: '<html><head></head><body><p>123456</p></body></html>',
+        },
+      },
+    })
+  }
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   })
@@ -346,74 +357,161 @@ describe('email delivery settings', () => {
 })
 
 describe('email template drafts', () => {
-  it('shows a usable verification template when no override is configured', () => {
-    renderEmail()
+  it('uses the server-rendered default in a sandbox without sending delivery settings', async () => {
+    renderEmail({
+      SMTPToken: 'smtp-placeholder',
+      ResendApiKey: 'resend-placeholder',
+    })
     expect(
       screen.getByRole('textbox', { name: 'Subject template' })
     ).toHaveValue('{{.SystemName}} 電子郵件驗證')
-    const preview = screen.getByTitle('Email template preview')
+    const preview = await screen.findByTitle('Email template preview')
     expect(preview).toHaveAttribute('sandbox', '')
+    expect(preview).toHaveAttribute('referrerpolicy', 'no-referrer')
     expect(preview).toHaveClass('h-[560px]')
     const source = preview.getAttribute('srcdoc') || ''
-    expect(source).toContain('class="email-card"')
-    expect(source).toContain('border-radius:8px')
-    expect(source).toContain('123456')
+    expect(source).toContain('<p>123456</p>')
     expect(source).toContain('Content-Security-Policy')
     expect(source).not.toContain('{{.')
+    expect(screen.getByText('範例網站 電子郵件驗證')).toBeVisible()
+    expect(api.post).toHaveBeenCalledWith(
+      '/api/option/email/preview',
+      {
+        kind: 'verification',
+        template: null,
+        branding: {
+          logo_url: '',
+          company_name: '',
+          support_email: '',
+          business_statement: '',
+        },
+      },
+      expect.objectContaining({ signal: expect.anything() })
+    )
   })
 
-  it('previews all five styled email types with resolved sample variables', async () => {
+  it('requests the selected template and uses the returned document for each preset', async () => {
+    vi.spyOn(api, 'post').mockImplementation(async (_url, data) => {
+      const { kind } = data as { kind: string }
+      return {
+        data: {
+          success: true,
+          data: {
+            subject: 'Sample',
+            body: `<html><body>${kind}</body></html>`,
+          },
+        },
+      }
+    })
     const user = renderEmail()
-    for (const label of [
-      'Password reset',
-      'Email binding',
-      'Security notice',
-      'General',
-      'Verification',
+    for (const [label, kind] of [
+      ['Password reset', 'password_reset'],
+      ['Email binding', 'email_binding'],
+      ['Security notice', 'security_notice'],
+      ['General', 'general_notice'],
+      ['Verification', 'verification'],
     ]) {
       await user.click(screen.getByRole('combobox', { name: 'Email template' }))
       await user.click(await screen.findByRole('option', { name: label }))
-      const source =
-        screen.getByTitle('Email template preview').getAttribute('srcdoc') || ''
-      expect(source).toContain('class="email-card"')
-      expect(source).toContain('border-radius:8px')
-      expect(source).not.toContain('{{.')
-      if (label === 'Password reset') {
-        expect(source).toContain('class="email-action"')
-      }
-      if (label === 'Verification' || label === 'Email binding') {
-        expect(source).toContain('123456')
-      }
+      await waitFor(() =>
+        expect(screen.getByTitle('Email template preview')).toHaveAttribute(
+          'srcdoc',
+          expect.stringContaining(`<body>${kind}</body>`)
+        )
+      )
     }
   })
 
-  it('previews and saves shared branding on every template', async () => {
+  it('previews unsaved branding separately from saving settings', async () => {
     const request = vi
       .spyOn(api, 'put')
       .mockResolvedValue({ data: { success: true } })
+    const preview = vi.spyOn(api, 'post').mockResolvedValue({
+      data: {
+        success: true,
+        data: {
+          subject: '服務通知',
+          body: '<header>範例公司</header><footer>服務條款適用。</footer>',
+        },
+      },
+    })
     const user = renderEmail()
-    fireEvent.change(screen.getByRole('textbox', { name: 'Email logo URL' }), { target: { value: 'https://example.com/logo.png' } })
-    fireEvent.change(screen.getByRole('textbox', { name: 'Business name' }), { target: { value: '範例公司' } })
-    fireEvent.change(screen.getByRole('textbox', { name: 'Support email address' }), { target: { value: 'support@example.com' } })
-    fireEvent.change(screen.getByRole('textbox', { name: 'Business statement' }), { target: { value: '服務條款適用。' } })
-    const source =
-      screen.getByTitle('Email template preview').getAttribute('srcdoc') || ''
-    expect(source).toContain('https://example.com/logo.png')
-    expect(source).toContain('範例公司')
-    expect(source).toContain('mailto:support@example.com')
-    expect(source).toContain('服務條款適用。')
-    expect(source).not.toContain('{{')
+    const branding = {
+      logo_url: 'https://example.com/logo.png',
+      company_name: '範例公司',
+      support_email: 'support@example.com',
+      business_statement: '服務條款適用。',
+    }
+    for (const [name, value] of [
+      ['Email logo URL', branding.logo_url],
+      ['Business name', branding.company_name],
+      ['Support email address', branding.support_email],
+      ['Business statement', branding.business_statement],
+    ]) {
+      fireEvent.change(screen.getByRole('textbox', { name }), {
+        target: { value },
+      })
+    }
+    await waitFor(() =>
+      expect(preview).toHaveBeenLastCalledWith(
+        '/api/option/email/preview',
+        {
+          kind: 'verification',
+          template: null,
+          branding,
+        },
+        expect.anything()
+      )
+    )
+    expect(await screen.findByTitle('Email template preview')).toHaveAttribute(
+      'srcdoc',
+      expect.stringContaining('服務條款適用。')
+    )
+    expect(request).not.toHaveBeenCalled()
     await user.click(screen.getByRole('button', { name: 'Save Changes' }))
     await waitFor(() => expect(request).toHaveBeenCalledTimes(1))
     expect(request).toHaveBeenCalledWith('/api/option/', {
       key: 'EmailBranding',
-      value: JSON.stringify({
-        logo_url: 'https://example.com/logo.png',
-        company_name: '範例公司',
-        support_email: 'support@example.com',
-        business_statement: '服務條款適用。',
-      }),
+      value: JSON.stringify(branding),
     })
+  })
+
+  it('preserves an invalid draft on preview error and resets to the default without saving', async () => {
+    const draft = { subject: 'Draft', body: '{{.Unknown}}' }
+    const preview = vi
+      .spyOn(api, 'post')
+      .mockResolvedValueOnce({
+        data: { success: false, message: 'Invalid email templates' },
+      })
+      .mockResolvedValue({
+        data: {
+          success: true,
+          data: { subject: 'Restored', body: '<p>Restored</p>' },
+        },
+      })
+    const user = renderEmail({
+      EmailTemplates: JSON.stringify({ verification: draft }),
+    })
+    expect(await screen.findByText('Invalid email templates')).toBeVisible()
+    expect(
+      screen.queryByTitle('Email template preview')
+    ).not.toBeInTheDocument()
+    expect(screen.getByLabelText('HTML body template')).toHaveValue(draft.body)
+    expect(preview).toHaveBeenCalledWith(
+      '/api/option/email/preview',
+      expect.objectContaining({ template: draft }),
+      expect.anything()
+    )
+    await user.click(screen.getByRole('button', { name: 'Reset to default' }))
+    expect(await screen.findByTitle('Email template preview')).toHaveAttribute(
+      'srcdoc',
+      expect.stringContaining('<p>Restored</p>')
+    )
+    expect(preview).toHaveBeenLastCalledWith(
+      '/api/option/email/preview',
+      expect.objectContaining({ template: null }),
+      expect.anything()
+    )
   })
 
   it('retains edited templates when switching and saves every draft together', async () => {

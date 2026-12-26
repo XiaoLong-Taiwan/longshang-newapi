@@ -9,16 +9,27 @@ import (
 	"strings"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/i18n"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/setting/system_setting"
 )
 
+// EmailLanguage is shared by the built-in email templates and their fallbacks.
+const EmailLanguage = i18n.LangZhTW
+
+func notificationLanguage(setting dto.UserSetting) string {
+	if setting.NotifyType == "" || setting.NotifyType == dto.NotifyTypeEmail {
+		return EmailLanguage
+	}
+	return setting.Language
+}
+
 // NotifyChannelWatchers sends a channel notice (a channel disabled or enabled
 // automatically, or a test of all channels finished) to every administrator
 // who receives channel notices. Until they choose, the root user receives them
-// and other administrators do not. render builds the subject and content in
-// the recipient's saved language; an empty language means DEFAULT_LANGUAGE.
+// and other administrators do not. Non-email notices use the recipient's
+// saved language, or DEFAULT_LANGUAGE when unset.
 func NotifyChannelWatchers(notifyType string, render func(lang string) (subject string, content string)) {
 	notifyAdmins(notifyType, func(role int, setting dto.UserSetting) bool {
 		if setting.ChannelNotifyEnabled != nil {
@@ -29,8 +40,8 @@ func NotifyChannelWatchers(notifyType string, render func(lang string) (subject 
 }
 
 // NotifyUpstreamModelUpdateWatchers sends the upstream model update notice to
-// every administrator who enabled it. render builds the subject and content in
-// the recipient's saved language; an empty language means DEFAULT_LANGUAGE.
+// every administrator who enabled it. Non-email notices use the recipient's
+// saved language, or DEFAULT_LANGUAGE when unset.
 func NotifyUpstreamModelUpdateWatchers(render func(lang string) (subject string, content string)) {
 	sentCount := notifyAdmins(dto.NotifyTypeChannelUpdate, func(_ int, setting dto.UserSetting) bool {
 		return setting.UpstreamModelUpdateNotifyEnabled
@@ -56,7 +67,7 @@ func notifyAdmins(notifyType string, receives func(role int, setting dto.UserSet
 		if !receives(user.Role, userSetting) {
 			continue
 		}
-		subject, content := render(userSetting.Language)
+		subject, content := render(notificationLanguage(userSetting))
 		if err := NotifyUser(user.Id, user.Email, userSetting, dto.NewNotify(notifyType, subject, content, nil)); err != nil {
 			common.SysLog(common.LogText("failed to send notice %s to user %d: %s", notifyType, user.Id, err.Error()))
 			continue

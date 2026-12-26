@@ -239,7 +239,7 @@ func WaitForAccountEmails(ctx context.Context) error {
 // Keep both the account lookup and provider latency out of the HTTP response.
 // Never pass a pooled Gin context or the original request to the worker.
 func dispatchAccountEmail(c *gin.Context, email string, deliver func(email, lang, requestID string)) {
-	lang, requestID := i18n.StatedLang(c), c.GetString(common.RequestIdKey)
+	requestID := c.GetString(common.RequestIdKey)
 	if !accountEmailSlots.TryAcquire(1) {
 		common.ApiErrorStatus(c, http.StatusServiceUnavailable, common.NewMessage("Please try again later."))
 		return
@@ -251,7 +251,7 @@ func dispatchAccountEmail(c *gin.Context, email string, deliver func(email, lang
 				common.SysError(common.LogText("Account email worker panicked (request %s)", requestID))
 			}
 		}()
-		deliver(email, lang, requestID)
+		deliver(email, service.EmailLanguage, requestID)
 	}()
 	c.JSON(http.StatusOK, gin.H{"success": true, "message": ""})
 }
@@ -341,9 +341,6 @@ func deliverPasswordResetEmail(email, lang, requestID string) {
 	common.OptionMapRWMutex.RUnlock()
 	if !enabled {
 		return
-	}
-	if preferred := user.GetSetting().Language; preferred != "" {
-		lang = preferred
 	}
 	code := common.GenerateVerificationCode(0)
 	link := fmt.Sprintf("%s/user/reset?email=%s&token=%s", serverAddress, url.QueryEscape(storedEmail), url.QueryEscape(code))

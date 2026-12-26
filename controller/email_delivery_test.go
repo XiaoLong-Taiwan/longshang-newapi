@@ -158,6 +158,46 @@ func TestEmailOptionsNeverReturnResendCredentials(t *testing.T) {
 	assert.Contains(t, response.Body.String(), `"key":"ResendKeyConfigured","value":"true"`)
 }
 
+func TestEmailPreviewAcceptsOneBoundedDraftWithoutDelivery(t *testing.T) {
+	configureEmailDelivery(t, map[string]string{
+		"EmailProvider": "resend", "ResendApiKey": "private-email-credential", "ResendFrom": "sender@example.com",
+	})
+	http.DefaultTransport = emailHTTPTransport(func(*http.Request) (*http.Response, error) {
+		t.Error("preview must not contact a delivery provider")
+		return nil, errors.New("unexpected request")
+	})
+	const draft = `{"kind":"verification","template":{"subject":"範例","body":"<p>{{.Code}}</p>"},"branding":{"company_name":"範例商店"}}`
+	for _, tc := range []struct {
+		name, payload string
+		status        int
+	}{
+		{"draft", draft, http.StatusOK},
+		{"multiple documents", draft + draft, http.StatusBadRequest},
+		{"oversized document", draft + strings.Repeat(" ", 256<<10), http.StatusBadRequest},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			response := httptest.NewRecorder()
+			ctx, _ := gin.CreateTestContext(response)
+			ctx.Request = httptest.NewRequest(http.MethodPost, "/api/option/email/preview", strings.NewReader(tc.payload))
+			PreviewEmailTemplate(ctx)
+			require.Equal(t, tc.status, response.Code)
+			assert.NotContains(t, response.Body.String(), "private-email-credential")
+			var result struct {
+				Success bool                 `json:"success"`
+				Data    common.EmailTemplate `json:"data"`
+			}
+			require.NoError(t, common.Unmarshal(response.Body.Bytes(), &result))
+			assert.Equal(t, tc.status == http.StatusOK, result.Success)
+			if tc.status == http.StatusOK {
+				assert.Equal(t, "範例", result.Data.Subject)
+				assert.Contains(t, result.Data.Body, "範例商店")
+			} else {
+				assert.Empty(t, result.Data)
+			}
+		})
+	}
+}
+
 func TestEmailProviderOptionRejectsInvalidValues(t *testing.T) {
 	for _, provider := range []string{"", "both", "SMTP", "smtp,resend"} {
 		t.Run(provider, func(t *testing.T) {

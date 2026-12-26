@@ -58,9 +58,10 @@ type EmailBranding struct {
 
 func ValidateEmailBranding(raw string) bool {
 	var branding *EmailBranding
-	if UnmarshalJsonStr(raw, &branding) != nil || branding == nil {
-		return false
-	}
+	return UnmarshalJsonStr(raw, &branding) == nil && branding != nil && branding.valid()
+}
+
+func (branding EmailBranding) valid() bool {
 	if utf8.RuneCountInString(branding.CompanyName) > 200 || utf8.RuneCountInString(branding.BusinessStatement) > 4000 || len(branding.LogoURL) > 2048 || len(branding.SupportEmail) > 254 {
 		return false
 	}
@@ -85,9 +86,13 @@ func EmailBrandingSnapshot() EmailBranding {
 	raw, logo, server, systemName := OptionMap[EmailBrandingOptionKey], Logo, OptionMap["ServerAddress"], SystemName
 	OptionMapRWMutex.RUnlock()
 	var branding EmailBranding
-	if ValidateEmailBranding(raw) {
-		_ = UnmarshalJsonStr(raw, &branding)
+	if UnmarshalJsonStr(raw, &branding) != nil || !branding.valid() {
+		branding = EmailBranding{}
 	}
+	return branding.withSiteDefaults(logo, server, systemName)
+}
+
+func (branding EmailBranding) withSiteDefaults(logo, server, systemName string) EmailBranding {
 	if branding.LogoURL == "" {
 		if logo == "" {
 			logo = "/logo.png"
@@ -110,8 +115,10 @@ func EmailBrandingSnapshot() EmailBranding {
 	return branding
 }
 
-func frameEmailTemplate(systemName, subject, body string) (string, error) {
-	branding := EmailBrandingSnapshot()
+var emailBodyOpen = regexp.MustCompile(`(?i)<body\b[^>]*>`)
+var emailBodyClose = regexp.MustCompile(`(?i)</body\s*>`)
+
+func (branding EmailBranding) frame(systemName, subject, body string) (string, error) {
 	values := map[string]any{
 		"SystemName": systemName,
 		"Title":      subject,
@@ -132,8 +139,8 @@ func frameEmailTemplate(systemName, subject, body string) (string, error) {
 	start := strings.ToLower(strings.TrimSpace(body))
 	if strings.HasPrefix(start, "<html>") || strings.HasPrefix(start, "<html ") || strings.HasPrefix(start, "<!doctype html") {
 		// Add shared branding inside existing documents without nesting HTML roots.
-		opening := regexp.MustCompile(`(?i)<body\b[^>]*>`).FindStringIndex(body)
-		closing := regexp.MustCompile(`(?i)</body\s*>`).FindStringIndex(body)
+		opening := emailBodyOpen.FindStringIndex(body)
+		closing := emailBodyClose.FindStringIndex(body)
 		if opening != nil && closing != nil && closing[0] >= opening[1] {
 			return body[:opening[1]] + `<table role="presentation" width="100%" cellpadding="0" cellspacing="0">` + header.String() + "</table>" + body[opening[1]:closing[0]] + `<table role="presentation" width="100%" cellpadding="0" cellspacing="0">` + footer.String() + "</table>" + body[closing[0]:], nil
 		}
@@ -159,23 +166,62 @@ func configuredEmailTemplates() map[string]EmailTemplate {
 }
 
 func RenderEmailTemplate(kind string, values map[string]any, fallback EmailTemplate) (string, string, error) {
-	templateValue, configured := configuredEmailTemplates()[kind]
-	if !configured {
+	var draft *EmailTemplate
+	if configured, ok := configuredEmailTemplates()[kind]; ok {
+		draft = &configured
+	}
+	return renderEmailTemplate(kind, draft, values, fallback, EmailBrandingSnapshot())
+}
+
+// PreviewEmailTemplate renders an unsaved draft with synthetic data. A nil draft
+// means the administrator reset this template, even if an override is saved.
+func PreviewEmailTemplate(kind string, draft *EmailTemplate, branding EmailBranding) (EmailTemplate, error) {
+	if !branding.valid() {
+		return EmailTemplate{}, errors.New("invalid email branding")
+	}
+	OptionMapRWMutex.RLock()
+	logo, server, systemName := Logo, OptionMap["ServerAddress"], SystemName
+	OptionMapRWMutex.RUnlock()
+	branding = branding.withSiteDefaults(logo, server, systemName)
+
+	values := map[string]any{
+		"SystemName": systemName,
+		"Code":       "123456",
+		"Minutes":    VerificationValidMinutes,
+		"Link":       "https://example.invalid/user/reset",
+		"Intro":      "請確認將此電子郵件地址綁定到您的帳戶。",
+		"Event":      "密碼已修改",
+	}
+	// General notices normally carry their own localized subject and HTML.
+	fallback := EmailTemplate{}
+	if kind == "general_notice" {
+		values["Event"] = "本次服務維護已完成，您可以繼續使用服務。"
+		fallback = EmailTemplate{Subject: systemName + " 服務通知", Body: "<p>本次服務維護已完成，您可以繼續使用服務。</p>"}
+	}
+	subject, body, err := renderEmailTemplate(kind, draft, values, fallback, branding)
+	if err != nil {
+		return EmailTemplate{}, err
+	}
+	return EmailTemplate{Subject: subject, Body: body}, nil
+}
+
+func renderEmailTemplate(kind string, draft *EmailTemplate, values map[string]any, fallback EmailTemplate, branding EmailBranding) (string, string, error) {
+	if draft == nil {
 		preset, exists := emailTemplateCatalog.Presets[kind]
 		if !exists {
 			return "", "", errors.New("invalid email template")
 		}
-		templateValue = EmailTemplate{Subject: preset.Subject, Body: preset.Body}
+		draft = &EmailTemplate{Subject: preset.Subject, Body: preset.Body}
 		if kind == "general_notice" {
 			systemName, _ := values["SystemName"].(string)
-			body, err := frameEmailTemplate(systemName, fallback.Subject, fallback.Body)
+			body, err := branding.frame(systemName, fallback.Subject, fallback.Body)
 			return fallback.Subject, body, err
 		}
 	}
-	if !validEmailTemplateSource(kind, templateValue) {
+	if !validEmailTemplateSource(kind, *draft) {
 		return "", "", errors.New("invalid email template")
 	}
-	subject, err := renderEmailSubject(templateValue.Subject, values)
+	subject, err := renderEmailSubject(draft.Subject, values)
 	if err != nil {
 		return "", "", err
 	}
@@ -183,12 +229,12 @@ func RenderEmailTemplate(kind string, values map[string]any, fallback EmailTempl
 	if subject == "" || strings.ContainsAny(subject, "\r\n") {
 		return "", "", errors.New("invalid email subject")
 	}
-	body, err := renderEmailBody(templateValue.Body, values)
+	body, err := renderEmailBody(draft.Body, values)
 	if err != nil {
 		return "", "", err
 	}
 	systemName, _ := values["SystemName"].(string)
-	body, err = frameEmailTemplate(systemName, subject, body)
+	body, err = branding.frame(systemName, subject, body)
 	return subject, body, err
 }
 
