@@ -1,0 +1,162 @@
+/*
+Copyright (C) 2023-2026 QuantumNous
+
+This program is free software: you can redistribute it and/or modify
+it under the terms of the GNU Affero General Public License as
+published by the Free Software Foundation, either version 3 of the
+License, or (at your option) any later version.
+
+This program is distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+GNU Affero General Public License for more details.
+
+You should have received a copy of the GNU Affero General Public License
+along with this program. If not, see <https://www.gnu.org/licenses/>.
+
+For commercial licensing, please contact support@quantumnous.com
+*/
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import {
+  createMemoryHistory,
+  createRootRoute,
+  createRouter,
+  RouterProvider,
+} from '@tanstack/react-router'
+import { cleanup, render, screen, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { createInstance } from 'i18next'
+import { I18nextProvider } from 'react-i18next'
+import { afterEach, expect, it, vi } from 'vitest'
+
+import { api } from '@/lib/api'
+import { useAuthStore } from '@/stores/auth-store'
+
+import { PerformanceHealthPanel } from '../performance-health-panel'
+
+const i18n = createInstance()
+await i18n.init({
+  lng: 'en',
+  resources: {},
+  interpolation: { escapeValue: false },
+  initAsync: false,
+})
+const client = new QueryClient({
+  defaultOptions: { queries: { retry: false } },
+})
+afterEach(() => {
+  cleanup()
+  client.clear()
+  useAuthStore.setState(useAuthStore.getInitialState(), true)
+})
+
+async function renderHealth(showLogs = true) {
+  useAuthStore.getState().auth.setUser({ id: 1, role: 10, username: 'admin' })
+  client.setQueryData(['status'], {
+    SidebarModulesAdmin: JSON.stringify({
+      console: { enabled: true, log: showLogs },
+    }),
+  })
+  const router = createRouter({
+    routeTree: createRootRoute({ component: PerformanceHealthPanel }),
+    history: createMemoryHistory({ initialEntries: ['/'] }),
+  })
+  await router.load()
+  render(
+    <I18nextProvider i18n={i18n}>
+      <QueryClientProvider client={client}>
+        <RouterProvider router={router} />
+      </QueryClientProvider>
+    </I18nextProvider>
+  )
+}
+
+const models = [
+  {
+    model_name: 'popular',
+    request_count: 180,
+    success_rate: 99,
+    avg_latency_ms: 1650,
+    avg_tps: 30,
+  },
+  {
+    model_name: 'bad/model',
+    request_count: 10,
+    success_rate: 20,
+    avg_latency_ms: 720,
+    avg_tps: 0,
+  },
+  {
+    model_name: 'rare',
+    request_count: 1,
+    success_rate: 0,
+    avg_latency_ms: 8000,
+    avg_tps: 1,
+  },
+]
+
+function healthResponse(start: number) {
+  return {
+    data: {
+      success: true,
+      data: { models, window_start: start, window_end: 1700580000 },
+    },
+  }
+}
+
+it('ranks only sufficient samples and scopes error links to the exact measured interval', async () => {
+  const get = vi
+    .spyOn(api, 'get')
+    .mockResolvedValueOnce(healthResponse(1700500000))
+    .mockResolvedValueOnce(healthResponse(1700578800))
+    .mockResolvedValueOnce(healthResponse(1700000000))
+  const user = userEvent.setup()
+  await renderHealth()
+  expect(await screen.findByText('popular')).toBeVisible()
+  expect(screen.getByText('rare')).toBeVisible()
+  expect(get).toHaveBeenCalledWith('/api/data/perf-metrics/summary', {
+    params: { hours: 24 },
+  })
+  await user.click(screen.getByRole('button', { name: 'Lowest success rate' }))
+  expect(screen.queryByText('rare')).not.toBeInTheDocument()
+  expect(
+    within(screen.getAllByRole('row')[1]).getByText('bad/model')
+  ).toBeVisible()
+  await user.click(screen.getByRole('button', { name: 'Highest latency' }))
+  expect(
+    within(screen.getAllByRole('row')[1]).getByText('popular')
+  ).toBeVisible()
+  await user.click(screen.getByRole('button', { name: '1 hour' }))
+  expect(get).toHaveBeenCalledWith('/api/data/perf-metrics/summary', {
+    params: { hours: 1 },
+  })
+  await user.click(screen.getByRole('button', { name: 'Last 7 days' }))
+  expect(get).toHaveBeenCalledWith('/api/data/perf-metrics/summary', {
+    params: { hours: 168 },
+  })
+  const link = await screen.findByRole('link', {
+    name: 'View errors for bad/model',
+  })
+  const url = new URL(link.getAttribute('href') ?? '', 'https://example.org')
+  expect(url.pathname).toBe('/usage-logs/common')
+  expect(url.searchParams.get('model')).toBe('bad/model')
+  expect(url.searchParams.get('type')).toBe('["5"]')
+  expect(url.searchParams.get('startTime')).toBe('1700000000000')
+  expect(url.searchParams.get('endTime')).toBe('1700580000000')
+})
+
+it('retries a failed lookup and respects a hidden logs module', async () => {
+  const user = userEvent.setup()
+  vi.spyOn(api, 'get')
+    .mockRejectedValueOnce(new Error('Unavailable'))
+    .mockResolvedValueOnce(healthResponse(1700500000))
+  await renderHealth(false)
+  await user.click(await screen.findByRole('button', { name: 'Retry' }))
+  expect(await screen.findByText('popular')).toBeVisible()
+  expect(screen.queryByRole('link')).not.toBeInTheDocument()
+  await user.type(
+    screen.getByRole('searchbox', { name: 'Search models' }),
+    'missing'
+  )
+  expect(screen.getByText('No matching models')).toBeVisible()
+})

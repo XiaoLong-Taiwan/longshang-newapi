@@ -28,14 +28,35 @@ func usablePerfMetricGroups(c *gin.Context) []string {
 }
 
 func GetPerfMetricsSummary(c *gin.Context) {
-	getPerfMetricsSummary(c, usablePerfMetricGroups(c))
+	result, ok := queryPerfMetricsSummary(c, usablePerfMetricGroups(c))
+	if !ok {
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"success": true, "data": result})
 }
 
 func GetDashboardPerfMetricsSummary(c *gin.Context) {
-	getPerfMetricsSummary(c, append(lo.Keys(ratio_setting.GetGroupRatioCopy()), "auto"))
+	result, ok := queryPerfMetricsSummary(c, append(lo.Keys(ratio_setting.GetGroupRatioCopy()), "auto"))
+	if !ok {
+		return
+	}
+	// Only this AdminAuth endpoint exposes traffic volumes for ranking models.
+	// The public model catalog uses the original count-free representation.
+	type dashboardModel struct {
+		perfmetrics.ModelSummary
+		RequestCount int64 `json:"request_count"`
+	}
+	data := struct {
+		perfmetrics.SummaryAllResult
+		Models []dashboardModel `json:"models"`
+	}{SummaryAllResult: result, Models: make([]dashboardModel, len(result.Models))}
+	for i, entry := range result.Models {
+		data.Models[i] = dashboardModel{ModelSummary: entry, RequestCount: entry.RequestCount}
+	}
+	c.JSON(http.StatusOK, gin.H{"success": true, "data": data})
 }
 
-func getPerfMetricsSummary(c *gin.Context, groups []string) {
+func queryPerfMetricsSummary(c *gin.Context, groups []string) (perfmetrics.SummaryAllResult, bool) {
 	hours := 24
 	if rawHours := c.Query("hours"); rawHours != "" {
 		if parsed, err := strconv.Atoi(rawHours); err == nil {
@@ -46,18 +67,14 @@ func getPerfMetricsSummary(c *gin.Context, groups []string) {
 	recentModels := c.QueryArray("recent_model")
 	if len(recentModels) > perfmetrics.MaxRecentModels {
 		common.ApiErrorStatus(c, http.StatusBadRequest, common.NewMessage("Invalid parameters"))
-		return
+		return perfmetrics.SummaryAllResult{}, false
 	}
 	result, err := perfmetrics.QuerySummaryAll(hours, groups, recentModels...)
 	if err != nil {
 		common.ApiErrorStatus(c, http.StatusInternalServerError, err)
-		return
+		return perfmetrics.SummaryAllResult{}, false
 	}
-
-	c.JSON(http.StatusOK, gin.H{
-		"success": true,
-		"data":    result,
-	})
+	return result, true
 }
 
 func GetPerfMetrics(c *gin.Context) {

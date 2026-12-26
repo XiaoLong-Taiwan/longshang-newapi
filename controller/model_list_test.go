@@ -197,6 +197,14 @@ func modelSquareData[T any](t *testing.T, handler gin.HandlerFunc, path, userGro
 }
 
 func TestModelSquareGroupVisibility(t *testing.T) {
+	type summaryResponse struct {
+		perfmetrics.SummaryAllResult
+		Models []struct {
+			perfmetrics.ModelSummary
+			RequestCount *int64 `json:"request_count"`
+		} `json:"models"`
+	}
+
 	originalGroups := setting.UserUsableGroups2JSONString()
 	originalRatios := ratio_setting.GroupRatio2JSONString()
 	t.Cleanup(func() {
@@ -244,10 +252,11 @@ func TestModelSquareGroupVisibility(t *testing.T) {
 			assert.Equal(t, "default", detail.Groups[0].Group)
 			denied := modelSquareData[perfmetrics.QueryResult](t, GetPerfMetrics, detailPath+"&group=internal", "")
 			assert.Empty(t, denied.Groups)
-			summary := modelSquareData[perfmetrics.SummaryAllResult](t, GetPerfMetricsSummary, summaryPath, "")
+			summary := modelSquareData[summaryResponse](t, GetPerfMetricsSummary, summaryPath+"&request_count=true", "")
 			require.Len(t, summary.Models, 1)
 			assert.Equal(t, "shared", summary.Models[0].ModelName)
 			assert.Equal(t, 100.0, summary.Models[0].SuccessRate)
+			assert.Nil(t, summary.Models[0].RequestCount)
 			assert.NotContains(t, summary.RecentSuccessSeries, "private-only")
 			allowed := modelSquareData[perfmetrics.QueryResult](t, GetPerfMetrics, detailPath+"&group=internal", "internal")
 			require.Len(t, allowed.Groups, 1)
@@ -257,8 +266,14 @@ func TestModelSquareGroupVisibility(t *testing.T) {
 			assert.Empty(t, modelSquareData[[]model.Pricing](t, GetPricing, "/api/pricing", ""))
 			assert.Empty(t, modelSquareData[perfmetrics.QueryResult](t, GetPerfMetrics, detailPath, "").Groups)
 			assert.Empty(t, modelSquareData[perfmetrics.SummaryAllResult](t, GetPerfMetricsSummary, summaryPath, "").Models)
-			dashboard := modelSquareData[perfmetrics.SummaryAllResult](t, GetDashboardPerfMetricsSummary, "/api/data/perf-metrics/summary", "")
-			assert.Len(t, dashboard.Models, 2)
+			dashboard := modelSquareData[summaryResponse](t, GetDashboardPerfMetricsSummary, "/api/data/perf-metrics/summary", "")
+			require.Len(t, dashboard.Models, 2)
+			counts := make(map[string]int64)
+			for _, entry := range dashboard.Models {
+				require.NotNil(t, entry.RequestCount)
+				counts[entry.ModelName] = *entry.RequestCount
+			}
+			assert.Equal(t, map[string]int64{"shared": 2, "private-only": 1}, counts)
 			require.NotNil(t, dashboard.Summary)
 			assert.Equal(t, 33.33, dashboard.Summary.SuccessRate)
 		})
