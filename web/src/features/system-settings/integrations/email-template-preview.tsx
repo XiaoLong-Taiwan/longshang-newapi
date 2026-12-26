@@ -16,12 +16,18 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { useQuery } from '@tanstack/react-query'
-import { useMemo } from 'react'
+import { useMutation, useQuery } from '@tanstack/react-query'
+import { useId, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
+import { toast } from 'sonner'
+import { z } from 'zod'
 
 import { ErrorState } from '@/components/error-state'
 import { LoadingState } from '@/components/loading-state'
+import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
+import { Label } from '@/components/ui/label'
+import { Spinner } from '@/components/ui/spinner'
 import { useDebounce } from '@/hooks/use-debounce'
 import { api } from '@/lib/api'
 import {
@@ -76,6 +82,34 @@ export function EmailTemplatePreview(props: PreviewRequest) {
     gcTime: 0,
     meta: { errorToast: false },
   })
+  const recipientId = useId()
+  const [recipient, setRecipient] = useState('')
+  const email = recipient.trim()
+  const validRecipient = z.email().max(254).safeParse(email).success
+  const delivery = useMutation({
+    mutationFn: async () => {
+      const response = await api.post<{ success: boolean }>(
+        '/api/option/email/test',
+        { ...request, recipient: email },
+        {
+          singleUseAuthorization: true,
+          skipAuthRefresh: true,
+          skipErrorHandler: true,
+        }
+      )
+      requireServerSuccess(response.data)
+    },
+    retry: false,
+    gcTime: 0,
+    onSuccess: () => toast.success(t('Test email sent')),
+    onError: (error) =>
+      toast.error(getServerErrorMessage(error, t('Failed to send test email'))),
+  })
+  const sendTest = () => {
+    if (validRecipient && !delivery.isPending && current && preview.isSuccess) {
+      delivery.mutate()
+    }
+  }
   if (!current || preview.isPending) {
     return <LoadingState className='h-[560px] max-h-[70vh]' />
   }
@@ -90,6 +124,45 @@ export function EmailTemplatePreview(props: PreviewRequest) {
   }
   return (
     <>
+      <div className='min-w-0 space-y-2 rounded-md border p-3'>
+        <Label htmlFor={recipientId}>{t('Test recipient')}</Label>
+        <div className='flex min-w-0 flex-col gap-2 sm:flex-row'>
+          <Input
+            id={recipientId}
+            autoComplete='off'
+            inputMode='email'
+            value={recipient}
+            placeholder='name@example.com'
+            disabled={delivery.isPending}
+            aria-invalid={!!email && !validRecipient}
+            aria-describedby={`${recipientId}-hint`}
+            onChange={(event) => setRecipient(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === 'Enter') {
+                event.preventDefault()
+                if (!event.nativeEvent.isComposing) sendTest()
+              }
+            }}
+          />
+          <Button
+            type='button'
+            variant='outline'
+            disabled={!validRecipient || delivery.isPending}
+            aria-busy={delivery.isPending}
+            onClick={sendTest}
+          >
+            {delivery.isPending && <Spinner />}
+            {t('Send test email')}
+          </Button>
+        </div>
+        <p id={`${recipientId}-hint`} className='text-muted-foreground text-xs'>
+          {email && !validRecipient
+            ? t('Invalid email address')
+            : t(
+                'Send this draft with sample values using the saved email settings.'
+              )}
+        </p>
+      </div>
       <p className='text-sm wrap-anywhere'>{preview.data.subject}</p>
       <iframe
         title={t('Email template preview')}

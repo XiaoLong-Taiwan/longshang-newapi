@@ -239,6 +239,7 @@ func SetApiRouter(router *gin.Engine) {
 			optionRoute.POST("/model_pricing/convert", controller.PreviewModelPricingConversion)
 			optionRoute.POST("/model_pricing/preview", controller.PreviewModelPricing)
 			optionRoute.POST("/email/preview", middleware.DisableCache(), controller.PreviewEmailTemplate)
+			optionRoute.POST("/email/test", middleware.DisableCache(), middleware.CriticalRateLimit(), middleware.UserCriticalRateLimit("email-template-test"), controller.SendTestEmailTemplate)
 			optionRoute.POST("/payment_compliance", controller.ConfirmPaymentCompliance)
 			optionRoute.GET("/channel_affinity_cache", controller.GetChannelAffinityCacheStats)
 			optionRoute.DELETE("/channel_affinity_cache", controller.ClearChannelAffinityCache)

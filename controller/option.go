@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/mail"
 	"slices"
 	"sort"
 	"strconv"
@@ -185,23 +186,49 @@ func writePasskeyDomainSettingsError(c *gin.Context, err error) {
 }
 
 func PreviewEmailTemplate(c *gin.Context) {
+	preview, _, ok := renderEmailDraft(c)
+	if ok {
+		common.ApiSuccess(c, preview)
+	}
+}
+
+func SendTestEmailTemplate(c *gin.Context) {
+	draft, raw, ok := renderEmailDraft(c)
+	if !ok {
+		return
+	}
+	recipient := strings.TrimSpace(raw)
+	address, err := mail.ParseAddress(recipient)
+	if err != nil || len(recipient) > 254 || strings.ContainsAny(raw, "\r\n,;<>") || address.Address != recipient {
+		common.ApiErrorT(c, "Invalid email address")
+		return
+	}
+	if err := common.SendEmail("[測試] "+draft.Subject, recipient, draft.Body); err != nil {
+		common.ApiErrorT(c, "Failed to send test email")
+		return
+	}
+	common.ApiSuccess(c, nil)
+}
+
+func renderEmailDraft(c *gin.Context) (common.EmailTemplate, string, bool) {
 	var request struct {
-		Kind     string                `json:"kind"`
-		Template *common.EmailTemplate `json:"template"`
-		Branding common.EmailBranding  `json:"branding"`
+		Kind      string                `json:"kind"`
+		Template  *common.EmailTemplate `json:"template"`
+		Branding  common.EmailBranding  `json:"branding"`
+		Recipient string                `json:"recipient"`
 	}
 	// Bound the draft before decoding, allowing for JSON escaping of the HTML.
 	body := http.MaxBytesReader(c.Writer, c.Request.Body, 256<<10)
 	if err := common.DecodeJsonBody(body, &request); err != nil {
 		common.ApiErrorStatus(c, http.StatusBadRequest, common.NewMessage("Invalid parameters"))
-		return
+		return common.EmailTemplate{}, "", false
 	}
 	preview, err := common.PreviewEmailTemplate(request.Kind, request.Template, request.Branding)
 	if err != nil {
 		common.ApiErrorT(c, "Invalid email templates")
-		return
+		return common.EmailTemplate{}, "", false
 	}
-	common.ApiSuccess(c, preview)
+	return preview, request.Recipient, true
 }
 
 func UpdateOption(c *gin.Context) {

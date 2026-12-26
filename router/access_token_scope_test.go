@@ -172,6 +172,21 @@ func TestPayPalRoutesRequireWalletAccessTokenScopes(t *testing.T) {
 	}
 }
 
+func TestEmailTemplateDeliveryRequiresWriteAccess(t *testing.T) {
+	for route, scope := range map[string]string{"POST /api/option/email/test": "option:write", "POST /api/option/email/preview": "option:read"} {
+		rule, ok := middleware.AccessTokenRouteRule(route)
+		require.True(t, ok)
+		assert.Equal(t, "scope", rule.Kind())
+		assert.Equal(t, scope, rule.Scope())
+	}
+	setupRelayRouterTestDB(t)
+	engine := gin.New()
+	SetApiRouter(engine)
+	response := httptest.NewRecorder()
+	engine.ServeHTTP(response, httptest.NewRequest(http.MethodPost, "/api/option/email/test", nil))
+	assert.Equal(t, http.StatusUnauthorized, response.Code)
+}
+
 func TestDashboardPerfMetricsRequiresAdminReadAccess(t *testing.T) {
 	setupRelayRouterTestDB(t)
 	require.NoError(t, model.DB.AutoMigrate(&model.UserAccessToken{}, &model.AuditLog{}, &model.PerfMetric{}))

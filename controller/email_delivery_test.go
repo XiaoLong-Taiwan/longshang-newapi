@@ -198,6 +198,49 @@ func TestEmailPreviewAcceptsOneBoundedDraftWithoutDelivery(t *testing.T) {
 	}
 }
 
+func TestEmailDraftTestDelivery(t *testing.T) {
+	configureEmailDelivery(t, map[string]string{"EmailProvider": "resend", "ResendApiKey": "saved-test-key", "ResendFrom": "sender@example.com"})
+	calls := 0
+	http.DefaultTransport = emailHTTPTransport(func(request *http.Request) (*http.Response, error) {
+		calls++
+		assert.Equal(t, "Bearer saved-test-key", request.Header.Get("Authorization"))
+		var body struct {
+			To      []string `json:"to"`
+			HTML    string   `json:"html"`
+			Subject string   `json:"subject"`
+		}
+		require.NoError(t, common.DecodeJson(request.Body, &body))
+		assert.Equal(t, []string{"one@example.com"}, body.To)
+		assert.Equal(t, "[測試] 草稿", body.Subject)
+		assert.Contains(t, body.HTML, "<p>123456</p>")
+		assert.Contains(t, body.HTML, "範例商店")
+		if calls > 1 {
+			return nil, errors.New("delivery error")
+		}
+		return &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(`{"id":"test-email"}`))}, nil
+	})
+	send := func(recipient, kind string) string {
+		data, err := common.Marshal(gin.H{"recipient": recipient, "kind": kind, "template": common.EmailTemplate{Subject: "草稿", Body: "<p>{{.Code}}</p>"}, "branding": gin.H{"company_name": "範例商店"}, "ResendApiKey": "draft-key"})
+		require.NoError(t, err)
+		rec := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(rec)
+		c.Request = httptest.NewRequest(http.MethodPost, "/api/option/email/test", strings.NewReader(string(data)))
+		SendTestEmailTemplate(c)
+		assert.NotContains(t, rec.Body.String(), "123456")
+		assert.NotContains(t, rec.Body.String(), "saved-test-key")
+		return rec.Body.String()
+	}
+	for _, recipient := range []string{"", "invalid", "one@example.com;two@example.com", "one@example.com,two@example.com", "one@example.com\r\nBcc: other@example.com", "Name <one@example.com>"} {
+		assert.Contains(t, send(recipient, "verification"), `"message_key":"Invalid email address"`)
+	}
+	assert.Contains(t, send("one@example.com", "unknown"), `"message_key":"Invalid email templates"`)
+	assert.Zero(t, calls)
+	assert.Contains(t, send("one@example.com", "verification"), `"success":true`)
+	assert.Equal(t, 1, calls)
+	assert.Contains(t, send("one@example.com", "verification"), `"message_key":"Failed to send test email"`)
+	assert.Equal(t, 2, calls)
+}
+
 func TestEmailProviderOptionRejectsInvalidValues(t *testing.T) {
 	for _, provider := range []string{"", "both", "SMTP", "smtp,resend"} {
 		t.Run(provider, func(t *testing.T) {

@@ -20,6 +20,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { useState, type ComponentProps } from 'react'
+import { toast } from 'sonner'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { api } from '@/lib/api'
@@ -388,6 +389,70 @@ describe('email template drafts', () => {
       },
       expect.objectContaining({ signal: expect.anything() })
     )
+  })
+
+  it('limits test delivery to one recipient and sends only the current draft with saved provider settings', async () => {
+    const user = userEvent.setup()
+    const success = vi.spyOn(toast, 'success').mockReturnValue(1)
+    const error = vi.spyOn(toast, 'error').mockReturnValue(2)
+    const save = vi.spyOn(api, 'put')
+    const post = vi.spyOn(api, 'post').mockResolvedValue({
+      data: {
+        success: true,
+        data: { subject: '測試', body: '<p>123456</p>' },
+      },
+    })
+    const template = { subject: '草稿', body: '<p>{{.Code}}</p>' }
+    renderEmail({
+      EmailTemplates: JSON.stringify({ verification: template }),
+      SMTPToken: 'private-test-token',
+      ResendApiKey: 'private-test-key',
+    })
+    const input = await screen.findByRole('textbox', { name: 'Test recipient' })
+    const send = screen.getByRole('button', { name: 'Send test email' })
+    expect(send).toBeDisabled()
+    fireEvent.change(input, {
+      target: { value: 'one@example.com;two@example.com' },
+    })
+    expect(input).toHaveAttribute('aria-invalid', 'true')
+    expect(send).toBeDisabled()
+    fireEvent.change(input, { target: { value: 'one@example.com' } })
+    let finish!: () => void
+    const delivery = new Promise<{ data: { success: boolean } }>((resolve) => {
+      finish = () => resolve({ data: { success: true } })
+    })
+    post.mockReturnValueOnce(delivery)
+    await user.click(send)
+    expect(send).toBeDisabled()
+    await user.click(send)
+    expect(
+      post.mock.calls.filter(([url]) => url === '/api/option/email/test')
+    ).toEqual([
+      [
+        '/api/option/email/test',
+        {
+          recipient: 'one@example.com',
+          kind: 'verification',
+          template,
+          branding: {
+            logo_url: '',
+            company_name: '',
+            support_email: '',
+            business_statement: '',
+          },
+        },
+        expect.objectContaining({ skipAuthRefresh: true }),
+      ],
+    ])
+    finish()
+    await waitFor(() => expect(success).toHaveBeenCalledWith('Test email sent'))
+    post.mockResolvedValueOnce({
+      data: { success: false, message_key: 'Failed to send test email' },
+    })
+    await user.click(send)
+    await waitFor(() => expect(error).toHaveBeenCalled())
+    expect(send).toBeEnabled()
+    expect(save).not.toHaveBeenCalled()
   })
 
   it('requests the selected template and uses the returned document for each preset', async () => {
