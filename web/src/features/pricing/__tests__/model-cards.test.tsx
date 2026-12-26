@@ -21,6 +21,7 @@ import {
   act,
   fireEvent,
   render,
+  renderHook,
   screen,
   waitFor,
   within,
@@ -38,6 +39,7 @@ import {
 import { CachedPriceCell } from '../components/cached-price-cell'
 import { ModelCard } from '../components/model-card'
 import { ModelCardGrid } from '../components/model-card-grid'
+import { usePricingData } from '../hooks/use-pricing-data'
 import type { PricingModel } from '../types'
 
 function pricingModel(overrides: Partial<PricingModel> = {}): PricingModel {
@@ -87,6 +89,43 @@ afterEach(() => {
   useSystemConfigStore.persist.setOptions({ storage: originalStorage })
 })
 
+describe('pricing catalog', () => {
+  it.each([
+    { response: { data: { items: [] } }, available: false, count: 0 },
+    { response: { data: [], vendors: [] }, available: true, count: 0 },
+    { response: { data: [pricingModel()] }, available: true, count: 1 },
+    {
+      response: { data: [pricingModel()], vendors: { items: [] } },
+      available: true,
+      count: 1,
+    },
+  ])(
+    'distinguishes a missing catalog from an empty or vendorless catalog ($response)',
+    async ({ response, available, count }) => {
+      queryClient.setQueryData(['status'], {})
+      const get = vi
+        .spyOn(api, 'get')
+        .mockResolvedValue({ data: { success: true, ...response } })
+      try {
+        const { result } = renderHook(() => usePricingData(), {
+          wrapper: ({ children }) => (
+            <QueryClientProvider client={queryClient}>
+              {children}
+            </QueryClientProvider>
+          ),
+        })
+        await waitFor(() => expect(result.current.isLoading).toBe(false))
+        expect(get).toHaveBeenCalledWith('/api/pricing')
+        expect(result.current.hasCatalog).toBe(available)
+        expect(result.current.models).toHaveLength(count)
+        expect(result.current.vendors).toEqual([])
+      } finally {
+        get.mockRestore()
+      }
+    }
+  )
+})
+
 describe('model cards', () => {
   it('gives metadata, metrics and the details action separate rows with bottom padding', () => {
     render(
@@ -101,9 +140,7 @@ describe('model cards', () => {
     const card = screen.getByRole('heading').closest('[data-slot=card]')
     expect(card).toHaveClass('@container/model-card', 'py-5')
     for (const slot of ['card-header', 'card-content', 'card-footer']) {
-      expect(card?.querySelector('[data-slot=' + slot + ']')).toHaveClass(
-        'px-5'
-      )
+      expect(card?.querySelector(`[data-slot=${slot}]`)).toHaveClass('px-5')
     }
     expect(
       screen.getByRole('group', { name: 'Pricing' }).lastElementChild

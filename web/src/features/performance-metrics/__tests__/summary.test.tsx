@@ -25,6 +25,8 @@ import { PerformanceHealthPanel } from '@/features/dashboard/components/overview
 import { ModelDetailsPerformance } from '@/features/pricing/components/model-details-performance'
 import { UptimeSparkline } from '@/features/pricing/components/model-details-uptime-sparkline'
 import { api } from '@/lib/api'
+import { ROLE } from '@/lib/roles'
+import { useAuthStore } from '@/stores/auth-store'
 
 const chart = vi.hoisted(() =>
   vi.fn(
@@ -45,7 +47,25 @@ beforeEach(() => {
     defaultOptions: { queries: { retry: false, staleTime: Infinity } },
   })
 })
-afterEach(() => client.clear())
+afterEach(() => {
+  client.clear()
+  useAuthStore.setState(useAuthStore.getInitialState(), true)
+})
+
+function renderDashboard(
+  Component: typeof PerformanceHealthPanel,
+  role: number = ROLE.ADMIN
+) {
+  useAuthStore
+    .getState()
+    .auth.setUser({ id: 1, username: 'dashboard-user', role })
+  client.setQueryData(['status'], {})
+  return render(
+    <QueryClientProvider client={client}>
+      <Component />
+    </QueryClientProvider>
+  )
+}
 
 const summary = { success_rate: 99.01, avg_latency_ms: 1009, avg_tps: 5 }
 const windowStart = 1789387200
@@ -137,11 +157,7 @@ describe('server performance summaries', () => {
           },
         },
       })
-      render(
-        <QueryClientProvider client={client}>
-          <Component />
-        </QueryClientProvider>
-      )
+      renderDashboard(Component)
       expect(await screen.findByText('99.01%')).toBeVisible()
       expect(request).toHaveBeenCalledWith('/api/data/perf-metrics/summary', {
         params: { hours: 24 },
@@ -150,6 +166,16 @@ describe('server performance summaries', () => {
       expect(screen.getByText('1.01s')).toBeVisible()
     }
   )
+
+  it('does not query or display site-wide metrics for a regular user', () => {
+    const request = vi.spyOn(api, 'get')
+    renderDashboard(PerformanceHealthPanel, ROLE.USER)
+    expect(request).not.toHaveBeenCalledWith(
+      '/api/data/perf-metrics/summary',
+      expect.anything()
+    )
+    expect(screen.queryByText('Performance health')).not.toBeInTheDocument()
+  })
 
   it('shows the server summary and series incident count for model details instead of averaging groups', () => {
     renderModelDetails()
@@ -198,16 +224,14 @@ describe('server performance summaries', () => {
     expect(screen.queryByText('50.00%')).not.toBeInTheDocument()
   })
 
-  it('keeps an empty summary unknown instead of inventing a zero success rate', () => {
-    client.setQueryData(['dashboard-perf-metrics-summary', 24], {
-      success: true,
-      data: { models: [], summary: null },
+  it('keeps an empty summary unknown instead of inventing a zero success rate', async () => {
+    vi.spyOn(api, 'get').mockResolvedValue({
+      data: { success: true, data: { models: [], summary: null } },
     })
-    render(
-      <QueryClientProvider client={client}>
-        <PerformanceHealthPanel />
-      </QueryClientProvider>
-    )
+    renderDashboard(PerformanceHealthPanel)
+    expect(
+      await screen.findByText('No performance data available')
+    ).toBeVisible()
     expect(screen.getAllByText('—')).toHaveLength(3)
     expect(screen.queryByText('0.00%')).not.toBeInTheDocument()
   })

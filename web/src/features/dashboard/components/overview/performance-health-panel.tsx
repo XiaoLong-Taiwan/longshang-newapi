@@ -145,13 +145,7 @@ export function PerformanceHealthPanel({
           onRetry={() => void metrics.refetch()}
         />
       )}
-      {metrics.isSuccess && !data?.models?.length && (
-        <EmptyState
-          title={t('No performance data available')}
-          className='min-h-36'
-        />
-      )}
-      {!metrics.isError && (loading || !!data?.models?.length) && (
+      {!metrics.isError && (
         <div className='space-y-3 p-3 sm:p-4'>
           <div className='grid grid-cols-[repeat(auto-fit,minmax(8rem,1fr))] gap-2'>
             <MetricCell
@@ -179,9 +173,14 @@ export function PerformanceHealthPanel({
               tone='info'
             />
           </div>
-          {loading ? (
-            <Skeleton className='h-28 rounded-md' />
-          ) : (
+          {loading && <Skeleton className='h-28 rounded-md' />}
+          {metrics.isSuccess && !data?.models?.length && (
+            <EmptyState
+              title={t('No performance data available')}
+              className='min-h-36'
+            />
+          )}
+          {metrics.isSuccess && !!data?.models?.length && (
             <>
               <div className='flex flex-wrap items-center justify-between gap-2'>
                 <ToggleGroup

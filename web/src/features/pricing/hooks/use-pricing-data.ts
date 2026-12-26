@@ -48,12 +48,18 @@ export function usePricingData(enabled = true) {
     [status?.usd_exchange_rate, priceRate]
   )
 
+  // A catalog requires a model array. Vendor metadata is optional.
+  const catalog = enabled && Array.isArray(data?.data) ? data : undefined
+  const vendors = useMemo(
+    () => (Array.isArray(catalog?.vendors) ? catalog.vendors : []),
+    [catalog]
+  )
   const models = useMemo(() => {
-    if (!enabled || !data?.data) return []
+    if (!catalog) return []
 
-    const vendorMap = new Map((data.vendors ?? []).map((v) => [v.id, v]))
+    const vendorMap = new Map(vendors.map((v) => [v.id, v]))
 
-    return data.data.map((model) => {
+    return catalog.data.map((model) => {
       const vendor = model.vendor_id
         ? vendorMap.get(model.vendor_id)
         : undefined
@@ -63,21 +69,21 @@ export function usePricingData(enabled = true) {
         vendor_name: vendor?.name,
         vendor_icon: vendor?.icon,
         vendor_description: vendor?.description,
-        group_ratio: data.group_ratio,
+        group_ratio: catalog.group_ratio,
       }
     })
-  }, [data, enabled])
+  }, [catalog, vendors])
 
   return {
     models,
-    vendors: data?.vendors ?? [],
-    groupRatio: data?.group_ratio ?? {},
-    usableGroup: data?.usable_group ?? {},
-    endpointMap: data?.supported_endpoint ?? {},
-    autoGroups: data?.auto_groups ?? [],
-    modelOrder: data?.model_order,
+    vendors,
+    groupRatio: catalog?.group_ratio ?? {},
+    usableGroup: catalog?.usable_group ?? {},
+    endpointMap: catalog?.supported_endpoint ?? {},
+    autoGroups: catalog?.auto_groups ?? [],
+    modelOrder: catalog?.model_order,
     isLoading,
-    hasCatalog: enabled && Boolean(data) && !error,
+    hasCatalog: Boolean(catalog) && !error,
     error,
     refetch,
     priceRate,
