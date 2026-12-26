@@ -126,25 +126,38 @@ func TestSocialBindingRewardConcurrentCallbacksCreditOnce(t *testing.T) {
 	user := model.User{Username: "parallel-reward", RegistrationSource: "email", Status: common.UserStatusEnabled, AffCode: "parallel-reward-aff"}
 	require.NoError(t, db.Create(&user).Error)
 	start := make(chan struct{})
-	results := make(chan error, 2)
+	type result struct {
+		quota int
+		err   error
+	}
+	results := make(chan result, 2)
 	var workers sync.WaitGroup
 	for range 2 {
 		workers.Go(func() {
 			<-start
-			results <- db.Transaction(func(tx *gorm.DB) error {
-				_, err := model.GrantSocialBindingRewardWithTx(tx, user.Id, "discord", "same-subject")
+			var quota int
+			err := db.Transaction(func(tx *gorm.DB) error {
+				var err error
+				quota, err = model.GrantSocialBindingRewardWithTx(tx, user.Id, "discord", "same-subject")
 				return err
 			})
+			results <- result{quota: quota, err: err}
 		})
 	}
 	close(start)
 	workers.Wait()
 	close(results)
-	for err := range results {
-		require.NoError(t, err)
+	var credits []int
+	for grant := range results {
+		require.NoError(t, grant.err)
+		credits = append(credits, grant.quota)
 	}
 	rewards, err := operation_setting.GetSocialBindingRewards()
 	require.NoError(t, err)
+	assert.ElementsMatch(t, []int{0, rewards["discord"].Quota}, credits)
+	var count int64
+	require.NoError(t, db.Model(&model.SocialBindingReward{}).Where("user_id = ?", user.Id).Count(&count).Error)
+	assert.Equal(t, int64(1), count)
 	require.NoError(t, db.First(&user, user.Id).Error)
 	assert.Equal(t, rewards["discord"].Quota, user.Quota)
 }

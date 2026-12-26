@@ -73,6 +73,13 @@ func GrantSocialBindingRewardWithTx(tx *gorm.DB, userID int, provider, subject s
 	if quota <= 0 || subject == "" {
 		return 0, nil
 	}
+	if common.UsingMainDatabase(common.DatabaseTypeSQLite) {
+		// Reserve the SQLite writer before reading eligibility. Concurrent
+		// deferred readers cannot both upgrade to writers for the reward insert.
+		if err := tx.Model(&User{}).Where("id = ?", userID).UpdateColumn("quota", gorm.Expr("quota")).Error; err != nil {
+			return 0, err
+		}
+	}
 	var user User
 	if err := lockForUpdate(tx).Select("id", "registration_source", "status").First(&user, userID).Error; err != nil {
 		return 0, err
