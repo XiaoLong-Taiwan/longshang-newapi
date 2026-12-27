@@ -16,13 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import {
-  ArrowDown01Icon,
-  ArrowUp01Icon,
-  Cancel01Icon,
-  Drag01Icon,
-} from '@hugeicons/core-free-icons'
-import { HugeiconsIcon } from '@hugeicons/react'
+import { ArrowDown, ArrowUp, GripVertical, X } from 'lucide-react'
 import { Reorder, useDragControls } from 'motion/react'
 import type { KeyboardEvent, PointerEvent, ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -30,18 +24,22 @@ import { useTranslation } from 'react-i18next'
 import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
 
-type AutoGroupOrderItemProps = {
+type GroupMoveProps = {
   group: string
-  /** The reorder value when it differs from the shown name; defaults to `group`. */
-  value?: string
   index: number
   count: number
+  disabled?: boolean
+  onMove: (index: number, direction: 'up' | 'down') => void
+}
+
+type AutoGroupOrderItemProps = GroupMoveProps & {
+  /** The reorder value when it differs from the shown name; defaults to `group`. */
+  value?: string
   leading?: ReactNode
   children?: ReactNode
   /** Editable content replaces the compact group label and action buttons. */
   editor?: ReactNode
   className?: string
-  onMove: (index: number, direction: 'up' | 'down') => void
   onRemove?: (group: string) => void
 }
 
@@ -50,10 +48,11 @@ export function AutoGroupOrderItem(props: AutoGroupOrderItemProps) {
   const dragControls = useDragControls()
 
   const handleDragStart = (event: PointerEvent<HTMLButtonElement>) => {
-    dragControls.start(event)
+    if (!props.disabled) dragControls.start(event)
   }
 
   const handleDragKeyDown = (event: KeyboardEvent<HTMLButtonElement>) => {
+    if (props.disabled) return
     if (event.key === 'ArrowUp') {
       event.preventDefault()
       props.onMove(props.index, 'up')
@@ -79,13 +78,15 @@ export function AutoGroupOrderItem(props: AutoGroupOrderItemProps) {
         type='button'
         variant='ghost'
         size='icon-sm'
-        className='text-muted-foreground cursor-grab touch-none font-mono active:cursor-grabbing'
+        className='text-muted-foreground cursor-grab touch-none active:cursor-grabbing max-sm:size-9'
         aria-label={t('Drag {{group}} to reorder', { group: props.group })}
         title={t('Drag {{group}} to reorder', { group: props.group })}
+        aria-keyshortcuts='ArrowUp ArrowDown'
+        disabled={props.disabled}
         onPointerDown={handleDragStart}
         onKeyDown={handleDragKeyDown}
       >
-        <HugeiconsIcon icon={Drag01Icon} strokeWidth={2} aria-hidden='true' />
+        <GripVertical aria-hidden />
       </Button>
       {props.editor ? (
         <div className='min-w-0 flex-1'>{props.editor}</div>
@@ -105,51 +106,51 @@ export function AutoGroupOrderItem(props: AutoGroupOrderItemProps) {
       )}
       {!props.editor && (
         <div className='flex shrink-0 gap-1'>
-          <Button
-            type='button'
-            variant='ghost'
-            size='icon-sm'
-            disabled={props.index === 0}
-            aria-label={t('Move {{group}} up', { group: props.group })}
-            onClick={() => props.onMove(props.index, 'up')}
-          >
-            <HugeiconsIcon
-              icon={ArrowUp01Icon}
-              strokeWidth={2}
-              aria-hidden='true'
-            />
-          </Button>
-          <Button
-            type='button'
-            variant='ghost'
-            size='icon-sm'
-            disabled={props.index === props.count - 1}
-            aria-label={t('Move {{group}} down', { group: props.group })}
-            onClick={() => props.onMove(props.index, 'down')}
-          >
-            <HugeiconsIcon
-              icon={ArrowDown01Icon}
-              strokeWidth={2}
-              aria-hidden='true'
-            />
-          </Button>
+          <GroupMoveButtons {...props} />
           {props.onRemove && (
             <Button
               type='button'
               variant='ghost'
               size='icon-sm'
+              disabled={props.disabled}
               aria-label={t('Remove {{group}}', { group: props.group })}
               onClick={() => props.onRemove?.(props.value ?? props.group)}
             >
-              <HugeiconsIcon
-                icon={Cancel01Icon}
-                strokeWidth={2}
-                aria-hidden='true'
-              />
+              <X aria-hidden />
             </Button>
           )}
         </div>
       )}
     </Reorder.Item>
+  )
+}
+
+export function GroupMoveButtons(props: GroupMoveProps) {
+  const { t } = useTranslation()
+  return (
+    <>
+      <Button
+        type='button'
+        variant='ghost'
+        size='icon-sm'
+        className='max-sm:size-9'
+        disabled={props.disabled || props.index === 0}
+        aria-label={t('Move {{group}} up', { group: props.group })}
+        onClick={() => props.onMove(props.index, 'up')}
+      >
+        <ArrowUp aria-hidden />
+      </Button>
+      <Button
+        type='button'
+        variant='ghost'
+        size='icon-sm'
+        className='max-sm:size-9'
+        disabled={props.disabled || props.index === props.count - 1}
+        aria-label={t('Move {{group}} down', { group: props.group })}
+        onClick={() => props.onMove(props.index, 'down')}
+      >
+        <ArrowDown aria-hidden />
+      </Button>
+    </>
   )
 }
