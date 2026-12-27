@@ -165,6 +165,8 @@ it('keeps token units separate from the PayPal reference rate and its fallback',
     </I18nextProvider>
   )
   expect(await screen.findByText('1 USD = 7.0123 CNY')).toBeVisible()
+  expect(screen.getByText('Payment Method')).toHaveClass('text-base')
+  expect(screen.getByText('PayPal')).toHaveClass('text-base', 'wrap-anywhere')
   expect(screen.getByText('5000000')).toBeVisible()
   expect(screen.getByText(/Frankfurter.*2026-01-12/)).toBeVisible()
   expect(screen.getByText('CNY 70.123')).toBeVisible()

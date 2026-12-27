@@ -70,11 +70,27 @@ it('allows lower-minimum channels without bypassing the Epay minimum', async () 
         onSelectPreset={vi.fn()}
         onTopupAmountChange={vi.fn()}
         onPaymentMethodSelect={select}
+        enableWaffoTopup
+        waffoPayMethods={[{ name: 'Bank transfer with a long provider name' }]}
+        onWaffoMethodSelect={vi.fn()}
         onRedemptionCodeChange={vi.fn()}
         onRedeem={vi.fn()}
       />
     </I18nextProvider>
   )
+  for (const label of ['Payment Method', 'Waffo Payment']) {
+    expect(screen.getByText(label)).toHaveClass('text-base')
+  }
+  for (const name of ['Alipay', 'Bank transfer with a long provider name']) {
+    expect(screen.getByText(name, { selector: 'span' })).toHaveClass(
+      'text-base',
+      'whitespace-normal',
+      'wrap-anywhere'
+    )
+    expect(
+      screen.getByText(name, { selector: 'span' }).closest('button')
+    ).toHaveClass('h-auto')
+  }
   expect(screen.getByRole('button', { name: /Alipay/ })).toBeDisabled()
   expect(screen.getByRole('button', { name: /Backup/ })).toBeDisabled()
   fireEvent.click(screen.getByRole('button', { name: /PayPal/ }))

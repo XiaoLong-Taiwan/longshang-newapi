@@ -318,7 +318,7 @@ export function RechargeFormCard({
               </div>
 
               <div className='space-y-2.5 sm:space-y-3'>
-                <Label className='text-muted-foreground text-xs font-medium tracking-wider uppercase'>
+                <Label className='text-base leading-snug font-semibold'>
                   {t('Payment Method')}
                 </Label>
                 {hasStandardPaymentMethods ? (
@@ -347,7 +347,7 @@ export function RechargeFormCard({
                               ? `${method.name}. ${disabledReason}`
                               : method.name
                           }
-                          className='min-h-16 min-w-0 justify-start gap-3 rounded-lg px-3.5 py-2.5 text-left'
+                          className='h-auto min-h-16 min-w-0 justify-start gap-2 px-2.5 py-2.5 text-left sm:gap-3 sm:px-3.5'
                         >
                           {paymentLoading === method.type ? (
                             <Loader2 className='h-4 w-4 animate-spin' />
@@ -360,11 +360,11 @@ export function RechargeFormCard({
                             )
                           )}
                           <span className='flex min-w-0 flex-col items-start gap-0.5'>
-                            <span className='max-w-full truncate text-sm font-medium'>
+                            <span className='max-w-full text-base leading-snug font-medium wrap-anywhere whitespace-normal'>
                               {method.name}
                             </span>
                             {disabledLabel && (
-                              <span className='text-muted-foreground max-w-full truncate text-xs leading-4 font-normal'>
+                              <span className='text-muted-foreground max-w-full text-xs leading-4 font-normal wrap-anywhere whitespace-normal'>
                                 {disabledLabel}
                               </span>
                             )}
@@ -400,7 +400,7 @@ export function RechargeFormCard({
                 hasWaffoPaymentMethods &&
                 onWaffoMethodSelect && (
                   <div className='space-y-2.5 sm:space-y-3'>
-                    <Label className='text-muted-foreground text-xs font-medium tracking-wider uppercase'>
+                    <Label className='text-base leading-snug font-semibold'>
                       {t('Waffo Payment')}
                     </Label>
                     <div className='grid grid-cols-2 gap-1.5 sm:gap-3 lg:grid-cols-3'>
@@ -444,15 +444,15 @@ export function RechargeFormCard({
                                 ? `${method.name}. ${disabledReason}`
                                 : method.name
                             }
-                            className='min-h-16 min-w-0 justify-start gap-3 rounded-lg px-3.5 py-2.5 text-left'
+                            className='h-auto min-h-16 min-w-0 justify-start gap-2 px-2.5 py-2.5 text-left sm:gap-3 sm:px-3.5'
                           >
                             {methodIcon}
                             <span className='flex min-w-0 flex-col items-start gap-0.5'>
-                              <span className='max-w-full truncate text-sm font-medium'>
+                              <span className='max-w-full text-base leading-snug font-medium wrap-anywhere whitespace-normal'>
                                 {method.name}
                               </span>
                               {disabledLabel && (
-                                <span className='text-muted-foreground max-w-full truncate text-xs leading-4 font-normal'>
+                                <span className='text-muted-foreground max-w-full text-xs leading-4 font-normal wrap-anywhere whitespace-normal'>
                                   {disabledLabel}
                                 </span>
                               )}

@@ -204,7 +204,8 @@ export function ExternalPurchaseCard(props: { info: TopupInfo | null }) {
                   action={
                     <Button
                       variant='outline'
-                      size='sm'
+                      size='lg'
+                      className='h-auto min-h-10 max-w-full px-4 py-2 wrap-anywhere whitespace-normal'
                       render={
                         <a
                           href={platform.url}

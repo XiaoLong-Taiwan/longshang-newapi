@@ -167,18 +167,20 @@ export function PaymentConfirmDialog({
           )}
 
           <div className='border-t pt-4'>
-            <div className='flex items-center justify-between'>
-              <span className='text-muted-foreground text-sm'>
+            <div className='flex flex-wrap items-center justify-between gap-2'>
+              <span className='text-muted-foreground text-base'>
                 {t('Payment Method')}
               </span>
-              <div className='flex items-center gap-2'>
+              <div className='flex min-w-0 items-center gap-2'>
                 {getPaymentIcon(
                   paymentMethod?.type,
                   'h-4 w-4',
                   paymentMethod?.icon,
                   paymentMethod?.name
                 )}
-                <span className='font-medium'>{paymentMethod?.name}</span>
+                <span className='text-base font-medium wrap-anywhere'>
+                  {paymentMethod?.name}
+                </span>
               </div>
             </div>
           </div>
