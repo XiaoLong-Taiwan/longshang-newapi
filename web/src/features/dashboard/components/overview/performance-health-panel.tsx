@@ -19,10 +19,13 @@ For commercial licensing, please contact support@quantumnous.com
 import { useQuery } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
 import { ArrowUpRight, Gauge, HeartPulse, RefreshCw, Timer } from 'lucide-react'
-import { useMemo, useState } from 'react'
+import { type ReactNode, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { StaticDataTable } from '@/components/data-table'
+import {
+  StaticDataTable,
+  type StaticDataTableColumn,
+} from '@/components/data-table'
 import { EmptyState } from '@/components/empty-state'
 import { ErrorState } from '@/components/error-state'
 import { Button } from '@/components/ui/button'
@@ -37,6 +40,7 @@ import {
   formatUptimePct,
   getSuccessRateTextClass,
 } from '@/features/performance-metrics/lib/format'
+import type { PerfModelSummary } from '@/features/performance-metrics/types'
 import { LOG_TYPE_ENUM } from '@/features/usage-logs/constants'
 import { useIsSidebarModuleVisible } from '@/hooks/use-sidebar-config'
 import { formatNumber } from '@/lib/format'
@@ -47,8 +51,33 @@ import { useAuthStore } from '@/stores/auth-store'
 
 const TOP_MODEL_LIMIT = 6
 const MIN_RANKING_REQUESTS = 10
+const filterGroupClassName =
+  'grid w-full grid-cols-3 items-stretch @2xl/health:flex @2xl/health:w-fit @2xl/health:flex-wrap @max-2xl/health:[&>button]:h-auto @max-2xl/health:[&>button]:min-h-9 @max-2xl/health:[&>button]:px-1 @max-2xl/health:[&>button]:py-1 @max-2xl/health:[&>button]:wrap-anywhere @max-2xl/health:[&>button]:whitespace-normal'
 
 type Ranking = 'requests' | 'success' | 'latency'
+
+function metricColumn(
+  id: string,
+  header: string,
+  renderValue: (model: PerfModelSummary) => ReactNode
+): StaticDataTableColumn<PerfModelSummary> {
+  return {
+    id,
+    header,
+    cell: (model) => (
+      <>
+        <span
+          aria-hidden
+          data-table-text='secondary'
+          className='text-muted-foreground block @2xl/health:hidden'
+        >
+          {header}
+        </span>
+        {renderValue(model)}
+      </>
+    ),
+  }
+}
 
 export function PerformanceHealthPanel({
   defaultRanking = 'requests',
@@ -105,8 +134,8 @@ export function PerformanceHealthPanel({
       : null
 
   return (
-    <section className='bg-card min-w-0 overflow-hidden rounded-md border shadow-[var(--surface-shadow)]'>
-      <div className='flex flex-wrap items-center justify-between gap-2 border-b px-4 py-3 sm:px-5'>
+    <section className='bg-card @container/health min-w-0 overflow-hidden rounded-md border shadow-[var(--surface-shadow)]'>
+      <div className='flex flex-wrap items-center justify-between gap-2 border-b p-3 @2xl/health:px-5'>
         <div className='flex items-center gap-2'>
           <IconBadge tone='success' size='sm'>
             <HeartPulse />
@@ -123,6 +152,7 @@ export function PerformanceHealthPanel({
           </Button>
         </div>
         <ToggleGroup
+          className={filterGroupClassName}
           variant='outline'
           size='sm'
           aria-label={t('Time range')}
@@ -146,8 +176,8 @@ export function PerformanceHealthPanel({
         />
       )}
       {!metrics.isError && (
-        <div className='space-y-3 p-3 sm:p-4'>
-          <div className='grid grid-cols-[repeat(auto-fit,minmax(8rem,1fr))] gap-2'>
+        <div className='space-y-3 p-3 @2xl/health:p-4'>
+          <div className='grid grid-cols-3 gap-1.5 @md/health:gap-2'>
             <MetricCell
               icon={HeartPulse}
               label={t('Success rate')}
@@ -184,7 +214,7 @@ export function PerformanceHealthPanel({
             <>
               <div className='flex flex-wrap items-center justify-between gap-2'>
                 <ToggleGroup
-                  className='max-w-full flex-wrap'
+                  className={filterGroupClassName}
                   spacing={1}
                   variant='outline'
                   size='sm'
@@ -213,7 +243,7 @@ export function PerformanceHealthPanel({
                 </ToggleGroup>
                 <Input
                   type='search'
-                  className='h-8 sm:w-52'
+                  className='h-9 @2xl/health:h-8 @2xl/health:w-52'
                   value={search}
                   onChange={(event) => {
                     setSearch(event.target.value)
@@ -233,15 +263,36 @@ export function PerformanceHealthPanel({
               )}
               <StaticDataTable
                 className='max-h-96 overflow-auto text-xs tabular-nums'
+                tableClassName={cn(
+                  '@max-2xl/health:[&_thead]:sr-only',
+                  models.length > 0 &&
+                    '@max-2xl/health:block @max-2xl/health:[&_tbody]:block @max-2xl/health:[&_tbody>tr]:h-auto'
+                )}
                 data={expanded ? models : models.slice(0, TOP_MODEL_LIMIT)}
                 getRowKey={(model) => model.model_name}
+                getRowClassName={() =>
+                  '@max-2xl/health:grid @max-2xl/health:grid-cols-2 @max-2xl/health:gap-x-4 @max-2xl/health:gap-y-2 @max-2xl/health:p-3 @max-2xl/health:[&>td]:p-0 @max-2xl/health:[&>td]:wrap-anywhere @max-2xl/health:[&>td]:whitespace-normal'
+                }
+                emptyClassName='whitespace-normal'
                 emptyContent={t('No matching models')}
                 columns={[
                   {
                     id: 'model',
                     header: t('Model'),
-                    cell: (model) =>
-                      logsVisible && interval ? (
+                    cellClassName:
+                      '@max-2xl/health:col-span-2 @2xl/health:min-w-36',
+                    cell: (model) => {
+                      const name = (
+                        <span className='min-w-0 wrap-anywhere whitespace-normal'>
+                          {model.model_name}
+                        </span>
+                      )
+                      if (!logsVisible || !interval) {
+                        return (
+                          <div className='@2xl/health:max-w-64'>{name}</div>
+                        )
+                      }
+                      return (
                         <Link
                           to='/usage-logs/$section'
                           params={{ section: 'common' }}
@@ -250,7 +301,7 @@ export function PerformanceHealthPanel({
                             model: model.model_name,
                             type: [String(LOG_TYPE_ENUM.ERROR)],
                           }}
-                          className='text-primary inline-flex max-w-64 items-center gap-1 text-xs break-all whitespace-normal hover:underline'
+                          className='text-primary inline-flex max-w-full items-center gap-1 hover:underline @2xl/health:max-w-64'
                           aria-label={t('View errors for {{model}}', {
                             model: model.model_name,
                           })}
@@ -258,45 +309,33 @@ export function PerformanceHealthPanel({
                             model: model.model_name,
                           })}
                         >
-                          {model.model_name}
+                          {name}
                           <ArrowUpRight
                             aria-hidden
                             className='size-3.5 shrink-0'
                           />
                         </Link>
-                      ) : (
-                        model.model_name
-                      ),
+                      )
+                    },
                   },
-                  {
-                    id: 'requests',
-                    header: t('Requests'),
-                    cell: (model) =>
-                      model.request_count == null
-                        ? '—'
-                        : formatNumber(model.request_count),
-                  },
-                  {
-                    id: 'success',
-                    header: t('Success rate'),
-                    cell: (model) => (
-                      <span
-                        className={getSuccessRateTextClass(model.success_rate)}
-                      >
-                        {formatUptimePct(model.success_rate)}
-                      </span>
-                    ),
-                  },
-                  {
-                    id: 'latency',
-                    header: t('Average latency'),
-                    cell: (model) => formatLatency(model.avg_latency_ms),
-                  },
-                  {
-                    id: 'tps',
-                    header: t('Throughput'),
-                    cell: (model) => formatThroughput(model.avg_tps),
-                  },
+                  metricColumn('requests', t('Requests'), (model) =>
+                    model.request_count == null
+                      ? '—'
+                      : formatNumber(model.request_count)
+                  ),
+                  metricColumn('success', t('Success rate'), (model) => (
+                    <span
+                      className={getSuccessRateTextClass(model.success_rate)}
+                    >
+                      {formatUptimePct(model.success_rate)}
+                    </span>
+                  )),
+                  metricColumn('latency', t('Average latency'), (model) =>
+                    formatLatency(model.avg_latency_ms)
+                  ),
+                  metricColumn('tps', t('Throughput'), (model) =>
+                    formatThroughput(model.avg_tps)
+                  ),
                 ]}
               />
               {models.length > TOP_MODEL_LIMIT && (
@@ -332,19 +371,23 @@ function MetricCell(props: {
 }) {
   const Icon = props.icon
   return (
-    <div className='bg-muted/40 rounded-md px-3 py-2.5'>
-      <div className='text-muted-foreground flex items-center gap-1.5 text-[11px] font-medium'>
-        <IconBadge tone={props.tone} size='xs'>
+    <div className='bg-muted/40 flex min-w-0 flex-col gap-1.5 rounded-md px-1 py-2 text-center @md/health:px-3 @md/health:py-2.5 @md/health:text-left'>
+      <div className='text-muted-foreground flex flex-1 items-center justify-center gap-1.5 text-[11px] font-medium @md/health:justify-start'>
+        <IconBadge
+          tone={props.tone}
+          size='xs'
+          className='@max-md/health:hidden'
+        >
           <Icon />
         </IconBadge>
         <span className='wrap-anywhere'>{props.label}</span>
       </div>
       {props.loading ? (
-        <Skeleton className='mt-1.5 h-5 w-16' />
+        <Skeleton className='h-5 w-16 max-w-full @max-md/health:self-center' />
       ) : (
         <div
           className={cn(
-            'mt-1.5 font-mono text-sm font-semibold tabular-nums',
+            'font-mono text-xs font-semibold wrap-anywhere tabular-nums @md/health:text-sm',
             props.valueClassName
           )}
         >

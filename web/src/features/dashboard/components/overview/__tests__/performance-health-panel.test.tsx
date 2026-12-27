@@ -104,6 +104,59 @@ function healthResponse(start: number) {
   }
 }
 
+it.each([true, false])(
+  'gives long model names a full row above two columns of labeled metrics on narrow panels (logs visible: %s)',
+  async (showLogs) => {
+    const name = 'lsng-free-v1/verylongmodelnamewithoutwordbreaks0123456789'
+    const response = healthResponse(1700500000)
+    response.data.data.models = [{ ...models[0], model_name: name }]
+    vi.spyOn(api, 'get').mockResolvedValueOnce(response)
+    await renderHealth(showLogs)
+
+    const model = await screen.findByText(name)
+    const row = screen.getByRole('row', { name: /lsng-free-v1/ })
+    const [title, ...metrics] = within(row).getAllByRole('cell')
+    expect(row).toHaveClass('@max-2xl/health:grid-cols-2')
+    expect(title).toHaveClass('@max-2xl/health:col-span-2')
+    expect(model).toHaveClass('wrap-anywhere')
+    if (showLogs) {
+      expect(within(title).getByRole('link')).toHaveAccessibleName(
+        `View errors for ${name}`
+      )
+    } else {
+      expect(within(title).queryByRole('link')).not.toBeInTheDocument()
+    }
+
+    const values = [
+      ['Requests', '180'],
+      ['Success rate', '99.00%'],
+      ['Average latency', '1.65s'],
+      ['Throughput', '30.0 t/s'],
+    ]
+    expect(metrics).toHaveLength(values.length)
+    values.forEach(([label, value], index) => {
+      const cell = within(metrics[index])
+      expect(cell.getByText(label)).toHaveClass('@2xl/health:hidden')
+      expect(cell.getByText(value)).toBeVisible()
+      expect(
+        screen.getByRole('columnheader', { name: label })
+      ).toBeInTheDocument()
+    })
+  }
+)
+
+it('keeps the filters evenly sized and the search on its own line in narrow panels', async () => {
+  vi.spyOn(api, 'get').mockResolvedValueOnce(healthResponse(1700500000))
+  await renderHealth()
+  const search = await screen.findByRole('searchbox', { name: 'Search models' })
+  expect(search).toHaveClass('w-full', '@2xl/health:w-52')
+  for (const label of ['Time range', 'Sort']) {
+    const group = screen.getByRole('group', { name: label })
+    expect(group).toHaveClass('grid', 'grid-cols-3', 'w-full')
+    expect(within(group).getAllByRole('button')).toHaveLength(3)
+  }
+})
+
 it('ranks only sufficient samples and scopes error links to the exact measured interval', async () => {
   const get = vi
     .spyOn(api, 'get')
