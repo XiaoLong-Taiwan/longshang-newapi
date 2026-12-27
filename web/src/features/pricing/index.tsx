@@ -152,9 +152,9 @@ export function Pricing() {
   if (isLoading) {
     return (
       <PublicLayout showMainContainer={false}>
-        <div className='mx-auto w-full max-w-[1536px] px-4 pt-28 pb-8 sm:px-6 sm:pt-32 sm:pb-10 xl:px-8'>
+        <main className='public-page-frame pt-20 pb-8 sm:pb-10 lg:pt-24'>
           <LoadingSkeleton viewMode={viewMode} />
-        </div>
+        </main>
       </PublicLayout>
     )
   }
@@ -166,8 +166,8 @@ export function Pricing() {
           aria-hidden='true'
           className='public-page-glow pointer-events-none absolute inset-x-0 top-0 h-[520px]'
         />
-        <PageTransition className='relative mx-auto w-full max-w-[1536px] px-4 pt-28 pb-8 sm:px-6 sm:pt-32 sm:pb-10 xl:px-8'>
-          <header className='mx-auto mb-6 max-w-3xl pt-4 text-center sm:mb-8 sm:pt-6'>
+        <PageTransition className='public-page-frame relative pt-20 pb-8 sm:pb-10 lg:pt-24'>
+          <header className='mx-auto mb-6 max-w-3xl text-center wrap-anywhere max-lg:px-3 sm:mb-8'>
             <h1 className='text-[clamp(2rem,4vw,3rem)] leading-[1.15] font-bold tracking-tight'>
               {t('Model Square')}
             </h1>

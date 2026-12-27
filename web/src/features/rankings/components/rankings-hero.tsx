@@ -42,7 +42,7 @@ export function RankingsHero(props: RankingsHeroProps) {
   const { t } = useTranslation()
 
   return (
-    <section className='space-y-5'>
+    <section className='space-y-5 wrap-anywhere max-lg:px-3'>
       <div className='space-y-2'>
         <h1 className='text-[clamp(1.75rem,4vw,2.5rem)] leading-[1.15] font-bold tracking-tight'>
           {t('Rankings')}
@@ -58,7 +58,7 @@ export function RankingsHero(props: RankingsHeroProps) {
       <div
         role='tablist'
         aria-label={t('Period')}
-        className='border-border/60 flex items-center border-b'
+        className='border-border/60 flex flex-wrap items-center border-b'
       >
         {PERIODS.map((p) => {
           const isActive = props.period === p.id

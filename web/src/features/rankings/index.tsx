@@ -92,17 +92,17 @@ export function Rankings() {
 
   return (
     <PublicLayout showMainContainer={false}>
-      <div className='relative'>
+      <main className='relative'>
         <div
           aria-hidden='true'
           className='public-page-glow pointer-events-none absolute inset-x-0 top-0 h-[520px]'
         />
-        <PageTransition className='relative mx-auto w-full max-w-[1280px] space-y-8 px-3 pt-16 pb-10 sm:px-6 sm:pt-20 sm:pb-12 xl:px-8'>
+        <PageTransition className='public-page-frame relative space-y-8 pt-20 pb-10 sm:pb-12 lg:pt-24'>
           <RankingsHero period={period} onPeriodChange={handlePeriodChange} />
 
           {content}
         </PageTransition>
-      </div>
+      </main>
     </PublicLayout>
   )
 }
@@ -124,7 +124,7 @@ function RankingsError(props: { message: string }) {
       <h2 className='text-foreground text-base font-semibold'>
         {t('Unable to load rankings')}
       </h2>
-      <p className='text-muted-foreground mx-auto mt-2 max-w-md text-sm'>
+      <p className='text-muted-foreground mx-auto mt-2 max-w-md text-sm wrap-anywhere'>
         {props.message}
       </p>
     </div>

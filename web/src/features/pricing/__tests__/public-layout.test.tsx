@@ -1,0 +1,142 @@
+/*
+Copyright (C) 2023-2026 QuantumNous
+
+This program is free software: you can redistribute it and/or modify
+it under the terms of the GNU Affero General Public License as
+published by the Free Software Foundation, either version 3 of the
+License, or (at your option) any later version.
+
+This program is distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+GNU Affero General Public License for more details.
+
+You should have received a copy of the GNU Affero General Public License
+along with this program. If not, see <https://www.gnu.org/licenses/>.
+
+For commercial licensing, please contact support@quantumnous.com
+*/
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import {
+  createMemoryHistory,
+  createRootRoute,
+  createRoute,
+  createRouter,
+  RouterProvider,
+} from '@tanstack/react-router'
+import { render, screen } from '@testing-library/react'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+
+import { api } from '@/lib/api'
+import { STATUS_QUERY_KEY } from '@/lib/status-query'
+import { useSystemConfigStore } from '@/stores/system-config-store'
+
+import { Pricing } from '..'
+import { ModelDetails } from '../components/model-details'
+
+// The external chart renderer requires a browser canvas, unavailable in jsdom.
+vi.mock('@visactor/react-vchart', () => ({ VChart: () => null }))
+
+let client: QueryClient
+
+beforeEach(() => {
+  vi.spyOn(window, 'scrollTo').mockImplementation(() => {})
+  client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  client.setQueryData(STATUS_QUERY_KEY, {})
+  client.setQueryData(['notice'], { success: true, data: '' })
+  useSystemConfigStore.setState({ loading: false })
+})
+
+afterEach(() => {
+  client.clear()
+  useSystemConfigStore.setState(useSystemConfigStore.getInitialState(), true)
+  window.localStorage.clear()
+  vi.restoreAllMocks()
+})
+
+async function renderPricing(path: string) {
+  const root = createRootRoute()
+  const router = createRouter({
+    routeTree: root.addChildren([
+      createRoute({
+        getParentRoute: () => root,
+        path: '/pricing/',
+        component: Pricing,
+      }),
+      createRoute({
+        getParentRoute: () => root,
+        path: '/pricing/$modelId/',
+        component: ModelDetails,
+      }),
+    ]),
+    history: createMemoryHistory({ initialEntries: [path] }),
+  })
+  await router.load()
+  return render(
+    <QueryClientProvider client={client}>
+      <RouterProvider router={router} />
+    </QueryClientProvider>
+  )
+}
+
+it('keeps the catalog aligned below the public header while loading and after search becomes available', async () => {
+  let finishLoading!: () => void
+  vi.spyOn(api, 'get').mockReturnValue(
+    new Promise((resolve) => {
+      finishLoading = () => resolve({ data: { success: true, data: [] } })
+    })
+  )
+  const { container } = await renderPricing('/pricing')
+  const busy = container.querySelector('[aria-busy="true"]')
+  expect(busy?.closest('.public-page-frame')).toHaveClass('pt-20', 'lg:pt-24')
+
+  finishLoading()
+  const title = await screen.findByRole('heading', { name: 'Model Square' })
+  const search = screen.getByRole('searchbox', { name: 'Search models' })
+  const frame = title.closest('.public-page-frame')
+  expect(frame).toHaveClass('pt-20', 'lg:pt-24')
+  expect(frame).toContainElement(screen.getByRole('main'))
+  expect(search.closest('header')).toHaveClass('max-lg:px-3')
+})
+
+it('wraps long model names inside the public page without displacing the copy action', async () => {
+  const model = `model-${'a'.repeat(96)}`
+  client.setQueryData(['pricing'], {
+    success: true,
+    data: [
+      {
+        id: 1,
+        model_name: model,
+        quota_type: 0,
+        model_ratio: 1,
+        completion_ratio: 3,
+        enable_groups: ['default'],
+      },
+    ],
+  })
+  client.setQueryData(['perf-metrics', model], {
+    success: true,
+    data: { summary: {} },
+  })
+  await renderPricing(`/pricing/${model}`)
+
+  const title = await screen.findByRole('heading', { name: model })
+  expect(screen.getByRole('main')).toHaveClass(
+    'public-page-frame',
+    'pt-20',
+    'lg:pt-24'
+  )
+  expect(title).toHaveClass('min-w-0', 'wrap-anywhere')
+  expect(screen.getByRole('button', { name: 'Copy model name' })).toBeVisible()
+})
+
+it('keeps the return action in the public frame when the model is missing', async () => {
+  client.setQueryData(['pricing'], { success: true, data: [] })
+  await renderPricing('/pricing/missing')
+  const back = await screen.findByRole('button', { name: 'Back to Models' })
+  expect(back.closest('main')).toHaveClass(
+    'public-page-frame',
+    'pt-20',
+    'lg:pt-24'
+  )
+})
