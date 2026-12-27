@@ -21,6 +21,7 @@ import { cn } from '@/lib/utils'
 
 export function PlatformLogo(props: {
   src?: string
+  loading?: 'eager' | 'lazy'
   className?: string
   imageClassName?: string
 }) {
@@ -34,7 +35,7 @@ export function PlatformLogo(props: {
       src={props.src}
       alt=''
       aria-hidden='true'
-      loading='lazy'
+      loading={props.loading ?? 'lazy'}
       referrerPolicy='no-referrer'
       className={cn(size, 'object-contain', props.imageClassName)}
       onError={() => setFailedSource(props.src)}

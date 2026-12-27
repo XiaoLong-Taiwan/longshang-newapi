@@ -18,7 +18,7 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { Google } from '@lobehub/icons'
 import { useQuery } from '@tanstack/react-query'
-import { Mail, Shield, Send, Link2, Unlink } from 'lucide-react'
+import { Mail, Shield, Link2, Unlink } from 'lucide-react'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
@@ -28,6 +28,7 @@ import {
   IconWeChat,
   IconLinuxDo,
   IconDiscord,
+  IconTelegram,
 } from '@/assets/brand-icons'
 import { ConfirmDialog } from '@/components/confirm-dialog'
 import { StatusBadge } from '@/components/status-badge'
@@ -208,7 +209,7 @@ function SessionBindings({
     {
       id: 'telegram',
       label: t('Telegram'),
-      icon: Send,
+      icon: IconTelegram,
       value: (profile as unknown as Record<string, unknown>).telegram_id as
         | string
         | undefined,
@@ -257,7 +258,7 @@ function SessionBindings({
             >
               <div className='flex min-w-0 items-center gap-2'>
                 <div className='bg-muted shrink-0 rounded-md p-1.5'>
-                  <binding.icon className='h-4 w-4' />
+                  <binding.icon className='h-4 w-4' aria-hidden='true' />
                 </div>
                 <div className='min-w-0'>
                   <div className='flex items-center gap-1.5'>

@@ -12,6 +12,8 @@ import { useState } from 'react'
 import { I18nextProvider } from 'react-i18next'
 import { expect, test, vi } from 'vitest'
 
+import { IconGithub } from '@/assets/brand-icons'
+import { CustomSidebarIcon } from '@/components/custom-sidebar-icon'
 import { NavGroup } from '@/components/layout/components/nav-group'
 import { SidebarProvider } from '@/components/ui/sidebar'
 import { useSidebarData } from '@/hooks/use-sidebar-data'
@@ -337,6 +339,27 @@ function SidebarFixture() {
   )
 }
 
+test('legacy social URLs, presets and account buttons share the same monochrome artwork', () => {
+  render(
+    <>
+      <CustomSidebarIcon name='/icons/social/github-white.svg' color='white' />
+      <CustomSidebarIcon name='github' color='black' />
+      <CustomSidebarIcon name='line' color='auto' />
+      <IconGithub />
+    </>
+  )
+  const [legacy, github, line] = screen.getAllByRole('presentation', {
+    hidden: true,
+  })
+  const source = github.getAttribute('src') ?? ''
+  expect(legacy).toHaveAttribute('src', source)
+  expect(legacy).toHaveClass('brightness-0', 'invert')
+  expect(github).toHaveClass('brightness-0')
+  expect(line).toHaveClass('dark:invert')
+  const path = screen.getByRole('img', { name: 'GitHub' }).querySelector('path')
+  expect(decodeURIComponent(source)).toContain(`d="${path?.getAttribute('d')}"`)
+})
+
 test('saved categories render their names and black or white SVG icons on external sidebar links', async () => {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false, staleTime: Infinity } },
@@ -369,6 +392,11 @@ test('saved categories render their names and black or white SVG icons on extern
             iconColor: 'white',
           },
           {
+            label: 'Support',
+            url: 'https://example.com/support',
+            icon: 'https://example.com/support.svg',
+          },
+          {
             label: 'Status only in overview',
             url: 'https://status.example.com',
             displayLocation: 'overview',
@@ -392,18 +420,31 @@ test('saved categories render their names and black or white SVG icons on extern
   const link = screen.getByRole('link', { name: 'QQ 官方群組' })
   expect(link).toHaveAttribute('href', 'https://qm.qq.com/q/community')
   expect(link).toHaveAttribute('rel', 'noopener noreferrer')
-  expect(
-    within(link).getByRole('presentation', { hidden: true })
-  ).toHaveAttribute('src', '/icons/social/qq-black.svg')
+  const qq = within(link).getByRole('presentation', { hidden: true })
+  expect(qq).toHaveAttribute(
+    'src',
+    expect.stringMatching(/^data:image\/svg\+xml/)
+  )
+  expect(qq).toHaveClass('brightness-0')
+  expect(qq).not.toHaveClass('invert')
+  expect(qq).not.toHaveClass('dark:invert')
+  const category = screen
+    .getByText('官方社群')
+    .parentElement?.querySelector('img')
+  expect(category).toHaveAttribute(
+    'src',
+    expect.stringMatching(/^data:image\/svg\+xml/)
+  )
+  expect(category).toHaveClass('brightness-0', 'invert')
+  const support = screen.getByRole('link', { name: 'Support' })
+  const image = within(support).getByRole('presentation', { hidden: true })
+  expect(image).toHaveAttribute('src', 'https://example.com/support.svg')
+  expect(image).toHaveAttribute('loading', 'eager')
+  expect(image).toHaveAttribute('referrerpolicy', 'no-referrer')
   const docs = screen.getByRole('link', { name: '文件' })
   expect(docs.querySelector('svg')).toHaveClass('text-white')
   expect(screen.queryByText('Empty category')).not.toBeInTheDocument()
   expect(screen.queryByText('Status only in overview')).not.toBeInTheDocument()
-  expect(
-    screen
-      .getAllByRole('presentation', { hidden: true })
-      .map((img) => img.getAttribute('src'))
-  ).toContain('/icons/social/discord-white.svg')
 })
 
 test('custom SVG URLs can be saved and unsafe image schemes show a field error', async () => {
@@ -429,6 +470,7 @@ test('custom SVG URLs can be saved and unsafe image schemes show a field error',
   )
   const preview = screen.getByRole('presentation', { hidden: true })
   expect(preview).toHaveAttribute('src', 'https://example.com/help.svg')
+  expect(preview).toHaveAttribute('loading', 'lazy')
   expect(preview).not.toHaveClass('brightness-0')
   await user.click(screen.getByRole('button', { name: 'Save changes' }))
   await waitFor(() =>

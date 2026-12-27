@@ -70,6 +70,8 @@ it('uses the configured overview title and displays each custom image in its ori
     const link = screen.getByRole('button', { name })
     const image = within(link).getByRole('presentation', { hidden: true })
     expect(image).toHaveAttribute('src', `https://example.com/${file}`)
+    expect(image).toHaveAttribute('loading', 'eager')
+    expect(image).toHaveAttribute('referrerpolicy', 'no-referrer')
     expect(image).not.toHaveClass('brightness-0')
   }
 })
@@ -153,9 +155,10 @@ it('uses the shared URL and independent icon only for links enabled on the overv
   expect(
     screen.queryByRole('button', { name: 'Hidden' })
   ).not.toBeInTheDocument()
-  expect(link.querySelector('img')).toHaveAttribute(
+  const logo = within(link).getByRole('presentation', { hidden: true })
+  expect(logo).toHaveAttribute(
     'src',
-    '/icons/social/discord-black.svg'
+    expect.stringMatching(/^data:image\/svg\+xml/)
   )
-  expect(link.querySelector('img')).toHaveClass('dark:invert')
+  expect(logo).toHaveClass('dark:invert')
 })

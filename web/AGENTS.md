@@ -17,7 +17,7 @@
 | 表格与列表 | @tanstack/react-table、@tanstack/react-virtual                    |
 | 国际化     | i18next、react-i18next、i18next-browser-languagedetector          |
 | 日期       | Day.js                                                            |
-| UI 与样式  | Base UI、Hugeicons、Tailwind CSS、clsx / class-variance-authority |
+| UI 与样式  | Base UI、Lucide、Tailwind CSS、clsx / class-variance-authority    |
 | 表单       | React Hook Form、Zod                                              |
 | 图表       | @visactor/vchart、@visactor/react-vchart                          |
 | 工具       | qrcode.react、oxfmt、oxlint、vitest（可选）                       |
@@ -111,6 +111,7 @@
 - 使用函数式组件与 Hooks，单一职责；组件 props 须有明确类型（接口或类型别名）。
 - **Props 使用**：组件 props 非必要不要解构，直接使用 `props.xxx` 访问属性，保持代码清晰（详见 [3.2 代码风格与类型](#32-代码风格与类型)）。
 - 单文件超过约 200 行时考虑拆分子组件或将逻辑抽到自定义 Hooks；类型定义可与组件同文件或放在同模块的 `types` 中。
+- **单色图标**：通用操作使用 `lucide-react` 具名导入。可配置图标和单色品牌图标从 `@/lib/monochrome-icons` 读取，侧栏与总览复用 `CustomSidebarIcon`，保留用户自定义图片的原色选项。
 
 ### 3.4 性能
 

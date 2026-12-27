@@ -64,7 +64,7 @@ function SidebarIconField(
       ...Object.entries(sidebarIconPresets).map(([value, preset]) => ({
         value,
         label: 'brand' in preset ? preset.brand : t(preset.labelKey),
-        icon: <CustomSidebarIcon name={value} />,
+        icon: <CustomSidebarIcon name={value} loading='lazy' />,
       })),
     ],
     [t]
@@ -85,7 +85,11 @@ function SidebarIconField(
           />
         </div>
         {props.value && (
-          <CustomSidebarIcon name={props.value} color={props.color} />
+          <CustomSidebarIcon
+            name={props.value}
+            color={props.color}
+            loading='lazy'
+          />
         )}
       </div>
       <FormDescription className='text-xs'>

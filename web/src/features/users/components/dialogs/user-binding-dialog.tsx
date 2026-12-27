@@ -17,22 +17,17 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { useQuery } from '@tanstack/react-query'
-import {
-  Mail,
-  Globe,
-  MessageCircle,
-  Send,
-  Link2,
-  Unlink,
-  Loader2,
-  Eye,
-  EyeOff,
-} from 'lucide-react'
+import { Mail, Globe, Link2, Unlink, Loader2, Eye, EyeOff } from 'lucide-react'
 import { useState, useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
-import { IconGithub, IconDiscord } from '@/assets/brand-icons'
+import {
+  IconGithub,
+  IconDiscord,
+  IconWeChat,
+  IconTelegram,
+} from '@/assets/brand-icons'
 import { ConfirmDialog } from '@/components/confirm-dialog'
 import { Dialog } from '@/components/dialog'
 import { StatusBadge } from '@/components/status-badge'
@@ -123,7 +118,7 @@ const BUILTIN_BINDINGS: ReadonlyArray<{
     key: 'wechat',
     field: 'wechat_id',
     label: 'WeChat',
-    icon: <MessageCircle className='h-4 w-4' />,
+    icon: <IconWeChat className='h-4 w-4' />,
     statusKey: 'wechat_login',
   },
   {
@@ -137,7 +132,7 @@ const BUILTIN_BINDINGS: ReadonlyArray<{
     key: 'telegram',
     field: 'telegram_id',
     label: 'Telegram',
-    icon: <Send className='h-4 w-4' />,
+    icon: <IconTelegram className='h-4 w-4' />,
     statusKey: 'telegram_oauth',
   },
   {

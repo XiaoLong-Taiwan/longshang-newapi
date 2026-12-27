@@ -17,11 +17,16 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { Google } from '@lobehub/icons'
-import { Send, Shield, UserRound, type LucideIcon } from 'lucide-react'
+import { Shield, UserRound, type LucideIcon } from 'lucide-react'
 import { useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { IconGithub, IconLinuxDo, IconWeChat } from '@/assets/brand-icons'
+import {
+  IconGithub,
+  IconLinuxDo,
+  IconWeChat,
+  IconTelegram,
+} from '@/assets/brand-icons'
 import { LoadingState } from '@/components/loading-state'
 
 import { AuthLayout } from '../auth-layout'
@@ -51,7 +56,7 @@ const providerDictionary: Record<string, ProviderMeta> = {
       <IconLinuxDo className={props.className} focusable='false' />
     ),
   },
-  telegram: { label: 'Telegram', Icon: Send },
+  telegram: { label: 'Telegram', Icon: IconTelegram },
   wechat: {
     label: 'WeChat',
     Icon: (props: { className?: string }) => (

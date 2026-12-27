@@ -1,72 +1,37 @@
-import {
-  Activity01Icon,
-  BlueskyIcon,
-  BookOpen01Icon,
-  BubbleChatIcon,
-  Download01Icon,
-  Facebook01Icon,
-  GitlabIcon,
-  GoogleDriveIcon,
-  Home01Icon,
-  InstagramIcon,
-  LineIcon,
-  Linkedin01Icon,
-  Mail01Icon,
-  Megaphone01Icon,
-  MessengerIcon,
-  NewTwitterIcon,
-  Notion01Icon,
-  RedditIcon,
-  SlackIcon,
-  Store01Icon,
-  ThreadsIcon,
-  TiktokIcon,
-  TwitchIcon,
-  UserGroupIcon,
-  YoutubeIcon,
-} from '@hugeicons/core-free-icons'
-import type { IconSvgElement } from '@hugeicons/react'
+import type { LucideIcon } from 'lucide-react'
 import { z } from 'zod'
 
 import { isHttpUrl } from './content-format'
+import { monochromeIcons, socialIcons } from './monochrome-icons'
 
 type SidebarIconPreset =
-  | { brand: string; icon?: IconSvgElement }
-  | { labelKey: string; icon: IconSvgElement }
+  | { brand: string; image: string }
+  | { labelKey: string; icon: LucideIcon }
+
+const brandLabels: Record<string, string> = { x: 'X (Twitter)', qq: 'QQ' }
 
 export const sidebarIconPresets: Record<string, SidebarIconPreset> = {
-  // The original six brands have light and dark SVG assets in /icons/social.
-  discord: { brand: 'Discord' },
-  telegram: { brand: 'Telegram' },
-  qq: { brand: 'QQ' },
-  wechat: { brand: 'WeChat' },
-  whatsapp: { brand: 'WhatsApp' },
-  github: { brand: 'GitHub' },
-  line: { brand: 'LINE', icon: LineIcon },
-  facebook: { brand: 'Facebook', icon: Facebook01Icon },
-  messenger: { brand: 'Messenger', icon: MessengerIcon },
-  instagram: { brand: 'Instagram', icon: InstagramIcon },
-  threads: { brand: 'Threads', icon: ThreadsIcon },
-  x: { brand: 'X (Twitter)', icon: NewTwitterIcon },
-  youtube: { brand: 'YouTube', icon: YoutubeIcon },
-  tiktok: { brand: 'TikTok', icon: TiktokIcon },
-  twitch: { brand: 'Twitch', icon: TwitchIcon },
-  reddit: { brand: 'Reddit', icon: RedditIcon },
-  bluesky: { brand: 'Bluesky', icon: BlueskyIcon },
-  linkedin: { brand: 'LinkedIn', icon: Linkedin01Icon },
-  slack: { brand: 'Slack', icon: SlackIcon },
-  gitlab: { brand: 'GitLab', icon: GitlabIcon },
-  notion: { brand: 'Notion', icon: Notion01Icon },
-  googledrive: { brand: 'Google Drive', icon: GoogleDriveIcon },
-  home: { labelKey: 'Home', icon: Home01Icon },
-  docs: { labelKey: 'Docs', icon: BookOpen01Icon },
-  announcements: { labelKey: 'Announcements', icon: Megaphone01Icon },
-  community: { labelKey: 'Community', icon: UserGroupIcon },
-  chat: { labelKey: 'Chat', icon: BubbleChatIcon },
-  email: { labelKey: 'Email', icon: Mail01Icon },
-  download: { labelKey: 'Download', icon: Download01Icon },
-  store: { labelKey: 'Store', icon: Store01Icon },
-  status: { labelKey: 'Status', icon: Activity01Icon },
+  ...Object.fromEntries(
+    Object.entries(socialIcons).map(([name, icon]) => [
+      name,
+      {
+        brand: brandLabels[name] ?? icon.title,
+        image: `data:image/svg+xml,${encodeURIComponent(icon.svg)}`,
+      },
+    ])
+  ),
+  home: { labelKey: 'Home', icon: monochromeIcons.home },
+  docs: { labelKey: 'Docs', icon: monochromeIcons.docs },
+  announcements: {
+    labelKey: 'Announcements',
+    icon: monochromeIcons.announcements,
+  },
+  community: { labelKey: 'Community', icon: monochromeIcons.community },
+  chat: { labelKey: 'Chat', icon: monochromeIcons.chat },
+  email: { labelKey: 'Email', icon: monochromeIcons.email },
+  download: { labelKey: 'Download', icon: monochromeIcons.download },
+  store: { labelKey: 'Store', icon: monochromeIcons.store },
+  status: { labelKey: 'Status', icon: monochromeIcons.status },
 }
 
 function isExternalLink(value: string): boolean {

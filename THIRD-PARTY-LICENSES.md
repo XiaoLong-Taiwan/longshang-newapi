@@ -94,8 +94,6 @@ Transitive dependencies should be audited before a final external release.
 | web      | production  | npm       | `@fontsource-variable/lora`                             | `5.3.0`                              | OFL-1.1                 |
 | web      | production  | npm       | `@fontsource-variable/public-sans`                      | `5.3.0`                              | OFL-1.1                 |
 | web      | production  | npm       | `@hookform/resolvers`                                   | `5.4.0`                              | MIT                     |
-| web      | production  | npm       | `@hugeicons/core-free-icons`                            | `4.2.2`                              | MIT                     |
-| web      | production  | npm       | `@hugeicons/react`                                      | `1.1.9`                              | MIT                     |
 | web      | production  | npm       | `@lezer/highlight`                                      | `1.2.3`                              | MIT                     |
 | web      | production  | npm       | `@lobehub/icons`                                        | `5.22.0`                             | MIT                     |
 | web      | production  | npm       | `@tanstack/react-query`                                 | `5.101.2`                            | MIT                     |
@@ -116,7 +114,7 @@ Transitive dependencies should be audited before a final external release.
 | web      | production  | npm       | `i18next-browser-languagedetector`                      | `8.2.1`                              | MIT                     |
 | web      | production  | npm       | `input-otp`                                             | `1.4.2`                              | MIT                     |
 | web      | production  | npm       | `katex`                                                 | `0.18.2`                             | MIT                     |
-| web      | production  | npm       | `lucide-react`                                          | `1.25.0`                             | ISC                     |
+| web      | production  | npm       | `lucide-react`                                          | `1.34.0`                             | ISC                     |
 | web      | production  | npm       | `marked`                                                | `18.0.6`                             | MIT                     |
 | web      | production  | npm       | `motion`                                                | `12.42.2`                            | MIT                     |
 | web      | production  | npm       | `nanoid`                                                | `5.1.16`                             | MIT                     |
@@ -133,6 +131,7 @@ Transitive dependencies should be audited before a final external release.
 | web      | production  | npm       | `react-top-loading-bar`                                 | `3.0.2`                              | MIT                     |
 | web      | production  | npm       | `recharts`                                              | `3.9.1`                              | MIT                     |
 | web      | production  | npm       | `shiki`                                                 | `4.3.1`                              | MIT                     |
+| web      | production  | npm       | `simple-icons`                                          | `13.21.0`                            | CC0-1.0                 |
 | web      | production  | npm       | `sonner`                                                | `2.0.7`                              | MIT                     |
 | web      | production  | npm       | `sse.js`                                                | `2.8.0`                              | Apache-2.0              |
 | web      | production  | npm       | `stream-markdown-parser`                                | `1.2.18`                             | MIT                     |
