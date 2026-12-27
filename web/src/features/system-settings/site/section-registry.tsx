@@ -39,6 +39,9 @@ const SITE_SECTIONS = [
         defaultValues={{
           SystemName: settings.SystemName,
           Logo: settings.Logo,
+          SignInIcon: settings.SignInIcon,
+          SignUpIcon: settings.SignUpIcon,
+          ForgotPasswordIcon: settings.ForgotPasswordIcon,
           Footer: settings.Footer,
           About: settings.About,
           HomePageContent: settings.HomePageContent,

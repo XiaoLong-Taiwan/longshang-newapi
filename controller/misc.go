@@ -112,6 +112,9 @@ func GetStatus(c *gin.Context) {
 		"HeaderNavModules":    common.OptionMap["HeaderNavModules"],
 		"SidebarModulesAdmin": common.OptionMap["SidebarModulesAdmin"],
 		"CustomSidebarLinks":  common.OptionMap["CustomSidebarLinks"],
+		"SignInIcon":          common.OptionMap["SignInIcon"],
+		"SignUpIcon":          common.OptionMap["SignUpIcon"],
+		"ForgotPasswordIcon":  common.OptionMap["ForgotPasswordIcon"],
 
 		"oidc_enabled":                    system_setting.GetOIDCSettings().Enabled,
 		"oidc_client_id":                  system_setting.GetOIDCSettings().ClientId,

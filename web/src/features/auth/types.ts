@@ -144,6 +144,9 @@ export interface SystemStatus {
   version?: string
   system_name?: string
   logo?: string
+  SignInIcon?: string
+  SignUpIcon?: string
+  ForgotPasswordIcon?: string
   github_oauth?: boolean
   github_client_id?: string
   discord_oauth?: boolean
@@ -201,7 +204,14 @@ export interface SystemStatus {
 
 export interface OAuthProvider {
   name: string
-  type: 'github' | 'discord' | 'google' | 'oidc' | 'linuxdo' | 'telegram' | 'wechat'
+  type:
+    | 'github'
+    | 'discord'
+    | 'google'
+    | 'oidc'
+    | 'linuxdo'
+    | 'telegram'
+    | 'wechat'
   enabled: boolean
   clientId?: string
   authEndpoint?: string

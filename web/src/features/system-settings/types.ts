@@ -144,6 +144,9 @@ export type SiteSettings = {
   Notice: string
   SystemName: string
   Logo: string
+  SignInIcon: string
+  SignUpIcon: string
+  ForgotPasswordIcon: string
   Footer: string
   About: string
   HomePageContent: string

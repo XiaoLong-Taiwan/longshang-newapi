@@ -29,7 +29,7 @@ func TestUpdateOptionRejectsRetiredFrontendTheme(t *testing.T) {
 
 func TestGetStatusAdvertisesDefaultDashboard(t *testing.T) {
 	previousMap := common.OptionMap
-	common.OptionMap = map[string]string{}
+	common.OptionMap = map[string]string{"SignInIcon": "login", "SignUpIcon": "register", "ForgotPasswordIcon": "forgot"}
 	t.Cleanup(func() { common.OptionMap = previousMap })
 	response := httptest.NewRecorder()
 	context, _ := gin.CreateTestContext(response)
@@ -44,4 +44,7 @@ func TestGetStatusAdvertisesDefaultDashboard(t *testing.T) {
 	require.NoError(t, common.Unmarshal(response.Body.Bytes(), &payload))
 	assert.True(t, payload.Success)
 	assert.Equal(t, "default", payload.Data["theme"])
+	assert.Equal(t, "login", payload.Data["SignInIcon"])
+	assert.Equal(t, "register", payload.Data["SignUpIcon"])
+	assert.Equal(t, "forgot", payload.Data["ForgotPasswordIcon"])
 }

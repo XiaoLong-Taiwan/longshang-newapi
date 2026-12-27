@@ -17,12 +17,11 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { Link } from '@tanstack/react-router'
-import { UserRoundPlus } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 
 import { useStatus } from '@/hooks/use-status'
 
-import { AuthLayout } from '../auth-layout'
+import { AuthHeading, AuthLayout } from '../auth-layout'
 import { TermsFooter } from '../components/terms-footer'
 import { SignUpForm } from './components/sign-up-form'
 
@@ -34,12 +33,7 @@ export function SignUp() {
     <AuthLayout>
       <div className='w-full space-y-6'>
         <div className='space-y-2'>
-          <div className='bg-primary/10 text-primary mb-5 flex size-12 items-center justify-center rounded-md'>
-            <UserRoundPlus aria-hidden='true' className='size-5' />
-          </div>
-          <h2 className='text-left text-3xl font-semibold tracking-tight'>
-            {t('Create an account')}
-          </h2>
+          <AuthHeading kind='register' title={t('Sign up')} />
           <p className='text-muted-foreground text-left text-sm leading-relaxed'>
             {t('Already have an account?')}{' '}
             <Link

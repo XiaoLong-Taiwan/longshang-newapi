@@ -22,6 +22,7 @@ import type { Resolver } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
 import * as z from 'zod'
 
+import { Combobox } from '@/components/ui/combobox'
 import {
   Form,
   FormControl,
@@ -37,6 +38,12 @@ import {
   homePageKey,
   writeCachedHome,
 } from '@/features/home/hooks/use-home-page-content'
+import {
+  accountIconFields,
+  accountIconOptions,
+  isAccountIcon,
+  monochromeIcons,
+} from '@/lib/monochrome-icons'
 
 import { FormDirtyIndicator } from '../components/form-dirty-indicator'
 import { FormNavigationGuard } from '../components/form-navigation-guard'
@@ -52,7 +59,14 @@ import { useUpdateOption } from '../hooks/use-update-option'
 import { HomePageField } from './home-page-editor'
 import { isValidTaskPublicAddress } from './task-public-address'
 
+const accountIcons = {
+  SignInIcon: z.string().refine(isAccountIcon),
+  SignUpIcon: z.string().refine(isAccountIcon),
+  ForgotPasswordIcon: z.string().refine(isAccountIcon),
+}
+
 const _systemInfoSchema = z.object({
+  ...accountIcons,
   SystemName: z.string().min(1),
   ServerAddress: z.string().optional(),
   TaskPublicAddress: z.string().refine(isValidTaskPublicAddress),
@@ -72,7 +86,7 @@ const _systemInfoSchema = z.object({
 type SystemInfoFormValues = z.infer<typeof _systemInfoSchema>
 
 type SystemInfoSectionProps = {
-  defaultValues: SystemInfoFormValues
+  defaultValues: z.input<typeof _systemInfoSchema>
 }
 
 function normalizeValue(value: unknown): string {
@@ -85,7 +99,31 @@ export function SystemInfoSection({ defaultValues }: SystemInfoSectionProps) {
   const updateOption = useUpdateOption()
   const queryClient = useQueryClient()
 
+  const iconLabels = {
+    SignInIcon: t('Sign-in icon'),
+    SignUpIcon: t('Sign-up icon'),
+    ForgotPasswordIcon: t('Password reset icon'),
+  }
+  const icons = Object.keys(accountIconOptions)
+    .filter(isAccountIcon)
+    .map((value) => {
+      const Icon = monochromeIcons[value]
+      return {
+        value,
+        label: t(accountIconOptions[value]),
+        icon: <Icon className='size-4' aria-hidden='true' />,
+      }
+    })
   const normalizedDefaults: SystemInfoFormValues = {
+    SignInIcon: isAccountIcon(defaultValues.SignInIcon)
+      ? defaultValues.SignInIcon
+      : 'login',
+    SignUpIcon: isAccountIcon(defaultValues.SignUpIcon)
+      ? defaultValues.SignUpIcon
+      : 'register',
+    ForgotPasswordIcon: isAccountIcon(defaultValues.ForgotPasswordIcon)
+      ? defaultValues.ForgotPasswordIcon
+      : 'forgot',
     SystemName: normalizeValue(defaultValues.SystemName),
     ServerAddress: normalizeValue(defaultValues.ServerAddress),
     TaskPublicAddress: normalizeValue(defaultValues.TaskPublicAddress),
@@ -103,6 +141,7 @@ export function SystemInfoSection({ defaultValues }: SystemInfoSectionProps) {
   }
 
   const systemInfoSchemaWithI18n = z.object({
+    ...accountIcons,
     SystemName: z.string().min(1, {
       error: () => t('System name is required'),
     }),
@@ -244,6 +283,35 @@ export function SystemInfoSection({ defaultValues }: SystemInfoSectionProps) {
                   </FormItem>
                 )}
               />
+
+              <SettingsFormGridItem span='full'>
+                <SettingsFormGrid className='lg:grid-cols-3'>
+                  {Object.values(accountIconFields).map((name) => (
+                    <FormField
+                      key={name}
+                      control={form.control}
+                      name={name}
+                      render={({ field }) => (
+                        <FormItem>
+                          <FormLabel>{iconLabels[name]}</FormLabel>
+                          <FormControl>
+                            <Combobox
+                              ref={field.ref}
+                              value={field.value}
+                              onValueChange={field.onChange}
+                              onBlur={field.onBlur}
+                              options={icons}
+                              showSelectedIcon
+                              disabled={isSubmitting}
+                            />
+                          </FormControl>
+                          <FormMessage />
+                        </FormItem>
+                      )}
+                    />
+                  ))}
+                </SettingsFormGrid>
+              </SettingsFormGridItem>
 
               <FormField
                 control={form.control}

@@ -178,3 +178,30 @@ func TestRetiredThemeOptionIsPersistedButNotPublished(t *testing.T) {
 	_, published := common.OptionMap[retiredThemeOptionKey]
 	assert.False(t, published)
 }
+
+func TestAccountIconDatabaseMatrix(t *testing.T) {
+	for _, dialect := range []string{"sqlite", "mysql", "postgres"} {
+		t.Run(dialect, func(t *testing.T) {
+			db := useSystemTaskMatrixDB(t, dialect)
+			previousOptions, previousType := common.OptionMap, common.MainDatabaseType()
+			common.OptionMap = map[string]string{}
+			common.SetMainDatabaseType(common.DatabaseType(dialect))
+			initCol()
+			t.Cleanup(func() {
+				common.OptionMap = previousOptions
+				common.SetMainDatabaseType(previousType)
+				initCol()
+				require.NoError(t, db.Migrator().DropTable(&Option{}))
+			})
+			require.NoError(t, db.AutoMigrate(&Option{}))
+			for key, value := range map[string]string{"SignInIcon": "security", "SignUpIcon": "user", "ForgotPasswordIcon": "email"} {
+				require.NoError(t, UpdateOption(key, value))
+				assert.Equal(t, value, common.OptionMap[key])
+				assert.Error(t, UpdateOption(key, "https://example.org/untrusted.svg"))
+				assert.Equal(t, value, requireOptionValue(t, db, key))
+			}
+			assert.Error(t, UpdateOptionsBulk(map[string]string{"SignInIcon": "__proto__", "SignUpIcon": "email"}))
+			assert.Equal(t, "user", requireOptionValue(t, db, "SignUpIcon"))
+		})
+	}
+}

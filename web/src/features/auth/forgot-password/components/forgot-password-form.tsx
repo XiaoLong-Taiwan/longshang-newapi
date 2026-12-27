@@ -114,7 +114,12 @@ export function ForgotPasswordForm({
             <FormItem>
               <FormLabel>{t('Email')}</FormLabel>
               <FormControl>
-                <Input placeholder={t('name@example.com')} {...field} />
+                <Input
+                  autoComplete='email'
+                  inputMode='email'
+                  placeholder={t('name@example.com')}
+                  {...field}
+                />
               </FormControl>
               <FormMessage />
             </FormItem>

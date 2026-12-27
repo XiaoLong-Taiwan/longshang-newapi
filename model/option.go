@@ -88,6 +88,9 @@ func InitOptionMap() {
 	common.OptionMap["Footer"] = common.Footer
 	common.OptionMap["SystemName"] = common.SystemName
 	common.OptionMap["Logo"] = common.Logo
+	common.OptionMap["SignInIcon"] = "login"
+	common.OptionMap["SignUpIcon"] = "register"
+	common.OptionMap["ForgotPasswordIcon"] = "forgot"
 	common.OptionMap["CustomSidebarLinks"] = "[]"
 	common.OptionMap["ServerAddress"] = ""
 	common.OptionMap["TaskPublicAddress"] = system_setting.TaskPublicAddress
@@ -249,6 +252,16 @@ func SyncOptions(frequency int) {
 }
 
 func validateOptionValue(key string, value string) error {
+	// Account pages, including password resets, only render bundled icons.
+	switch key {
+	case "SignInIcon", "SignUpIcon", "ForgotPasswordIcon":
+		switch value {
+		case "login", "register", "forgot", "user", "lock", "security", "passkey", "email":
+			return nil
+		default:
+			return common.NewMessage("Invalid parameters")
+		}
+	}
 	if key == operation_setting.ExternalPurchasePlatformsOptionKey {
 		_, err := operation_setting.ParseExternalPurchasePlatforms(value)
 		return err
@@ -332,7 +345,9 @@ func validateOptionValue(key string, value string) error {
 var paymentGatewayOptionMutex sync.Mutex
 
 func UpdateOption(key string, value string) error {
-	if key == operation_setting.SocialBindingRewardsOptionKey || key == operation_setting.ExternalPurchasePlatformsOptionKey {
+	switch key {
+	case "SignInIcon", "SignUpIcon", "ForgotPasswordIcon",
+		operation_setting.SocialBindingRewardsOptionKey, operation_setting.ExternalPurchasePlatformsOptionKey:
 		return UpdateOptionsBulk(map[string]string{key: value})
 	}
 	if key == operation_setting.EpayGatewaysOptionKey || key == operation_setting.PayPalOptionKey {

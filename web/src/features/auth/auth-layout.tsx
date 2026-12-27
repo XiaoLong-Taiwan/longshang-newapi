@@ -20,11 +20,33 @@ import { Link } from '@tanstack/react-router'
 import { ArrowUpRight, Code2, Layers3, ShieldCheck } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 
+import { AuthPageIcon } from '@/components/auth-page-icon'
 import { LanguageSwitcher } from '@/components/language-switcher'
 import { ThemeSwitch } from '@/components/theme-switch'
 import { Button } from '@/components/ui/button'
+import { IconBadge } from '@/components/ui/icon-badge'
 import { Skeleton } from '@/components/ui/skeleton'
 import { useSystemConfig } from '@/hooks/use-system-config'
+
+type AuthHeadingProps = {
+  kind: React.ComponentProps<typeof AuthPageIcon>['kind']
+  title: string
+}
+
+export function AuthHeading(props: AuthHeadingProps) {
+  return (
+    <h2 className='flex min-w-0 items-center gap-3 text-left text-2xl font-semibold tracking-tight sm:text-3xl'>
+      <IconBadge
+        size='lg'
+        tone='primary'
+        className='sm:size-12 sm:[&>svg]:size-6'
+      >
+        <AuthPageIcon kind={props.kind} className='size-5 sm:size-6' />
+      </IconBadge>
+      <span className='min-w-0 wrap-anywhere'>{props.title}</span>
+    </h2>
+  )
+}
 
 type AuthLayoutProps = {
   children: React.ReactNode
@@ -51,6 +73,7 @@ export function AuthLayout({ children }: AuthLayoutProps) {
             ) : (
               <img
                 src={logo}
+                referrerPolicy='no-referrer'
                 alt={t('Logo')}
                 className='h-8 w-8 rounded-md object-cover'
               />
@@ -115,7 +138,7 @@ export function AuthLayout({ children }: AuthLayoutProps) {
         </aside>
         <section
           aria-label={t('Account access')}
-          className='auth-access-panel bg-card border-border/70 mx-auto w-full max-w-[500px] rounded-md border px-6 py-8 shadow-[var(--surface-shadow)] sm:p-10'
+          className='auth-access-panel bg-card border-border/70 mx-auto w-full max-w-[500px] min-w-0 rounded-md border px-4 py-6 shadow-[var(--surface-shadow)] sm:p-10'
         >
           {children}
         </section>
