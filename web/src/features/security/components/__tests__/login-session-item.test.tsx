@@ -17,8 +17,9 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { act, render, screen } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import i18next from 'i18next'
-import { afterEach, expect, test } from 'vitest'
+import { afterEach, expect, test, vi } from 'vitest'
 
 import type { LoginSession } from '@/stores/auth-store'
 
@@ -59,6 +60,19 @@ test('renders the session device background and action with the shared theme rad
   expect(screen.getByRole('button', { name: 'Revoke' })).toHaveClass(
     'rounded-md'
   )
+})
+
+test('keeps the device icon decorative and lets the keyboard select the listed session for revocation', async () => {
+  const user = userEvent.setup()
+  const onRevoke = vi.fn()
+  const { container } = render(
+    <LoginSessionItem session={session} onRevoke={onRevoke} />
+  )
+  expect(container.querySelector('svg')).toHaveAttribute('aria-hidden', 'true')
+  await user.tab()
+  expect(screen.getByRole('button', { name: 'Revoke' })).toHaveFocus()
+  await user.keyboard('{Enter}')
+  expect(onRevoke).toHaveBeenCalledExactlyOnceWith(session)
 })
 
 test('renders last-active relative time in zhCN and fr instead of English ago', async () => {

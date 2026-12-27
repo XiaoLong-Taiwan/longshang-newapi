@@ -17,10 +17,11 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { render, screen } from '@testing-library/react'
+import { render, screen, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { describe, expect, test } from 'vitest'
 
-import type { TaskLog } from '../../types'
+import type { TaskArtifact, TaskLog } from '../../types'
 import { TaskArtifactsCell } from '../task-artifacts'
 
 function taskLog(overrides: Partial<TaskLog> = {}): TaskLog {
@@ -46,10 +47,15 @@ function taskLog(overrides: Partial<TaskLog> = {}): TaskLog {
   }
 }
 
-function renderCell(log: TaskLog) {
+function renderCell(log: TaskLog, artifacts?: TaskArtifact[]) {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   })
+  if (artifacts) {
+    queryClient.setQueryData(['usage-logs', 'task-artifacts', log.task_id], {
+      artifacts,
+    })
+  }
   return render(
     <QueryClientProvider client={queryClient}>
       <TaskArtifactsCell log={log} />
@@ -72,6 +78,26 @@ describe('task artifacts cell', () => {
 
     expect(screen.getByRole('button', { name: /Artifacts/ })).toBeVisible()
     expect(screen.queryByText('Result not retained')).not.toBeInTheDocument()
+  })
+
+  test('opens a file with the keyboard and keeps the file and download icons decorative', async () => {
+    const user = userEvent.setup()
+    const contentUrl = 'https://example.com/files/result.zip'
+    renderCell(taskLog(), [
+      { type: 'file', key: 'result.zip', content_url: contentUrl },
+    ])
+
+    await user.tab()
+    const trigger = screen.getByRole('button', { name: 'Artifacts' })
+    expect(trigger).toHaveFocus()
+    expect(trigger.querySelector('svg')).toHaveAttribute('aria-hidden', 'true')
+    await user.keyboard('{Enter}')
+    const dialog = await screen.findByRole('dialog', { name: 'Artifacts' })
+    expect(screen.getByText('File')).toBeVisible()
+    const download = within(dialog).getByRole('button', { name: 'Download' })
+    expect(download).toHaveAttribute('href', contentUrl)
+    expect(download).toHaveAttribute('download', 'result.zip')
+    expect(download.querySelector('svg')).toHaveAttribute('aria-hidden', 'true')
   })
 
   test('given an unfinished task, neither the button nor the hint is shown', () => {
