@@ -18,16 +18,10 @@ For commercial licensing, please contact support@quantumnous.com
 */
 'use client'
 
-import {
-  CheckmarkCircle02Icon,
-  InformationCircleIcon,
-  Alert02Icon,
-  MultiplicationSignCircleIcon,
-  Loading03Icon,
-} from '@hugeicons/core-free-icons'
-import { HugeiconsIcon } from '@hugeicons/react'
+import { CircleCheck, CircleX, Info, TriangleAlert } from 'lucide-react'
 import { Toaster as Sonner, type ToasterProps } from 'sonner'
 
+import { Spinner } from '@/components/ui/spinner'
 import { useTheme } from '@/context/theme-provider'
 
 const Toaster = (props: ToasterProps) => {
@@ -38,41 +32,11 @@ const Toaster = (props: ToasterProps) => {
       theme={resolvedTheme}
       className='toaster group'
       icons={{
-        success: (
-          <HugeiconsIcon
-            icon={CheckmarkCircle02Icon}
-            strokeWidth={2}
-            className='size-4'
-          />
-        ),
-        info: (
-          <HugeiconsIcon
-            icon={InformationCircleIcon}
-            strokeWidth={2}
-            className='size-4'
-          />
-        ),
-        warning: (
-          <HugeiconsIcon
-            icon={Alert02Icon}
-            strokeWidth={2}
-            className='size-4'
-          />
-        ),
-        error: (
-          <HugeiconsIcon
-            icon={MultiplicationSignCircleIcon}
-            strokeWidth={2}
-            className='size-4'
-          />
-        ),
-        loading: (
-          <HugeiconsIcon
-            icon={Loading03Icon}
-            strokeWidth={2}
-            className='size-4 animate-spin'
-          />
-        ),
+        success: <CircleCheck className='size-4' />,
+        info: <Info className='size-4' />,
+        warning: <TriangleAlert className='size-4' />,
+        error: <CircleX className='size-4' />,
+        loading: <Spinner aria-hidden='true' />,
       }}
       style={
         {

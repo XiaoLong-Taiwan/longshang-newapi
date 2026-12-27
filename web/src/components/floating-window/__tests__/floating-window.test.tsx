@@ -159,6 +159,32 @@ test('collapses to a pill that keeps the title and reopens, and the close contro
   expect(onClose).toHaveBeenCalledTimes(1)
 })
 
+test('only a new expand request reopens a collapsed panel and keeps its position', async () => {
+  const user = userEvent.setup()
+  const panel = (request?: number) => (
+    <FloatingWindow
+      title='Scratch pad'
+      defaultPosition={{ x: 75, y: 35 }}
+      defaultWidth={320}
+      expandRequest={request}
+      onClose={vi.fn()}
+    >
+      body
+    </FloatingWindow>
+  )
+  const view = render(panel(1))
+  await user.click(screen.getByRole('button', { name: 'Collapse panel' }))
+  view.rerender(panel(1))
+  expect(screen.queryByText('body')).not.toBeInTheDocument()
+  view.rerender(panel(2))
+  view.rerender(panel())
+  expect(screen.getByRole('complementary')).toHaveStyle({
+    left: '75px',
+    top: '35px',
+    width: '320px',
+  })
+})
+
 test('pressing a header button does not start a drag', () => {
   const onClose = vi.fn()
   renderWindow({ onClose })

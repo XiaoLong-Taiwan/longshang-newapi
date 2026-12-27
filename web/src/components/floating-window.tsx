@@ -16,9 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { ArrowExpand02Icon } from '@hugeicons/core-free-icons'
-import { HugeiconsIcon } from '@hugeicons/react'
-import { ChevronsUpDown, GripHorizontal, X } from 'lucide-react'
+import { ChevronsUpDown, GripHorizontal, MoveDiagonal2, X } from 'lucide-react'
 import {
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
@@ -222,12 +220,13 @@ export function FloatingWindow(props: FloatingWindowProps) {
     size: { width: number; height: number }
   } | null>(null)
 
-  useEffect(() => {
-    if (props.expandRequest === undefined) return
-    setState((previous) =>
-      previous.collapsed ? { ...previous, collapsed: false } : previous
-    )
-  }, [props.expandRequest])
+  const [previousRequest, setPreviousRequest] = useState(props.expandRequest)
+  if (!Object.is(previousRequest, props.expandRequest)) {
+    setPreviousRequest(props.expandRequest)
+    if (props.expandRequest !== undefined && state.collapsed) {
+      setState({ ...state, collapsed: false })
+    }
+  }
 
   useEffect(() => {
     if (!props.storageKey) return
@@ -489,8 +488,7 @@ export function FloatingWindow(props: FloatingWindowProps) {
           onPointerCancel={handleResizeEnd}
         >
           {direction === 'se' && (
-            <HugeiconsIcon
-              icon={ArrowExpand02Icon}
+            <MoveDiagonal2
               className='pointer-events-none size-4'
               aria-hidden='true'
             />

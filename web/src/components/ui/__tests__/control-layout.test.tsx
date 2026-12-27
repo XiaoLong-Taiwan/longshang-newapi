@@ -31,6 +31,7 @@ import {
   SelectValue,
 } from '../select'
 import { Slider } from '../slider'
+import { Spinner } from '../spinner'
 import { Textarea } from '../textarea'
 
 it('keeps editable and disabled fields inside a panel on the shared corner radius', () => {
@@ -80,15 +81,33 @@ it('keeps the select trigger, popup and options on theme corners during keyboard
 
   const trigger = screen.getByRole('combobox', { name: 'Language' })
   expect(trigger).toHaveClass('rounded-md')
+  expect(trigger.querySelector('svg')).toHaveAttribute('aria-hidden', 'true')
   await user.click(trigger)
   const list = screen.getByRole('listbox')
   expect(list.closest('[data-slot=select-content]')).toHaveClass('rounded-md')
+  const selected = within(list).getByRole('option', { name: 'English' })
+  expect(selected.querySelector('svg')).toHaveAttribute('aria-hidden', 'true')
   for (const option of within(list).getAllByRole('option')) {
     expect(option).toHaveClass('rounded-md')
   }
   await user.keyboard('{ArrowDown}{Enter}')
   expect(trigger).toHaveTextContent('Chinese')
   expect(trigger).toHaveAttribute('aria-expanded', 'false')
+})
+
+it('announces a standalone spinner and hides decorative loading indicators', () => {
+  const { rerender } = render(<Spinner />)
+  const status = screen.getByRole('status', { name: 'Loading' })
+  expect(status).toHaveClass('size-4', 'animate-spin')
+  expect(status).toHaveAttribute('stroke', 'currentColor')
+
+  rerender(
+    <Spinner aria-hidden='true' className='size-3.5' strokeWidth={1.5} />
+  )
+  expect(screen.queryByRole('status')).not.toBeInTheDocument()
+  const indicator = screen.getByRole('status', { hidden: true })
+  expect(indicator).toHaveClass('size-3.5', 'animate-spin')
+  expect(indicator).toHaveAttribute('stroke-width', '1.5')
 })
 
 it('keeps radio corners on the theme radius when keyboard navigation changes selection', async () => {
