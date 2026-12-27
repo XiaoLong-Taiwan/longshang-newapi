@@ -15,7 +15,6 @@ You should have received a copy of the GNU Affero General Public License
 along with this program. If not, see <https://www.gnu.org/licenses/>.
 */
 import { ExternalLink, Link2 } from 'lucide-react'
-import { useTranslation } from 'react-i18next'
 
 import { CustomSidebarIcon } from '@/components/custom-sidebar-icon'
 import { Button } from '@/components/ui/button'
@@ -24,8 +23,10 @@ import type { CustomSidebarGroup } from '@/lib/custom-sidebar-links'
 
 import { PanelWrapper } from '../ui/panel-wrapper'
 
-export function CustomLinksPanel(props: { groups: CustomSidebarGroup[] }) {
-  const { t } = useTranslation()
+export function CustomLinksPanel(props: {
+  groups: CustomSidebarGroup[]
+  title: string
+}) {
   if (!props.groups.length) return null
 
   return (
@@ -35,7 +36,7 @@ export function CustomLinksPanel(props: { groups: CustomSidebarGroup[] }) {
           <IconBadge tone='chart-4' size='sm'>
             <Link2 />
           </IconBadge>
-          {t('Custom links')}
+          <span className='min-w-0 wrap-anywhere'>{props.title}</span>
         </span>
       }
       contentClassName='p-0'
@@ -60,12 +61,12 @@ export function CustomLinksPanel(props: { groups: CustomSidebarGroup[] }) {
             )}
             {group.links.map((link) => (
               <Button
-                key={`${link.label}-${link.overviewUrl || link.url}`}
+                key={`${link.label}-${link.url}`}
                 variant='ghost'
                 className='bg-muted/30 h-auto min-h-12 w-full justify-start gap-3 px-2 py-2 text-left'
                 render={
                   <a
-                    href={link.overviewUrl || link.url}
+                    href={link.url}
                     target='_blank'
                     rel='noopener noreferrer'
                   />
@@ -74,6 +75,7 @@ export function CustomLinksPanel(props: { groups: CustomSidebarGroup[] }) {
                 {link.overviewIcon ? (
                   <CustomSidebarIcon
                     name={link.overviewIcon}
+                    color='original'
                     className='size-8 rounded-md'
                   />
                 ) : (

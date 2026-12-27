@@ -17,9 +17,10 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { useMemo } from 'react'
+import { useTranslation } from 'react-i18next'
 
 import { useStatus } from '@/hooks/use-status'
-import { parseCustomSidebarGroups } from '@/lib/custom-sidebar-links'
+import { parseCustomSidebarConfig } from '@/lib/custom-sidebar-links'
 
 import type { AnnouncementItem, ApiInfoItem, FAQItem } from '../types'
 
@@ -65,10 +66,11 @@ export function useFAQ() {
  * Get dashboard content panel visibility
  */
 export function useDashboardContentVisibility() {
+  const { t } = useTranslation()
   const { status } = useStatus()
   const hasStatus = Boolean(status)
-  const customLinkGroups = useMemo(
-    () => parseCustomSidebarGroups(status?.CustomSidebarLinks, 'overview'),
+  const customLinks = useMemo(
+    () => parseCustomSidebarConfig(status?.CustomSidebarLinks, 'overview'),
     [status?.CustomSidebarLinks]
   )
 
@@ -77,6 +79,7 @@ export function useDashboardContentVisibility() {
     announcements: hasStatus && status?.announcements_enabled !== false,
     faq: hasStatus && status?.faq_enabled !== false,
     uptimeKuma: status?.uptime_kuma_enabled === true,
-    customLinkGroups,
+    customLinkGroups: customLinks.groups,
+    customLinkTitle: customLinks.overviewTitle || t('Custom links'),
   }
 }

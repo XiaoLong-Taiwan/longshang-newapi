@@ -167,6 +167,7 @@ func relayHTTP(c *gin.Context, info *relaycommon.RelayInfo, budget *service.HTTP
 				Decision: service.PolicyDecision{Action: "probe", Reason: "channel_recovery_generation", Source: "routing"}})
 		}
 
+		var attemptStarted time.Time
 		newAPIError, retryAfter := func() (resultErr *types.NewAPIError, ready time.Time) {
 			attemptContext := lease.Context()
 			cancel := func() {}
@@ -218,6 +219,7 @@ func relayHTTP(c *gin.Context, info *relaycommon.RelayInfo, budget *service.HTTP
 			}()
 			defer func() { ready = budget.FinishAttempt() }()
 
+			attemptStarted = time.Now()
 			var apiErr *types.NewAPIError
 			switch info.RelayFormat {
 			case types.RelayFormatClaude:
@@ -232,6 +234,9 @@ func relayHTTP(c *gin.Context, info *relaycommon.RelayInfo, budget *service.HTTP
 			}
 			return apiErr, time.Time{}
 		}()
+		// Inspect the original upstream/stream outcome before retry handling
+		// replaces it with a public error or resets the channel metadata.
+		service.ObserveChannelTraffic(baseContext, info, attemptStarted, newAPIError)
 		if newAPIError == nil {
 			if err := helper.HTTPStreamFailure(c, info); err != nil {
 				// The adaptor settled a partially delivered stream using the

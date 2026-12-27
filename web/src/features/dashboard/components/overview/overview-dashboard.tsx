@@ -443,6 +443,7 @@ export function OverviewDashboard() {
     faq: showFAQPanel,
     uptimeKuma: showUptimePanel,
     customLinkGroups,
+    customLinkTitle,
   } = useDashboardContentVisibility()
 
   const guide = useSetupGuidePreferences(user?.id)
@@ -846,8 +847,10 @@ export function OverviewDashboard() {
   if (customLinkGroups.length > 0) {
     panels.push({
       id: 'links',
-      title: t('Custom links'),
-      content: <CustomLinksPanel groups={customLinkGroups} />,
+      title: customLinkTitle,
+      content: (
+        <CustomLinksPanel groups={customLinkGroups} title={customLinkTitle} />
+      ),
     })
   }
 

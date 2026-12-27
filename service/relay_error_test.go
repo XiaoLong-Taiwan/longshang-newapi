@@ -8,19 +8,23 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/dto"
 	"github.com/QuantumNous/new-api/model"
+	perfmetrics "github.com/QuantumNous/new-api/pkg/perf_metrics"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	kitdto "github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/relaykit/types"
 	"github.com/QuantumNous/new-api/setting/system_setting"
 
+	"github.com/alicebob/miniredis/v2"
 	"github.com/gin-gonic/gin"
 	"github.com/glebarez/sqlite"
+	"github.com/go-redis/redis/v8"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
@@ -311,6 +315,114 @@ func TestDecideStreamFailover(t *testing.T) {
 			assert.Equal(t, tc.want.Action == "retry", failover)
 		})
 	}
+}
+
+func TestChannelHealthTrafficWithoutRedis(t *testing.T) {
+	previous, cleanup, enabled := localTraffic.windows, localTraffic.lastCleanup, common.RedisEnabled
+	localTraffic.windows, localTraffic.lastCleanup, common.RedisEnabled = make(map[ChannelTrafficWindow]ChannelHealthSample), 0, false
+	t.Cleanup(func() {
+		localTraffic.windows, localTraffic.lastCleanup, common.RedisEnabled = previous, cleanup, enabled
+	})
+	synctest.Test(t, func(t *testing.T) {
+		const id = 913
+		const name = "idle-check"
+		ctx := t.Context()
+		monitors := map[int]string{id: name}
+		info := &relaycommon.RelayInfo{ChannelMeta: &relaycommon.ChannelMeta{
+			ChannelId: id, ChannelOtherSettings: kitdto.ChannelOtherSettings{HealthModel: name},
+		}}
+		ObserveChannelTraffic(ctx, info, time.Now(), nil)
+		info.ChannelOtherSettings.HealthName = "Public"
+		info.IsChannelTest = true
+		ObserveChannelTraffic(ctx, info, time.Now(), nil)
+		info.IsChannelTest = false
+		ObserveChannelTraffic(ctx, info, time.Now(), types.NewError(errors.New("bad input"), types.ErrorCodeInvalidRequest))
+		windows, err := RecentChannelTraffic(ctx, monitors, time.Now().Unix())
+		require.NoError(t, err)
+		require.Empty(t, windows)
+
+		// Advance the fake clock past two checks during a single generation.
+		finish := BeginWebSocketChannelTraffic(ctx, info)
+		time.Sleep(2*ChannelHealthInterval + time.Second)
+		synctest.Wait()
+		now := time.Now().Unix()
+		windows, err = RecentChannelTraffic(ctx, monitors, now)
+		require.NoError(t, err)
+		var active bool
+		for _, sample := range windows {
+			active = active || sample.RecentlyUsed(now)
+			assert.Zero(t, sample.Total)
+		}
+		assert.True(t, active)
+		finish(nil)
+
+		info.StreamStatus = relaycommon.NewStreamStatus()
+		info.StreamStatus.SetEndReason(relaycommon.StreamEndReasonTimeout, context.DeadlineExceeded)
+		ObserveChannelTraffic(ctx, info, time.Now(), nil)
+		info.StreamStatus = relaycommon.NewStreamStatus()
+		info.StreamStatus.RequireTerminal()
+		info.StreamStatus.SetEndReason(relaycommon.StreamEndReasonDone, nil)
+		ObserveChannelTraffic(ctx, info, time.Now(), nil)
+		info.StreamStatus = relaycommon.NewStreamStatus()
+		info.StreamStatus.MarkCancelled()
+		ObserveChannelTraffic(ctx, info, time.Now(), nil)
+		windows, err = RecentChannelTraffic(ctx, monitors, now)
+		require.NoError(t, err)
+		var total, passed int
+		for _, sample := range windows {
+			total += sample.Total
+			passed += sample.Passed
+			if sample.Total > 0 {
+				assert.False(t, sample.OK)
+				assert.True(t, sample.RecentlyUsed(now+299))
+				assert.False(t, sample.RecentlyUsed(now+300))
+			}
+		}
+		assert.Equal(t, 3, total)
+		assert.Equal(t, 1, passed)
+		windows, err = RecentChannelTraffic(ctx, map[int]string{id: "new-model"}, now)
+		require.NoError(t, err)
+		assert.Empty(t, windows)
+		windows, err = RecentChannelTraffic(ctx, monitors, now+900)
+		require.NoError(t, err)
+		assert.Empty(t, windows)
+	})
+}
+
+func TestChannelHealthTrafficAcrossNodes(t *testing.T) {
+	server := miniredis.RunT(t)
+	client := redis.NewClient(&redis.Options{Addr: server.Addr(), MaxRetries: -1})
+	previousClient, enabled := common.RDB, common.RedisEnabled
+	previous, cleanup := localTraffic.windows, localTraffic.lastCleanup
+	localTraffic.windows, localTraffic.lastCleanup = make(map[ChannelTrafficWindow]ChannelHealthSample), 0
+	common.RDB, common.RedisEnabled = client, true
+	t.Cleanup(func() {
+		common.RDB, common.RedisEnabled = previousClient, enabled
+		localTraffic.windows, localTraffic.lastCleanup = previous, cleanup
+		require.NoError(t, client.Close())
+	})
+
+	ctx := t.Context()
+	const id = 919
+	const name = "shared"
+	const now = int64(1800000100)
+	remote := ChannelHealthSample{ChannelID: id, Model: name, At: now - 1, UsedAt: now - 1, Total: 2, Passed: 1}
+	key := remote.Window()
+	// Two identical deliveries, then a late older update from the other node.
+	for _, version := range []int{2, 2, 1} {
+		remote.Total = version
+		payload, err := common.Marshal(remote)
+		require.NoError(t, err)
+		require.NoError(t, recordTrafficScript.Run(ctx, client, []string{key.redisKey()}, "peer", version, payload, 900).Err())
+	}
+	recordChannelTraffic(id, name, now, 17, perfmetrics.OutcomeSuccess)
+	windows, err := RecentChannelTraffic(ctx, map[int]string{id: name}, now)
+	require.NoError(t, err)
+	require.Len(t, windows, 1)
+	assert.Equal(t, 3, windows[key].Total)
+	assert.Equal(t, 2, windows[key].Passed)
+	assert.True(t, windows[key].OK)
+	assert.EqualValues(t, 17, windows[key].LatencyMS)
 }
 
 func TestStreamPolicyReportsActualTerminationSource(t *testing.T) {

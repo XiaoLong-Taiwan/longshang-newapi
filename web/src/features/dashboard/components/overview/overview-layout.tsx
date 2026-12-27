@@ -133,7 +133,7 @@ export function OverviewLayout(props: {
               'Order, visibility and width are saved for this account in this browser.'
             )}
             trigger={
-              <Button variant='outline' size='sm'>
+              <Button variant='outline'>
                 <PanelsTopLeft data-icon='inline-start' />
                 {t('Customize dashboard')}
               </Button>

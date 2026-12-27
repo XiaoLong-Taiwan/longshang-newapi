@@ -32,37 +32,20 @@ import {
 import { ConfirmDialog } from '@/components/confirm-dialog'
 import { StatusBadge } from '@/components/status-badge'
 import { Button } from '@/components/ui/button'
-import { createOAuthAuthorization } from '@/features/auth/api'
-import {
-  openOAuthPopup,
-  type OAuthPopupExchange,
-} from '@/features/auth/lib/oauth-popup'
 import { SecureVerificationDialog } from '@/features/auth/secure-verification'
 import type { CustomOAuthProviderInfo } from '@/features/auth/types'
 import { getSelfOAuthBindings, unbindCustomOAuth } from '@/features/profile/api'
-import type {
-  UserProfile,
-  BindingItem,
-  AccountSecurityResult,
-} from '@/features/profile/types'
+import type { UserProfile, BindingItem } from '@/features/profile/types'
 import { useDialogs } from '@/hooks/use-dialog'
 import { useStatus } from '@/hooks/use-status'
-import { api } from '@/lib/api'
-import { formatQuota } from '@/lib/format'
-import {
-  buildOAuthAuthorizationUrl,
-  indexCustomOAuthBindings,
-  type CustomOAuthBinding,
-} from '@/lib/oauth'
-import {
-  AuthOperationError,
-  authRequestOptions,
-  authResult,
-} from '@/lib/secure-verification'
+import { indexCustomOAuthBindings, type CustomOAuthBinding } from '@/lib/oauth'
 import { requireServerSuccess } from '@/lib/server-error-message'
-import { useAuthStore } from '@/stores/auth-store'
 
 import { useAccountSecurity } from '../hooks/use-account-security'
+import {
+  useAccountBindingSuccess,
+  useOAuthBinding,
+} from '../hooks/use-oauth-binding'
 import { EmailBindDialog } from './dialogs/email-bind-dialog'
 import { WeChatBindDialog } from './dialogs/wechat-bind-dialog'
 
@@ -76,12 +59,6 @@ interface AccountBindingsProps {
 }
 
 type DialogKey = 'email' | 'wechat'
-
-type PreparedOAuthBinding = AccountSecurityResult & {
-  provider: string
-  state: string
-  url: string
-}
 
 // The security page loads profile and provider data after router hash scrolling.
 function revealLinkedBinding(row: HTMLLIElement | null) {
@@ -110,10 +87,6 @@ function SessionBindings({
     null
   )
   const unbinding = security.pending
-  const [preparedBinding, setPreparedBinding] =
-    useState<PreparedOAuthBinding | null>(null)
-  const bindingsLocked =
-    security.pending || Boolean(preparedBinding) || dialogs.hasAnyOpen
 
   const customProviders = status?.custom_oauth_providers as
     | CustomOAuthProviderInfo[]
@@ -149,111 +122,16 @@ function SessionBindings({
     }
   }
 
-  const bindingSucceeded = (result: AccountSecurityResult) => {
-    const amount = result.reward_quota ?? 0
-    const balance = result.wallet_quota
-    if (Number.isSafeInteger(amount) && amount > 0) {
-      const { auth } = useAuthStore.getState()
-      if (
-        auth.user &&
-        auth.user.id === profile?.id &&
-        typeof balance === 'number' &&
-        Number.isSafeInteger(balance)
-      ) {
-        auth.setUser({ ...auth.user, quota: balance })
-      }
-      toast.success(
-        t('Binding successful! {{amount}} was credited to your wallet.', {
-          amount: formatQuota(amount),
-        }),
-        {
-          action: {
-            label: t('Wallet'),
-            onClick: () => window.location.assign('/wallet'),
-          },
-        }
-      )
-    } else {
-      toast.success(t('Binding successful!'))
-    }
-    onUpdate()
-  }
-
-  const startOAuthBinding = async (provider: string) => {
-    const prepared = await security.run(async (signal) => {
-      const proof = await security.verify(
-        { scope: 'account.binding.bind', context: { provider } },
-        signal
-      )
-      const authorization = await createOAuthAuthorization(
-        provider,
-        'bind',
-        undefined,
-        signal,
-        proof
-      )
-      return {
-        provider,
-        state: authorization.state,
-        url:
-          authorization.authorizationUrl ??
-          buildOAuthAuthorizationUrl(
-            provider,
-            authorization.state,
-            status ?? {}
-          ),
-        notification_warning: false,
-      }
-    })
-    if (prepared) setPreparedBinding(prepared)
-  }
-
-  // A separate user click opens the provider popup. Opening it after an async
-  // verification response would otherwise be blocked by browsers such as Safari.
-  const completeOAuthBinding = async () => {
-    if (!preparedBinding) return
-    const prepared = preparedBinding
-    setPreparedBinding(null)
-    const result = await security.run(async (signal) => {
-      let exchange: OAuthPopupExchange | undefined
-      try {
-        exchange = await openOAuthPopup({
-          provider: prepared.provider,
-          intent: 'bind',
-          signal,
-          prepare: async () => ({ state: prepared.state, url: prepared.url }),
-        })
-        const callback = exchange.callback
-        const outcome = await authResult<AccountSecurityResult>(
-          api.get(`/api/oauth/${prepared.provider}`, {
-            ...authRequestOptions,
-            singleUseAuthorization: true,
-            disableDuplicate: true,
-            signal: exchange.signal,
-            params: {
-              state: callback.state,
-              code: callback.code,
-              error: callback.error,
-              error_description: callback.errorDescription,
-            },
-          })
-        )
-        exchange.signal.throwIfAborted()
-        exchange.finish({ success: true })
-        return outcome
-      } catch (error) {
-        const failure = AuthOperationError.from(
-          exchange?.signal.aborted ? exchange.signal.reason : error
-        )
-        exchange?.finish({ success: false, message: failure.message })
-        throw failure
-      }
-    })
-    if (result) {
+  const bindingSucceeded = useAccountBindingSuccess(profile?.id, onUpdate)
+  const { startOAuthBinding, pending, confirmationProps } = useOAuthBinding({
+    security,
+    status,
+    onSuccess: async (result) => {
       bindingSucceeded(result)
       if (customProviders?.length) await customBindings.refetch()
-    }
-  }
+    },
+  })
+  const bindingsLocked = pending || dialogs.hasAnyOpen
 
   const handleBindCustomOAuth = (provider: CustomOAuthProviderInfo) =>
     startOAuthBinding(provider.slug)
@@ -484,18 +362,7 @@ function SessionBindings({
       {security.showVerification && (
         <SecureVerificationDialog {...security.verificationDialogProps} />
       )}
-      <ConfirmDialog
-        open={preparedBinding !== null}
-        onOpenChange={(open) => {
-          if (!open) setPreparedBinding(null)
-        }}
-        title={t('Continue account binding')}
-        desc={t(
-          'Your identity has been verified. Continue to the provider to finish linking your account.'
-        )}
-        handleConfirm={() => void completeOAuthBinding()}
-        confirmText={t('Continue')}
-      />
+      <ConfirmDialog {...confirmationProps} />
       {/* Custom OAuth Unbind Confirmation */}
       <ConfirmDialog
         open={!!unbindTarget}

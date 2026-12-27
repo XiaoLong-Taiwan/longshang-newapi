@@ -41,6 +41,7 @@ import {
   validateAdvancedCustomConfig,
 } from './advanced-custom'
 import { readTaskExtendPluginKeys } from './channel-plugin-extensions'
+import { parseModelsString } from './model-mapping-validation'
 import { supportsResponsesWebSocket } from './responses-websocket'
 
 // ============================================================================
@@ -202,6 +203,39 @@ function addRequiredIssue(
   })
 }
 
+function getPublicHealthSettings(
+  data: {
+    models: string
+    health_enabled?: boolean
+    health_name?: string
+    health_model?: string
+  },
+  ctx?: z.RefinementCtx
+) {
+  if (!data.health_enabled) return null
+
+  const name = data.health_name?.trim() ?? ''
+  const model = data.health_model?.trim() ?? ''
+  const validName = name.length > 0 && [...name].length <= 80
+  const validModel = parseModelsString(data.models).includes(model)
+  if (ctx && !validName) {
+    addRequiredIssue(
+      ctx,
+      'health_name',
+      'Enter a public alias of up to 80 characters.'
+    )
+  }
+  if (ctx && !validModel) {
+    addRequiredIssue(
+      ctx,
+      'health_model',
+      'Select a model configured for this channel.'
+    )
+  }
+  if (!validName || !validModel) return null
+  return { health_name: name, health_model: model }
+}
+
 export const channelFormSchema = z
   .object({
     name: z.string().min(1, ERROR_MESSAGES.REQUIRED_NAME),
@@ -224,6 +258,9 @@ export const channelFormSchema = z
     priority: z.number().optional(),
     weight: z.number().optional(),
     test_model: z.string().optional(),
+    health_enabled: z.boolean().optional(),
+    health_name: z.string().optional(),
+    health_model: z.string().optional(),
     auto_ban: z.number().optional(),
     status: z.number(),
     status_code_mapping: z
@@ -310,6 +347,7 @@ export const channelFormSchema = z
       .optional(),
   })
   .superRefine((data, ctx) => {
+    getPublicHealthSettings(data, ctx)
     if (
       [
         3,
@@ -461,6 +499,9 @@ export const CHANNEL_FORM_DEFAULT_VALUES: ChannelFormValues = {
   priority: 0,
   weight: 0,
   test_model: '',
+  health_enabled: false,
+  health_name: '',
+  health_model: '',
   auto_ban: 1,
   status: CHANNEL_STATUS.ENABLED,
   status_code_mapping: '',
@@ -577,6 +618,8 @@ export function transformChannelToFormDefaults(
   }
 
   // Parse type-specific settings from settings field
+  let healthName = ''
+  let healthModel = ''
   let vertexKeyType: 'json' | 'api_key' = 'json'
   let vertexProjectId = ''
   let vertexApiVersion: 'v1' | 'v1beta1' = 'v1'
@@ -603,6 +646,12 @@ export function transformChannelToFormDefaults(
   if (channel.settings) {
     try {
       const parsed = JSON.parse(channel.settings)
+      if (typeof parsed.health_name === 'string') {
+        healthName = parsed.health_name.trim()
+      }
+      if (typeof parsed.health_model === 'string') {
+        healthModel = parsed.health_model.trim()
+      }
       vertexKeyType = parsed.vertex_key_type || 'json'
       vertexProjectId = parsed.vertex_project_id || ''
       vertexApiVersion =
@@ -660,6 +709,9 @@ export function transformChannelToFormDefaults(
     priority: channel.priority || 0,
     weight: channel.weight || 0,
     test_model: channel.test_model || '',
+    health_enabled: Boolean(healthName && healthModel),
+    health_name: healthName,
+    health_model: healthModel,
     auto_ban: channel.auto_ban ?? 1,
     status: channel.status,
     status_code_mapping: channel.status_code_mapping || '',
@@ -769,6 +821,14 @@ function buildSettingsJSON(formData: ChannelFormValues): string {
       // eslint-disable-next-line no-console
       console.error('Failed to parse existing settings:', error)
     }
+  }
+
+  const health = getPublicHealthSettings(formData)
+  if (health) {
+    Object.assign(settingsObj, health)
+  } else {
+    delete settingsObj.health_name
+    delete settingsObj.health_model
   }
 
   // Add vertex_key_type for Vertex AI channels (type 41)

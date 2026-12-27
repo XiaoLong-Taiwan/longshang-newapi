@@ -107,6 +107,25 @@ func TestSystemTaskSchedulerSkipsDisabled(t *testing.T) {
 	assert.Equal(t, int64(0), countSystemTasks(t, handler.taskType))
 }
 
+func TestSystemTaskSchedulerChannelHealthCadence(t *testing.T) {
+	truncate(t)
+	handler := &stubScheduledHandler{taskType: model.SystemTaskTypeChannelHealth, enabled: true, interval: 5 * time.Minute}
+	withSystemTaskRegistry(t, handler)
+	now := common.GetTimestamp()
+	require.NoError(t, model.DB.Create(&model.SystemTask{
+		TaskID: "last-check", Type: handler.taskType, Status: model.SystemTaskStatusSucceeded,
+		CreatedAt: now - 310, UpdatedAt: now - 20,
+	}).Error)
+	runSystemTaskScheduler()
+	require.EqualValues(t, 2, countSystemTasks(t, handler.taskType))
+	// A check lasting longer than the interval must never overlap a new one.
+	require.NoError(t, model.DB.Model(&model.SystemTask{}).
+		Where("type = ? AND status = ?", handler.taskType, model.SystemTaskStatusPending).
+		Update("created_at", now-400).Error)
+	runSystemTaskScheduler()
+	assert.EqualValues(t, 2, countSystemTasks(t, handler.taskType))
+}
+
 func TestSystemTaskClaimPassDispatchesByType(t *testing.T) {
 	truncate(t)
 

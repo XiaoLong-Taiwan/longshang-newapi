@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -26,8 +27,10 @@ import (
 	relayconstant "github.com/QuantumNous/new-api/relay/constant"
 	"github.com/QuantumNous/new-api/relay/helper"
 	"github.com/QuantumNous/new-api/relaykit/dto"
+	"github.com/QuantumNous/new-api/relaykit/relayconvert/reasoning"
 	"github.com/QuantumNous/new-api/relaykit/types"
 	"github.com/QuantumNous/new-api/service"
+	"github.com/QuantumNous/new-api/setting/model_setting"
 	"github.com/QuantumNous/new-api/setting/operation_setting"
 	hosttypes "github.com/QuantumNous/new-api/types"
 
@@ -41,6 +44,24 @@ type testResult struct {
 	context     *gin.Context
 	localErr    error
 	newAPIError *types.NewAPIError
+}
+
+type channelTestOptions struct {
+	model       string
+	endpoint    string
+	stream      bool
+	healthCheck bool
+}
+
+var unsupportedTestChannelTypes = []int{
+	constant.ChannelTypeMidjourney,
+	constant.ChannelTypeMidjourneyPlus,
+	constant.ChannelTypeSunoAPI,
+	constant.ChannelTypeKling,
+	constant.ChannelTypeJimeng,
+	constant.ChannelTypeDoubaoVideo,
+	constant.ChannelTypeVidu,
+	constant.ChannelTypeTaskPlugin,
 }
 
 func normalizeChannelTestEndpoint(channel *model.Channel, endpointType string) string {
@@ -100,26 +121,17 @@ func resolveChannelTestUserID(c *gin.Context) (int, error) {
 	return rootUser.Id, nil
 }
 
-func testChannel(ctx context.Context, channel *model.Channel, testUserID int, testModel string, endpointType string, isStream bool) testResult {
+func testChannel(ctx context.Context, channel *model.Channel, testUserID int, options channelTestOptions) testResult {
 	if ctx == nil {
 		ctx = context.Background()
 	}
 	tik := time.Now()
-	var unsupportedTestChannelTypes = []int{
-		constant.ChannelTypeMidjourney,
-		constant.ChannelTypeMidjourneyPlus,
-		constant.ChannelTypeSunoAPI,
-		constant.ChannelTypeKling,
-		constant.ChannelTypeJimeng,
-		constant.ChannelTypeDoubaoVideo,
-		constant.ChannelTypeVidu,
-		constant.ChannelTypeTaskPlugin,
-	}
+	testModel, endpointType, isStream := options.model, options.endpoint, options.stream
 	// A task plugin channel whose plugin has relay routes tests like an
 	// Advanced Custom channel.
 	plugin, bound := service.PluginOfChannel(channel)
 	providerChannel := bound && plugin.Meta.HasProviderPart()
-	if lo.Contains(unsupportedTestChannelTypes, channel.Type) && !providerChannel {
+	if slices.Contains(unsupportedTestChannelTypes, channel.Type) && !providerChannel {
 		channelTypeName := constant.GetChannelTypeName(channel.Type)
 		return testResult{
 			localErr: fmt.Errorf("%s channel test is not supported", channelTypeName),
@@ -314,6 +326,11 @@ func testChannel(ctx context.Context, channel *model.Channel, testUserID int, te
 	testModel = info.UpstreamModelName
 	// 更新请求中的模型名称
 	request.SetModelName(testModel)
+	if options.healthCheck {
+		if err := limitChannelHealthRequest(info, request); err != nil {
+			return testResult{localErr: err}
+		}
+	}
 
 	// InitChannelMeta resolved the API type, the provider plugin one included.
 	apiType := info.ApiType
@@ -334,17 +351,19 @@ func testChannel(ctx context.Context, channel *model.Channel, testUserID int, te
 		}
 	}
 
-	//// 创建一个用于日志的 info 副本，移除 ApiKey
-	//logInfo := info
-	//logInfo.ApiKey = ""
-	common.SysLog(common.LogText("testing channel %d with model %s , info %+v ", channel.Id, testModel, info.ToString()))
-
-	priceData, err := helper.ModelPriceHelper(c, info, 0, request.GetTokenCountMeta())
-	if err != nil {
-		return testResult{
-			context:     c,
-			localErr:    err,
-			newAPIError: types.NewError(err, types.ErrorCodeModelPriceError, types.ErrOptionWithStatusCode(http.StatusBadRequest)),
+	// An internal availability probe needs no customer price and must not
+	// produce user consumption records. Manual and Auto Ban tests retain
+	// their normal price validation and test logs.
+	var priceData hosttypes.PriceData
+	if !options.healthCheck {
+		common.SysLog(common.LogText("testing channel %d with model %s , info %+v ", channel.Id, testModel, info.ToString()))
+		priceData, err = helper.ModelPriceHelper(c, info, 0, request.GetTokenCountMeta())
+		if err != nil {
+			return testResult{
+				context:     c,
+				localErr:    err,
+				newAPIError: types.NewError(err, types.ErrorCodeModelPriceError, types.ErrOptionWithStatusCode(http.StatusBadRequest)),
+			}
 		}
 	}
 
@@ -516,14 +535,6 @@ func testChannel(ctx context.Context, channel *model.Channel, testUserID int, te
 			newAPIError: respErr,
 		}
 	}
-	usage, usageErr := coerceTestUsage(usageA, isStream, info.GetEstimatePromptTokens())
-	if usageErr != nil {
-		return testResult{
-			context:     c,
-			localErr:    usageErr,
-			newAPIError: types.NewOpenAIError(usageErr, types.ErrorCodeBadResponseBody, http.StatusInternalServerError),
-		}
-	}
 	result := w.Result()
 	respBody, err := readTestResponseBody(result.Body, isStream)
 	if err != nil {
@@ -538,6 +549,17 @@ func testChannel(ctx context.Context, channel *model.Channel, testUserID int, te
 			context:     c,
 			localErr:    bodyErr,
 			newAPIError: types.NewOpenAIError(bodyErr, types.ErrorCodeBadResponseBody, http.StatusInternalServerError),
+		}
+	}
+	if options.healthCheck {
+		return testResult{context: c}
+	}
+	usage, usageErr := coerceTestUsage(usageA, isStream, info.GetEstimatePromptTokens())
+	if usageErr != nil {
+		return testResult{
+			context:     c,
+			localErr:    usageErr,
+			newAPIError: types.NewOpenAIError(usageErr, types.ErrorCodeBadResponseBody, http.StatusInternalServerError),
 		}
 	}
 	info.SetEstimatePromptTokens(usage.PromptTokens)
@@ -712,6 +734,67 @@ func validateTestResponseBody(respBody []byte, isStream bool) error {
 
 func shouldUseStreamForAutomaticChannelTest(channel *model.Channel) bool {
 	return channel != nil && channel.Type == constant.ChannelTypeCodex
+}
+
+func isChannelHealthImageModel(name string) bool {
+	name = strings.TrimSpace(name)
+	if model_setting.IsGeminiModelSupportImagine(name) {
+		return true
+	}
+	name = strings.ToLower(name)
+	// Some providers expose model names as provider/model.
+	base := name[strings.LastIndexByte(name, '/')+1:]
+	return common.IsImageGenerationModel(name) || strings.HasPrefix(base, "dall-e") ||
+		strings.HasPrefix(base, "imagen") || strings.HasPrefix(base, "stable-diffusion") ||
+		strings.HasPrefix(base, "grok-imagine-image") || strings.HasPrefix(base, "cogview") ||
+		strings.Contains(name, "seedream") || strings.Contains(name, "nano-banana") ||
+		(strings.Contains(name, "gemini") && strings.Contains(name, "image"))
+}
+
+// Apply limits after resolving model aliases and modifiers. A probe must not
+// inherit a large thinking budget or a body override that can change the model,
+// remove output limits or request multiple completions.
+func limitChannelHealthRequest(info *relaycommon.RelayInfo, request dto.Request) error {
+	if info.RelayMode == relayconstant.RelayModeImagesGenerations || isChannelHealthImageModel(info.UpstreamModelName) {
+		return errors.New("image generation is not supported for channel health checks")
+	}
+	info.ParamOverride = nil
+	info.ChannelSetting.SystemPrompt = ""
+	info.SetReasoningEffort("")
+	info.ReasoningConversion = nil
+	if info.ChannelType == constant.ChannelTypeGemini ||
+		(info.ChannelType == constant.ChannelTypeVertexAi && strings.HasPrefix(info.UpstreamModelName, "gemini-")) {
+		// The Gemini converter selects the lowest supported setting when
+		// thinking cannot be disabled on this model.
+		info.ReasoningConversion = reasoning.StateFromIntent(reasoning.Intent{Mode: reasoning.ModeDisabled})
+	}
+
+	switch req := request.(type) {
+	case *dto.GeneralOpenAIRequest:
+		req.ReasoningConversion, req.Reasoning, req.ReasoningEffort = nil, nil, ""
+		if dto.GetOpenAIChatCapabilities(info.UpstreamModelName, "").UseMaxCompletionTokens {
+			req.MaxTokens, req.MaxCompletionTokens = nil, lo.ToPtr(uint(1))
+		} else {
+			req.MaxTokens, req.MaxCompletionTokens = lo.ToPtr(uint(1)), nil
+		}
+	case *dto.OpenAIResponsesRequest:
+		req.ReasoningConversion, req.Reasoning = nil, nil
+		// Responses requires at least 16. Codex removes the limit entirely,
+		// so also ask for a single digit in the prompt.
+		req.MaxOutputTokens = lo.ToPtr(uint(16))
+		req.Input = json.RawMessage(`[{"role":"user","content":"Reply only: 1"}]`)
+	case *dto.ClaudeRequest:
+		req.MaxTokens = lo.ToPtr(uint(1))
+	case *dto.GeminiChatRequest:
+		req.GenerationConfig.MaxOutputTokens = lo.ToPtr(uint(1))
+	case *dto.EmbeddingRequest:
+		req.Input = []any{"1"}
+	case *dto.RerankRequest:
+		req.Query, req.Documents, req.TopN = "1", []any{"1"}, lo.ToPtr(1)
+	default:
+		return errors.New("unsupported channel health check request")
+	}
+	return nil
 }
 
 func detectErrorMessageFromJSONBytes(jsonBytes []byte) string {
@@ -919,7 +1002,7 @@ func TestChannel(c *gin.Context) {
 	if c.Request != nil {
 		requestCtx = c.Request.Context()
 	}
-	result := testChannel(requestCtx, channel, testUserID, testModel, endpointType, isStream)
+	result := testChannel(requestCtx, channel, testUserID, channelTestOptions{model: testModel, endpoint: endpointType, stream: isStream})
 	if result.localErr != nil {
 		resp := gin.H{
 			"success": false,
@@ -966,7 +1049,7 @@ func testChannelForHealthCheck(ctx context.Context, channel *model.Channel, test
 	summary := channelTestSummary{}
 	isChannelEnabled := channel.Status == common.ChannelStatusEnabled
 	tik := time.Now()
-	result := testChannel(ctx, channel, testUserID, "", "", shouldUseStreamForAutomaticChannelTest(channel))
+	result := testChannel(ctx, channel, testUserID, channelTestOptions{stream: shouldUseStreamForAutomaticChannelTest(channel)})
 	milliseconds := time.Since(tik).Milliseconds()
 	if ctx.Err() != nil {
 		return summary

@@ -22,11 +22,59 @@ import { useDashboardContentVisibility } from '../../../hooks/use-status-data'
 import { CustomLinksPanel } from '../custom-links-panel'
 
 function DashboardLinks() {
-  const { customLinkGroups } = useDashboardContentVisibility()
-  return <CustomLinksPanel groups={customLinkGroups} />
+  const { customLinkGroups, customLinkTitle } = useDashboardContentVisibility()
+  return <CustomLinksPanel groups={customLinkGroups} title={customLinkTitle} />
 }
 
-it('shows overview links with their independent icons and hides sidebar-only links', () => {
+it('uses the configured overview title and displays each custom image in its original colors', () => {
+  const client = new QueryClient()
+  const title = '官方社群與支援'.repeat(12)
+  client.setQueryData(['status'], {
+    CustomSidebarLinks: JSON.stringify({
+      overviewTitle: `  ${title}  `,
+      groups: [
+        {
+          label: 'Community',
+          links: [
+            {
+              label: 'News',
+              url: 'https://example.com/news',
+              icon: 'telegram',
+              iconColor: 'white',
+              overviewIcon: 'https://example.com/news.png',
+              displayLocation: 'both',
+            },
+            {
+              label: 'Chat',
+              url: 'https://example.com/chat',
+              overviewIcon: 'https://example.com/chat.svg',
+              displayLocation: 'overview',
+            },
+          ],
+        },
+      ],
+    }),
+  })
+  render(
+    <QueryClientProvider client={client}>
+      <DashboardLinks />
+    </QueryClientProvider>
+  )
+
+  expect(screen.getByText(title)).toHaveClass('wrap-anywhere')
+  expect(screen.queryByText('Custom links')).not.toBeInTheDocument()
+  for (const [name, file] of [
+    ['News', 'news.png'],
+    ['Chat', 'chat.svg'],
+  ]) {
+    const link = screen.getByRole('button', { name })
+    const image = within(link).getByRole('presentation', { hidden: true })
+    expect(image).toHaveAttribute('src', `https://example.com/${file}`)
+    expect(image).not.toHaveClass('brightness-0')
+  }
+})
+
+it('uses the shared URL and independent icon only for links enabled on the overview', () => {
   const client = new QueryClient()
   client.setQueryData(['status'], {
     CustomSidebarLinks: JSON.stringify({
@@ -45,12 +93,17 @@ it('shows overview links with their independent icons and hides sidebar-only lin
             {
               label: 'Status',
               url: 'https://status.example.com',
-              overviewUrl: '   ',
+              overviewUrl: 'javascript:alert(1)',
               displayLocation: 'overview',
             },
             {
               label: 'Sidebar only',
               url: 'https://example.com/sidebar',
+            },
+            {
+              label: 'Hidden',
+              url: 'https://example.com/hidden',
+              displayLocation: 'none',
             },
           ],
         },
@@ -75,6 +128,7 @@ it('shows overview links with their independent icons and hides sidebar-only lin
     </QueryClientProvider>
   )
 
+  expect(screen.getByText('Custom links')).toBeVisible()
   const link = screen.getByRole('button', { name: 'Discord' })
   expect(
     within(screen.getByRole('region', { name: 'Community' })).getByText(
@@ -86,7 +140,7 @@ it('shows overview links with their independent icons and hides sidebar-only lin
     within(support).getByText('Technical support and integration documentation')
   ).toHaveClass('whitespace-normal')
   expect(within(support).queryByText('Discord')).not.toBeInTheDocument()
-  expect(link).toHaveAttribute('href', 'https://discord.com/invite/community')
+  expect(link).toHaveAttribute('href', 'https://discord.com')
   expect(link).toHaveAttribute('rel', 'noopener noreferrer')
   expect(screen.getByRole('button', { name: 'Status' })).toHaveAttribute(
     'href',
@@ -96,8 +150,12 @@ it('shows overview links with their independent icons and hides sidebar-only lin
   expect(
     screen.queryByRole('button', { name: 'Sidebar only' })
   ).not.toBeInTheDocument()
+  expect(
+    screen.queryByRole('button', { name: 'Hidden' })
+  ).not.toBeInTheDocument()
   expect(link.querySelector('img')).toHaveAttribute(
     'src',
     '/icons/social/discord-black.svg'
   )
+  expect(link.querySelector('img')).toHaveClass('dark:invert')
 })

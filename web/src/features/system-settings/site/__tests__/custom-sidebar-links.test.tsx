@@ -54,7 +54,10 @@ test.each([
   }
 )
 
-function Fixture(props: { groups: CustomSidebarGroup[] }) {
+function Fixture(props: {
+  groups: CustomSidebarGroup[]
+  overviewTitle?: string
+}) {
   const [container, setContainer] = useState<HTMLDivElement | null>(null)
   return (
     <>
@@ -63,26 +66,76 @@ function Fixture(props: { groups: CustomSidebarGroup[] }) {
         actionsContainer={container}
         suppressSectionHeader={false}
       >
-        <CustomSidebarLinksSection
-          groups={props.groups}
-          initialSerialized={serializeCustomSidebarGroups(props.groups)}
-        />
+        <CustomSidebarLinksSection value={JSON.stringify(props)} />
       </SettingsPageProvider>
     </>
   )
 }
 
-function renderSettings(groups: CustomSidebarGroup[] = []) {
+function renderSettings(
+  groups: CustomSidebarGroup[] = [],
+  overviewTitle?: string
+) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   })
   render(
     <QueryClientProvider client={client}>
-      <Fixture groups={groups} />
+      <Fixture groups={groups} overviewTitle={overviewTitle} />
     </QueryClientProvider>
   )
   return userEvent.setup()
 }
+
+test('editing only the overview title saves it alongside the original categories', async () => {
+  const put = vi
+    .spyOn(api, 'put')
+    .mockResolvedValue({ data: { success: true } })
+  const groups: CustomSidebarGroup[] = [
+    {
+      label: 'Community',
+      links: [
+        {
+          label: 'Help',
+          url: 'https://example.com',
+          icon: 'telegram',
+          displayLocation: 'both',
+          overviewIcon: 'discord',
+        },
+      ],
+    },
+  ]
+  const user = renderSettings(groups)
+  const title = screen.getByRole('textbox', { name: 'Overview panel title' })
+  expect(title).toHaveAttribute('placeholder', 'Custom links')
+  await user.type(title, '  官方社群  ')
+  await user.click(screen.getByRole('button', { name: 'Save changes' }))
+  await waitFor(() => expect(put).toHaveBeenCalledTimes(1))
+  const saved = put.mock.calls[0][1] as { key: string; value: string }
+  expect(saved.key).toBe('CustomSidebarLinks')
+  expect(JSON.parse(saved.value)).toEqual({ overviewTitle: '官方社群', groups })
+})
+
+test('reset restores the saved overview title and clearing it restores the default', async () => {
+  const put = vi
+    .spyOn(api, 'put')
+    .mockResolvedValue({ data: { success: true } })
+  const user = renderSettings([{ label: 'Community', links: [] }], '官方社群')
+  const title = screen.getByRole('textbox', { name: 'Overview panel title' })
+  expect(title).toHaveValue('官方社群')
+  await user.clear(title)
+  await user.click(screen.getByRole('button', { name: 'Reset' }))
+  expect(title).toHaveValue('官方社群')
+  await user.clear(title)
+  await user.type(title, '  ')
+  await user.click(screen.getByRole('button', { name: 'Save changes' }))
+  await waitFor(() =>
+    expect(put).toHaveBeenCalledWith('/api/option/', {
+      key: 'CustomSidebarLinks',
+      value: '{"groups":[{"label":"Community","links":[]}]}',
+    })
+  )
+})
 
 test('reorders links and categories from their handles and saves each link with its own data', async () => {
   const put = vi
@@ -95,7 +148,7 @@ test('reorders links and categories from their handles and saves each link with 
         label: 'Discord',
         url: 'https://discord.com',
         icon: 'discord',
-        overviewUrl: 'https://example.com/invite',
+        overviewIcon: 'https://example.com/discord.png',
         displayLocation: 'both',
       },
       { label: 'Telegram', url: 'https://t.me/community', icon: 'telegram' },
@@ -158,7 +211,7 @@ test('keeps single categories and links in place when moving past either boundar
     },
   ])
   for (const name of ['Support', 'Help']) {
-    screen.getByRole('button', { name: 'Drag ' + name + ' to reorder' }).focus()
+    screen.getByRole('button', { name: `Drag ${name} to reorder` }).focus()
     await user.keyboard('{ArrowUp}{ArrowDown}')
   }
   expect(screen.getByLabelText('Category name')).toHaveValue('Support')
@@ -177,11 +230,11 @@ test('admins can name a category and button, select social icons and colors, and
   await user.click(screen.getByRole('option', { name: 'Discord' }))
   await user.selectOptions(screen.getByLabelText('Icon color'), 'white')
   await user.click(screen.getByRole('button', { name: 'Add link' }))
-  await user.type(screen.getByLabelText('Button name'), 'Telegram 官方群組')
-  await user.type(screen.getByLabelText('URL'), 'https://t.me/community')
-  await user.click(screen.getAllByLabelText('Icon', { exact: true })[1])
-  await user.click(screen.getByRole('option', { name: 'Telegram' }))
-  await user.selectOptions(screen.getAllByLabelText('Icon color')[1], 'black')
+  await user.type(screen.getByLabelText('Button name'), 'LINE 官方群組')
+  await user.type(screen.getByLabelText('URL'), 'https://line.me/community')
+  await user.click(screen.getByLabelText('Sidebar icon'))
+  await user.click(screen.getByRole('option', { name: 'LINE' }))
+  await user.selectOptions(screen.getByLabelText('Sidebar icon color'), 'black')
   await user.click(screen.getByRole('button', { name: 'Save changes' }))
   await waitFor(() =>
     expect(put).toHaveBeenCalledWith('/api/option/', {
@@ -193,9 +246,9 @@ test('admins can name a category and button, select social icons and colors, and
           iconColor: 'white',
           links: [
             {
-              label: 'Telegram 官方群組',
-              url: 'https://t.me/community',
-              icon: 'telegram',
+              label: 'LINE 官方群組',
+              url: 'https://line.me/community',
+              icon: 'line',
               iconColor: 'black',
             },
           ],
@@ -298,7 +351,7 @@ test('saved categories render their names and black or white SVG icons on extern
           {
             label: 'QQ 官方群組',
             url: 'https://qm.qq.com/q/community',
-            overviewUrl: 'https://example.com/overview',
+            overviewIcon: 'https://example.com/overview.png',
             displayLocation: 'both',
             icon: 'qq',
             iconColor: 'black',
@@ -308,6 +361,12 @@ test('saved categories render their names and black or white SVG icons on extern
             url: 'https://weixin.qq.com',
             icon: 'wechat',
             iconColor: 'auto',
+          },
+          {
+            label: '文件',
+            url: 'https://example.com/docs',
+            icon: 'docs',
+            iconColor: 'white',
           },
           {
             label: 'Status only in overview',
@@ -336,6 +395,8 @@ test('saved categories render their names and black or white SVG icons on extern
   expect(
     within(link).getByRole('presentation', { hidden: true })
   ).toHaveAttribute('src', '/icons/social/qq-black.svg')
+  const docs = screen.getByRole('link', { name: '文件' })
+  expect(docs.querySelector('svg')).toHaveClass('text-white')
   expect(screen.queryByText('Empty category')).not.toBeInTheDocument()
   expect(screen.queryByText('Status only in overview')).not.toBeInTheDocument()
   expect(
@@ -355,13 +416,20 @@ test('custom SVG URLs can be saved and unsafe image schemes show a field error',
       links: [{ label: 'Help', url: 'https://example.com' }],
     },
   ])
-  const icon = screen.getAllByLabelText('Icon', { exact: true })[1]
+  const icon = screen.getByLabelText('Sidebar icon')
   await user.type(icon, 'data:image/svg+xml,invalid')
   await user.click(screen.getByRole('button', { name: 'Save changes' }))
   await waitFor(() => expect(icon).toHaveAttribute('aria-invalid', 'true'))
   expect(put).not.toHaveBeenCalled()
   await user.clear(icon)
-  await user.type(icon, 'https://example.com/help.svg')
+  await user.paste('https://example.com/help.svg')
+  await user.selectOptions(
+    screen.getByLabelText('Sidebar icon color'),
+    'original'
+  )
+  const preview = screen.getByRole('presentation', { hidden: true })
+  expect(preview).toHaveAttribute('src', 'https://example.com/help.svg')
+  expect(preview).not.toHaveClass('brightness-0')
   await user.click(screen.getByRole('button', { name: 'Save changes' }))
   await waitFor(() =>
     expect(put).toHaveBeenCalledWith('/api/option/', {
@@ -374,6 +442,7 @@ test('custom SVG URLs can be saved and unsafe image schemes show a field error',
               label: 'Help',
               url: 'https://example.com',
               icon: 'https://example.com/help.svg',
+              iconColor: 'original',
             },
           ],
         },
@@ -389,11 +458,30 @@ test('custom overview icon URLs can be saved independently from the sidebar icon
   const user = renderSettings([
     {
       label: 'Support',
-      links: [{ label: 'Help', url: 'https://example.com' }],
+      links: [
+        {
+          label: 'Help',
+          url: 'https://example.com',
+          displayLocation: 'both',
+          icon: 'github',
+          iconColor: 'white',
+        },
+      ],
     },
   ])
-  const overviewIcon = screen.getByLabelText('Overview icon link')
-  await user.type(overviewIcon, 'https://example.com/overview-icon.svg')
+  const overviewIcon = screen.getByLabelText('Overview icon')
+  await user.click(overviewIcon)
+  await user.paste('https://example.com/overview-icon.svg')
+  await user.tab()
+  expect(screen.getByLabelText('Sidebar icon')).toHaveValue('GitHub')
+  const preview = screen
+    .getAllByRole('presentation', { hidden: true })
+    .find(
+      (image) =>
+        image.getAttribute('src') === 'https://example.com/overview-icon.svg'
+    )
+  expect(preview).toBeVisible()
+  expect(preview).not.toHaveClass('brightness-0')
   await user.click(screen.getByRole('button', { name: 'Save changes' }))
 
   await waitFor(() =>
@@ -406,6 +494,9 @@ test('custom overview icon URLs can be saved independently from the sidebar icon
             {
               label: 'Help',
               url: 'https://example.com',
+              icon: 'github',
+              iconColor: 'white',
+              displayLocation: 'both',
               overviewIcon: 'https://example.com/overview-icon.svg',
             },
           ],
@@ -415,44 +506,66 @@ test('custom overview icon URLs can be saved independently from the sidebar icon
   )
 })
 
-test('validates an independent overview URL and keeps the primary destination intact', async () => {
+test('the two location switches share one URL and preserve independent icons', async () => {
+  const put = vi
+    .spyOn(api, 'put')
+    .mockResolvedValue({ data: { success: true } })
+  const link = {
+    label: 'Help',
+    url: 'https://example.com',
+    icon: 'line',
+    overviewIcon: 'discord',
+  }
+  const legacy = { ...link, overviewUrl: 'https://example.com/old' }
+  const user = renderSettings([{ label: 'Support', links: [legacy] }])
+  expect(screen.queryByLabelText('Overview URL')).not.toBeInTheDocument()
+  const url = screen.getByLabelText('URL')
+  expect(url).toHaveValue(link.url)
+  expect(url.closest('[data-slot="form-item"]')).toHaveClass('sm:col-span-2')
+  const locations = screen.getByRole('group', { name: 'Display location' })
+  const sidebar = within(locations).getByRole('switch', { name: 'Sidebar' })
+  const overview = within(locations).getByRole('switch', { name: 'Overview' })
+  expect(sidebar.closest('.flex-wrap')).toContainElement(overview)
+  expect(sidebar).toBeChecked()
+  expect(overview).not.toBeChecked()
+  overview.focus()
+  await user.keyboard(' ')
+  expect(sidebar).toBeChecked()
+  expect(overview).toBeChecked()
+  await user.click(sidebar)
+  expect(sidebar).not.toBeChecked()
+  expect(overview).toBeChecked()
+  await user.click(screen.getByRole('button', { name: 'Save changes' }))
+  await waitFor(() => expect(put).toHaveBeenCalledTimes(1))
+  const saved = put.mock.calls[0][1] as { value: string }
+  expect(JSON.parse(saved.value).groups[0].links).toEqual([
+    { ...link, displayLocation: 'overview' },
+  ])
+})
+
+test('turning both locations off keeps the link and lets it be enabled again', async () => {
   const put = vi
     .spyOn(api, 'put')
     .mockResolvedValue({ data: { success: true } })
   const link = { label: 'Help', url: 'https://example.com' }
-  const user = renderSettings([{ label: 'Support', links: [link] }])
-  await user.selectOptions(screen.getByLabelText('Display location'), 'both')
-  const override = screen.getByLabelText('Overview URL')
-  expect(override.closest('[data-settings-form-span="full"]')).toHaveClass(
-    'grid',
-    'min-w-0',
-    'sm:grid-cols-2'
-  )
-  expect(override).toHaveAccessibleDescription(
-    'Leave blank to use the main URL.'
-  )
-  await user.type(override, 'javascript:alert(1)')
+  const user = renderSettings([
+    { label: 'Support', links: [{ ...link, displayLocation: 'both' }] },
+  ])
+  const sidebar = screen.getByRole('switch', { name: 'Sidebar' })
+  const overview = screen.getByRole('switch', { name: 'Overview' })
+  expect(sidebar).toBeChecked()
+  expect(overview).toBeChecked()
+  await user.click(overview)
+  await user.click(sidebar)
+  expect(sidebar).not.toBeChecked()
+  expect(overview).not.toBeChecked()
   await user.click(screen.getByRole('button', { name: 'Save changes' }))
-  await waitFor(() => expect(override).toHaveAttribute('aria-invalid', 'true'))
-  expect(put).not.toHaveBeenCalled()
-  await user.clear(override)
-  await user.type(override, 'https://example.com/guide')
-  await user.click(screen.getByRole('button', { name: 'Save changes' }))
-  await waitFor(() =>
-    expect(put).toHaveBeenCalledWith('/api/option/', {
-      key: 'CustomSidebarLinks',
-      value: serializeCustomSidebarGroups([
-        {
-          label: 'Support',
-          links: [
-            {
-              ...link,
-              displayLocation: 'both',
-              overviewUrl: 'https://example.com/guide',
-            },
-          ],
-        },
-      ]),
-    })
-  )
+  await waitFor(() => expect(put).toHaveBeenCalledTimes(1))
+  const saved = put.mock.calls[0][1] as { value: string }
+  expect(JSON.parse(saved.value).groups[0].links).toEqual([
+    { ...link, displayLocation: 'none' },
+  ])
+  await user.click(sidebar)
+  expect(sidebar).toBeChecked()
+  expect(overview).not.toBeChecked()
 })

@@ -104,6 +104,21 @@ type HTTPRelayLease struct {
 	generation int
 }
 
+// HTTPRelayChannelBusy checks the existing generation leases without
+// acquiring a slot or changing the channel's recovery circuit.
+func HTTPRelayChannelBusy(ctx context.Context, id int) (bool, error) {
+	if common.RedisEnabled && common.RDB != nil {
+		ctx, cancel := context.WithTimeout(ctx, time.Second)
+		defer cancel()
+		key := fmt.Sprintf("%schannel:%d", httpRelayRedisPrefix, id)
+		count, err := common.RDB.ZCount(ctx, key, fmt.Sprintf("(%d", time.Now().UnixMilli()), "+inf").Result()
+		return count > 0, err
+	}
+	httpRelayHealth.Lock()
+	defer httpRelayHealth.Unlock()
+	return httpRelayHealth.active[id] > 0, nil
+}
+
 func HTTPRelaySource(endpoint, model, key string) [32]byte {
 	return sha256.Sum256([]byte(endpoint + "\x00" + model + "\x00" + key))
 }

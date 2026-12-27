@@ -285,7 +285,13 @@ func runSystemTaskScheduler() {
 			if latest.Status == model.SystemTaskStatusPending || latest.Status == model.SystemTaskStatusRunning {
 				continue // an active row already exists
 			}
-			if now-latest.UpdatedAt < int64(scheduled.Interval().Seconds()) {
+			lastRun := latest.UpdatedAt
+			// Keep health samples on their cadence even if individual upstreams
+			// are slow. The active-task check above still prevents overlap.
+			if latest.Type == model.SystemTaskTypeChannelHealth {
+				lastRun = latest.CreatedAt
+			}
+			if now-lastRun < int64(scheduled.Interval().Seconds()) {
 				continue // not due yet
 			}
 		}

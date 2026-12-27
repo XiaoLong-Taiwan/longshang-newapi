@@ -72,17 +72,19 @@ func relayHedgeExclusion(c *gin.Context, info *relaycommon.RelayInfo, bound bool
 }
 
 type relayHedgeAttempt struct {
-	c          *gin.Context
-	info       *relaycommon.RelayInfo
-	channel    *model.Channel
-	source     [32]byte
-	lease      *service.HTTPRelayLease
-	budget     *service.HTTPRelayBudget
-	cancel     context.CancelFunc
-	permit     chan struct{}
-	done       chan struct{}
-	err        *types.NewAPIError
-	retryAfter time.Time
+	c           *gin.Context
+	info        *relaycommon.RelayInfo
+	channel     *model.Channel
+	source      [32]byte
+	lease       *service.HTTPRelayLease
+	budget      *service.HTTPRelayBudget
+	cancel      context.CancelFunc
+	permit      chan struct{}
+	done        chan struct{}
+	err         *types.NewAPIError
+	started     time.Time
+	interrupted bool
+	retryAfter  time.Time
 }
 
 type relayHedgeSelection struct {
@@ -222,7 +224,11 @@ func (selection *relayHedgeSelection) recordRetry(attempt *relayHedgeAttempt, tr
 
 func (attempt *relayHedgeAttempt) run(ready chan<- *relayHedgeAttempt, finished chan<- *relayHedgeAttempt) {
 	defer close(attempt.done)
-	defer func() { finished <- attempt }()
+	defer func() {
+		// Capture this before the winner cancels even completed candidates.
+		attempt.interrupted = attempt.c.Request.Context().Err() != nil
+		finished <- attempt
+	}()
 	defer attempt.c.Request.Body.Close()
 	defer func() { attempt.retryAfter = attempt.budget.FinishAttempt() }()
 	defer func() {
@@ -264,6 +270,27 @@ func (attempt *relayHedgeAttempt) run(ready chan<- *relayHedgeAttempt, finished 
 	}
 }
 
+func (attempt *relayHedgeAttempt) observeTraffic(ctx context.Context, roundExpired bool) {
+	// Canceled losers count as activity only. A real failure already waiting
+	// in the finished queue still counts even if the winner is handled first.
+	if !attempt.interrupted {
+		service.ObserveChannelTraffic(ctx, attempt.info, attempt.started, attempt.err)
+		return
+	}
+	if ctx.Err() == context.DeadlineExceeded || (roundExpired && ctx.Err() == nil) {
+		timeout := types.NewErrorWithStatusCode(context.DeadlineExceeded, types.ErrorCodeChannelResponseTimeExceeded, http.StatusGatewayTimeout)
+		service.ObserveChannelTraffic(ctx, attempt.info, attempt.started, timeout)
+		return
+	}
+	service.MarkChannelInUse(attempt.info)
+}
+
+func (attempt *relayHedgeAttempt) finishDiscarded(ctx context.Context) {
+	<-attempt.done
+	attempt.observeTraffic(ctx, false)
+	attempt.lease.Finish("neutral", time.Time{})
+}
+
 func relayHTTPHedged(c *gin.Context, info *relaycommon.RelayInfo, budget *service.HTTPRelayBudget, storage common.BodyStorage, requirements service.HTTPRelayRequirements, pingInterval time.Duration, policy operation_setting.RelayFirstOutputPolicy) *types.NewAPIError {
 	helper.StopStreamKeepAlive(c)
 	baseHeaders := c.Writer.Header().Clone()
@@ -280,6 +307,7 @@ func relayHTTPHedged(c *gin.Context, info *relaycommon.RelayInfo, budget *servic
 	active := make(map[*relayHedgeAttempt]bool, policy.MaxParallelAttempts)
 	start := func(attempt *relayHedgeAttempt) {
 		active[attempt] = true
+		attempt.started = time.Now()
 		go attempt.run(ready, finished)
 	}
 	fillBackups := func() *types.NewAPIError {
@@ -299,8 +327,7 @@ func relayHTTPHedged(c *gin.Context, info *relaycommon.RelayInfo, budget *servic
 			attempt.cancel()
 		}
 		for attempt := range active {
-			<-attempt.done
-			attempt.lease.Finish("neutral", time.Time{})
+			attempt.finishDiscarded(c.Request.Context())
 		}
 	}()
 	for c.Request.Context().Err() == nil {
@@ -344,8 +371,7 @@ func relayHTTPHedged(c *gin.Context, info *relaycommon.RelayInfo, budget *servic
 				}
 				for attempt := range active {
 					if attempt != winner {
-						<-attempt.done
-						attempt.lease.Finish("neutral", time.Time{})
+						attempt.finishDiscarded(c.Request.Context())
 						delete(active, attempt)
 					}
 				}
@@ -377,6 +403,7 @@ func relayHTTPHedged(c *gin.Context, info *relaycommon.RelayInfo, budget *servic
 					<-finished
 				}
 
+				winner.observeTraffic(c.Request.Context(), false)
 				if winner.err == nil {
 					winner.err = helper.HTTPStreamFailure(winner.c, winner.info)
 				}
@@ -424,6 +451,7 @@ func relayHTTPHedged(c *gin.Context, info *relaycommon.RelayInfo, budget *servic
 				if attempt.err == nil {
 					attempt.err = types.NewErrorWithStatusCode(errors.New("upstream returned no response"), types.ErrorCodeEmptyResponse, http.StatusBadGateway)
 				}
+				attempt.observeTraffic(c.Request.Context(), false)
 				attempt.err = service.NormalizeViolationFeeError(attempt.err)
 				decision, transient := classifyHTTPRelayFailure(attempt.err)
 				if attempt.lease.Context().Err() != nil && errors.Is(attempt.err, context.Canceled) {
@@ -479,6 +507,7 @@ func relayHTTPHedged(c *gin.Context, info *relaycommon.RelayInfo, budget *servic
 				}
 				for _, attempt := range timedOutAttempts {
 					<-attempt.done
+					attempt.observeTraffic(c.Request.Context(), true)
 					outcome := "failure"
 					if c.Request.Context().Err() != nil {
 						outcome = "neutral"

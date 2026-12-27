@@ -1,7 +1,7 @@
 import { zodResolver } from '@hookform/resolvers/zod'
 import { Plus, Trash2 } from 'lucide-react'
 import { Reorder } from 'motion/react'
-import { useEffect, type ComponentProps } from 'react'
+import { useMemo, type ComponentProps } from 'react'
 import { useFieldArray, useForm, useWatch, type Control } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
 import * as z from 'zod'
@@ -10,6 +10,7 @@ import { AutoGroupOrderItem } from '@/components/auto-group-order-item'
 import { CustomSidebarIcon } from '@/components/custom-sidebar-icon'
 import { Button } from '@/components/ui/button'
 import { Combobox } from '@/components/ui/combobox'
+import { FieldLegend, FieldSet } from '@/components/ui/field'
 import {
   Form,
   FormControl,
@@ -21,57 +22,68 @@ import {
 } from '@/components/ui/form'
 import { Input } from '@/components/ui/input'
 import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select'
+import { isHttpUrl } from '@/lib/content-format'
 import {
   customSidebarGroupSchema,
+  parseCustomSidebarConfig,
   serializeCustomSidebarGroups,
-  sidebarIconLabels,
-  type CustomSidebarGroup,
+  sidebarIconPresets,
+  type CustomSidebarLink,
+  type SidebarIconColor,
 } from '@/lib/custom-sidebar-links'
 
 import {
   SettingsForm,
   SettingsFormGrid,
+  SettingsSwitchField,
 } from '../components/settings-form-layout'
 import { SettingsPageFormActions } from '../components/settings-page-context'
 import { SettingsSection } from '../components/settings-section'
 import { useUpdateOption } from '../hooks/use-update-option'
 
-const schema = z.object({ groups: z.array(customSidebarGroupSchema) })
+const schema = z.object({
+  overviewTitle: z.string().trim(),
+  groups: z.array(customSidebarGroupSchema),
+})
 type FormValues = z.infer<typeof schema>
 
 function SidebarIconField(
   props: {
     value?: string
     onChange: (value: string) => void
-    color?: 'auto' | 'black' | 'white'
+    color?: SidebarIconColor
   } & Pick<
     ComponentProps<typeof Input>,
     'id' | 'aria-invalid' | 'aria-describedby'
   >
 ) {
   const { t } = useTranslation()
-  const options = [
-    { value: '', label: t('No icon') },
-    ...Object.entries(sidebarIconLabels).map(([value, label]) => ({
-      value,
-      label,
-      icon: <CustomSidebarIcon name={value} />,
-    })),
-  ]
+  const options = useMemo(
+    () => [
+      { value: '', label: t('No icon') },
+      ...Object.entries(sidebarIconPresets).map(([value, preset]) => ({
+        value,
+        label: 'brand' in preset ? preset.brand : t(preset.labelKey),
+        icon: <CustomSidebarIcon name={value} />,
+      })),
+    ],
+    [t]
+  )
   return (
     <div className='grid min-w-0 gap-1.5'>
       <div className='flex min-w-0 items-center gap-2'>
-        <Combobox
-          id={props.id}
-          aria-invalid={props['aria-invalid']}
-          aria-describedby={props['aria-describedby']}
-          value={props.value || ''}
-          onValueChange={(value) => props.onChange(value || '')}
-          options={options}
-          allowCustomValue
-          searchPlaceholder={t('Select an icon or enter an image URL')}
-          className='min-w-0 flex-1'
-        />
+        <div className='min-w-0 flex-1'>
+          <Combobox
+            id={props.id}
+            aria-invalid={props['aria-invalid']}
+            aria-describedby={props['aria-describedby']}
+            value={props.value || ''}
+            onValueChange={(value) => props.onChange(value || '')}
+            options={options}
+            allowCustomValue
+            searchPlaceholder={t('Select an icon or enter an image URL')}
+          />
+        </div>
         {props.value && (
           <CustomSidebarIcon name={props.value} color={props.color} />
         )}
@@ -85,7 +97,8 @@ function SidebarIconField(
 
 function SidebarIconColorField(
   props: {
-    value?: string
+    value?: SidebarIconColor
+    icon?: string
     onChange: (value: string) => void
   } & Pick<
     ComponentProps<typeof Input>,
@@ -93,20 +106,36 @@ function SidebarIconColorField(
   >
 ) {
   const { t } = useTranslation()
+  const customImage = props.icon && isHttpUrl(props.icon)
+  const color =
+    props.value === 'original' && !customImage ? 'auto' : props.value
   return (
     <NativeSelect
       id={props.id}
       aria-invalid={props['aria-invalid']}
       aria-describedby={props['aria-describedby']}
-      value={props.value || 'auto'}
+      value={color ?? 'auto'}
       onChange={(event) => props.onChange(event.target.value)}
       className='w-full'
     >
       <NativeSelectOption value='auto'>{t('Follow theme')}</NativeSelectOption>
+      {customImage && (
+        <NativeSelectOption value='original'>
+          {t('Original image')}
+        </NativeSelectOption>
+      )}
       <NativeSelectOption value='black'>{t('Black')}</NativeSelectOption>
       <NativeSelectOption value='white'>{t('White')}</NativeSelectOption>
     </NativeSelect>
   )
+}
+
+function linkDisplayLocation(
+  sidebar: boolean,
+  overview: boolean
+): NonNullable<CustomSidebarLink['displayLocation']> {
+  if (sidebar) return overview ? 'both' : 'sidebar'
+  return overview ? 'overview' : 'none'
 }
 
 function SidebarCategoryFields(props: {
@@ -165,6 +194,7 @@ function SidebarCategoryFields(props: {
               <FormLabel>{t('Icon color')}</FormLabel>
               <FormControl>
                 <SidebarIconColorField
+                  icon={category?.icon}
                   value={field.value}
                   onChange={field.onChange}
                 />
@@ -221,34 +251,53 @@ function SidebarCategoryFields(props: {
                 <FormField
                   control={props.control}
                   name={`groups.${props.index}.links.${index}.displayLocation`}
-                  render={({ field }) => (
-                    <FormItem>
-                      <FormLabel>{t('Display location')}</FormLabel>
-                      <FormControl>
-                        <NativeSelect
-                          value={field.value || 'sidebar'}
-                          onChange={field.onChange}
+                  render={({ field }) => {
+                    const location = field.value ?? 'sidebar'
+                    const sidebar =
+                      location === 'sidebar' || location === 'both'
+                    const overview =
+                      location === 'overview' || location === 'both'
+                    return (
+                      <FieldSet className='min-w-0 gap-0'>
+                        <FieldLegend
+                          variant='label'
+                          className='mb-2 leading-none'
                         >
-                          <NativeSelectOption value='sidebar'>
-                            {t('Sidebar only')}
-                          </NativeSelectOption>
-                          <NativeSelectOption value='overview'>
-                            {t('Overview only')}
-                          </NativeSelectOption>
-                          <NativeSelectOption value='both'>
-                            {t('Sidebar and overview')}
-                          </NativeSelectOption>
-                        </NativeSelect>
-                      </FormControl>
-                      <FormMessage />
-                    </FormItem>
-                  )}
+                          {t('Display location')}
+                        </FieldLegend>
+                        <div className='flex min-h-8 flex-wrap items-center gap-x-6 gap-y-3'>
+                          <SettingsSwitchField
+                            controlId={`${link.id}-sidebar`}
+                            label={t('Sidebar')}
+                            checked={sidebar}
+                            onCheckedChange={(checked) =>
+                              field.onChange(
+                                linkDisplayLocation(checked, overview)
+                              )
+                            }
+                            className='gap-3 py-0'
+                          />
+                          <SettingsSwitchField
+                            controlId={`${link.id}-overview`}
+                            label={t('Overview')}
+                            checked={overview}
+                            onCheckedChange={(checked) =>
+                              field.onChange(
+                                linkDisplayLocation(sidebar, checked)
+                              )
+                            }
+                            className='gap-3 py-0'
+                          />
+                        </div>
+                      </FieldSet>
+                    )
+                  }}
                 />
                 <FormField
                   control={props.control}
                   name={`groups.${props.index}.links.${index}.url`}
                   render={({ field }) => (
-                    <FormItem>
+                    <FormItem className='sm:col-span-2'>
                       <FormLabel>{t('URL')}</FormLabel>
                       <FormControl>
                         <Input placeholder='https://example.com' {...field} />
@@ -259,32 +308,10 @@ function SidebarCategoryFields(props: {
                 />
                 <FormField
                   control={props.control}
-                  name={`groups.${props.index}.links.${index}.overviewUrl`}
-                  render={({ field }) => (
-                    <FormItem>
-                      <FormLabel>{t('Overview URL')}</FormLabel>
-                      <FormControl>
-                        <Input
-                          {...field}
-                          value={field.value ?? ''}
-                          placeholder={
-                            category?.links[index]?.url || 'https://example.com'
-                          }
-                        />
-                      </FormControl>
-                      <FormDescription className='text-xs'>
-                        {t('Leave blank to use the main URL.')}
-                      </FormDescription>
-                      <FormMessage />
-                    </FormItem>
-                  )}
-                />
-                <FormField
-                  control={props.control}
                   name={`groups.${props.index}.links.${index}.icon`}
                   render={({ field }) => (
                     <FormItem>
-                      <FormLabel>{t('Icon')}</FormLabel>
+                      <FormLabel>{t('Sidebar icon')}</FormLabel>
                       <FormControl>
                         <SidebarIconField
                           value={field.value}
@@ -301,11 +328,12 @@ function SidebarCategoryFields(props: {
                   name={`groups.${props.index}.links.${index}.overviewIcon`}
                   render={({ field }) => (
                     <FormItem>
-                      <FormLabel>{t('Overview icon link')}</FormLabel>
+                      <FormLabel>{t('Overview icon')}</FormLabel>
                       <FormControl>
                         <SidebarIconField
                           value={field.value}
                           onChange={field.onChange}
+                          color='original'
                         />
                       </FormControl>
                       <FormMessage />
@@ -317,9 +345,10 @@ function SidebarCategoryFields(props: {
                   name={`groups.${props.index}.links.${index}.iconColor`}
                   render={({ field }) => (
                     <FormItem>
-                      <FormLabel>{t('Icon color')}</FormLabel>
+                      <FormLabel>{t('Sidebar icon color')}</FormLabel>
                       <FormControl>
                         <SidebarIconColorField
+                          icon={category?.links[index]?.icon}
                           value={field.value}
                           onChange={field.onChange}
                         />
@@ -354,7 +383,6 @@ function SidebarCategoryFields(props: {
               icon: '',
               iconColor: 'auto',
               overviewIcon: '',
-              overviewUrl: '',
               displayLocation: 'sidebar',
             })
           }
@@ -371,27 +399,33 @@ function SidebarCategoryFields(props: {
   )
 }
 
-export function CustomSidebarLinksSection(props: {
-  groups: CustomSidebarGroup[]
-  initialSerialized: string
-}) {
+export function CustomSidebarLinksSection(props: { value: string }) {
   const { t } = useTranslation()
   const updateOption = useUpdateOption()
+  const initialValues = useMemo(
+    () => parseCustomSidebarConfig(props.value),
+    [props.value]
+  )
   const form = useForm<FormValues>({
     resolver: zodResolver(schema),
-    defaultValues: { groups: [] },
+    // Keep optional icons independent of the original array indexes on reorder.
+    defaultValues: { overviewTitle: '', groups: [] },
+    values: initialValues,
+    resetOptions: { keepDefaultValues: true },
   })
   const groups = useFieldArray({ control: form.control, name: 'groups' })
   const currentGroups = useWatch({ control: form.control, name: 'groups' })
-  useEffect(() => {
-    // Keep defaults independent of array indexes so absent optional fields
-    // cannot inherit another item's original icon after reordering.
-    form.reset({ groups: props.groups }, { keepDefaultValues: true })
-  }, [form, props.groups])
 
   const onSubmit = (values: FormValues) => {
-    const serialized = serializeCustomSidebarGroups(values.groups)
-    if (serialized === props.initialSerialized) return
+    const serialized = serializeCustomSidebarGroups(
+      values.groups,
+      values.overviewTitle
+    )
+    const initialSerialized = serializeCustomSidebarGroups(
+      initialValues.groups,
+      initialValues.overviewTitle
+    )
+    if (serialized === initialSerialized) return
     updateOption.mutate({ key: 'CustomSidebarLinks', value: serialized })
   }
   return (
@@ -401,11 +435,27 @@ export function CustomSidebarLinksSection(props: {
           <SettingsPageFormActions
             onSave={form.handleSubmit(onSubmit)}
             onReset={() =>
-              form.reset({ groups: props.groups }, { keepDefaultValues: true })
+              form.reset(initialValues, { keepDefaultValues: true })
             }
             isSaving={updateOption.isPending}
             resetLabel='Reset'
             saveLabel='Save changes'
+          />
+          <FormField
+            control={form.control}
+            name='overviewTitle'
+            render={({ field }) => (
+              <FormItem>
+                <FormLabel>{t('Overview panel title')}</FormLabel>
+                <FormControl>
+                  <Input {...field} placeholder={t('Custom links')} />
+                </FormControl>
+                <FormDescription className='text-xs'>
+                  {t('Leave blank to use the default title in each language.')}
+                </FormDescription>
+                <FormMessage />
+              </FormItem>
+            )}
           />
           <div className='space-y-4'>
             <Reorder.Group

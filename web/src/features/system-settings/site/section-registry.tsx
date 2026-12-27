@@ -16,11 +16,6 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import {
-  parseCustomSidebarGroups,
-  serializeCustomSidebarGroups,
-} from '@/lib/custom-sidebar-links'
-
 import { SystemInfoSection } from '../general/system-info-section'
 import {
   parseHeaderNavModules,
@@ -100,15 +95,9 @@ const SITE_SECTIONS = [
   {
     id: 'custom-sidebar-links',
     titleKey: 'Custom links',
-    build: (settings: SiteSettings) => {
-      const groups = parseCustomSidebarGroups(settings.CustomSidebarLinks)
-      return (
-        <CustomSidebarLinksSection
-          groups={groups}
-          initialSerialized={serializeCustomSidebarGroups(groups)}
-        />
-      )
-    },
+    build: (settings: SiteSettings) => (
+      <CustomSidebarLinksSection value={settings.CustomSidebarLinks} />
+    ),
   },
 ] as const
 

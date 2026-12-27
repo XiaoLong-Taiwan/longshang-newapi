@@ -1,14 +1,72 @@
+import {
+  Activity01Icon,
+  BlueskyIcon,
+  BookOpen01Icon,
+  BubbleChatIcon,
+  Download01Icon,
+  Facebook01Icon,
+  GitlabIcon,
+  GoogleDriveIcon,
+  Home01Icon,
+  InstagramIcon,
+  LineIcon,
+  Linkedin01Icon,
+  Mail01Icon,
+  Megaphone01Icon,
+  MessengerIcon,
+  NewTwitterIcon,
+  Notion01Icon,
+  RedditIcon,
+  SlackIcon,
+  Store01Icon,
+  ThreadsIcon,
+  TiktokIcon,
+  TwitchIcon,
+  UserGroupIcon,
+  YoutubeIcon,
+} from '@hugeicons/core-free-icons'
+import type { IconSvgElement } from '@hugeicons/react'
 import { z } from 'zod'
 
 import { isHttpUrl } from './content-format'
 
-export const sidebarIconLabels = {
-  discord: 'Discord',
-  telegram: 'Telegram',
-  qq: 'QQ',
-  wechat: 'WeChat',
-  whatsapp: 'WhatsApp',
-  github: 'GitHub',
+type SidebarIconPreset =
+  | { brand: string; icon?: IconSvgElement }
+  | { labelKey: string; icon: IconSvgElement }
+
+export const sidebarIconPresets: Record<string, SidebarIconPreset> = {
+  // The original six brands have light and dark SVG assets in /icons/social.
+  discord: { brand: 'Discord' },
+  telegram: { brand: 'Telegram' },
+  qq: { brand: 'QQ' },
+  wechat: { brand: 'WeChat' },
+  whatsapp: { brand: 'WhatsApp' },
+  github: { brand: 'GitHub' },
+  line: { brand: 'LINE', icon: LineIcon },
+  facebook: { brand: 'Facebook', icon: Facebook01Icon },
+  messenger: { brand: 'Messenger', icon: MessengerIcon },
+  instagram: { brand: 'Instagram', icon: InstagramIcon },
+  threads: { brand: 'Threads', icon: ThreadsIcon },
+  x: { brand: 'X (Twitter)', icon: NewTwitterIcon },
+  youtube: { brand: 'YouTube', icon: YoutubeIcon },
+  tiktok: { brand: 'TikTok', icon: TiktokIcon },
+  twitch: { brand: 'Twitch', icon: TwitchIcon },
+  reddit: { brand: 'Reddit', icon: RedditIcon },
+  bluesky: { brand: 'Bluesky', icon: BlueskyIcon },
+  linkedin: { brand: 'LinkedIn', icon: Linkedin01Icon },
+  slack: { brand: 'Slack', icon: SlackIcon },
+  gitlab: { brand: 'GitLab', icon: GitlabIcon },
+  notion: { brand: 'Notion', icon: Notion01Icon },
+  googledrive: { brand: 'Google Drive', icon: GoogleDriveIcon },
+  home: { labelKey: 'Home', icon: Home01Icon },
+  docs: { labelKey: 'Docs', icon: BookOpen01Icon },
+  announcements: { labelKey: 'Announcements', icon: Megaphone01Icon },
+  community: { labelKey: 'Community', icon: UserGroupIcon },
+  chat: { labelKey: 'Chat', icon: BubbleChatIcon },
+  email: { labelKey: 'Email', icon: Mail01Icon },
+  download: { labelKey: 'Download', icon: Download01Icon },
+  store: { labelKey: 'Store', icon: Store01Icon },
+  status: { labelKey: 'Status', icon: Activity01Icon },
 }
 
 function isExternalLink(value: string): boolean {
@@ -22,16 +80,23 @@ export const sidebarIconSchema = z
   .refine(
     (value) =>
       value === '' ||
-      Object.hasOwn(sidebarIconLabels, value) ||
+      Object.hasOwn(sidebarIconPresets, value) ||
       isExternalLink(value) ||
       /^\/icons\/social\/[a-z-]+\.svg$/.test(value),
     'Select an icon or enter an image URL'
   )
-export const sidebarIconColorSchema = z.enum(['auto', 'black', 'white'])
+export const sidebarIconColorSchema = z.enum([
+  'auto',
+  'black',
+  'white',
+  'original',
+])
+export type SidebarIconColor = z.infer<typeof sidebarIconColorSchema>
 export const customSidebarLinkPlacementSchema = z.enum([
   'sidebar',
   'overview',
   'both',
+  'none',
 ])
 const iconFields = {
   icon: sidebarIconSchema.optional(),
@@ -42,11 +107,6 @@ export const customSidebarLinkSchema = z.object({
   url: z.string().trim().refine(isExternalLink, urlError),
   ...iconFields,
   overviewIcon: sidebarIconSchema.optional(),
-  overviewUrl: z
-    .string()
-    .trim()
-    .refine((value) => !value || isExternalLink(value), urlError)
-    .optional(),
   displayLocation: customSidebarLinkPlacementSchema.optional(),
 })
 const categorySchema = z.object({
@@ -59,28 +119,27 @@ export const customSidebarGroupSchema = categorySchema.extend({
 export type CustomSidebarLink = z.infer<typeof customSidebarLinkSchema>
 export type CustomSidebarGroup = z.infer<typeof customSidebarGroupSchema>
 
+const customSidebarConfigSchema = z.object({
+  overviewTitle: z.string().trim().catch(''),
+  groups: z.array(z.unknown()),
+})
+
 /** Omit placement when editing to preserve empty categories and hidden links. */
-export function parseCustomSidebarGroups(
+export function parseCustomSidebarConfig(
   value: unknown,
   placement?: 'sidebar' | 'overview'
-): CustomSidebarGroup[] {
-  if (typeof value !== 'string' || value.trim() === '') return []
+): { overviewTitle: string; groups: CustomSidebarGroup[] } {
+  const empty = { overviewTitle: '', groups: [] }
+  if (typeof value !== 'string' || value.trim() === '') return empty
   try {
     const parsed: unknown = JSON.parse(value)
-    let groups: unknown[]
-    if (Array.isArray(parsed)) {
-      groups = [{ label: '', links: parsed }]
-    } else if (
-      parsed &&
-      typeof parsed === 'object' &&
-      'groups' in parsed &&
-      Array.isArray(parsed.groups)
-    ) {
-      groups = parsed.groups
-    } else {
-      return []
-    }
-    return groups.flatMap((item) => {
+    const config = customSidebarConfigSchema.safeParse(
+      Array.isArray(parsed)
+        ? { groups: [{ label: '', links: parsed }] }
+        : parsed
+    )
+    if (!config.success) return empty
+    const groups = config.data.groups.flatMap((item) => {
       if (
         !item ||
         typeof item !== 'object' ||
@@ -102,29 +161,37 @@ export function parseCustomSidebarGroups(
       if (placement && !links.length) return []
       return [{ ...category.data, links }]
     })
+    return { overviewTitle: config.data.overviewTitle, groups }
   } catch {
-    return []
+    return empty
   }
 }
 
+export function parseCustomSidebarGroups(
+  value: unknown,
+  placement?: 'sidebar' | 'overview'
+): CustomSidebarGroup[] {
+  return parseCustomSidebarConfig(value, placement).groups
+}
+
 export function serializeCustomSidebarGroups(
-  groups: CustomSidebarGroup[]
+  groups: CustomSidebarGroup[],
+  overviewTitle = ''
 ): string {
   return JSON.stringify({
+    overviewTitle: overviewTitle.trim() || undefined,
     groups: groups.map((group) => {
       const parsed = customSidebarGroupSchema.parse(group)
       return {
         ...parsed,
         links: parsed.links.map((link) => {
-          const { displayLocation, overviewIcon, overviewUrl, ...legacyLink } =
-            link
+          const { displayLocation, overviewIcon, ...legacyLink } = link
           return {
             ...legacyLink,
             ...(displayLocation && displayLocation !== 'sidebar'
               ? { displayLocation }
               : {}),
             ...(overviewIcon ? { overviewIcon } : {}),
-            ...(overviewUrl ? { overviewUrl } : {}),
           }
         }),
       }

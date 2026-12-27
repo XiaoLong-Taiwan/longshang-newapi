@@ -11,13 +11,14 @@ import (
 	"github.com/QuantumNous/new-api/setting/operation_setting"
 )
 
-// RegisterScheduledSystemTasks wires the periodic channel test, balance update,
+// RegisterScheduledSystemTasks wires the channel tests, public health checks, balance update,
 // upstream model update, async task polling (Midjourney / Suno / video) and
 // task history cleanup jobs into the system task framework so a DB lease
 // dedups execution across multiple master instances and each run is recorded
 // as one task row. Call this before service.StartSystemTaskRunner.
 func RegisterScheduledSystemTasks() {
 	service.RegisterSystemTaskHandler(channelTestHandler{})
+	service.RegisterSystemTaskHandler(channelHealthHandler{})
 	service.RegisterSystemTaskHandler(channelBalanceHandler{})
 	service.RegisterSystemTaskHandler(modelUpdateHandler{})
 	service.RegisterSystemTaskHandler(midjourneyPollHandler{})

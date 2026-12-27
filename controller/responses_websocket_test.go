@@ -570,6 +570,8 @@ func TestResponsesWebSocketReusesConnectionAndSettlesEachRequest(t *testing.T) {
 		}
 	})
 	client, user, token := fixture.client, fixture.user, fixture.token
+	fixture.channel.SetOtherSettings(dto.ChannelOtherSettings{AllowServiceTier: true, HealthName: "Public", HealthModel: "ws-billing"})
+	require.NoError(t, model.DB.Model(fixture.channel).Update("settings", fixture.channel.OtherSettings).Error)
 
 	for index, payload := range []string{
 		`{"type":"response.create","model":"ws-billing","input":"first","service_tier":"default"}`,
@@ -614,6 +616,15 @@ func TestResponsesWebSocketReusesConnectionAndSettlesEachRequest(t *testing.T) {
 	assert.Equal(t, http.StatusUnauthorized, rejection.Status)
 	assert.Equal(t, int32(1), fixture.connections.Load())
 	assert.Empty(t, received, "exhausted token must be rejected before contacting upstream")
+	windows, err := service.RecentChannelTraffic(t.Context(), map[int]string{fixture.channel.Id: "ws-billing"}, common.GetTimestamp())
+	require.NoError(t, err)
+	var total, passed int
+	for _, window := range windows {
+		total += window.Total
+		passed += window.Passed
+	}
+	assert.Equal(t, 2, total, "count each generation once on a reused socket and exclude pre-routing rejections")
+	assert.Equal(t, 2, passed)
 	var logs []model.Log
 	require.NoError(t, model.LOG_DB.Where("type = ?", model.LogTypeConsume).Order("id").Find(&logs).Error)
 	require.Len(t, logs, 2)
@@ -1057,6 +1068,14 @@ func TestResponsesHTTP504UsesRemainingPriorityChannelsOnce(t *testing.T) {
 			previous := common.RetryTimes
 			common.RetryTimes = 3
 			t.Cleanup(func() { common.RetryTimes = previous })
+			// Each fixture creates an independent database with the same numeric
+			// IDs. Use independent monitor keys in the process-wide activity cache.
+			idleModel := fmt.Sprintf("idle-%d", fixture.user.Id)
+			models := "ws-billing," + idleModel
+			fixture.channel.SetOtherSettings(dto.ChannelOtherSettings{HealthName: "Public", HealthModel: idleModel})
+			healthSettings := fixture.channel.OtherSettings
+			require.NoError(t, model.DB.Model(fixture.channel).Updates(map[string]any{"settings": healthSettings, "models": models}).Error)
+			monitorIDs := []int{fixture.channel.Id}
 			var callsMu sync.Mutex
 			calls := []int{}
 			fixture.httpUpstream = func(w http.ResponseWriter, r *http.Request) {
@@ -1093,7 +1112,10 @@ func TestResponsesHTTP504UsesRemainingPriorityChannelsOnce(t *testing.T) {
 				t.Cleanup(upstream.Close)
 				channel := model.Channel{Name: fmt.Sprintf("fallback-%d", index), Key: fmt.Sprintf("key-%d", index), Status: common.ChannelStatusEnabled, Type: constant.ChannelTypeOpenAI, Group: "default", Models: "ws-billing", BaseURL: &upstream.URL, Priority: common.GetPointer(-int64(index))}
 				channel.StatusCodeMapping = mapping
+				channel.OtherSettings = healthSettings
+				channel.Models = models
 				require.NoError(t, channel.Insert())
+				monitorIDs = append(monitorIDs, channel.Id)
 				t.Cleanup(func() { require.NoError(t, channel.Delete()) })
 			}
 			request, err := http.NewRequest(http.MethodPost, fixture.gatewayURL+"/v1/responses", strings.NewReader(`{"model":"ws-billing","input":"hello"}`))
@@ -1119,7 +1141,19 @@ func TestResponsesHTTP504UsesRemainingPriorityChannelsOnce(t *testing.T) {
 			callsMu.Lock()
 			assert.Equal(t, []int{1, 2, 3}, calls)
 			callsMu.Unlock()
+			// Every upstream gets its own health sample even if the whole
+			// request eventually succeeds or an upstream 504 is remapped.
+			for index, id := range monitorIDs {
+				windows, err := service.RecentChannelTraffic(t.Context(), map[int]string{id: idleModel}, common.GetTimestamp())
+				require.NoError(t, err)
+				require.Len(t, windows, 1)
+				for _, sample := range windows {
+					assert.Equal(t, 1, sample.Total)
+					assert.Equal(t, index == 2 && !scenario.exhausted, sample.OK)
+				}
+			}
 			fixture.closeAndWait(t)
+			waitPerfCounters(t, 1)
 			if scenario.exhausted {
 				assertResponsesWSAccounting(t, fixture, nil)
 			} else {

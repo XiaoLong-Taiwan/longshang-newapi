@@ -539,3 +539,53 @@ func runUpdateSystemTaskStateIdenticalPayloadKeepsLock(t *testing.T, taskType st
 	require.NotNil(t, finished)
 	assert.Equal(t, SystemTaskStatusSucceeded, finished.Status)
 }
+
+func TestChannelHealthDatabaseMatrix(t *testing.T) {
+	for _, dialect := range []string{"sqlite", "mysql", "postgres"} {
+		t.Run(dialect, func(t *testing.T) {
+			db := useSystemTaskMatrixDB(t, dialect)
+			require.NoError(t, db.AutoMigrate(&Channel{}))
+			t.Cleanup(func() { require.NoError(t, db.Migrator().DropTable(&Channel{})) })
+			const settings = `{"health_name":"Public","health_model":"test"}`
+			ctx := t.Context()
+			require.NoError(t, db.Create(&[]Channel{
+				{Name: "ordinary", Key: "not-monitored", Models: "test", OtherSettings: "{}"},
+				{Name: "paused", Key: "never-probe", Models: "test", OtherSettings: settings, Status: common.ChannelStatusManuallyDisabled},
+			}).Error)
+			enabled, err := HasActiveChannelMonitors(ctx)
+			require.NoError(t, err)
+			assert.False(t, enabled)
+			require.NoError(t, db.Create(&Channel{Name: "internal", Key: "worker-only", Models: "test", OtherSettings: settings, Status: common.ChannelStatusEnabled}).Error)
+			enabled, err = HasActiveChannelMonitors(ctx)
+			require.NoError(t, err)
+			assert.True(t, enabled)
+			public, err := ChannelHealthTargets(ctx, false)
+			require.NoError(t, err)
+			require.Len(t, public, 2)
+			for _, row := range public {
+				assert.Empty(t, row.Key)
+				assert.Empty(t, row.Name)
+				assert.Equal(t, settings, row.OtherSettings)
+			}
+			probes, err := ChannelHealthTargets(ctx, true)
+			require.NoError(t, err)
+			require.Len(t, probes, 1)
+			assert.Equal(t, "worker-only", probes[0].Key)
+
+			now := common.GetTimestamp()
+			require.NoError(t, db.Create(&[]SystemTask{
+				{TaskID: "old", Type: SystemTaskTypeChannelHealth, Status: SystemTaskStatusSucceeded, Result: "old", UpdatedAt: now - 90000},
+				{TaskID: "first", Type: SystemTaskTypeChannelHealth, Status: SystemTaskStatusSucceeded, Result: "first"},
+				{TaskID: "second", Type: SystemTaskTypeChannelHealth, Status: SystemTaskStatusSucceeded, Result: "second"},
+				{TaskID: "failed", Type: SystemTaskTypeChannelHealth, Status: SystemTaskStatusFailed, Result: "failed"},
+				{TaskID: "other", Type: SystemTaskTypeChannelTest, Status: SystemTaskStatusSucceeded, Result: "unrelated"},
+			}).Error)
+			results, err := ChannelHealthResults(ctx, now-86400, 289)
+			require.NoError(t, err)
+			assert.Equal(t, []string{"second", "first"}, results)
+			results, err = ChannelHealthResults(ctx, now-86400, 1)
+			require.NoError(t, err)
+			assert.Equal(t, []string{"second"}, results)
+		})
+	}
+}

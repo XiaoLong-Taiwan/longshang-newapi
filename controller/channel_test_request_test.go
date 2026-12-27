@@ -11,7 +11,9 @@ import (
 	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/relay/channel/ali"
+	"github.com/QuantumNous/new-api/relay/channel/claude"
 	"github.com/QuantumNous/new-api/relay/channel/cloudflare"
+	"github.com/QuantumNous/new-api/relay/channel/gemini"
 	"github.com/QuantumNous/new-api/relay/channel/openai"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	relayconstant "github.com/QuantumNous/new-api/relay/constant"
@@ -116,6 +118,86 @@ func TestChannelTestOpenAIChatCompatibility(t *testing.T) {
 			require.NoError(t, err)
 			assert.JSONEq(t, string(wantJSON), string(encoded))
 		})
+	}
+}
+
+func TestPublicChannelHealthRequestLimits(t *testing.T) {
+	settings := model_setting.GetGlobalSettings()
+	passThrough := settings.PassThroughRequestEnabled
+	settings.PassThroughRequestEnabled = false
+	t.Cleanup(func() { settings.PassThroughRequestEnabled = passThrough })
+	for _, tc := range []struct {
+		name        string
+		channelType int
+		endpoint    constant.EndpointType
+		model       string
+		mapped      string
+		want        string
+	}{
+		{"chat", constant.ChannelTypeOpenAI, "", "o3-mini", "gpt-4.1",
+			`{"model":"gpt-4.1","messages":[{"role":"user","content":"hi"}],"stream":true,"stream_options":{"include_usage":true},"max_tokens":1}`},
+		{"reasoning", constant.ChannelTypeOpenAI, "", "alias", "gpt-5@thinking:8192",
+			`{"model":"gpt-5","messages":[{"role":"user","content":"hi"}],"stream":true,"stream_options":{"include_usage":true},"max_completion_tokens":1}`},
+		{"responses", constant.ChannelTypeOpenAI, constant.EndpointTypeOpenAIResponse, "alias", "o3-pro",
+			`{"model":"o3-pro","input":[{"role":"user","content":"Reply only: 1"}],"stream":true,"max_output_tokens":16}`},
+		{"claude", constant.ChannelTypeAnthropic, constant.EndpointTypeAnthropic, "alias", "claude-sonnet-4@thinking:8192",
+			`{"model":"claude-sonnet-4","messages":[{"role":"user","content":"hi"}],"stream":true,"max_tokens":1}`},
+		{"gemini", constant.ChannelTypeGemini, constant.EndpointTypeGemini, "alias", "gemini-2.5-flash@thinking:8192",
+			`{"contents":[{"role":"user","parts":[{"text":"hi"}]}],"generationConfig":{"maxOutputTokens":1,"thinkingConfig":{"thinkingBudget":0}}}`},
+		{"embedding", constant.ChannelTypeOpenAI, constant.EndpointTypeEmbeddings, "alias", "text-embedding-3-small",
+			`{"model":"text-embedding-3-small","input":["1"]}`},
+		{"rerank", constant.ChannelTypeOpenAI, constant.EndpointTypeJinaRerank, "alias", "bge-reranker-v2-m3",
+			`{"model":"bge-reranker-v2-m3","query":"1","documents":["1"],"top_n":1}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c, _ := gin.CreateTestContext(httptest.NewRecorder())
+			c.Request = httptest.NewRequest(http.MethodPost, "/", nil)
+			mapping, err := common.Marshal(map[string]string{tc.model: tc.mapped})
+			require.NoError(t, err)
+			c.Set("model_mapping", string(mapping))
+			request := buildTestRequest(tc.model, string(tc.endpoint), &model.Channel{Type: tc.channelType}, true)
+			info := &relaycommon.RelayInfo{
+				OriginModelName: tc.model, Request: request, IsStream: true,
+				ChannelMeta: &relaycommon.ChannelMeta{
+					ChannelType: tc.channelType, UpstreamModelName: tc.model, SupportStreamOptions: true,
+					ParamOverride: map[string]any{"max_tokens": 4096, "n": 8, "model": "gpt-image-1"},
+				},
+			}
+			require.NoError(t, helper.ModelMappedHelper(c, info, request))
+			require.NoError(t, helper.ApplyReasoningModelSuffix(c, info, request))
+			require.NoError(t, limitChannelHealthRequest(info, request))
+			var converted any = request
+			switch req := request.(type) {
+			case *dto.GeneralOpenAIRequest:
+				converted, err = (&openai.Adaptor{}).ConvertOpenAIRequest(c, info, req)
+			case *dto.ClaudeRequest:
+				converted, err = (&claude.Adaptor{}).ConvertClaudeRequest(c, info, req)
+			case *dto.GeminiChatRequest:
+				converted, err = (&gemini.Adaptor{}).ConvertGeminiRequest(c, info, req)
+			}
+			require.NoError(t, err)
+			body, err := common.Marshal(converted)
+			require.NoError(t, err)
+			body, err = relaycommon.ApplyParamOverrideWithRelayInfo(body, info)
+			require.NoError(t, err)
+			assert.JSONEq(t, tc.want, string(body))
+		})
+	}
+}
+
+func TestPublicChannelHealthRejectsImages(t *testing.T) {
+	settings := model_setting.GetGeminiSettings()
+	images := settings.SupportedImagineModels
+	settings.SupportedImagineModels = []string{"custom-visual-model"}
+	t.Cleanup(func() { settings.SupportedImagineModels = images })
+	info := &relaycommon.RelayInfo{ChannelMeta: &relaycommon.ChannelMeta{UpstreamModelName: "alias"}}
+	assert.Error(t, limitChannelHealthRequest(info, &dto.ImageRequest{Model: "alias"}))
+	for _, name := range []string{
+		"gpt-image-1", "google/imagen-3", "openai/dall-e-3", "doubao-Seedream-4", "nano-banana-pro",
+		"gemini-3-pro-image", "xai/grok-imagine-image", "stabilityai/stable-diffusion-3-medium", "cogview-4", "custom-visual-model",
+	} {
+		info.UpstreamModelName = name
+		assert.Error(t, limitChannelHealthRequest(info, &dto.GeneralOpenAIRequest{Model: name}), name)
 	}
 }
 

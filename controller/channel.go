@@ -630,6 +630,11 @@ func validateChannel(channel *model.Channel, isAdd bool) error {
 	if err := channel.ValidateSettings(); err != nil {
 		return common.NewMessage("Invalid channel settings format: {{error}}", map[string]any{"error": err.Error()})
 	}
+	if isAdd {
+		if err := validateChannelMonitor(channel); err != nil {
+			return err
+		}
+	}
 	if channel.Type == constant.ChannelTypeTaskPlugin {
 		pluginKey := strings.TrimSpace(channel.GetSetting().TaskPluginKey)
 		if pluginKey == "" {
@@ -1299,6 +1304,27 @@ func UpdateChannel(c *gin.Context) {
 		common.ApiError(c, err)
 		return
 	}
+	// Partial edits keep the omitted settings or models. Validate the pair
+	// against the resulting channel, before persisting any part of the edit.
+	if channel.OtherSettings != "" || channel.Models != "" || channel.Type != 0 || channel.Setting != nil {
+		effective := channel.Channel
+		if effective.Type == 0 {
+			effective.Type = originChannel.Type
+		}
+		if effective.Setting == nil {
+			effective.Setting = originChannel.Setting
+		}
+		if effective.Models == "" {
+			effective.Models = originChannel.Models
+		}
+		if effective.OtherSettings == "" {
+			effective.OtherSettings = originChannel.OtherSettings
+		}
+		if err := validateChannelMonitor(&effective); err != nil {
+			common.ApiError(c, err)
+			return
+		}
+	}
 	originProxy := originChannel.GetSetting().Proxy
 	proxyChanged := false
 	_, settingProvided := requestData["setting"]
@@ -1890,6 +1916,22 @@ func CopyChannel(c *gin.Context) {
 	clone.Name = origin.Name + suffix
 	clone.TestTime = 0
 	clone.ResponseTime = 0
+	// A clone must be explicitly published under its own public alias.
+	if strings.Contains(clone.OtherSettings, `"health_model"`) {
+		var settings map[string]json.RawMessage
+		if err := common.UnmarshalJsonStr(clone.OtherSettings, &settings); err != nil {
+			common.ApiError(c, err)
+			return
+		}
+		delete(settings, "health_name")
+		delete(settings, "health_model")
+		data, err := common.Marshal(settings)
+		if err != nil {
+			common.ApiError(c, err)
+			return
+		}
+		clone.OtherSettings = string(data)
+	}
 	if resetBalance {
 		clone.Balance = 0
 		clone.UsedQuota = 0

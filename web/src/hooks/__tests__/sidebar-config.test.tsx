@@ -94,6 +94,15 @@ function sidebarFor(admin?: object, user?: object, canConfigure = true) {
   return result
 }
 
+it('lists channel health with the dashboard in the regular user sidebar', () => {
+  const { result } = sidebarFor()
+  expect(
+    result.current.find((group) => group.id === 'general')?.items
+  ).toContainEqual(
+    expect.objectContaining({ title: 'Channel health', url: '/channel-health' })
+  )
+})
+
 describe('security sidebar visibility', () => {
   it('old configurations show Security & Access immediately after Profile and keep API Keys', () => {
     const { result } = sidebarFor(

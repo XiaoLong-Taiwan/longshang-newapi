@@ -20,6 +20,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import {
   createMemoryHistory,
   createRootRoute,
+  createRoute,
   createRouter,
   RouterProvider,
 } from '@tanstack/react-router'
@@ -27,36 +28,36 @@ import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, expect, it } from 'vitest'
 
+import { SidebarProvider } from '@/components/ui/sidebar'
+import { ROLE } from '@/lib/roles'
 import { STATUS_QUERY_KEY } from '@/lib/status-query'
+import { useAuthStore } from '@/stores/auth-store'
 import { useSystemConfigStore } from '@/stores/system-config-store'
 
+import { AppHeader } from '../app-header'
 import { PublicHeader } from '../public-header'
 
 let client: QueryClient
 
 afterEach(() => {
   client?.clear()
+  useAuthStore.setState(useAuthStore.getInitialState(), true)
   useSystemConfigStore.setState(useSystemConfigStore.getInitialState(), true)
+  window.localStorage.clear()
 })
 
-it('opens keyboard-accessible mobile navigation and returns focus on Escape', async () => {
-  const user = userEvent.setup()
+async function renderHeader(header: React.ReactElement) {
   client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-  client.setQueryData(STATUS_QUERY_KEY, {})
+  client.setQueryData(STATUS_QUERY_KEY, {
+    HeaderNavModules: { rankings: { enabled: true, requireAuth: true } },
+  })
   client.setQueryData(['notice'], { success: true, data: '' })
   useSystemConfigStore.setState({ loading: false })
+  const root = createRootRoute({ component: () => header })
   const router = createRouter({
-    routeTree: createRootRoute({
-      component: () => (
-        <PublicHeader
-          siteName='New API'
-          showNotifications={false}
-          showThemeSwitch={false}
-          showLanguageSwitcher={false}
-          showAuthButtons={false}
-        />
-      ),
-    }),
+    routeTree: root.addChildren([
+      createRoute({ getParentRoute: () => root, path: '/channel-health' }),
+    ]),
     history: createMemoryHistory({ initialEntries: ['/'] }),
   })
   await router.load()
@@ -65,6 +66,22 @@ it('opens keyboard-accessible mobile navigation and returns focus on Escape', as
       <RouterProvider router={router} />
     </QueryClientProvider>
   )
+  return router
+}
+
+const publicHeader = (
+  <PublicHeader
+    siteName='New API'
+    showNotifications={false}
+    showThemeSwitch={false}
+    showLanguageSwitcher={false}
+    showAuthButtons={false}
+  />
+)
+
+it('opens keyboard-accessible mobile navigation and returns focus on Escape', async () => {
+  const user = userEvent.setup()
+  await renderHeader(publicHeader)
   const trigger = await screen.findByRole('button', {
     name: 'Toggle navigation menu',
   })
@@ -80,4 +97,39 @@ it('opens keyboard-accessible mobile navigation and returns focus on Escape', as
   await user.keyboard('{Escape}')
   await waitFor(() => expect(trigger).toHaveAttribute('aria-expanded', 'false'))
   expect(trigger).toHaveFocus()
+})
+
+it('lets guests open channel health from desktop and mobile navigation even when rankings requires sign-in', async () => {
+  const user = userEvent.setup()
+  const router = await renderHeader(publicHeader)
+  expect(
+    await screen.findByRole('link', { name: 'Channel health' })
+  ).toHaveAttribute('href', '/channel-health')
+  const trigger = screen.getByRole('button', { name: 'Toggle navigation menu' })
+  await user.click(trigger)
+  const drawer = await screen.findByRole('dialog', { name: 'New API' })
+  await user.click(within(drawer).getByRole('link', { name: 'Channel health' }))
+  await waitFor(() =>
+    expect(router.state.location.pathname).toBe('/channel-health')
+  )
+  expect(trigger).toHaveAttribute('aria-expanded', 'false')
+})
+
+it('offers channel health in the console header for regular users', async () => {
+  useAuthStore
+    .getState()
+    .auth.setUser({ id: 1, username: 'alice', role: ROLE.USER })
+  await renderHeader(
+    <SidebarProvider>
+      <AppHeader
+        showSearch={false}
+        showNotifications={false}
+        showConfigDrawer={false}
+        showProfileDropdown={false}
+      />
+    </SidebarProvider>
+  )
+  expect(
+    await screen.findByRole('link', { name: 'Channel health' })
+  ).toHaveAttribute('href', '/channel-health')
 })

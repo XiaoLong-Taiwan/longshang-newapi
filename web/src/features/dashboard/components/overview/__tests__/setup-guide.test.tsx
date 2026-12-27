@@ -174,6 +174,14 @@ async function renderOverview() {
 }
 
 describe('overview setup guide', () => {
+  it('shows the dashboard customization button at standard size on the overview', async () => {
+    await renderOverview()
+
+    expect(
+      await screen.findByRole('button', { name: 'Customize dashboard' })
+    ).toHaveClass('h-8', 'text-sm')
+  })
+
   it('saves panel order, visibility and width by account and can restore defaults', async () => {
     monitors = [1]
     const user = userEvent.setup()

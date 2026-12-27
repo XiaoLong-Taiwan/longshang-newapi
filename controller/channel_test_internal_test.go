@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
@@ -15,10 +16,13 @@ import (
 	"github.com/QuantumNous/new-api/pkg/billingexpr"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/relaykit/dto"
+	relaytypes "github.com/QuantumNous/new-api/relaykit/types"
 	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/QuantumNous/new-api/types"
+	"github.com/alicebob/miniredis/v2"
 	"github.com/gin-gonic/gin"
+	"github.com/go-redis/redis/v8"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -492,4 +496,293 @@ func TestTestAllChannelsRejectsExistingActiveTask(t *testing.T) {
 	require.Equal(t, http.StatusConflict, recorder.Code)
 	require.Contains(t, recorder.Body.String(), existing.TaskID)
 	require.Contains(t, recorder.Body.String(), "A channel test task is already running or queued")
+}
+
+func TestPublicChannelHealthSelection(t *testing.T) {
+	const settings = `{"health_name":" Public A ","health_model":"selected"}`
+	assert.ErrorContains(t, validateChannelMonitor(&model.Channel{
+		Type: constant.ChannelTypeSunoAPI, Models: "selected", OtherSettings: settings,
+	}), "does not support health checks")
+	for _, invalid := range []string{
+		`{"health_name":"Public A"}`, `{"health_model":"selected"}`,
+		`{"health_model":"missing","health_name":"Public A"}`,
+		`{"health_model":"selected","health_name":"   "}`,
+		`{"health_model":["selected","other"],"health_name":"Public A"}`,
+	} {
+		assert.Error(t, validateChannel(&model.Channel{Models: "selected,other", OtherSettings: invalid}, true))
+	}
+	channels := []*model.Channel{
+		{Id: 1, Models: "other,selected", Status: common.ChannelStatusEnabled, OtherSettings: settings},
+		{Id: 2, Models: "selected", Status: common.ChannelStatusManuallyDisabled, OtherSettings: settings},
+		{Id: 3, Models: "selected", Status: common.ChannelStatusEnabled},
+		{Id: 4, Models: "discontinued", Status: common.ChannelStatusEnabled, OtherSettings: settings},
+		{Id: 5, Models: "selected", Status: common.ChannelStatusAutoDisabled, OtherSettings: settings},
+	}
+	var calls atomic.Int32
+	probe := func(ctx context.Context, ch *model.Channel, options channelTestOptions) testResult {
+		calls.Add(1)
+		assert.Equal(t, 1, ch.Id)
+		assert.Equal(t, "selected", options.model)
+		_, hasDeadline := ctx.Deadline()
+		assert.True(t, hasDeadline)
+		return testResult{context: &gin.Context{}, localErr: fmt.Errorf("private upstream failure")}
+	}
+	results := checkChannelHealth(t.Context(), channels, probe)
+	require.Len(t, results, 1)
+	assert.False(t, results[0].OK)
+	assert.Equal(t, "selected", results[0].Model)
+	assert.Equal(t, common.ChannelStatusEnabled, channels[0].Status)
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	assert.Empty(t, checkChannelHealth(ctx, channels, probe))
+	assert.EqualValues(t, 1, calls.Load())
+}
+
+func TestPublicChannelHealthScheduledChecks(t *testing.T) {
+	db := setupModelListControllerTestDB(t)
+	require.NoError(t, db.AutoMigrate(&model.SystemTask{}, &model.SystemTaskLock{}, &model.Log{}))
+	require.NoError(t, db.Create(&model.User{Username: "operator", Role: common.RoleRootUser, Group: "default"}).Error)
+	service.InitHttpClient()
+	var calls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		var body struct {
+			Model     string   `json:"model"`
+			MaxTokens int      `json:"max_tokens"`
+			TopN      int      `json:"top_n"`
+			Input     []string `json:"input"`
+		}
+		assert.NoError(t, common.DecodeJson(r.Body, &body))
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/v1/chat/completions":
+			assert.Equal(t, "custom-unpriced", body.Model)
+			assert.Equal(t, 1, body.MaxTokens)
+			_, _ = w.Write([]byte(`{"model":"custom-unpriced","choices":[{"index":0,"message":{"role":"assistant","content":"hello"},"finish_reason":"stop"}],"usage":{"prompt_tokens":1,"completion_tokens":1,"total_tokens":2}}`))
+		case "/v1/rerank":
+			assert.Equal(t, "bge-reranker-v2-m3", body.Model)
+			assert.Equal(t, 1, body.TopN)
+			w.WriteHeader(http.StatusGatewayTimeout)
+			_, _ = w.Write([]byte(`{"error":{"message":"private failure"}}`))
+		case "/v1/embeddings":
+			assert.Equal(t, "text-embedding-3-small", body.Model)
+			assert.Equal(t, []string{"1"}, body.Input)
+			_, _ = w.Write([]byte(`{"object":"list","data":[{"object":"embedding","embedding":[1],"index":0}],"usage":{"prompt_tokens":1,"total_tokens":1}}`))
+		default:
+			t.Errorf("unexpected path %s", r.URL.Path)
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer server.Close()
+	for _, name := range []string{"custom-unpriced", "bge-reranker-v2-m3"} {
+		settings, err := common.Marshal(dto.ChannelOtherSettings{HealthName: name, HealthModel: name})
+		require.NoError(t, err)
+		require.NoError(t, db.Create(&model.Channel{
+			Name: "internal", Type: constant.ChannelTypeOpenAI, Key: "worker-only", BaseURL: &server.URL,
+			Models: "other," + name, TestModel: common.GetPointer("other"), OtherSettings: string(settings),
+			ParamOverride: common.GetPointer(`{"max_tokens":4096,"top_n":50}`),
+			Status:        common.ChannelStatusEnabled,
+		}).Error)
+	}
+	require.NoError(t, db.Create(&model.Channel{
+		Name: "internal media", Type: constant.ChannelTypeOpenAI, Key: "worker-only", BaseURL: &server.URL,
+		Models: "alias", ModelMapping: common.GetPointer(`{"alias":"gpt-image-1"}`),
+		OtherSettings: `{"health_name":"Media","health_model":"alias"}`, Status: common.ChannelStatusEnabled,
+	}).Error)
+	require.NoError(t, db.Create(&model.Channel{
+		Name: "internal embeddings", Type: constant.ChannelTypeOpenAI, Key: "worker-only", BaseURL: &server.URL,
+		Models: "docs", ModelMapping: common.GetPointer(`{"docs":"vector","vector":"text-embedding-3-small"}`),
+		OtherSettings: `{"health_name":"Docs","health_model":"docs"}`, Status: common.ChannelStatusEnabled,
+	}).Error)
+	handler := channelHealthHandler{}
+	require.True(t, handler.Enabled())
+	task, err := model.CreateSystemTask(handler.Type(), nil, nil)
+	require.NoError(t, err)
+	task, claimed, err := model.ClaimSystemTask(task.ID, handler.Type(), "runner", common.GetTimestamp()+600)
+	require.NoError(t, err)
+	require.True(t, claimed)
+	handler.Run(t.Context(), task, "runner")
+	task, err = model.GetSystemTaskByTaskID(task.TaskID)
+	require.NoError(t, err)
+	require.Equal(t, model.SystemTaskStatusSucceeded, task.Status, task.Error)
+	assert.NotContains(t, task.Result, "private failure")
+	assert.NotContains(t, task.Result, "worker-only")
+	healthCache.report = nil
+	t.Cleanup(func() { healthCache.report = nil })
+	for range 2 {
+		recorder := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(recorder)
+		c.Request = httptest.NewRequest(http.MethodGet, "/api/channel-health", nil)
+		GetChannelHealth(c)
+		var response struct {
+			Success bool                `json:"success"`
+			Data    channelHealthReport `json:"data"`
+		}
+		require.NoError(t, common.Unmarshal(recorder.Body.Bytes(), &response))
+		require.True(t, response.Success)
+		require.Len(t, response.Data.Channels, 4)
+		assert.Equal(t, "up", response.Data.Channels[0].Status)
+		assert.Equal(t, "down", response.Data.Channels[1].Status)
+		assert.Equal(t, "probe", response.Data.Channels[0].Source)
+		assert.Equal(t, "pending", response.Data.Channels[2].Status)
+		assert.Equal(t, "up", response.Data.Channels[3].Status)
+		assert.Equal(t, "docs", response.Data.Channels[3].Model)
+		assert.NotContains(t, recorder.Body.String(), "text-embedding-3-small")
+		assert.NotContains(t, recorder.Body.String(), "internal")
+	}
+	assert.EqualValues(t, 3, calls.Load())
+	var records int64
+	require.NoError(t, db.Model(&model.Log{}).Count(&records).Error)
+	assert.Zero(t, records)
+}
+
+func TestPublicChannelHealthTraffic(t *testing.T) {
+	db := setupModelListControllerTestDB(t)
+	require.NoError(t, db.AutoMigrate(&model.SystemTask{}))
+	server := miniredis.RunT(t)
+	client := redis.NewClient(&redis.Options{Addr: server.Addr(), MaxRetries: -1})
+	previousEnabled, previousClient := common.RedisEnabled, common.RDB
+	common.RedisEnabled, common.RDB = true, client
+	t.Cleanup(func() {
+		common.RedisEnabled, common.RDB = previousEnabled, previousClient
+		require.NoError(t, client.Close())
+	})
+	const settings = `{"health_name":"Public","health_model":"idle-model"}`
+	channels := []*model.Channel{}
+	for id := 1; id <= 9; id++ {
+		ch := &model.Channel{Id: id, Key: "private-key", Name: "private", Models: "idle-model,customer-model",
+			OtherSettings: settings, Status: common.ChannelStatusEnabled}
+		if id == 6 {
+			ch.Models = "gpt-image-1"
+			ch.OtherSettings = `{"health_name":"Images","health_model":"gpt-image-1"}`
+		}
+		require.NoError(t, db.Create(ch).Error)
+		channels = append(channels, ch)
+	}
+	ctx := t.Context()
+	info := &relaycommon.RelayInfo{OriginModelName: "customer-model", ChannelMeta: &relaycommon.ChannelMeta{
+		ChannelId: 1, ChannelOtherSettings: dto.ChannelOtherSettings{HealthName: "Public", HealthModel: "idle-model"},
+	}}
+	failure := relaytypes.WithOpenAIError(relaytypes.OpenAIError{Message: "private upstream"}, http.StatusGatewayTimeout)
+	service.ObserveChannelTraffic(ctx, info, time.Now(), failure)
+	service.ObserveChannelTraffic(ctx, info, time.Now(), nil)
+	info.ChannelId = 2
+	service.ObserveChannelTraffic(ctx, info, time.Now(), failure)
+	info.ChannelId = 3
+	badInput := relaytypes.WithOpenAIError(relaytypes.OpenAIError{Type: "invalid_request_error"}, http.StatusBadRequest)
+	service.ObserveChannelTraffic(ctx, info, time.Now(), badInput)
+	lease, _ := service.AcquireHTTPRelayChannel(ctx, 4, [32]byte{4})
+	require.NotNil(t, lease)
+	defer lease.Finish("neutral", time.Time{})
+	// A canceled loser has used its channel and must not trigger a probe.
+	// Both the total request deadline and the race deadline are outages.
+	attempt := relayHedgeAttempt{info: info, interrupted: true, started: time.Now(), err: failure}
+	info.ChannelId = 7
+	attempt.observeTraffic(ctx, false)
+	expired, cancel := context.WithDeadline(ctx, time.Unix(0, 0))
+	defer cancel()
+	info.ChannelId = 8
+	attempt.observeTraffic(expired, false)
+	info.ChannelId = 9
+	attempt.observeTraffic(ctx, true)
+	var calls atomic.Int32
+	probe := func(_ context.Context, channel *model.Channel, options channelTestOptions) testResult {
+		calls.Add(1)
+		assert.Equal(t, 5, channel.Id)
+		assert.Equal(t, "idle-model", options.model)
+		return testResult{}
+	}
+	// Live traffic is visible before the next scheduled task.
+	now := common.GetTimestamp()
+	report, err := buildChannelHealthReport(ctx, now)
+	require.NoError(t, err)
+	require.Len(t, report.Channels, 9)
+	assert.Equal(t, "up", report.Channels[0].Status)
+	assert.Equal(t, "traffic", report.Channels[0].Source)
+	assert.Equal(t, common.GetPointer(50.0), report.Channels[0].Availability)
+	assert.Equal(t, "down", report.Channels[1].Status)
+	assert.Equal(t, common.GetPointer(0.0), report.Channels[1].Availability)
+	assert.Nil(t, report.Channels[2].Availability)
+	assert.Nil(t, report.Channels[6].Availability)
+	assert.Equal(t, "down", report.Channels[7].Status)
+	assert.Equal(t, "down", report.Channels[8].Status)
+	results := checkChannelHealth(ctx, channels, probe)
+	require.EqualValues(t, 1, calls.Load())
+	encoded, err := common.Marshal(results)
+	require.NoError(t, err)
+	require.NoError(t, db.Create(&model.SystemTask{TaskID: "traffic", Type: model.SystemTaskTypeChannelHealth, Status: model.SystemTaskStatusSucceeded, Result: string(encoded)}).Error)
+	for _, cached := range []bool{true, false} {
+		if !cached {
+			server.FlushAll()
+		}
+		report, err = buildChannelHealthReport(ctx, common.GetTimestamp())
+		require.NoError(t, err)
+		assert.Equal(t, 2, report.Channels[0].History[47].Total)
+		assert.Equal(t, common.GetPointer(50.0), report.Channels[0].History[47].Availability)
+		assert.Equal(t, "down", report.Channels[1].Status)
+		assert.Equal(t, "pending", report.Channels[2].Status)
+		assert.Equal(t, "pending", report.Channels[3].Status)
+		assert.Equal(t, "probe", report.Channels[4].Source)
+		assert.Equal(t, "pending", report.Channels[5].Status)
+		public, err := common.Marshal(report)
+		require.NoError(t, err)
+		for _, private := range []string{"private", "customer-model", `"total"`, `"passed"`} {
+			assert.NotContains(t, string(public), private)
+		}
+	}
+}
+
+func TestPublicChannelHealthReport(t *testing.T) {
+	db := setupModelListControllerTestDB(t)
+	require.NoError(t, db.AutoMigrate(&model.SystemTask{}))
+	now := common.GetTimestamp()
+	const settings = `{"health_name":"Public A","health_model":"test","plugin_config":{"private":"secret"}}`
+	require.NoError(t, db.Create(&[]model.Channel{
+		{Id: 1, Name: "Private", Key: "secret", BaseURL: common.GetPointer("https://private.example"), Models: "test,private", OtherSettings: settings},
+		{Id: 2, Name: "Omitted", Key: "secret", Models: "test"},
+		{Id: 3, Name: "Private", Key: "secret", Models: "test", OtherSettings: settings, Status: common.ChannelStatusManuallyDisabled},
+		{Id: 4, Name: "Private", Key: "secret", Models: "test", OtherSettings: settings},
+		{Id: 5, Name: "Private", Key: "secret", Models: "test", OtherSettings: settings},
+		{Id: 6, Name: "Private", Key: "secret", Models: "test", OtherSettings: settings},
+	}).Error)
+	data, err := common.Marshal([]service.ChannelHealthSample{
+		{ChannelID: 1, Model: "test", At: now - 86400, OK: true},
+		{ChannelID: 1, Model: "test", At: now - 86399, OK: true},
+		{ChannelID: 1, Model: "test", At: now - 100, OK: true},
+		{ChannelID: 1, Model: "test", At: now - 10, OK: false, LatencyMS: 456},
+		{ChannelID: 1, Model: "test", At: now + 1, OK: true},
+		{ChannelID: 2, Model: "test", At: now - 5, OK: true},
+		{ChannelID: 3, Model: "test", At: now - 1, OK: true},
+		{ChannelID: 4, Model: "test", At: now - 901, OK: true, Total: 4, Passed: 3},
+		{ChannelID: 4, Model: "test", At: now - 901, OK: false, Total: 2, Passed: 1},
+		{ChannelID: 5, Model: "before-change", At: now - 2, OK: true},
+		{ChannelID: 6, Model: "test", At: now, OK: true},
+	})
+	require.NoError(t, err)
+	require.NoError(t, db.Create(&model.SystemTask{TaskID: "cycle", Type: model.SystemTaskTypeChannelHealth, Status: model.SystemTaskStatusSucceeded, Result: string(data)}).Error)
+	report, err := buildChannelHealthReport(t.Context(), now)
+	require.NoError(t, err)
+	require.Len(t, report.Channels, 5)
+	row := report.Channels[0]
+	assert.Equal(t, "Public A", row.Name)
+	assert.Equal(t, "down", row.Status)
+	assert.EqualValues(t, 456, row.LatencyMS)
+	assert.Equal(t, healthBucket{Total: 1, Passed: 1, Availability: common.GetPointer(100.0)}, row.History[0])
+	assert.Equal(t, healthBucket{Total: 2, Passed: 1, Availability: common.GetPointer(50.0)}, row.History[47])
+	assert.Empty(t, row.History[46])
+	assert.Equal(t, "paused", report.Channels[1].Status)
+	assert.Equal(t, "stale", report.Channels[2].Status)
+	assert.Equal(t, "traffic", report.Channels[2].Source)
+	assert.Equal(t, common.GetPointer(75.0), report.Channels[2].Availability)
+	assert.Equal(t, "pending", report.Channels[3].Status)
+	assert.Equal(t, "up", report.Channels[4].Status)
+	public, err := common.Marshal(report)
+	require.NoError(t, err)
+	for _, private := range []string{"Private", "Omitted", "private", "secret", "before-change", "channel_id", "settings"} {
+		assert.NotContains(t, string(public), private)
+	}
+	require.NoError(t, db.Model(&model.Channel{}).Where("id = ?", 1).Update("settings", "{}").Error)
+	report, err = buildChannelHealthReport(t.Context(), now)
+	require.NoError(t, err)
+	assert.Len(t, report.Channels, 4)
 }
