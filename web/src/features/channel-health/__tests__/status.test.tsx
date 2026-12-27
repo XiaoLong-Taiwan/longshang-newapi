@@ -240,13 +240,17 @@ it('distinguishes missing samples, paused monitoring and an outage, and filters 
 it('does not claim full uptime before publication and only fetches a snapshot on refresh', async () => {
   const user = userEvent.setup()
   const get = vi.spyOn(api, 'get').mockResolvedValue({
-    data: { success: true, data: { as_of: asOf, groups: [online] } },
+    data: {
+      success: true,
+      data: { as_of: asOf, interval_minutes: 12, groups: [online] },
+    },
   })
   renderPage([])
   expect(screen.getByText('No public group monitors yet')).toBeVisible()
   expect(screen.queryByText('All systems operational')).not.toBeInTheDocument()
   await user.click(screen.getByRole('button', { name: 'Refresh' }))
   expect(await screen.findByText(online.name)).toBeVisible()
+  expect(screen.getByText(/Every 12 min,/)).toBeVisible()
   expect(get).toHaveBeenCalledWith('/api/group-health')
 })
 

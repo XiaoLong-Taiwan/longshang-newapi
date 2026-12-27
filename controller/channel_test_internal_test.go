@@ -8,6 +8,8 @@ import (
 	"net/http/httptest"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
@@ -544,20 +546,63 @@ func TestPublicGroupHealthSelection(t *testing.T) {
 		}
 		return testResult{context: &gin.Context{}}
 	}
-	results := checkGroupHealth(t.Context(), monitors, probe)
+	policy := model.CurrentRequestPolicy()
+	results := checkGroupHealth(t.Context(), policy, 0, probe)
 	require.Len(t, results, 1)
 	assert.Equal(t, []int{1, 4}, calls)
 	assert.True(t, results[0].OK)
 	assert.Equal(t, group, results[0].Group)
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	assert.Empty(t, checkGroupHealth(ctx, monitors, probe))
+	assert.Empty(t, checkGroupHealth(ctx, policy, 0, probe))
 	assert.Len(t, calls, 2)
 	require.NoError(t, db.Model(&model.Ability{}).Where(map[string]any{"group": group}).Update("enabled", false).Error)
-	results = checkGroupHealth(t.Context(), monitors, probe)
+	results = checkGroupHealth(t.Context(), policy, 0, probe)
 	require.Len(t, results, 1)
 	assert.False(t, results[0].OK)
 	assert.Len(t, calls, 2)
+}
+
+func TestPublicGroupHealthRetries(t *testing.T) {
+	db := setupModelListControllerTestDB(t)
+	const group = "single-channel"
+	ch := &model.Channel{Group: group, Models: "selected", Status: common.ChannelStatusEnabled}
+	require.NoError(t, db.Create(ch).Error)
+	require.NoError(t, ch.AddAbilities(nil))
+	monitor := model.GroupHealthMonitor{Group: group, Model: "selected", Name: "Public"}
+	useGroupMonitors(t, []model.GroupHealthMonitor{monitor})
+	synctest.Test(t, func(t *testing.T) {
+		failure := testResult{context: &gin.Context{}, newAPIError: relaytypes.WithOpenAIError(relaytypes.OpenAIError{Message: "upstream timeout"}, http.StatusGatewayTimeout)}
+		var calls []time.Duration
+		start := time.Now()
+		probe := func(_ context.Context, channel *model.Channel, _ channelTestOptions) testResult {
+			assert.Equal(t, ch.Id, channel.Id)
+			calls = append(calls, time.Since(start))
+			if len(calls) == 3 {
+				return testResult{context: &gin.Context{}}
+			}
+			return failure
+		}
+		schedule := model.GroupHealthSchedule{Interval: 5 * time.Minute, RetryInterval: time.Minute}
+		item, observed := probeGroup(t.Context(), monitor, schedule, probe)
+		require.True(t, observed)
+		assert.False(t, item.OK)
+		assert.Equal(t, []time.Duration{0}, calls)
+
+		schedule.RetryCount = 2
+		calls = nil
+		item, observed = probeGroup(t.Context(), monitor, schedule, probe)
+		require.True(t, observed)
+		assert.True(t, item.OK)
+		assert.Equal(t, []time.Duration{0, time.Minute, 2 * time.Minute}, calls)
+
+		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+		defer cancel()
+		calls = nil
+		_, observed = probeGroup(ctx, monitor, schedule, probe)
+		assert.False(t, observed)
+		assert.Len(t, calls, 1)
+	})
 }
 
 func TestPublicGroupHealthScheduledChecks(t *testing.T) {
@@ -619,6 +664,14 @@ func TestPublicGroupHealthScheduledChecks(t *testing.T) {
 	useGroupMonitors(t, monitors)
 	handler := channelHealthHandler{}
 	require.True(t, handler.Enabled())
+	previous := model.CurrentRequestPolicy().Options
+	t.Cleanup(func() {
+		require.NoError(t, model.UpdateRequestPolicyOptions(map[string]string{
+			"GroupHealthIntervalMinutes": previous["GroupHealthIntervalMinutes"],
+			"GroupHealthRetryCount":      previous["GroupHealthRetryCount"],
+		}))
+	})
+	require.NoError(t, model.UpdateOption("GroupHealthRetryCount", "2"))
 	task, err := model.CreateSystemTask(handler.Type(), nil, nil)
 	require.NoError(t, err)
 	task, claimed, err := model.ClaimSystemTask(task.ID, handler.Type(), "runner", common.GetTimestamp()+600)
@@ -632,7 +685,9 @@ func TestPublicGroupHealthScheduledChecks(t *testing.T) {
 	assert.NotContains(t, task.Result, "worker-only")
 	healthCache.report = nil
 	t.Cleanup(func() { healthCache.report = nil })
-	for range 2 {
+	for _, interval := range []int{5, 15} {
+		require.NoError(t, model.UpdateOption("GroupHealthIntervalMinutes", fmt.Sprint(interval)))
+		assert.Equal(t, time.Duration(interval)*time.Minute, handler.Interval())
 		recorder := httptest.NewRecorder()
 		c, _ := gin.CreateTestContext(recorder)
 		c.Request = httptest.NewRequest(http.MethodGet, "/api/group-health", nil)
@@ -644,6 +699,7 @@ func TestPublicGroupHealthScheduledChecks(t *testing.T) {
 		require.NoError(t, common.Unmarshal(recorder.Body.Bytes(), &response))
 		require.True(t, response.Success)
 		require.Len(t, response.Data.Groups, 4)
+		assert.Equal(t, interval, response.Data.IntervalMinutes)
 		assert.Equal(t, "up", response.Data.Groups[0].Status)
 		assert.Equal(t, "down", response.Data.Groups[1].Status)
 		assert.Equal(t, "probe", response.Data.Groups[0].Source)
@@ -654,7 +710,7 @@ func TestPublicGroupHealthScheduledChecks(t *testing.T) {
 		assert.NotContains(t, recorder.Body.String(), "internal")
 		assert.NotContains(t, recorder.Body.String(), "-pool")
 	}
-	assert.EqualValues(t, 3, calls.Load())
+	assert.EqualValues(t, 5, calls.Load(), "two healthy groups and three attempts for the unavailable group")
 	var records int64
 	require.NoError(t, db.Model(&model.Log{}).Count(&records).Error)
 	assert.Zero(t, records)
@@ -715,7 +771,7 @@ func TestPublicGroupHealthTraffic(t *testing.T) {
 	assert.Equal(t, "up", report.Groups[0].Status)
 	assert.Equal(t, common.GetPointer(50.0), report.Groups[0].Availability)
 	var calls atomic.Int32
-	results := checkGroupHealth(ctx, monitors, func(_ context.Context, channel *model.Channel, options channelTestOptions) testResult {
+	results := checkGroupHealth(ctx, policy, 0, func(_ context.Context, channel *model.Channel, options channelTestOptions) testResult {
 		calls.Add(1)
 		assert.Equal(t, "idle", options.group)
 		assert.Equal(t, ch.Id, channel.Id)
@@ -783,6 +839,10 @@ func TestPublicGroupHealthReport(t *testing.T) {
 	assert.Equal(t, "traffic", report.Groups[1].Source)
 	assert.Equal(t, common.GetPointer(75.0), report.Groups[1].Availability)
 	assert.Equal(t, "pending", report.Groups[2].Status)
+	policy.GroupHealthSchedule.Interval = 10 * time.Minute
+	report, err = buildGroupHealthReport(t.Context(), now, policy)
+	require.NoError(t, err)
+	assert.Equal(t, "up", report.Groups[1].Status, "staleness follows the configured cadence")
 	public, err := common.Marshal(report)
 	require.NoError(t, err)
 	for _, private := range []string{"private", "hidden", "before-change", "channel_id", "settings", "archive"} {

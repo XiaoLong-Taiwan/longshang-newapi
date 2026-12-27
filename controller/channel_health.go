@@ -19,9 +19,8 @@ import (
 )
 
 const (
-	channelHealthInterval = service.GroupHealthInterval
-	channelHealthWindow   = 24 * time.Hour
-	channelHealthBuckets  = 48
+	channelHealthWindow  = 24 * time.Hour
+	channelHealthBuckets = 48
 )
 
 // Choose a single endpoint for both the request path and its body. In
@@ -59,18 +58,25 @@ func channelHealthEndpoint(channel *model.Channel, modelName string) (string, bo
 
 type channelHealthHandler struct{}
 
-func (channelHealthHandler) Type() string            { return model.SystemTaskTypeChannelHealth }
-func (channelHealthHandler) Interval() time.Duration { return channelHealthInterval }
-func (channelHealthHandler) NewPayload() any         { return nil }
+func (channelHealthHandler) Type() string { return model.SystemTaskTypeChannelHealth }
+func (channelHealthHandler) Interval() time.Duration {
+	return model.CurrentRequestPolicy().GroupHealthSchedule.Interval
+}
+func (channelHealthHandler) NewPayload() any { return nil }
 
 func (channelHealthHandler) Enabled() bool {
 	return len(model.CurrentRequestPolicy().GroupMonitors) != 0
 }
 
 func (channelHealthHandler) Run(ctx context.Context, task *model.SystemTask, runnerID string) {
-	monitors := model.CurrentRequestPolicy().GroupMonitors
+	policy := model.CurrentRequestPolicy()
+	lastStart, err := model.GroupHealthLastStart(ctx)
+	if err != nil {
+		finishSystemTaskHandler(task, runnerID, model.SystemTaskStatusFailed, nil, err)
+		return
+	}
 	resolveUser := sync.OnceValues(func() (int, error) { return resolveChannelTestUserID(nil) })
-	observations := checkGroupHealth(ctx, monitors, func(ctx context.Context, channel *model.Channel, options channelTestOptions) testResult {
+	observations := checkGroupHealth(ctx, policy, lastStart, func(ctx context.Context, channel *model.Channel, options channelTestOptions) testResult {
 		userID, err := resolveUser()
 		if err != nil {
 			common.SysError(common.LogText("failed to resolve group health check user: %v", err))
@@ -87,20 +93,25 @@ func (channelHealthHandler) Run(ctx context.Context, task *model.SystemTask, run
 
 type groupProbe func(context.Context, *model.Channel, channelTestOptions) testResult
 
-func checkGroupHealth(ctx context.Context, monitors []model.GroupHealthMonitor, probe groupProbe) []service.GroupHealthSample {
+func checkGroupHealth(ctx context.Context, policy *model.RequestPolicySnapshot, lastStart int64, probe groupProbe) []service.GroupHealthSample {
+	monitors, schedule := policy.GroupMonitors, policy.GroupHealthSchedule
 	var mu sync.Mutex
 	observations := make([]service.GroupHealthSample, 0, len(monitors))
 	runHealthWorkers(ctx, monitors, operation_setting.GetMonitorSetting().ChannelTestConcurrency,
 		func(ctx context.Context, monitor model.GroupHealthMonitor) channelTestSummary {
 			now := common.GetTimestamp()
-			traffic, err := service.RecentGroupTraffic(ctx, map[string]string{monitor.Group: monitor.Model}, now)
+			// Collect across a change of cadence without writing the entire
+			// retention window on every short cycle. Overlap the last cycle
+			// for delayed Redis updates and de-duplicate when reporting.
+			since := min(lastStart, now-int64(schedule.Interval/time.Second))
+			traffic, err := service.GroupTrafficSince(ctx, map[string]string{monitor.Group: monitor.Model}, now, since)
 			if err != nil {
 				common.SysError(common.LogText("could not read recent group traffic: %v", err))
 				return channelTestSummary{}
 			}
 			busy := false
 			for _, sample := range traffic {
-				busy = busy || sample.RecentlyUsed(now)
+				busy = busy || sample.RecentlyUsed(now, schedule.Interval)
 				if sample.Total > 0 {
 					sample.UsedAt = 0
 					mu.Lock()
@@ -111,7 +122,7 @@ func checkGroupHealth(ctx context.Context, monitors []model.GroupHealthMonitor, 
 			if busy || ctx.Err() != nil || isChannelHealthImageModel(monitor.Model) {
 				return channelTestSummary{}
 			}
-			item, ok := probeGroup(ctx, monitor, probe)
+			item, ok := probeGroup(ctx, monitor, schedule, probe)
 			if !ok {
 				return channelTestSummary{}
 			}
@@ -123,21 +134,29 @@ func checkGroupHealth(ctx context.Context, monitors []model.GroupHealthMonitor, 
 	return observations
 }
 
-// Use the same priority, weight and exclusion rules as a real group request.
-// Retries share one deadline and produce just one observation.
-func probeGroup(ctx context.Context, monitor model.GroupHealthMonitor, probe groupProbe) (service.GroupHealthSample, bool) {
-	requestCtx, cancel := context.WithTimeout(ctx, time.Minute)
-	defer cancel()
+// Exhaust the group's eligible channels before trying any of them again.
+// Each attempt has its own timeout, but only the final outcome is recorded.
+func probeGroup(ctx context.Context, monitor model.GroupHealthMonitor, schedule model.GroupHealthSchedule, probe groupProbe) (service.GroupHealthSample, bool) {
 	retry := &service.RetryParam{Ctx: &gin.Context{}, TokenGroup: monitor.Group, ModelName: monitor.Model, ExcludedChannelIDs: []int{}}
 	start := time.Now()
 	item := service.GroupHealthSample{Group: monitor.Group, Model: monitor.Model}
 	attempted := false
-	limit := min(max(common.RelayMaxUpstreamCalls, 1), maxRelayCandidates)
-	for range limit {
-		if requestCtx.Err() != nil {
-			break
+	for attempt := range schedule.RetryCount + 1 {
+		if attempt > 0 && schedule.RetryInterval > 0 {
+			select {
+			case <-ctx.Done():
+				return item, false
+			case <-time.After(schedule.RetryInterval):
+			}
+		}
+		if ctx.Err() != nil {
+			return item, false
 		}
 		channel, group, err := service.CacheGetRandomSatisfiedChannel(retry)
+		if err == nil && channel == nil && len(retry.ExcludedChannelIDs) > 0 {
+			retry.ExcludedChannelIDs = retry.ExcludedChannelIDs[:0]
+			channel, group, err = service.CacheGetRandomSatisfiedChannel(retry)
+		}
 		if err != nil {
 			common.SysError(common.LogText("group health routing failed: %v", err))
 			return item, false
@@ -154,24 +173,32 @@ func probeGroup(ctx context.Context, monitor model.GroupHealthMonitor, probe gro
 		if !supported || channel.Type == constant.ChannelTypeSora {
 			break
 		}
+		requestCtx, cancel := context.WithTimeout(ctx, time.Minute)
 		result := probe(requestCtx, channel, channelTestOptions{
 			group: group, model: monitor.Model, endpoint: endpoint,
 			stream: shouldUseStreamForAutomaticChannelTest(channel), healthCheck: true,
 		})
-		if result.context == nil && result.localErr != nil {
+		timedOut := requestCtx.Err() == context.DeadlineExceeded
+		cancel()
+		if ctx.Err() != nil {
+			return item, false
+		}
+		if !timedOut && result.context == nil && result.localErr != nil {
 			break
 		}
 		attempted = true
-		if requestCtx.Err() == nil && result.localErr == nil && result.newAPIError == nil {
+		if !timedOut && result.localErr == nil && result.newAPIError == nil {
 			item.OK = true
 			break
 		}
-		if result.newAPIError == nil {
-			break
-		}
-		decision, _ := classifyHTTPRelayFailure(result.newAPIError)
-		if decision.Action != "retry" {
-			break
+		if !timedOut {
+			if result.newAPIError == nil {
+				break
+			}
+			decision, _ := classifyHTTPRelayFailure(result.newAPIError)
+			if decision.Action != "retry" {
+				break
+			}
 		}
 		retry.ExcludedChannelIDs = append(retry.ExcludedChannelIDs, channel.Id)
 	}
@@ -205,12 +232,14 @@ type publicMonitor struct {
 }
 
 type groupHealthReport struct {
-	AsOf   int64            `json:"as_of"`
-	Groups []*publicMonitor `json:"groups"`
+	AsOf            int64            `json:"as_of"`
+	IntervalMinutes int              `json:"interval_minutes"`
+	Groups          []*publicMonitor `json:"groups"`
 }
 
 func buildGroupHealthReport(ctx context.Context, now int64, policy *model.RequestPolicySnapshot) (*groupHealthReport, error) {
-	report := &groupHealthReport{AsOf: now, Groups: make([]*publicMonitor, 0, len(policy.GroupMonitors))}
+	interval := policy.GroupHealthSchedule.Interval
+	report := &groupHealthReport{AsOf: now, IntervalMinutes: int(interval / time.Minute), Groups: make([]*publicMonitor, 0, len(policy.GroupMonitors))}
 	byGroup := make(map[string]*publicMonitor, len(policy.GroupMonitors))
 	for _, monitor := range policy.GroupMonitors {
 		row := &publicMonitor{Name: monitor.Name, Model: monitor.Model, Status: "pending"}
@@ -221,7 +250,8 @@ func buildGroupHealthReport(ctx context.Context, now int64, policy *model.Reques
 		return report, nil
 	}
 	start := now - int64(channelHealthWindow/time.Second)
-	results, err := model.ChannelHealthResults(ctx, start, int(channelHealthWindow/channelHealthInterval)+1)
+	// The previous 24 hours may include checks at a shorter interval.
+	results, err := model.ChannelHealthResults(ctx, start, int(channelHealthWindow/model.MinGroupHealthInterval)+1)
 	if err != nil {
 		return nil, err
 	}
@@ -249,12 +279,12 @@ func buildGroupHealthReport(ctx context.Context, now int64, policy *model.Reques
 				}
 				continue
 			}
-			row.addObservation(item, now)
+			row.addObservation(item, now, interval)
 		}
 	}
 	for _, sample := range traffic {
 		if sample.Total > 0 && sample.At > start && sample.At <= now {
-			byGroup[sample.Group].addObservation(sample, now)
+			byGroup[sample.Group].addObservation(sample, now, interval)
 		}
 	}
 	for _, row := range report.Groups {
@@ -270,7 +300,7 @@ func buildGroupHealthReport(ctx context.Context, now int64, policy *model.Reques
 	return report, nil
 }
 
-func (row *publicMonitor) addObservation(item service.GroupHealthSample, now int64) {
+func (row *publicMonitor) addObservation(item service.GroupHealthSample, now int64, interval time.Duration) {
 	// Buckets are right-closed, from oldest to newest. Missing checks
 	// count as neither downtime nor uptime.
 	start := now - int64(channelHealthWindow/time.Second)
@@ -290,7 +320,7 @@ func (row *publicMonitor) addObservation(item service.GroupHealthSample, now int
 	}
 	row.CheckedAt, row.LatencyMS, row.Source = item.At, item.LatencyMS, source
 	switch {
-	case now-item.At > int64(3*channelHealthInterval/time.Second):
+	case now-item.At > int64(3*interval/time.Second):
 		row.Status = "stale"
 	case item.OK:
 		row.Status = "up"
@@ -312,7 +342,8 @@ func currentChannelHealth(ctx context.Context) (*groupHealthReport, error) {
 	now := common.GetTimestamp()
 	policy := model.CurrentRequestPolicy()
 	settings := policy.Options[model.GroupHealthOption]
-	if snapshot := healthCache.report; snapshot != nil && settings == healthCache.settings && now-snapshot.AsOf < 15 {
+	if snapshot := healthCache.report; snapshot != nil && settings == healthCache.settings &&
+		snapshot.IntervalMinutes == int(policy.GroupHealthSchedule.Interval/time.Minute) && now-snapshot.AsOf < 15 {
 		return snapshot, nil
 	}
 	report, err := buildGroupHealthReport(ctx, now, policy)

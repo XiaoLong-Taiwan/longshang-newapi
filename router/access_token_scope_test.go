@@ -205,7 +205,12 @@ func TestPublicGroupHealthRoutes(t *testing.T) {
 		require.True(t, body.Success)
 		assert.Contains(t, body.Data, field)
 		assert.Contains(t, body.Data, "as_of")
-		assert.Len(t, body.Data, 2)
+		if path == "/api/group-health" {
+			assert.EqualValues(t, 5, body.Data["interval_minutes"])
+			assert.Len(t, body.Data, 3)
+		} else {
+			assert.Len(t, body.Data, 2)
+		}
 	}
 	const path = "/api/option/group_health_targets"
 	rule, ok := middleware.AccessTokenRouteRule("GET " + path)

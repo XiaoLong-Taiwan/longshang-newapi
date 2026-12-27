@@ -31,11 +31,17 @@ type GroupHealthSample struct {
 	Passed int `json:"passed,omitempty"`
 }
 
+// Keep the existing slot boundaries across schedule changes so that matching
+// cumulative snapshots still deduplicate. Retain a full maximum interval plus
+// three slots for the current partial window, delayed runs and retries.
+const (
+	trafficWindow        = 5 * time.Minute
+	trafficWindowSeconds = int64(trafficWindow / time.Second)
+	trafficWindowCount   = int64(model.MaxGroupHealthInterval/trafficWindow) + 3
+)
+
 // A window belongs to the public monitor, not to the model requested by a
 // customer. No user identifiers, request bodies or upstream messages are kept.
-const GroupHealthInterval = 5 * time.Minute
-const trafficWindowSeconds = int64(GroupHealthInterval / time.Second)
-
 type GroupTrafficWindow struct {
 	group string
 	model string
@@ -50,13 +56,11 @@ func (s GroupHealthSample) Window() GroupTrafficWindow {
 	return GroupTrafficWindow{s.Group, s.Model, s.At / trafficWindowSeconds}
 }
 
-func (s GroupHealthSample) RecentlyUsed(now int64) bool {
-	return s.UsedAt > now-trafficWindowSeconds
+func (s GroupHealthSample) RecentlyUsed(now int64, interval time.Duration) bool {
+	return s.UsedAt > now-int64(interval/time.Second)
 }
 
-// Keep the current window and two preceding windows so a slow or late
-// scheduler can still collect the last complete sample. Reads never drain
-// counters, including on another master or after a failed write.
+// Reads never drain counters, including on another master or after a failed write.
 var localTraffic = struct {
 	sync.Mutex
 	windows     map[GroupTrafficWindow]GroupHealthSample
@@ -82,7 +86,7 @@ func (s trafficSnapshot) publish(ctx context.Context, target redis.Scripter) {
 	key := GroupTrafficWindow{s.sample.Group, s.sample.Model, s.sample.UsedAt / trafficWindowSeconds}
 	// EVAL also works in a pipeline on a cold Redis server, where Run
 	// cannot see NOSCRIPT until after the commands have been sent.
-	recordTrafficScript.Eval(ctx, target, []string{key.redisKey()}, trafficSource, s.sequence, payload, 3*trafficWindowSeconds)
+	recordTrafficScript.Eval(ctx, target, []string{key.redisKey()}, trafficSource, s.sequence, payload, trafficWindowCount*trafficWindowSeconds)
 }
 
 var recordTrafficScript = redis.NewScript(`
@@ -129,9 +133,9 @@ func (traffic *GroupTraffic) Begin(ctx context.Context, info *relaycommon.RelayI
 	started := time.Now()
 	traffic.groups[group] = &groupAttempt{model: modelName, started: started, stop: stop, outcome: perfmetrics.OutcomeIgnored}
 	recordGroupTraffic(group, modelName, started.Unix(), 0, perfmetrics.OutcomeIgnored)
-	// Long streams stay busy even after the initial five-minute window.
+	// Stay busy even when the operator shortens the interval mid-stream.
 	go func() {
-		ticker := time.NewTicker(GroupHealthInterval / 2)
+		ticker := time.NewTicker(model.MinGroupHealthInterval / 2)
 		defer ticker.Stop()
 		for {
 			select {
@@ -195,7 +199,7 @@ func recordGroupTraffic(group, modelName string, at, latencyMS int64, outcome pe
 	localTraffic.Lock()
 	if key.slot > localTraffic.lastCleanup {
 		for window := range localTraffic.windows {
-			if window.slot < key.slot-2 {
+			if window.slot <= key.slot-trafficWindowCount {
 				delete(localTraffic.windows, window)
 			}
 		}
@@ -278,14 +282,21 @@ func publishPendingTraffic(client *redis.Client) {
 	}
 }
 
-// A public refresh batches all the reads. The worker also checks the target
-// immediately before its turn, rather than using a snapshot from queue time.
+// A public refresh includes all retained traffic, even if the schedule was
+// just shortened and the worker has not yet gathered the previous interval.
 func RecentGroupTraffic(ctx context.Context, monitors map[string]string, now int64) (map[GroupTrafficWindow]GroupHealthSample, error) {
+	return GroupTrafficSince(ctx, monitors, now, 0)
+}
+
+// GroupTrafficSince reads complete slots, overlapping one preceding slot
+// for late cumulative updates. Redis reads are batched in a single pipeline.
+func GroupTrafficSince(ctx context.Context, monitors map[string]string, now, since int64) (map[GroupTrafficWindow]GroupHealthSample, error) {
 	entries := make(map[GroupTrafficWindow]GroupHealthSample)
 	slot := now / trafficWindowSeconds
+	count := min(trafficWindowCount, max(0, slot-since/trafficWindowSeconds)+2)
 	localTraffic.Lock()
 	for group, modelName := range monitors {
-		for offset := range int64(3) {
+		for offset := range count {
 			key := GroupTrafficWindow{group, modelName, slot - offset}
 			if sample, ok := localTraffic.windows[key]; ok {
 				entries[key] = sample
@@ -302,10 +313,10 @@ func RecentGroupTraffic(ctx context.Context, monitors map[string]string, now int
 	}
 	readCtx, cancel := context.WithTimeout(ctx, time.Second)
 	defer cancel()
-	commands := make(map[GroupTrafficWindow]*redis.StringStringMapCmd, len(monitors)*3)
+	commands := make(map[GroupTrafficWindow]*redis.StringStringMapCmd, len(monitors)*int(count))
 	_, err := common.RDB.Pipelined(readCtx, func(pipe redis.Pipeliner) error {
 		for group, modelName := range monitors {
-			for offset := range int64(3) {
+			for offset := range count {
 				key := GroupTrafficWindow{group, modelName, slot - offset}
 				commands[key] = pipe.HGetAll(readCtx, key.redisKey())
 			}

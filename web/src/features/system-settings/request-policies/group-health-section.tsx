@@ -40,10 +40,13 @@ import { SettingsPageFormActions } from '../components/settings-page-context'
 import { SettingsSection } from '../components/settings-section'
 import { useResetForm } from '../hooks/use-reset-form'
 import { getGroupHealthTargets } from './api'
-import type { GroupHealthMonitor } from './defaults'
+import { type GroupHealthSettings, groupHealthScheduleFields } from './defaults'
+import { GroupHealthSchedule } from './group-health-schedule'
 import { useSavePolicy } from './use-save-policy'
 
-export function GroupHealthSection(props: { monitors: GroupHealthMonitor[] }) {
+export function GroupHealthSection(props: {
+  defaultValues: GroupHealthSettings
+}) {
   const { t } = useTranslation()
   const targets = useQuery({
     queryKey: ['group-health-targets'],
@@ -51,11 +54,21 @@ export function GroupHealthSection(props: { monitors: GroupHealthMonitor[] }) {
     meta: { errorToast: false },
   })
   const save = useSavePolicy()
-  const defaults = { monitors: props.monitors }
+  const defaults = {
+    monitors: props.defaultValues.GroupHealthMonitors,
+    GroupHealthIntervalMinutes: String(
+      props.defaultValues.GroupHealthIntervalMinutes
+    ),
+    GroupHealthRetryCount: String(props.defaultValues.GroupHealthRetryCount),
+    GroupHealthRetryIntervalSeconds: String(
+      props.defaultValues.GroupHealthRetryIntervalSeconds
+    ),
+  }
   const form = useForm({ defaultValues: defaults })
   useResetForm(form, defaults)
   const rows = useFieldArray({ control: form.control, name: 'monitors' })
   const monitors = useWatch({ control: form.control, name: 'monitors' })
+  const { dirtyFields, isSubmitting: saving } = form.formState
 
   if (targets.isError && !targets.data) {
     return (
@@ -74,14 +87,18 @@ export function GroupHealthSection(props: { monitors: GroupHealthMonitor[] }) {
       ...item,
       name: item.name.trim(),
     }))
+    const options: Record<string, string> = {}
+    if (dirtyFields.monitors) options.GroupHealthMonitors = JSON.stringify(next)
+    for (const { name } of groupHealthScheduleFields) {
+      if (dirtyFields[name]) options[name] = String(Number(values[name]))
+    }
     try {
-      await save.mutateAsync({ GroupHealthMonitors: JSON.stringify(next) })
-      form.reset({ monitors: next })
+      await save.mutateAsync(options)
+      form.reset({ ...values, monitors: next })
     } catch {
       // useSavePolicy displays the error. Keep unsaved edits in the form.
     }
   })
-  const saving = form.formState.isSubmitting
 
   return (
     <SettingsSection title={t('Group status')}>
@@ -91,7 +108,7 @@ export function GroupHealthSection(props: { monitors: GroupHealthMonitor[] }) {
         )}
       </p>
       <Form {...form}>
-        <SettingsForm onSubmit={submit}>
+        <SettingsForm noValidate onSubmit={submit}>
           <SettingsPageFormActions
             onSave={submit}
             onReset={() => form.reset()}
@@ -99,6 +116,7 @@ export function GroupHealthSection(props: { monitors: GroupHealthMonitor[] }) {
             isResetDisabled={!form.formState.isDirty}
             isSaveDisabled={!form.formState.isDirty}
           />
+          <GroupHealthSchedule />
           {rows.fields.map((row, index) => {
             const group = monitors[index]?.group
             const models = Object.hasOwn(routes, group) ? routes[group] : []

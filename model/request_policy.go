@@ -21,15 +21,16 @@ import (
 // settings API. It is rebuilt from the option map on every option write, so
 // the runtime globals updated by the same write never disagree with it.
 type RequestPolicySnapshot struct {
-	GroupMonitors     []GroupHealthMonitor
-	GroupHealthModels map[string]string
-	Affinity          operation_setting.ChannelAffinitySetting
-	RetryTimes        int
-	RetryCodes        []operation_setting.StatusCodeRange
-	DisableCodes      []operation_setting.StatusCodeRange
-	DisableKeywords   []string
-	AutoDisable       bool
-	Options           map[string]string
+	GroupMonitors       []GroupHealthMonitor
+	GroupHealthModels   map[string]string
+	GroupHealthSchedule GroupHealthSchedule
+	Affinity            operation_setting.ChannelAffinitySetting
+	RetryTimes          int
+	RetryCodes          []operation_setting.StatusCodeRange
+	DisableCodes        []operation_setting.StatusCodeRange
+	DisableKeywords     []string
+	AutoDisable         bool
+	Options             map[string]string
 }
 
 var requestPolicySnapshot atomic.Pointer[RequestPolicySnapshot]
@@ -50,6 +51,9 @@ func requestPolicyDefaultOptions() map[string]string {
 			defaults[prefix+field] = value
 		}
 	}
+	defaults[groupHealthIntervalOption] = "5"
+	defaults[groupHealthRetryCountOption] = "1"
+	defaults[groupHealthRetryIntervalOption] = "0"
 	defaults["RetryTimes"] = strconv.Itoa(common.RetryTimes)
 	defaults["AutomaticRetryStatusCodes"] = operation_setting.AutomaticRetryStatusCodesToString()
 	defaults["AutomaticDisableStatusCodes"] = operation_setting.AutomaticDisableStatusCodesToString()
@@ -70,7 +74,9 @@ func IsRequestPolicyOption(key string) bool {
 		return true
 	}
 	switch key {
-	case GroupHealthOption, operation_setting.RelayFirstOutputPolicyKey, "AutomaticEnableChannelEnabled", "ChannelDisableThreshold", "monitor_setting.auto_test_channel_enabled", "monitor_setting.auto_test_channel_minutes", "monitor_setting.channel_test_concurrency", "monitor_setting.channel_test_mode", "RetryTimes", "AutomaticRetryStatusCodes", "AutomaticDisableChannelEnabled", "AutomaticDisableStatusCodes", "AutomaticDisableKeywords":
+	case GroupHealthOption, groupHealthIntervalOption, groupHealthRetryCountOption, groupHealthRetryIntervalOption:
+		return true
+	case operation_setting.RelayFirstOutputPolicyKey, "AutomaticEnableChannelEnabled", "ChannelDisableThreshold", "monitor_setting.auto_test_channel_enabled", "monitor_setting.auto_test_channel_minutes", "monitor_setting.channel_test_concurrency", "monitor_setting.channel_test_mode", "RetryTimes", "AutomaticRetryStatusCodes", "AutomaticDisableChannelEnabled", "AutomaticDisableStatusCodes", "AutomaticDisableKeywords":
 		return true
 	}
 	return false
@@ -98,7 +104,11 @@ func BuildRequestPolicy(options map[string]string) (*RequestPolicySnapshot, erro
 		}
 	}
 	maps.Copy(raw, options)
-	snapshot := &RequestPolicySnapshot{Options: raw}
+	schedule, err := parseGroupHealthSchedule(raw)
+	if err != nil {
+		return nil, err
+	}
+	snapshot := &RequestPolicySnapshot{Options: raw, GroupHealthSchedule: schedule}
 	if value, ok := raw[GroupHealthOption]; ok {
 		if err := common.UnmarshalJsonStr(value, &snapshot.GroupMonitors); err != nil || snapshot.GroupMonitors == nil {
 			return nil, common.NewMessage("Invalid group monitoring settings")

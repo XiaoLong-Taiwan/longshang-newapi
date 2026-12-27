@@ -38,14 +38,28 @@ export type HealthSettings = {
     | 'passive_recovery'
 }
 export type GroupHealthMonitor = { group: string; name: string; model: string }
-export type RequestPolicySettings = {
+export const groupHealthScheduleFields = [
+  { name: 'GroupHealthIntervalMinutes', min: 1, max: 60 },
+  { name: 'GroupHealthRetryCount', min: 0, max: 5 },
+  { name: 'GroupHealthRetryIntervalSeconds', min: 0, max: 60 },
+] as const
+
+export type GroupHealthSettings = {
   GroupHealthMonitors: GroupHealthMonitor[]
-} & RetrySettings &
+  GroupHealthIntervalMinutes: number
+  GroupHealthRetryCount: number
+  GroupHealthRetryIntervalSeconds: number
+}
+export type RequestPolicySettings = GroupHealthSettings &
+  RetrySettings &
   HealthSettings &
   Pick<ChannelAffinitySettings, keyof ChannelAffinitySettings>
 
 export const defaultRequestPolicySettings: RequestPolicySettings = {
   GroupHealthMonitors: [],
+  GroupHealthIntervalMinutes: 5,
+  GroupHealthRetryCount: 1,
+  GroupHealthRetryIntervalSeconds: 0,
   RetryTimes: 0,
   AutomaticRetryStatusCodes: '100-199,300-399,401-407,409-499,500-599',
   RelayFirstOutputPolicy: '',

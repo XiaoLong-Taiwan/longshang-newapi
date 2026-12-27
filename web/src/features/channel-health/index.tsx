@@ -50,7 +50,11 @@ import { useAuthStore } from '@/stores/auth-store'
 
 import { type GroupMonitor, MonitorRow } from './monitor'
 
-type Report = { as_of: number; groups: GroupMonitor[] }
+type Report = {
+  as_of: number
+  interval_minutes?: number
+  groups: GroupMonitor[]
+}
 
 async function getGroupHealth() {
   const result = await api.get<{
@@ -241,7 +245,13 @@ function GroupHealthReport() {
             <div className='text-muted-foreground flex flex-wrap items-baseline justify-between gap-x-6 gap-y-2'>
               <p className='min-w-0 flex-[1_1_32rem] text-sm leading-relaxed wrap-anywhere'>
                 {t(
-                  'Each request counts once per group, including retries. Every 5 minutes, groups with no traffic in the previous 5 minutes route a check to an available channel. Image models use real traffic only. Periods without data are excluded.'
+                  'Every {{minutes}} min, groups with no traffic during that interval send a check through an available channel. Each request counts once per group, including retries. Image models use real traffic only. Periods without data are excluded.',
+                  {
+                    minutes: formatNumber(
+                      report?.interval_minutes ?? 5,
+                      locale
+                    ),
+                  }
                 )}
               </p>
               {report && (

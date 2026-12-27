@@ -586,13 +586,19 @@ func TestChannelHealthDatabaseMatrix(t *testing.T) {
 			assert.Equal(t, map[string][]string{"standard": {"test"}, "premium": {"fast"}}, targets)
 
 			now := common.GetTimestamp()
+			last, err := GroupHealthLastStart(ctx)
+			require.NoError(t, err)
+			assert.Zero(t, last)
 			require.NoError(t, db.Create(&[]SystemTask{
 				{TaskID: "old", Type: SystemTaskTypeChannelHealth, Status: SystemTaskStatusSucceeded, Result: "old", UpdatedAt: now - 90000},
 				{TaskID: "first", Type: SystemTaskTypeChannelHealth, Status: SystemTaskStatusSucceeded, Result: "first"},
-				{TaskID: "second", Type: SystemTaskTypeChannelHealth, Status: SystemTaskStatusSucceeded, Result: "second"},
+				{TaskID: "second", Type: SystemTaskTypeChannelHealth, Status: SystemTaskStatusSucceeded, Result: "second", CreatedAt: now - 25},
 				{TaskID: "failed", Type: SystemTaskTypeChannelHealth, Status: SystemTaskStatusFailed, Result: "failed"},
 				{TaskID: "other", Type: SystemTaskTypeChannelTest, Status: SystemTaskStatusSucceeded, Result: "unrelated"},
 			}).Error)
+			last, err = GroupHealthLastStart(ctx)
+			require.NoError(t, err)
+			assert.Equal(t, now-25, last)
 			results, err := ChannelHealthResults(ctx, now-86400, 289)
 			require.NoError(t, err)
 			assert.Equal(t, []string{"second", "first"}, results)

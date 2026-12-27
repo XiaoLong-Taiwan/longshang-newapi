@@ -7,6 +7,7 @@ import (
 	"os"
 	"strconv"
 	"testing"
+	"time"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/setting/operation_setting"
@@ -18,6 +19,31 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/schema"
 )
+
+func TestGroupHealthScheduleValidation(t *testing.T) {
+	policy, err := BuildRequestPolicy(nil)
+	require.NoError(t, err)
+	assert.Equal(t, GroupHealthSchedule{Interval: 5 * time.Minute, RetryCount: 1}, policy.GroupHealthSchedule)
+	for _, tc := range []struct {
+		key                 string
+		low, high, tooLarge string
+	}{
+		{"GroupHealthIntervalMinutes", "1", "60", "61"},
+		{"GroupHealthRetryCount", "0", "5", "6"},
+		{"GroupHealthRetryIntervalSeconds", "0", "60", "61"},
+	} {
+		for _, value := range []string{tc.low, tc.high} {
+			_, err := BuildRequestPolicy(map[string]string{tc.key: value})
+			require.NoError(t, err)
+		}
+		for _, value := range []string{"", "-1", "1.5", "invalid", tc.tooLarge, "18446744073709551616"} {
+			_, err := BuildRequestPolicy(map[string]string{tc.key: value})
+			assert.Error(t, err, "%s=%q", tc.key, value)
+		}
+	}
+	_, err = BuildRequestPolicy(map[string]string{"GroupHealthIntervalMinutes": "0"})
+	assert.Error(t, err)
+}
 
 func TestRequestPolicyDatabaseMatrix(t *testing.T) {
 	for _, dialect := range []string{"sqlite", "mysql", "postgres"} {
@@ -76,12 +102,22 @@ func TestRequestPolicyDatabaseMatrix(t *testing.T) {
 			t.Logf("database version: %s", version)
 			require.NoError(t, db.Create(&Ability{Group: "standard", Model: "test", ChannelId: 1, Enabled: true}).Error)
 			const valid = `[{"group":"standard","name":"Public","model":"test"}]`
-			require.NoError(t, UpdateRequestPolicyOptions(map[string]string{GroupHealthOption: valid}))
+			require.NoError(t, UpdateRequestPolicyOptions(map[string]string{
+				GroupHealthOption: valid, "GroupHealthIntervalMinutes": "30",
+				"GroupHealthRetryCount": "0", "GroupHealthRetryIntervalSeconds": "12",
+			}))
 			var notifications int64
 			require.NoError(t, db.Model(&SystemTask{}).Where("type = ?", SyncTaskType(SyncTopicOptions)).Count(&notifications).Error)
 			assert.EqualValues(t, 1, notifications)
 			require.NoError(t, LoadOptionsFromDatabase())
 			assert.Equal(t, "test", CurrentRequestPolicy().GroupHealthModels["standard"])
+			schedule := GroupHealthSchedule{Interval: 30 * time.Minute, RetryInterval: 12 * time.Second}
+			assert.Equal(t, schedule, CurrentRequestPolicy().GroupHealthSchedule)
+			assert.Error(t, UpdateOption("GroupHealthRetryCount", "-1"))
+			assert.Error(t, UpdateOptionsBulk(map[string]string{"GroupHealthRetryCount": "3", "GroupHealthIntervalMinutes": "0"}))
+			assert.Error(t, UpdateRequestPolicyOptions(map[string]string{"GroupHealthIntervalMinutes": "1", "GroupHealthRetryIntervalSeconds": "61"}))
+			require.NoError(t, LoadOptionsFromDatabase())
+			assert.Equal(t, schedule, CurrentRequestPolicy().GroupHealthSchedule)
 			for _, invalid := range []string{"null", `[{}]`, `[{"group":"auto","name":"Public","model":"test"}]`,
 				`[{"group":"standard","name":" ","model":"test"}]`, `[{"group":"standard","name":"Public","model":"unavailable"}]`,
 				`[{"group":"standard","name":"Public","model":"test"},{"group":" standard ","name":"Other","model":"test"}]`} {

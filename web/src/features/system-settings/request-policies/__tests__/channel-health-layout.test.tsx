@@ -19,6 +19,7 @@ For commercial licensing, please contact support@quantumnous.com
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import {
   cleanup,
+  fireEvent,
   render,
   screen,
   within,
@@ -109,6 +110,69 @@ describe('channel health layout', () => {
       expect(formItemOf(control)?.parentElement).toBe(grid)
     }
   })
+})
+
+it('validates the idle check schedule, saves zero retries and resets to the saved values', async () => {
+  const user = userEvent.setup()
+  vi.spyOn(api, 'get').mockResolvedValue({ data: { success: true, data: {} } })
+  const patch = vi
+    .spyOn(api, 'patch')
+    .mockResolvedValue({ data: { success: true, data: { options: {} } } })
+  const actions = document.createElement('div')
+  document.body.appendChild(actions)
+  try {
+    render(
+      <QueryClientProvider client={client}>
+        <SettingsPageProvider actionsContainer={actions}>
+          {getPolicySectionContent('group-health', {
+            ...defaultRequestPolicySettings,
+            GroupHealthIntervalMinutes: 12,
+            GroupHealthRetryCount: 2,
+            GroupHealthRetryIntervalSeconds: 3,
+          })}
+        </SettingsPageProvider>
+      </QueryClientProvider>
+    )
+    const interval = await screen.findByRole('spinbutton', {
+      name: 'Monitoring interval (minutes)',
+    })
+    const count = screen.getByRole('spinbutton', { name: 'Retries on failure' })
+    const delay = screen.getByRole('spinbutton', {
+      name: 'Retry interval (seconds)',
+    })
+    expect(interval).toHaveValue(12)
+    expect(count).toHaveValue(2)
+    expect(delay).toHaveValue(3)
+    const save = screen.getByRole('button', { name: 'Save Changes' })
+    fireEvent.change(interval, { target: { value: '0' } })
+    fireEvent.change(count, { target: { value: '1.5' } })
+    fireEvent.change(delay, { target: { value: '61' } })
+    await user.click(save)
+    for (const field of [interval, count, delay]) {
+      expect(field).toHaveAttribute('aria-invalid', 'true')
+    }
+    expect(patch).not.toHaveBeenCalled()
+    fireEvent.change(interval, { target: { value: '1' } })
+    fireEvent.change(count, { target: { value: '0' } })
+    fireEvent.change(delay, { target: { value: '0' } })
+    await user.click(save)
+    await waitFor(() =>
+      expect(patch).toHaveBeenCalledWith('/api/option/request_policy', {
+        options: {
+          GroupHealthIntervalMinutes: '1',
+          GroupHealthRetryCount: '0',
+          GroupHealthRetryIntervalSeconds: '0',
+        },
+      })
+    )
+    await waitFor(() => expect(save).toBeDisabled())
+    fireEvent.change(interval, { target: { value: '30' } })
+    await user.click(screen.getByRole('button', { name: 'Reset' }))
+    expect(interval).toHaveValue(1)
+    expect(save).toBeDisabled()
+  } finally {
+    actions.remove()
+  }
 })
 
 it('publishes one alias and idle model per group and clears the model when switching groups', async () => {

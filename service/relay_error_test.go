@@ -389,14 +389,14 @@ func TestGroupHealthTrafficWithoutRedis(t *testing.T) {
 		traffic.Finish()
 		// Long generations are activity, even across multiple check intervals.
 		traffic.Begin(ctx, info)
-		time.Sleep(2*GroupHealthInterval + time.Second)
+		time.Sleep(6*time.Minute + time.Second)
 		synctest.Wait()
 		now := time.Now().Unix()
 		windows, err = RecentGroupTraffic(ctx, monitors, now)
 		require.NoError(t, err)
 		var active bool
 		for _, sample := range windows {
-			active = active || sample.RecentlyUsed(now)
+			active = active || sample.RecentlyUsed(now, time.Minute)
 			assert.Zero(t, sample.Total)
 		}
 		assert.True(t, active)
@@ -427,8 +427,10 @@ func TestGroupHealthTrafficWithoutRedis(t *testing.T) {
 			passed += sample.Passed
 			if sample.Total > 0 {
 				assert.False(t, sample.OK)
-				assert.True(t, sample.RecentlyUsed(now+299))
-				assert.False(t, sample.RecentlyUsed(now+300))
+				assert.True(t, sample.RecentlyUsed(now+59, time.Minute))
+				assert.False(t, sample.RecentlyUsed(now+60, time.Minute))
+				assert.True(t, sample.RecentlyUsed(now+299, 5*time.Minute))
+				assert.False(t, sample.RecentlyUsed(now+300, 5*time.Minute))
 			}
 		}
 		assert.Equal(t, 3, total)
@@ -436,7 +438,17 @@ func TestGroupHealthTrafficWithoutRedis(t *testing.T) {
 		windows, err = RecentGroupTraffic(ctx, map[string]string{"pool": "new-model"}, now)
 		require.NoError(t, err)
 		assert.Empty(t, windows)
-		windows, err = RecentGroupTraffic(ctx, monitors, now+900)
+		windows, err = RecentGroupTraffic(ctx, monitors, now+3599)
+		require.NoError(t, err)
+		total = 0
+		for _, sample := range windows {
+			total += sample.Total
+			if sample.Total > 0 {
+				assert.True(t, sample.RecentlyUsed(now+3599, time.Hour))
+			}
+		}
+		assert.Equal(t, 3, total)
+		windows, err = RecentGroupTraffic(ctx, monitors, now+7200)
 		require.NoError(t, err)
 		assert.Empty(t, windows)
 	})

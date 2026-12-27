@@ -39,7 +39,7 @@ const POLICY_SECTIONS = [
     id: 'group-health',
     titleKey: 'Group status',
     build: (settings: RequestPolicySettings) => (
-      <GroupHealthSection monitors={settings.GroupHealthMonitors} />
+      <GroupHealthSection defaultValues={settings} />
     ),
   },
 ] as const

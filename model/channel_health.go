@@ -3,7 +3,9 @@ package model
 import (
 	"context"
 	"slices"
+	"strconv"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/QuantumNous/new-api/common"
@@ -11,7 +13,35 @@ import (
 	"gorm.io/gorm/clause"
 )
 
-const GroupHealthOption = "GroupHealthMonitors"
+const (
+	GroupHealthOption              = "GroupHealthMonitors"
+	groupHealthIntervalOption      = "GroupHealthIntervalMinutes"
+	groupHealthRetryCountOption    = "GroupHealthRetryCount"
+	groupHealthRetryIntervalOption = "GroupHealthRetryIntervalSeconds"
+	MinGroupHealthInterval         = time.Minute
+	MaxGroupHealthInterval         = time.Hour
+)
+
+// GroupHealthSchedule controls only idle checks, independently of relay retries.
+type GroupHealthSchedule struct {
+	Interval      time.Duration
+	RetryCount    int
+	RetryInterval time.Duration
+}
+
+func parseGroupHealthSchedule(options map[string]string) (GroupHealthSchedule, error) {
+	minutes, intervalErr := strconv.ParseUint(options[groupHealthIntervalOption], 10, 8)
+	retries, countErr := strconv.ParseUint(options[groupHealthRetryCountOption], 10, 8)
+	seconds, delayErr := strconv.ParseUint(options[groupHealthRetryIntervalOption], 10, 8)
+	interval := time.Duration(minutes) * time.Minute
+	if intervalErr != nil || countErr != nil || delayErr != nil ||
+		interval < MinGroupHealthInterval || interval > MaxGroupHealthInterval || retries > 5 || seconds > 60 {
+		return GroupHealthSchedule{}, common.NewMessage("Invalid group monitoring settings")
+	}
+	return GroupHealthSchedule{
+		Interval: interval, RetryCount: int(retries), RetryInterval: time.Duration(seconds) * time.Second,
+	}, nil
+}
 
 // Only Name and Model can be published. Group is the exact routing key.
 type GroupHealthMonitor struct {
@@ -108,6 +138,16 @@ func MigrateGroupHealthMonitors() error {
 		BumpSyncTopic(SyncTopicOptions)
 	}
 	return result.Error
+}
+
+// GroupHealthLastStart is a conservative watermark. A previous worker could
+// have read any group as early as its start, before the task was finished.
+func GroupHealthLastStart(ctx context.Context) (int64, error) {
+	var task SystemTask
+	err := DB.WithContext(ctx).Select("created_at").
+		Where("type = ? AND status = ?", SystemTaskTypeChannelHealth, SystemTaskStatusSucceeded).
+		Order("id DESC").Limit(1).Find(&task).Error
+	return task.CreatedAt, err
 }
 
 // Each completed monitoring cycle has one result. The normal task retention
