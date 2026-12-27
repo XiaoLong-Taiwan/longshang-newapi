@@ -179,9 +179,21 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
                       {label}
                     </span>
                   )}
-                  <span className='flex flex-wrap items-baseline justify-center gap-x-1 font-mono text-sm font-semibold tabular-nums'>
+                  <span
+                    className={cn(
+                      'flex flex-wrap items-baseline justify-center gap-x-1 font-mono text-sm font-semibold tabular-nums',
+                      props.compact && 'mt-auto max-w-full'
+                    )}
+                  >
                     <span>{entry.formattedRange ?? entry.formatted}</span>
-                    <span className='text-muted-foreground text-xs font-normal whitespace-nowrap'>
+                    <span
+                      className={cn(
+                        'text-muted-foreground text-xs font-normal',
+                        props.compact
+                          ? 'max-w-full whitespace-normal'
+                          : 'whitespace-nowrap'
+                      )}
+                    >
                       {' '}
                       / {unitLabel}
                     </span>
@@ -380,9 +392,10 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
           role='group'
           aria-label={t('Pricing')}
           className={cn(
-            'bg-muted/40 mt-auto flex min-w-0 flex-col gap-3 rounded-md p-3',
-            props.compact &&
-              'my-auto gap-1.5 px-2 py-2 [overflow-wrap:anywhere] @4xl/model-list:col-start-2'
+            'bg-muted/40 flex min-w-0 flex-col rounded-md',
+            props.compact
+              ? 'my-auto gap-1.5 px-2 pt-2 pb-3 wrap-anywhere @4xl/model-list:col-start-2'
+              : 'mt-auto gap-3 p-3'
           )}
         >
           <ModelBillingModeBadge model={props.model} appearance='caption' />

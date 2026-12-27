@@ -127,6 +127,33 @@ describe('pricing catalog', () => {
 })
 
 describe('model cards', () => {
+  it('leaves more space below compact prices and lets narrow price columns wrap', () => {
+    render(
+      <ModelCard
+        compact
+        model={pricingModel({
+          billing_mode: 'tiered_expr',
+          billing_expr: 'tier("base", p * 10 + c * 50 + cr * 1)',
+        })}
+        onClick={vi.fn()}
+        tokenUnit='M'
+      />
+    )
+
+    const pricing = screen.getByRole('group', { name: 'Pricing' })
+    expect(pricing).toHaveClass('pt-2', 'pb-3', 'wrap-anywhere')
+    const amounts = within(pricing).getAllByText('/ 1M')
+    expect(amounts).toHaveLength(3)
+    for (const amount of amounts) {
+      expect(amount).toHaveClass('max-w-full', 'whitespace-normal')
+      expect(amount.parentElement).toHaveClass(
+        'mt-auto',
+        'flex-wrap',
+        'max-w-full'
+      )
+    }
+  })
+
   it('gives metadata, metrics and the details action separate rows with bottom padding', () => {
     render(
       <ModelCard
