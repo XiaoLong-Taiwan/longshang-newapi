@@ -319,11 +319,19 @@ func geminiStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http
 	var inlineOutput geminiInlineOutput
 	var hasBillableUsageMetadata bool
 	var streamErr error
+	var upstreamErr *types.NewAPIError
+	managed := service.HTTPRelayBudgetFromRequest(c.Request) != nil
 	var accumulatedUsageMetadata *dto.GeminiUsageMetadata
 	var grounding geminiGroundingCounter
 	responseText := strings.Builder{}
 
 	helper.StreamScannerHandler(c, resp, info, func(data string, sr *helper.StreamResult) {
+		if managed {
+			if upstreamErr = service.HTTPRelayPayloadError("", data); upstreamErr != nil {
+				sr.Stop(upstreamErr)
+				return
+			}
+		}
 		var geminiResponse dto.GeminiChatResponse
 		if err := common.UnmarshalJsonStr(data, &geminiResponse); err != nil {
 			streamErr = fmt.Errorf("unmarshal Gemini stream response: %w", err)
@@ -374,6 +382,11 @@ func geminiStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http
 		}
 	})
 	info.StreamStatus.RequireTerminal()
+	// After delivery, settle the observed usage. The controller reports
+	// the failed stream once, without exposing the upstream error frame.
+	if upstreamErr != nil && !helper.StreamResponseStarted(c) {
+		return nil, upstreamErr
+	}
 	if streamErr == nil {
 		if readErr := helper.StreamReadErrorBeforeOutput(c, info); readErr != nil {
 			return nil, readErr
@@ -523,7 +536,7 @@ func GeminiChatStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *
 		return true
 	})
 
-	if err != nil {
+	if err != nil || info.StreamStatus.ResponseFailed() {
 		return usage, err
 	}
 
@@ -543,20 +556,28 @@ func GeminiChatStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *
 	return usage, nil
 }
 
-func GeminiChatHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http.Response) (*dto.Usage, *types.NewAPIError) {
+func readGeminiResponse(c *gin.Context, resp *http.Response) ([]byte, *types.NewAPIError) {
+	defer service.CloseResponseBodyGracefully(resp)
 	responseBody, err := io.ReadAll(resp.Body)
 	if err != nil {
 		return nil, types.NewOpenAIError(err, types.ErrorCodeBadResponseBody, http.StatusInternalServerError)
 	}
-	service.CloseResponseBodyGracefully(resp)
-	logger.LogDebug(c, "Gemini response body: %s", responseBody)
 	if service.HTTPRelayBudgetFromRequest(c.Request) != nil {
 		if apiErr := service.HTTPRelayPayloadError("", string(responseBody)); apiErr != nil {
 			return nil, apiErr
 		}
 	}
+	return responseBody, nil
+}
+
+func GeminiChatHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http.Response) (*dto.Usage, *types.NewAPIError) {
+	responseBody, apiErr := readGeminiResponse(c, resp)
+	if apiErr != nil {
+		return nil, apiErr
+	}
+	logger.LogDebug(c, "Gemini response body: %s", responseBody)
 	var geminiResponse dto.GeminiChatResponse
-	err = common.Unmarshal(responseBody, &geminiResponse)
+	err := common.Unmarshal(responseBody, &geminiResponse)
 	if err != nil {
 		return nil, types.NewOpenAIError(err, types.ErrorCodeBadResponseBody, http.StatusInternalServerError)
 	}
@@ -633,11 +654,9 @@ func GeminiChatHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http.R
 }
 
 func GeminiEmbeddingHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http.Response) (*dto.Usage, *types.NewAPIError) {
-	defer service.CloseResponseBodyGracefully(resp)
-
-	responseBody, readErr := io.ReadAll(resp.Body)
-	if readErr != nil {
-		return nil, types.NewOpenAIError(readErr, types.ErrorCodeBadResponseBody, http.StatusInternalServerError)
+	responseBody, apiErr := readGeminiResponse(c, resp)
+	if apiErr != nil {
+		return nil, apiErr
 	}
 
 	var geminiResponse dto.GeminiBatchEmbeddingResponse

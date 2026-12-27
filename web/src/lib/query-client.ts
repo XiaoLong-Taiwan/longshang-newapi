@@ -19,7 +19,10 @@ For commercial licensing, please contact support@quantumnous.com
 import { MutationCache, QueryCache, QueryClient } from '@tanstack/react-query'
 
 import { handleServerError } from './handle-server-error'
-import { getServerErrorStatus } from './server-error-message'
+import {
+  getServerErrorStatus,
+  isServerErrorCancelled,
+} from './server-error-message'
 
 interface ErrorNotificationMeta extends Record<string, unknown> {
   /** Disable automatic notifications when a caller presents the failure itself. */
@@ -33,6 +36,15 @@ declare module '@tanstack/react-query' {
   }
 }
 
+export function canRetryQuery(error: unknown): boolean {
+  // A real HTTP 499 still reaches the caller's error handler. Only local
+  // cancellations are silent, but neither should replay the request.
+  return (
+    !isServerErrorCancelled(error) &&
+    ![401, 403, 499].includes(getServerErrorStatus(error) ?? 0)
+  )
+}
+
 export function createAppQueryClient(
   onInternalServerError?: () => void
 ): QueryClient {
@@ -41,7 +53,7 @@ export function createAppQueryClient(
       queries: {
         retry: (failureCount, error) => {
           if (import.meta.env.DEV || failureCount > 3) return false
-          return ![401, 403].includes(getServerErrorStatus(error) ?? 0)
+          return canRetryQuery(error)
         },
         refetchOnWindowFocus: false,
         staleTime: 10 * 1000,

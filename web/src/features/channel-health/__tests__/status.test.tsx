@@ -57,7 +57,7 @@ let client: QueryClient
 afterEach(() => client.clear())
 
 function renderPage(channels: ChannelMonitor[], instance = i18next) {
-  client = new QueryClient()
+  client = new QueryClient({ defaultOptions: { queries: { retryDelay: 0 } } })
   client.setQueryData(['channel-health'], { as_of: asOf, channels })
   return render(
     <QueryClientProvider client={client}>
@@ -189,4 +189,28 @@ it('does not claim full uptime before publication and only fetches a snapshot on
   await user.click(screen.getByRole('button', { name: 'Refresh' }))
   expect(await screen.findByText(online.name)).toBeVisible()
   expect(get).toHaveBeenCalledWith('/api/channel-health')
+})
+
+it('keeps the last snapshot after HTTP 499 and lets the user refresh without an automatic replay', async () => {
+  const user = userEvent.setup()
+  const get = vi
+    .spyOn(api, 'get')
+    .mockRejectedValue({ response: { status: 499 } })
+  renderPage([online])
+  const refresh = screen.getByRole('button', { name: 'Refresh' })
+  await user.click(refresh)
+  expect(await screen.findByRole('alert')).toHaveTextContent(
+    'Refresh failed. Showing the last successful snapshot.'
+  )
+  expect(screen.getByText(online.name)).toBeVisible()
+  expect(get).toHaveBeenCalledTimes(1)
+
+  get.mockResolvedValueOnce({
+    data: { success: true, data: { as_of: asOf, channels: [] } },
+  })
+  await user.click(refresh)
+  expect(
+    await screen.findByText('No public channel monitors yet')
+  ).toBeVisible()
+  expect(get).toHaveBeenCalledTimes(2)
 })

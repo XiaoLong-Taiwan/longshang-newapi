@@ -39,6 +39,7 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { toIntlLocale } from '@/i18n/languages'
 import { api } from '@/lib/api'
 import { formatNumber } from '@/lib/format'
+import { canRetryQuery } from '@/lib/query-client'
 import { requireServerSuccess } from '@/lib/server-error-message'
 import { cn } from '@/lib/utils'
 
@@ -183,7 +184,7 @@ export function ChannelHealth() {
     queryFn: getChannelHealth,
     refetchInterval: 60_000,
     staleTime: 15_000,
-    retry: 1,
+    retry: (failureCount, error) => failureCount < 1 && canRetryQuery(error),
     meta: { errorToast: false },
   })
   const report = health.data

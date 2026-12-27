@@ -75,6 +75,7 @@ func relayHTTP(c *gin.Context, info *relaycommon.RelayInfo, budget *service.HTTP
 	var revisit *model.Channel
 	var revisitGroup string
 	var revisitAt time.Time
+	var revisitSource [32]byte
 	revisitDifferentKey := false
 	revisited := false
 	group := info.UsingGroup
@@ -85,7 +86,7 @@ func relayHTTP(c *gin.Context, info *relaycommon.RelayInfo, budget *service.HTTP
 		if baseContext.Err() != nil {
 			return types.NewError(baseContext.Err(), types.ErrorCodeDoRequestFailed)
 		}
-		sameSource := false
+		mayRepeatSource := false
 		if selection > 0 || channel == nil {
 			channel, setupErr = nil, nil
 			if !strict {
@@ -105,7 +106,7 @@ func relayHTTP(c *gin.Context, info *relaycommon.RelayInfo, budget *service.HTTP
 					break
 				}
 				channel, group, revisited = current, revisitGroup, true
-				sameSource = !revisitDifferentKey
+				mayRepeatSource = !revisitDifferentKey
 				if retry.TokenGroup == "auto" {
 					common.SetContextKey(c, constant.ContextKeyAutoGroup, group)
 				}
@@ -150,7 +151,9 @@ func relayHTTP(c *gin.Context, info *relaycommon.RelayInfo, budget *service.HTTP
 			continue
 		}
 		source := service.HTTPRelaySource(strings.TrimRight(channel.GetBaseURL(), "/"), mappedModel, key)
-		if _, seen := sources[source]; seen && !sameSource {
+		// A rotating key can point the revisited channel at a different
+		// source that has already failed on another channel.
+		if _, seen := sources[source]; seen && !(mayRepeatSource && source == revisitSource) {
 			service.RequestPolicy(c).AddEvent(service.PolicyEvent{ChannelID: channel.Id,
 				Decision: service.PolicyDecision{Action: "skip", Reason: "duplicate_upstream", Source: "routing"}})
 			continue
@@ -236,7 +239,7 @@ func relayHTTP(c *gin.Context, info *relaycommon.RelayInfo, budget *service.HTTP
 		}()
 		// Inspect the original upstream/stream outcome before retry handling
 		// replaces it with a public error or resets the channel metadata.
-		service.ObserveChannelTraffic(baseContext, info, attemptStarted, newAPIError)
+		lease.ObserveChannelTraffic(baseContext, info, attemptStarted, newAPIError)
 		if newAPIError == nil {
 			if err := helper.HTTPStreamFailure(c, info); err != nil {
 				// The adaptor settled a partially delivered stream using the
@@ -275,8 +278,8 @@ func relayHTTP(c *gin.Context, info *relaycommon.RelayInfo, budget *service.HTTP
 		keyFailure := decision.Reason == "upstream_credential_rejected"
 		if decision.Action == "retry" && !revisited && keyFailure && channel.ChannelInfo.IsMultiKey {
 			revisit, revisitGroup, revisitAt, revisitDifferentKey = channel, group, time.Time{}, true
-		} else if decision.Action == "retry" && transient && !service.IsHTTPRelayGatewayTimeout(lastErr) && !revisited && common.RetryTimes > 0 && !revisitDifferentKey {
-			revisit, revisitGroup, revisitAt = channel, group, retryAfter
+		} else if decision.Action == "retry" && transient && !skipHTTPRelayRevisit(lastErr) && !revisited && common.RetryTimes > 0 && !revisitDifferentKey {
+			revisit, revisitGroup, revisitAt, revisitSource = channel, group, retryAfter, source
 		}
 		lease.Finish("neutral", time.Time{})
 		service.RecordPolicyFailure(c, channel.Id, lastErr, decision)
@@ -309,6 +312,23 @@ func relayHTTP(c *gin.Context, info *relaycommon.RelayInfo, budget *service.HTTP
 		types.ErrorCodeChannelCandidatesExhausted, http.StatusServiceUnavailable, types.ErrOptionWithSkipRetry())
 }
 
+func httpRelayFailureStatus(err *types.NewAPIError) int {
+	if err.UpstreamStatusCode >= 300 {
+		return err.UpstreamStatusCode
+	}
+	if err.StatusCode >= 300 {
+		return err.StatusCode
+	}
+	// Some adaptors surface a structured failure carried by HTTP 200.
+	return http.StatusBadGateway
+}
+
+// An upstream 499 can fail over to another channel, but a later pass must
+// not replay this request on the same channel, even with a different key.
+func skipHTTPRelayRevisit(err *types.NewAPIError) bool {
+	return service.IsHTTPRelayGatewayTimeout(err) || httpRelayFailureStatus(err) == 499
+}
+
 // classifyHTTPRelayFailure uses protocol codes before HTTP status, and never
 // delegates user/policy errors to the provider retry status configuration.
 func classifyHTTPRelayFailure(err *types.NewAPIError) (service.PolicyDecision, bool) {
@@ -339,15 +359,12 @@ func classifyHTTPRelayFailure(err *types.NewAPIError) (service.PolicyDecision, b
 	if service.IsFirstStreamOutputTimeout(err) || err.GetErrorCode() == types.ErrorCodeFirstStreamOutputMissing {
 		return service.PolicyDecision{Action: "retry", Reason: "first_output_failed", Source: source}, true
 	}
-	status := err.UpstreamStatusCode
-	if status < 300 {
-		status = err.StatusCode
-	}
-	if status < 300 {
-		// Some adaptors surface a structured failure carried by HTTP 200.
-		status = http.StatusBadGateway
-	}
+	status := httpRelayFailureStatus(err)
 	switch status {
+	case 499:
+		if err.UpstreamStatusCode != 499 && source != "upstream" {
+			return stop, false
+		}
 	case http.StatusForbidden:
 		// A bare 403 can be a provider policy decision. A credential-specific
 		// code gives routing enough information to use another credential.
@@ -485,7 +502,9 @@ func publicHTTPRelayError(err *types.NewAPIError) *types.NewAPIError {
 		"invalid_request", "invalid_request_error", "INVALID_ARGUMENT", "missing_required_parameter", "invalid_value", "invalid_json",
 		"content_policy_violation", "content_filter", "prompt_blocked", "safety", "responsible_ai_policy_violation":
 		code, message = err.GetErrorCode(), "The upstream rejected this request"
-		if status < 400 || status >= 500 {
+		// A provider's 499 is not evidence that our client disconnected.
+		// Keep the explicit request error and its usual public status.
+		if status < 400 || status == 499 || status >= 500 {
 			status = http.StatusBadRequest
 		}
 	case types.ErrorCodeFirstStreamOutputMissing:

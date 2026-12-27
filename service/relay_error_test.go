@@ -5,8 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -256,6 +258,26 @@ func TestDecideRelayRetryReasons(t *testing.T) {
 	}
 }
 
+func TestHTTPRelayPayloadError499(t *testing.T) {
+	for _, tc := range []struct {
+		payload string
+		status  int
+	}{
+		{`{"error":{"message":"closed"},"status_code":499}`, 499},
+		{`{"type":"response.failed","status":499,"response":{"error":{"code":504}}}`, http.StatusGatewayTimeout},
+		{`{"status":499,"error":{"type":"invalid_request_error"}}`, http.StatusBadRequest},
+		{`{"status":499,"error":null,"choices":[{"delta":{"content":"client_gone"}}]}`, 0},
+	} {
+		err := HTTPRelayPayloadError("", tc.payload)
+		if tc.status == 0 {
+			assert.Nil(t, err, tc.payload)
+			continue
+		}
+		require.NotNil(t, err, tc.payload)
+		assert.Equal(t, tc.status, err.StatusCode, tc.payload)
+	}
+}
+
 func TestDecideStreamFailover(t *testing.T) {
 	missing := types.NewErrorWithStatusCode(io.EOF, types.ErrorCodeFirstStreamOutputMissing, http.StatusBadGateway)
 	timeout := types.NewErrorWithStatusCode(context.DeadlineExceeded, types.ErrorCodeChannelResponseTimeExceeded, http.StatusGatewayTimeout)
@@ -389,6 +411,55 @@ func TestChannelHealthTrafficWithoutRedis(t *testing.T) {
 	})
 }
 
+func TestChannelHealthTrafficDoesNotWaitForRedis(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		blocked := make(chan struct{})
+		client := redis.NewClient(&redis.Options{
+			MaxRetries: -1, IdleCheckFrequency: -1,
+			Dialer: func(context.Context, string, string) (net.Conn, error) {
+				<-blocked
+				return nil, errors.New("monitor unavailable")
+			},
+		})
+		previousClient, enabled := common.RDB, common.RedisEnabled
+		previous, cleanup := localTraffic.windows, localTraffic.lastCleanup
+		localTraffic.windows, localTraffic.lastCleanup = make(map[ChannelTrafficWindow]ChannelHealthSample), 0
+		common.RDB, common.RedisEnabled = client, true
+		t.Cleanup(func() {
+			common.RDB, common.RedisEnabled = previousClient, enabled
+			localTraffic.windows, localTraffic.lastCleanup = previous, cleanup
+			require.NoError(t, client.Close())
+		})
+
+		info := &relaycommon.RelayInfo{ChannelMeta: &relaycommon.ChannelMeta{
+			ChannelId: 920, ChannelOtherSettings: kitdto.ChannelOtherSettings{HealthName: "Public", HealthModel: "probe"},
+		}}
+		returned := make(chan struct{})
+		go func() {
+			ObserveChannelTraffic(t.Context(), info, time.Now(), nil)
+			MarkChannelInUse(info)
+			finish := BeginWebSocketChannelTraffic(t.Context(), info)
+			finish(nil)
+			close(returned)
+		}()
+		synctest.Wait()
+		select {
+		case <-returned:
+		default:
+			t.Error("channel monitoring blocked the relay on Redis")
+		}
+		close(blocked)
+		synctest.Wait()
+		windows, err := RecentChannelTraffic(t.Context(), map[int]string{920: "probe"}, time.Now().Unix())
+		require.Error(t, err)
+		require.Len(t, windows, 1)
+		for _, sample := range windows {
+			assert.Equal(t, 2, sample.Total)
+			assert.Equal(t, 2, sample.Passed)
+		}
+	})
+}
+
 func TestChannelHealthTrafficAcrossNodes(t *testing.T) {
 	server := miniredis.RunT(t)
 	client := redis.NewClient(&redis.Options{Addr: server.Addr(), MaxRetries: -1})
@@ -415,7 +486,19 @@ func TestChannelHealthTrafficAcrossNodes(t *testing.T) {
 		require.NoError(t, err)
 		require.NoError(t, recordTrafficScript.Run(ctx, client, []string{key.redisKey()}, "peer", version, payload, 900).Err())
 	}
-	recordChannelTraffic(id, name, now, 17, perfmetrics.OutcomeSuccess)
+	lease, reason := AcquireHTTPRelayChannel(ctx, id, HTTPRelaySource("provider", name, "key"))
+	require.NotNil(t, lease, reason)
+	defer lease.Finish("neutral", time.Time{})
+	recordChannelTraffic(id, name, now, 17, perfmetrics.OutcomeSuccess, lease)
+	busy, err := HTTPRelayChannelBusy(ctx, id)
+	require.NoError(t, err)
+	assert.True(t, busy)
+	assert.Empty(t, server.HGet(key.redisKey(), trafficSource))
+	lease.Finish("success", time.Time{})
+	busy, err = HTTPRelayChannelBusy(ctx, id)
+	require.NoError(t, err)
+	assert.False(t, busy)
+	assert.NotEmpty(t, server.HGet(key.redisKey(), trafficSource))
 	windows, err := RecentChannelTraffic(ctx, map[int]string{id: name}, now)
 	require.NoError(t, err)
 	require.Len(t, windows, 1)
@@ -423,6 +506,28 @@ func TestChannelHealthTrafficAcrossNodes(t *testing.T) {
 	assert.Equal(t, 2, windows[key].Passed)
 	assert.True(t, windows[key].OK)
 	assert.EqualValues(t, 17, windows[key].LatencyMS)
+
+	recordChannelTraffic(id, name, now, 25, perfmetrics.OutcomeFailure, nil)
+	require.Eventually(t, func() bool {
+		data, err := client.HGet(ctx, key.redisKey(), trafficSource).Result()
+		_, payload, ok := strings.Cut(data, ":")
+		var sample ChannelHealthSample
+		return err == nil && ok && common.UnmarshalJsonStr(payload, &sample) == nil &&
+			sample.Total == 2 && sample.Passed == 1 && !sample.OK && sample.LatencyMS == 25
+	}, 3*time.Second, 10*time.Millisecond)
+
+	// A wrong-type monitor key must not suppress the independent release
+	// or the provider cooldown in the same Redis pipeline.
+	lease, reason = AcquireHTTPRelayChannel(ctx, id, HTTPRelaySource("provider", name, "key"))
+	require.NotNil(t, lease, reason)
+	defer lease.Finish("neutral", time.Time{})
+	require.NoError(t, client.Set(ctx, key.redisKey(), "wrong type", time.Minute).Err())
+	recordChannelTraffic(id, name, now, 30, perfmetrics.OutcomeFailure, lease)
+	retryAfter := time.Now().Add(time.Minute)
+	assert.True(t, lease.Finish("failure", retryAfter).After(time.Now()))
+	busy, err = HTTPRelayChannelBusy(ctx, id)
+	require.NoError(t, err)
+	assert.False(t, busy)
 }
 
 func TestStreamPolicyReportsActualTerminationSource(t *testing.T) {

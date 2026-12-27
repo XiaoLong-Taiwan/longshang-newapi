@@ -45,10 +45,16 @@ func HTTPRelayPayloadError(event, payload string) *types.NewAPIError {
 		code = kind
 	}
 	status := http.StatusBadGateway
-	if n := value.Get("status").Int(); n >= 400 && n <= 599 {
-		status = int(n)
-	} else if n := value.Get("code").Int(); n >= 400 && n <= 599 {
-		status = int(n)
+	// Some providers put the HTTP status beside the error object. Only
+	// consult it for an error envelope, after the error's own numeric fields.
+	for _, n := range [...]int64{
+		value.Get("status").Int(), value.Get("code").Int(), value.Get("status_code").Int(),
+		chunk.Get("status").Int(), chunk.Get("status_code").Int(),
+	} {
+		if n >= 400 && n <= 599 {
+			status = int(n)
+			break
+		}
 	}
 	switch code {
 	case "rate_limit_error", "rate_limit_exceeded", "RESOURCE_EXHAUSTED", "insufficient_quota":

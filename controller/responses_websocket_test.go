@@ -1051,6 +1051,48 @@ func useSequentialResponsesRelay(t *testing.T) {
 	})
 }
 
+func TestResponsesHTTP499DoesNotRevisitChannel(t *testing.T) {
+	for _, mode := range []string{"sequential", "hedged"} {
+		t.Run(mode, func(t *testing.T) {
+			if mode == "sequential" {
+				useSequentialResponsesRelay(t)
+			}
+			fixture := newResponsesWSBillingTest(t, `tier("request", fixed(0.002))`, nil)
+			previous := common.RetryTimes
+			common.RetryTimes = 3
+			t.Cleanup(func() { common.RetryTimes = previous })
+
+			// This channel has two rotating keys. End an unexpected replay
+			// deterministically even with retry-until-disconnect enabled.
+			var calls atomic.Int32
+			fixture.httpUpstream = func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				if calls.Add(1) > 1 {
+					w.WriteHeader(http.StatusBadRequest)
+					fmt.Fprint(w, `{"error":{"code":"invalid_request","message":"unexpected replay"}}`)
+					return
+				}
+				w.WriteHeader(499)
+				fmt.Fprint(w, `{"error":{"message":"upstream closed the request"}}`)
+			}
+			request, err := http.NewRequestWithContext(t.Context(), http.MethodPost, fixture.gatewayURL+"/v1/responses", strings.NewReader(`{"model":"ws-billing","input":"hello"}`))
+			require.NoError(t, err)
+			request.Header.Set("Authorization", "Bearer sk-"+fixture.token.Key)
+			request.Header.Set("Content-Type", "application/json")
+			response, err := http.DefaultClient.Do(request)
+			require.NoError(t, err)
+			body, err := io.ReadAll(response.Body)
+			require.NoError(t, err)
+			require.NoError(t, response.Body.Close())
+			assert.Equal(t, http.StatusServiceUnavailable, response.StatusCode, string(body))
+			assert.EqualValues(t, 1, calls.Load())
+			fixture.closeAndWait(t)
+			waitPerfCounters(t, 1)
+			assertResponsesWSAccounting(t, fixture, nil)
+		})
+	}
+}
+
 func TestResponsesHTTP504UsesRemainingPriorityChannelsOnce(t *testing.T) {
 	for _, scenario := range []struct{ hedged, exhausted, mapped bool }{
 		{}, {hedged: true},
@@ -1373,7 +1415,7 @@ func TestResponsesStreamOutcomesPreserveAccounting(t *testing.T) {
 }
 
 func TestResponsesHTTPRetriesGatewayTimeoutStatusesAndReplaysRequest(t *testing.T) {
-	for _, status := range []int{http.StatusBadGateway, http.StatusGatewayTimeout, 524} {
+	for _, status := range []int{499, http.StatusBadGateway, http.StatusGatewayTimeout, 524} {
 		t.Run(fmt.Sprint(status), func(t *testing.T) {
 			fixture := newResponsesWSBillingTest(t, `tier("request", fixed(0.002))`, func(*websocket.Conn, *http.Request) {})
 			oldRetries := common.RetryTimes
@@ -1405,6 +1447,9 @@ func TestResponsesHTTPRetriesGatewayTimeoutStatusesAndReplaysRequest(t *testing.
 			}))
 			t.Cleanup(upstream.Close)
 			require.NoError(t, model.DB.Model(fixture.channel).Update("base_url", upstream.URL).Error)
+			if status == 499 {
+				require.NoError(t, model.DB.Model(fixture.channel).Update("status_code_mapping", `{"499":400}`).Error)
+			}
 			priority := int64(-1)
 			fallback := &model.Channel{Name: "responses-http-retry-fallback", Key: "fallback-key", Status: common.ChannelStatusEnabled, Type: constant.ChannelTypeOpenAI, Group: "default", Models: "ws-billing", BaseURL: &upstream.URL}
 			fallback.Priority = &priority
@@ -1611,14 +1656,14 @@ func TestResponsesHTTPStreamFailoverWithoutRetryBudget(t *testing.T) {
 
 func TestResponsesHTTPHealthCountsFinalResult(t *testing.T) {
 	for _, tc := range []struct {
-		name, code            string
-		firstStatus, attempts int
-		success               bool
-		ignored               bool
+		name, code                         string
+		firstStatus, finalStatus, attempts int
+		ignored                            bool
 	}{
-		{"business rejection", "context_length_exceeded", 400, 1, false, true},
-		{"credentials rejected as 400", "invalid_api_key", 400, 1, false, false},
-		{"retry succeeds", "server_error", 500, 2, true, false},
+		{"business rejection", "context_length_exceeded", 400, 400, 1, true},
+		{"invalid request reported as 499", "invalid_request_error", 499, 400, 1, true},
+		{"credentials rejected as 400", "invalid_api_key", 400, 400, 1, false},
+		{"retry succeeds", "server_error", 500, 200, 2, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			fixture := newResponsesWSBillingTest(t, `tier("request", fixed(0.002))`, func(*websocket.Conn, *http.Request) {})
@@ -1643,7 +1688,7 @@ func TestResponsesHTTPHealthCountsFinalResult(t *testing.T) {
 			request.Header.Set("Content-Type", "application/json")
 			response, err := http.DefaultClient.Do(request)
 			require.NoError(t, err)
-			_, err = io.Copy(io.Discard, response.Body)
+			body, err := io.ReadAll(response.Body)
 			require.NoError(t, err)
 			require.NoError(t, response.Body.Close())
 			select {
@@ -1653,10 +1698,12 @@ func TestResponsesHTTPHealthCountsFinalResult(t *testing.T) {
 			}
 			fixture.closeAndWait(t)
 			assert.Equal(t, int64(tc.attempts), attempts.Load())
-			if !tc.success {
-				assert.Equal(t, tc.firstStatus, response.StatusCode)
-			} else {
-				assert.Equal(t, http.StatusOK, response.StatusCode)
+			assert.Equal(t, tc.finalStatus, response.StatusCode)
+			if tc.firstStatus == 499 {
+				var result struct{ Error types.OpenAIError }
+				require.NoError(t, common.Unmarshal(body, &result))
+				assert.Equal(t, tc.code, result.Error.Code)
+				assertResponsesWSAccounting(t, fixture, nil)
 			}
 			if tc.ignored {
 				keys, err := common.RDB.Keys(context.Background(), "perf:ws-billing:*").Result()
@@ -1666,7 +1713,7 @@ func TestResponsesHTTPHealthCountsFinalResult(t *testing.T) {
 			}
 			requests, successes := waitPerfCounters(t, 1)
 			assert.Equal(t, int64(1), requests)
-			if tc.success {
+			if tc.finalStatus == http.StatusOK {
 				assert.Equal(t, int64(1), successes)
 			} else {
 				assert.Zero(t, successes)

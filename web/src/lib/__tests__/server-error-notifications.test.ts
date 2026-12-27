@@ -45,6 +45,7 @@ const originalAdapter = api.defaults.adapter
 afterEach(() => {
   api.defaults.adapter = originalAdapter
   vi.restoreAllMocks()
+  vi.unstubAllEnvs()
   useAuthStore.getState().auth.reset()
   window.history.replaceState({}, '', '/')
 })
@@ -140,6 +141,55 @@ it('uses production mutation callbacks to report nested pricing failures only on
     'Invalid expression',
   ])
   client.clear()
+})
+
+it.each([
+  {
+    name: 'HTTP 499',
+    error: new Error('Request closed', {
+      cause: { response: { status: 499 } },
+    }),
+    notifications: 1,
+  },
+  {
+    name: 'an aborted request',
+    error: new Error('Request interrupted', { cause: new CanceledError() }),
+    notifications: 0,
+  },
+])(
+  'does not replay a production query after $name',
+  async ({ error, notifications }) => {
+    vi.stubEnv('DEV', false)
+    const client = createAppQueryClient()
+    const notify = vi.spyOn(toast, 'error').mockReturnValue('error')
+    const queryFn = vi.fn().mockRejectedValue(error)
+    try {
+      await expect(
+        client.fetchQuery({ queryKey: ['closed'], queryFn, retryDelay: 0 })
+      ).rejects.toBe(error)
+      expect(queryFn).toHaveBeenCalledTimes(1)
+      expect(notify).toHaveBeenCalledTimes(notifications)
+    } finally {
+      client.clear()
+    }
+  }
+)
+
+it('still retries a temporary production query failure', async () => {
+  vi.stubEnv('DEV', false)
+  const client = createAppQueryClient()
+  const queryFn = vi
+    .fn()
+    .mockRejectedValueOnce({ response: { status: 503 } })
+    .mockResolvedValue('recovered')
+  try {
+    await expect(
+      client.fetchQuery({ queryKey: ['unavailable'], queryFn, retryDelay: 0 })
+    ).resolves.toBe('recovered')
+    expect(queryFn).toHaveBeenCalledTimes(2)
+  } finally {
+    client.clear()
+  }
 })
 
 it('only reports a query failure after retries are exhausted and stays silent when a retry succeeds', async () => {

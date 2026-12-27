@@ -67,6 +67,23 @@ var localTraffic = struct {
 // snapshot twice after a timeout is safe. A slow write cannot undo a newer one.
 var trafficSource = common.GetUUID()
 
+type trafficSnapshot struct {
+	sample   ChannelHealthSample
+	sequence uint64
+}
+
+func (s trafficSnapshot) publish(ctx context.Context, target redis.Scripter) {
+	payload, err := common.Marshal(s.sample)
+	if err != nil {
+		return
+	}
+	// Activity-only windows have no result timestamp.
+	key := ChannelTrafficWindow{s.sample.ChannelID, s.sample.Model, s.sample.UsedAt / trafficWindowSeconds}
+	// EVAL also works in a pipeline on a cold Redis server, where Run
+	// cannot see NOSCRIPT until after the commands have been sent.
+	recordTrafficScript.Eval(ctx, target, []string{key.redisKey()}, trafficSource, s.sequence, payload, 3*trafficWindowSeconds)
+}
+
 var recordTrafficScript = redis.NewScript(`
 local previous = redis.call('HGET', KEYS[1], ARGV[1])
 if previous and tonumber(string.match(previous, '^(%d+):')) >= tonumber(ARGV[2]) then
@@ -88,8 +105,16 @@ func channelHealthModel(info *relaycommon.RelayInfo) string {
 // MarkChannelInUse suppresses idle probes without recording a result for
 // in-progress or canceled generations.
 func MarkChannelInUse(info *relaycommon.RelayInfo) {
+	markChannelInUse(info, nil)
+}
+
+func (lease *HTTPRelayLease) MarkChannelInUse(info *relaycommon.RelayInfo) {
+	markChannelInUse(info, lease)
+}
+
+func markChannelInUse(info *relaycommon.RelayInfo, lease *HTTPRelayLease) {
 	if modelName := channelHealthModel(info); modelName != "" {
-		recordChannelTraffic(info.ChannelId, modelName, time.Now().Unix(), 0, perfmetrics.OutcomeIgnored)
+		recordChannelTraffic(info.ChannelId, modelName, time.Now().Unix(), 0, perfmetrics.OutcomeIgnored, lease)
 	}
 }
 
@@ -115,7 +140,7 @@ func BeginWebSocketChannelTraffic(ctx context.Context, info *relaycommon.RelayIn
 			case <-ctx.Done():
 				return
 			case now := <-ticker.C:
-				recordChannelTraffic(id, modelName, now.Unix(), 0, perfmetrics.OutcomeIgnored)
+				recordChannelTraffic(id, modelName, now.Unix(), 0, perfmetrics.OutcomeIgnored, nil)
 			}
 		}
 	}()
@@ -128,6 +153,14 @@ func BeginWebSocketChannelTraffic(ctx context.Context, info *relaycommon.RelayIn
 // Record each attempted upstream separately, before the next retry reuses
 // RelayInfo. A rejected user prompt is activity but is not an outage.
 func ObserveChannelTraffic(ctx context.Context, info *relaycommon.RelayInfo, started time.Time, apiErr *types.NewAPIError) {
+	observeChannelTraffic(ctx, info, started, apiErr, nil)
+}
+
+func (lease *HTTPRelayLease) ObserveChannelTraffic(ctx context.Context, info *relaycommon.RelayInfo, started time.Time, apiErr *types.NewAPIError) {
+	observeChannelTraffic(ctx, info, started, apiErr, lease)
+}
+
+func observeChannelTraffic(ctx context.Context, info *relaycommon.RelayInfo, started time.Time, apiErr *types.NewAPIError, lease *HTTPRelayLease) {
 	modelName := channelHealthModel(info)
 	if modelName == "" || started.IsZero() {
 		return
@@ -154,10 +187,10 @@ func ObserveChannelTraffic(ctx context.Context, info *relaycommon.RelayInfo, sta
 		}
 	}
 	now := time.Now()
-	recordChannelTraffic(info.ChannelId, modelName, now.Unix(), now.Sub(started).Milliseconds(), outcome)
+	recordChannelTraffic(info.ChannelId, modelName, now.Unix(), now.Sub(started).Milliseconds(), outcome, lease)
 }
 
-func recordChannelTraffic(channelID int, modelName string, at, latencyMS int64, outcome perfmetrics.Outcome) {
+func recordChannelTraffic(channelID int, modelName string, at, latencyMS int64, outcome perfmetrics.Outcome, lease *HTTPRelayLease) {
 	key := ChannelTrafficWindow{channelID, modelName, at / trafficWindowSeconds}
 	localTraffic.Lock()
 	if key.slot > localTraffic.lastCleanup {
@@ -182,21 +215,75 @@ func recordChannelTraffic(channelID int, modelName string, at, latencyMS int64, 
 	}
 	localTraffic.windows[key] = entry
 	localTraffic.sequence++
-	sequence := localTraffic.sequence
+	snapshot := trafficSnapshot{sample: entry, sequence: localTraffic.sequence}
 	localTraffic.Unlock()
 
+	if lease != nil {
+		// Publish with the lease release so another scheduler never sees
+		// an idle channel between the last generation and its snapshot.
+		if lease.client != nil {
+			lease.traffic = &snapshot
+		}
+		return
+	}
 	if !common.RedisEnabled || common.RDB == nil {
 		return
 	}
-	payload, err := common.Marshal(entry)
-	if err != nil {
+	queueTrafficSnapshot(common.RDB, key, snapshot)
+}
+
+// WebSockets have no lease. Coalesce updates to each window while Redis
+// is busy and bound both the backlog and the number of connections used.
+const maxPendingTraffic = 1024
+
+var trafficPublisher = struct {
+	sync.Mutex
+	pending map[ChannelTrafficWindow]trafficSnapshot
+	running bool
+}{pending: make(map[ChannelTrafficWindow]trafficSnapshot)}
+
+func queueTrafficSnapshot(client *redis.Client, key ChannelTrafficWindow, snapshot trafficSnapshot) {
+	trafficPublisher.Lock()
+	defer trafficPublisher.Unlock()
+	current, queued := trafficPublisher.pending[key]
+	if queued && current.sequence >= snapshot.sequence || !queued && len(trafficPublisher.pending) >= maxPendingTraffic {
 		return
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
-	defer cancel()
-	// A failed publication remains visible locally and will be included in
-	// the next snapshot, without changing the result of the customer request.
-	_ = recordTrafficScript.Run(ctx, common.RDB, []string{key.redisKey()}, trafficSource, sequence, payload, 3*trafficWindowSeconds).Err()
+	trafficPublisher.pending[key] = snapshot
+	if !trafficPublisher.running {
+		trafficPublisher.running = true
+		go publishPendingTraffic(client)
+	}
+}
+
+func publishPendingTraffic(client *redis.Client) {
+	for {
+		trafficPublisher.Lock()
+		if len(trafficPublisher.pending) == 0 {
+			trafficPublisher.running = false
+			trafficPublisher.Unlock()
+			return
+		}
+		var batch []trafficSnapshot
+		for key, snapshot := range trafficPublisher.pending {
+			batch = append(batch, snapshot)
+			delete(trafficPublisher.pending, key)
+			if len(batch) == 64 {
+				break
+			}
+		}
+		trafficPublisher.Unlock()
+		ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+		// Failed writes stay visible locally and are included in the next
+		// cumulative snapshot. A monitor outage must not stall generation.
+		_, _ = client.Pipelined(ctx, func(pipe redis.Pipeliner) error {
+			for _, snapshot := range batch {
+				snapshot.publish(ctx, pipe)
+			}
+			return nil
+		})
+		cancel()
+	}
 }
 
 // A public refresh batches all the reads. The worker also checks the target

@@ -42,7 +42,7 @@ const (
 	maxNonEventText = 2 << 10
 )
 
-// StreamReadErrorBeforeOutput lets an adaptor retry a transport failure before finalizing a stream.
+// StreamReadErrorBeforeOutput lets an adaptor report a failure before finalizing a stream.
 func StreamReadErrorBeforeOutput(c *gin.Context, info *relaycommon.RelayInfo) *types.NewAPIError {
 	status := info.StreamStatus
 	if status == nil || c.Request.Context().Err() != nil || StreamResponseStarted(c) ||
@@ -54,6 +54,14 @@ func StreamReadErrorBeforeOutput(c *gin.Context, info *relaycommon.RelayInfo) *t
 		return types.NewErrorWithStatusCode(status.EndError, types.ErrorCodeFirstStreamOutputMissing, http.StatusBadGateway)
 	case relaycommon.StreamEndReasonTimeout:
 		return types.NewErrorWithStatusCode(context.DeadlineExceeded, types.ErrorCodeChannelResponseTimeExceeded, http.StatusGatewayTimeout)
+	case relaycommon.StreamEndReasonEOF:
+		// A rejected streaming request can receive a plain JSON error.
+		// Only inspect complete JSON when there were no data events.
+		if status.EndedWithoutEvent() && service.HTTPRelayBudgetFromRequest(c.Request) != nil {
+			if text := status.NonEventText(); gjson.Valid(text) {
+				return service.HTTPRelayPayloadError("", text)
+			}
+		}
 	}
 	return nil
 }
@@ -105,6 +113,11 @@ func HTTPStreamFailure(c *gin.Context, info *relaycommon.RelayInfo) *types.NewAP
 	}
 	if outcome.EndReason == relaycommon.StreamEndReasonTimeout {
 		return types.NewErrorWithStatusCode(context.DeadlineExceeded, types.ErrorCodeChannelResponseTimeExceeded, http.StatusGatewayTimeout)
+	}
+	if outcome.EndReason == relaycommon.StreamEndReasonEOF && info.StreamStatus.EndedWithoutEvent() {
+		if err := StreamReadErrorBeforeOutput(c, info); err != nil {
+			return err
+		}
 	}
 	if outcome.HasErrors || (outcome.ExpectsTerminal && outcome.Response == relaycommon.ResponseOutcomeUnknown) ||
 		!info.StreamStatus.IsNormalEnd() || outcome.Response == relaycommon.ResponseOutcomeFailed || outcome.Response == relaycommon.ResponseOutcomeCancelled {

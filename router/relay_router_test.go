@@ -297,6 +297,91 @@ func TestHTTPRelayFailoverRoutes(t *testing.T) {
 	}
 }
 
+func TestHTTPRelayUpstream499(t *testing.T) {
+	const geminiBody = `{"contents":[{"role":"user","parts":[{"text":"hello"}]}]}`
+	const geminiFailure = `{"error":{"code":499,"status":"CANCELLED","message":"private-upstream-detail"}}`
+	const geminiStream = "/v1beta/models/gpt-4o-mini:streamGenerateContent?alt=sse"
+	const responsesStreamBody = `{"model":"gpt-4o-mini","input":"hello","stream":true}`
+	chatStreamBody := strings.Replace(relayTestBody, `"max_tokens"`, `"stream":true,"max_tokens"`, 1)
+	previousRetry := common.RetryTimes
+	common.RetryTimes = 3
+	t.Cleanup(func() { common.RetryTimes = previousRetry })
+
+	for _, tc := range []struct {
+		name, path, body string
+		channel, status  int
+		reply            string
+		hedge            bool
+	}{
+		{"chat HTTP", "/v1/chat/completions", relayTestBody, constant.ChannelTypeOpenAI, 499,
+			`{"error":{"message":"private-upstream-detail"}}`, false},
+		{"chat JSON", "/v1/chat/completions", relayTestBody, constant.ChannelTypeOpenAI, http.StatusOK,
+			`{"status":499,"error":{"message":"private-upstream-detail"}}`, true},
+		{"chat stream rejected as JSON", "/v1/chat/completions", chatStreamBody, constant.ChannelTypeOpenAI, http.StatusOK,
+			`{"status_code":499,"error":{"message":"private-upstream-detail"}}`, false},
+		{"responses SSE", "/v1/responses", responsesStreamBody, constant.ChannelTypeOpenAI, http.StatusOK,
+			`data: {"type":"error","error":{"status":499,"code":"client_gone","message":"private-upstream-detail"}}` + "\n\n", true},
+		{"messages SSE", "/v1/messages", `{"model":"gpt-4o-mini","max_tokens":32,"stream":true,"messages":[{"role":"user","content":"hello"}]}`, constant.ChannelTypeAnthropic, http.StatusOK,
+			`data: {"type":"error","status":499,"error":{"message":"private-upstream-detail"}}` + "\n\n", true},
+		{"gemini JSON", "/v1beta/models/gpt-4o-mini:generateContent", geminiBody, constant.ChannelTypeGemini, http.StatusOK, geminiFailure, false},
+		{"gemini embedding", "/v1beta/models/gpt-4o-mini:embedContent", `{"content":{"parts":[{"text":"hello"}]}}`, constant.ChannelTypeGemini, http.StatusOK, geminiFailure, false},
+		{"gemini stream rejected as JSON", geminiStream, geminiBody, constant.ChannelTypeGemini, http.StatusOK, geminiFailure, false},
+		{"gemini responses stream rejected as JSON", "/v1/responses", responsesStreamBody, constant.ChannelTypeGemini, http.StatusOK, geminiFailure, false},
+		{"gemini SSE", geminiStream, geminiBody, constant.ChannelTypeGemini, http.StatusOK, "data: " + geminiFailure + "\n\n", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newRelayHarness(t)
+			if tc.hedge {
+				common.OptionMapRWMutex.Lock()
+				common.OptionMap[operation_setting.RelayFirstOutputPolicyKey] = `{"enabled":true}`
+				common.OptionMapRWMutex.Unlock()
+			}
+			h.install(t, h.newChannel(tc.channel, "primary-key"))
+			contentType := "application/json"
+			if strings.HasPrefix(tc.reply, "data:") {
+				contentType = "text/event-stream"
+			}
+			h.upstream.respond = func(w http.ResponseWriter, attempt int, request capturedRequest) {
+				if attempt > 1 {
+					respondWith(http.StatusBadRequest, "application/json", `{"error":{"code":"invalid_request","message":"unexpected replay"}}`)(w, attempt, request)
+					return
+				}
+				respondWith(tc.status, contentType, tc.reply)(w, attempt, request)
+			}
+			result := h.post(t, tc.path, tc.body)
+			assert.Len(t, h.upstream.captured(), 1)
+			assert.Equal(t, http.StatusServiceUnavailable, result.status, result.body)
+			assert.NotContains(t, result.body, "private-upstream-detail")
+			assert.Zero(t, result.quota)
+		})
+	}
+
+	const partial = `data: {"candidates":[{"content":{"role":"model","parts":[{"text":"partial"}]}}],"usageMetadata":{"promptTokenCount":1000,"candidatesTokenCount":2000,"totalTokenCount":3000}}` + "\n\n"
+	for _, tc := range []struct{ name, path, input string }{
+		{"native", geminiStream, geminiBody},
+		{"chat", "/v1/chat/completions", chatStreamBody},
+		{"responses", "/v1/responses", responsesStreamBody},
+	} {
+		t.Run("Gemini failure after output/"+tc.name, func(t *testing.T) {
+			h := newRelayHarness(t)
+			h.install(t, h.newChannel(constant.ChannelTypeGemini, "primary-key"))
+			h.upstream.respond = respondWith(http.StatusOK, "text/event-stream", partial+"data: "+geminiFailure+"\n\n")
+			result := h.post(t, tc.path, tc.input)
+			require.Equal(t, http.StatusOK, result.status, result.body)
+			assert.Len(t, h.upstream.captured(), 1)
+			assert.Equal(t, 1, strings.Count(result.body, "partial"), result.body)
+			assert.NotContains(t, result.body, "private-upstream-detail")
+			assert.Equal(t, 1, strings.Count(result.body, "first_stream_output_missing"), result.body)
+			assert.NotContains(t, result.body, `"finish_reason":"stop"`)
+			assert.NotContains(t, result.body, "response.completed")
+			assert.Equal(t, 1000, result.log.PromptTokens)
+			assert.Equal(t, 2000, result.log.CompletionTokens)
+			assert.Positive(t, result.quota)
+			assert.Equal(t, result.log.Quota, result.quota)
+		})
+	}
+}
+
 func TestHTTPRelayFailoverDelivery(t *testing.T) {
 	for _, test := range []struct {
 		name, primaryBody string
@@ -305,6 +390,8 @@ func TestHTTPRelayFailoverDelivery(t *testing.T) {
 		backupCalls       int
 	}{
 		{name: "body reconstructed", primaryStatus: http.StatusServiceUnavailable, primaryBody: `{"error":{"message":"secret-upstream-detail"}}`, backupCalls: 1},
+		{name: "upstream 499", primaryStatus: 499, primaryBody: `{"error":{"message":"secret-upstream-detail"}}`, backupCalls: 1},
+		{name: "upstream 499 before stream output", primaryStatus: http.StatusOK, stream: true, primaryBody: "data: {\"status\":499,\"error\":{\"message\":\"secret-upstream-detail\"}}\n\n", backupCalls: 1},
 		{name: "JSON error in 200", primaryStatus: http.StatusOK, primaryBody: `{"error":{"type":"overloaded_error","message":"secret-upstream-detail"}}`, backupCalls: 1},
 		{name: "empty JSON in 200", primaryStatus: http.StatusOK, primaryBody: `{}`, backupCalls: 1},
 		{name: "all unavailable", primaryStatus: http.StatusServiceUnavailable, failBoth: true, backupCalls: 1},

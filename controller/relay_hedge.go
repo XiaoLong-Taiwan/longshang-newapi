@@ -100,7 +100,7 @@ type relayHedgeSelection struct {
 	initialErr       *types.NewAPIError
 	sources          map[[32]byte]bool
 	rejected         map[[32]byte]bool
-	timedOutChannels map[int]bool
+	rejectedChannels map[int]bool
 	lastRejection    *types.NewAPIError
 	attempts         int
 	retryable        bool
@@ -123,7 +123,7 @@ func (selection *relayHedgeSelection) next() (*relayHedgeAttempt, *types.NewAPIE
 			}
 		}
 		selection.retry.ExcludedChannelIDs = append(selection.retry.ExcludedChannelIDs, channel.Id)
-		if selection.timedOutChannels[channel.Id] {
+		if selection.rejectedChannels[channel.Id] {
 			continue
 		}
 		if !relayHedgeChannel(channel.Type) {
@@ -209,11 +209,11 @@ func (selection *relayHedgeSelection) next() (*relayHedgeAttempt, *types.NewAPIE
 
 // Only temporary failures are candidates for recovery in a later pass.
 func (selection *relayHedgeSelection) recordRetry(attempt *relayHedgeAttempt, transient bool) {
-	if service.IsHTTPRelayGatewayTimeout(attempt.err) {
-		if selection.timedOutChannels == nil {
-			selection.timedOutChannels = make(map[int]bool)
+	if skipHTTPRelayRevisit(attempt.err) {
+		if selection.rejectedChannels == nil {
+			selection.rejectedChannels = make(map[int]bool)
 		}
-		selection.timedOutChannels[attempt.channel.Id] = true
+		selection.rejectedChannels[attempt.channel.Id] = true
 	} else if transient {
 		selection.retryable = true
 		return
@@ -274,21 +274,30 @@ func (attempt *relayHedgeAttempt) observeTraffic(ctx context.Context, roundExpir
 	// Canceled losers count as activity only. A real failure already waiting
 	// in the finished queue still counts even if the winner is handled first.
 	if !attempt.interrupted {
-		service.ObserveChannelTraffic(ctx, attempt.info, attempt.started, attempt.err)
+		attempt.lease.ObserveChannelTraffic(ctx, attempt.info, attempt.started, attempt.err)
 		return
 	}
 	if ctx.Err() == context.DeadlineExceeded || (roundExpired && ctx.Err() == nil) {
 		timeout := types.NewErrorWithStatusCode(context.DeadlineExceeded, types.ErrorCodeChannelResponseTimeExceeded, http.StatusGatewayTimeout)
-		service.ObserveChannelTraffic(ctx, attempt.info, attempt.started, timeout)
+		attempt.lease.ObserveChannelTraffic(ctx, attempt.info, attempt.started, timeout)
 		return
 	}
-	service.MarkChannelInUse(attempt.info)
+	attempt.lease.MarkChannelInUse(attempt.info)
 }
 
-func (attempt *relayHedgeAttempt) finishDiscarded(ctx context.Context) {
+func (selection *relayHedgeSelection) collectDiscarded(attempt *relayHedgeAttempt, roundExpired bool) {
 	<-attempt.done
-	attempt.observeTraffic(ctx, false)
-	attempt.lease.Finish("neutral", time.Time{})
+	attempt.observeTraffic(selection.c.Request.Context(), roundExpired)
+	// A real upstream response can already be queued when the winner or
+	// round timer is selected. Keep its exclusion if another round starts.
+	if attempt.err == nil || !skipHTTPRelayRevisit(attempt.err) {
+		return
+	}
+	// An embedded 499 is explicit even if the stream's HTTP status was
+	// 200. A canceled attempt's local timeout is not a provider response.
+	if !attempt.interrupted || attempt.err.UpstreamStatusCode >= 400 || attempt.err.StatusCode == 499 {
+		selection.recordRetry(attempt, false)
+	}
 }
 
 func relayHTTPHedged(c *gin.Context, info *relaycommon.RelayInfo, budget *service.HTTPRelayBudget, storage common.BodyStorage, requirements service.HTTPRelayRequirements, pingInterval time.Duration, policy operation_setting.RelayFirstOutputPolicy) *types.NewAPIError {
@@ -327,7 +336,8 @@ func relayHTTPHedged(c *gin.Context, info *relaycommon.RelayInfo, budget *servic
 			attempt.cancel()
 		}
 		for attempt := range active {
-			attempt.finishDiscarded(c.Request.Context())
+			selection.collectDiscarded(attempt, false)
+			attempt.lease.Finish("neutral", time.Time{})
 		}
 	}()
 	for c.Request.Context().Err() == nil {
@@ -371,8 +381,7 @@ func relayHTTPHedged(c *gin.Context, info *relaycommon.RelayInfo, budget *servic
 				}
 				for attempt := range active {
 					if attempt != winner {
-						attempt.finishDiscarded(c.Request.Context())
-						delete(active, attempt)
+						selection.collectDiscarded(attempt, false)
 					}
 				}
 				// Drain notifications from canceled candidates before starting another round.
@@ -396,6 +405,14 @@ func relayHTTPHedged(c *gin.Context, info *relaycommon.RelayInfo, budget *servic
 				winner.info.Billing = frozenInfo.Billing
 				service.AdoptHTTPRelayWinner(winner.info)
 				close(winner.permit)
+				// Losers have stopped touching the request. Let the winner
+				// stream while their Redis leases are released.
+				for attempt := range active {
+					if attempt != winner {
+						attempt.lease.Finish("neutral", time.Time{})
+						delete(active, attempt)
+					}
+				}
 				<-winner.done
 				winner.cancel()
 				delete(active, winner)
@@ -506,8 +523,7 @@ func relayHTTPHedged(c *gin.Context, info *relaycommon.RelayInfo, budget *servic
 					attempt.cancel()
 				}
 				for _, attempt := range timedOutAttempts {
-					<-attempt.done
-					attempt.observeTraffic(c.Request.Context(), true)
+					selection.collectDiscarded(attempt, true)
 					outcome := "failure"
 					if c.Request.Context().Err() != nil {
 						outcome = "neutral"

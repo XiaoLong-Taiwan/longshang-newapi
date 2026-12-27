@@ -3,7 +3,6 @@ package gemini
 import (
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
 
 	"github.com/MoeForge/moego/ojson"
@@ -20,11 +19,9 @@ import (
 )
 
 func GeminiResponsesHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http.Response) (*dto.Usage, *types.NewAPIError) {
-	defer service.CloseResponseBodyGracefully(resp)
-
-	responseBody, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return nil, types.NewOpenAIError(err, types.ErrorCodeBadResponseBody, http.StatusInternalServerError)
+	responseBody, apiErr := readGeminiResponse(c, resp)
+	if apiErr != nil {
+		return nil, apiErr
 	}
 	logger.LogDebug(c, "Gemini responses response body: %s", responseBody)
 
@@ -153,6 +150,11 @@ func GeminiResponsesStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, r
 		return sendChunk(geminiResponse)
 	})
 	if streamAPIError != nil {
+		// A synthetic response.created would commit an upstream rejection
+		// before the controller could try the next channel.
+		if service.HTTPRelayBudgetFromRequest(c.Request) != nil && !helper.StreamResponseStarted(c) {
+			return nil, streamAPIError
+		}
 		if streamAPIError.GetErrorCode() == types.ErrorCodeFirstStreamOutputMissing || service.IsFirstStreamOutputTimeout(streamAPIError) {
 			return nil, streamAPIError
 		}
@@ -160,6 +162,10 @@ func GeminiResponsesStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, r
 			return usage, nil
 		}
 		return usage, streamAPIError
+	}
+	if info.StreamStatus.ResponseFailed() {
+		c.Set("http_relay_stream_error_pending", true)
+		return usage, nil
 	}
 	if info.StreamStatus != nil && !info.StreamStatus.IsNormalEnd() {
 		if info.StreamStatus.EndReason != relaycommon.StreamEndReasonClientGone {
