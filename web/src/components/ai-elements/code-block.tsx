@@ -21,7 +21,13 @@ For commercial licensing, please contact support@quantumnous.com
 
 import { javascript } from '@codemirror/lang-javascript'
 import { markdown } from '@codemirror/lang-markdown'
-import { HighlightStyle, syntaxHighlighting } from '@codemirror/language'
+import {
+  HighlightStyle,
+  StreamLanguage,
+  syntaxHighlighting,
+} from '@codemirror/language'
+import { python } from '@codemirror/legacy-modes/mode/python'
+import { shell } from '@codemirror/legacy-modes/mode/shell'
 import { EditorState, type Extension } from '@codemirror/state'
 import {
   EditorView,
@@ -125,6 +131,7 @@ const CodeBlockContext = createContext<CodeBlockContextType>({
 
 const LANGUAGE_ALIASES: Record<string, BundledLanguage> = {
   csharp: 'c#',
+  curl: 'bash',
   golang: 'go',
   js: 'javascript',
   shell: 'bash',
@@ -191,20 +198,46 @@ const codeMirrorHighlightStyle = syntaxHighlighting(
   HighlightStyle.define([
     { tag: highlightTags.heading, color: '#e06c75', fontWeight: '600' },
     { tag: [highlightTags.strong, highlightTags.emphasis], color: '#d19a66' },
-    { tag: [highlightTags.link, highlightTags.url], color: '#61afef' },
+    {
+      tag: [highlightTags.link, highlightTags.url],
+      class: 'text-indigo-700 dark:text-indigo-300',
+    },
     {
       tag: [highlightTags.monospace, highlightTags.contentSeparator],
       color: '#98c379',
     },
     {
-      tag: [highlightTags.keyword, highlightTags.processingInstruction],
-      color: '#c678dd',
+      tag: [
+        highlightTags.keyword,
+        highlightTags.processingInstruction,
+        highlightTags.attributeName,
+      ],
+      class: 'text-violet-800 dark:text-violet-300',
     },
     {
       tag: [highlightTags.atom, highlightTags.bool, highlightTags.number],
-      color: '#d19a66',
+      class: 'text-orange-800 dark:text-orange-300',
     },
-    { tag: [highlightTags.string, highlightTags.inserted], color: '#98c379' },
+    {
+      tag: [highlightTags.string, highlightTags.inserted],
+      class: 'text-emerald-800 dark:text-emerald-300',
+    },
+    {
+      tag: [
+        highlightTags.standard(highlightTags.variableName),
+        highlightTags.function(highlightTags.variableName),
+        highlightTags.function(highlightTags.propertyName),
+      ],
+      class: 'text-blue-700 dark:text-blue-300',
+    },
+    {
+      tag: highlightTags.definition(highlightTags.variableName),
+      class: 'text-pink-800 dark:text-pink-300',
+    },
+    {
+      tag: highlightTags.propertyName,
+      class: 'text-cyan-800 dark:text-cyan-300',
+    },
     { tag: [highlightTags.deleted, highlightTags.invalid], color: '#e06c75' },
     {
       tag: [highlightTags.meta, highlightTags.comment],
@@ -222,8 +255,26 @@ function getRequestedCodeLanguage(language?: string) {
   return LANGUAGE_ALIASES[normalized] ?? normalized
 }
 
+const pythonLanguage = StreamLanguage.define(python)
+// The generated cURL samples wrap the full JSON body in single quotes.
+// Let the shell mode see its individual strings instead of one large literal.
+const curlLanguage = StreamLanguage.define({
+  ...shell,
+  name: 'curl',
+  token(stream, state) {
+    if (stream.match(/^'?https?:\/\/[^\s']+'?/) !== null) return 'url'
+    if (stream.match(/^'(?=\{)|^'$/) !== null) return null
+    if (stream.match(/^-?\d+(?:\.\d+)?/) !== null) return 'number'
+    const type = shell.token(stream, state)
+    if (type === 'string' && stream.peek() === ':') return 'propertyName'
+    return type
+  },
+})
+
 function getCodeMirrorLanguageExtension(language: BundledLanguage | string) {
+  if (language === 'curl') return curlLanguage
   const requestedLanguage = getRequestedCodeLanguage(language)
+  if (requestedLanguage === 'python') return pythonLanguage
   if (
     requestedLanguage === 'markdown' ||
     requestedLanguage === 'md' ||
@@ -335,18 +386,6 @@ function CodeMirrorCodeView({
   // parent (recreated on every keystroke-driven render) does not invalidate
   // the extensions and tear down the EditorView, which would reset the cursor
   // to the document start and make typing appear right-to-left.
-  const editorExtensions = useMemo(
-    () =>
-      getCodeMirrorExtensions({
-        language,
-        onKeyDown: (event) => onKeyDownRef.current?.(event),
-        placeholder,
-        readOnly,
-        showLineNumbers,
-      }),
-    [language, placeholder, readOnly, showLineNumbers]
-  )
-
   useEffect(() => {
     onChangeRef.current = onChange
     onKeyDownRef.current = onKeyDown
@@ -361,7 +400,13 @@ function CodeMirrorCodeView({
     const editorView = new EditorView({
       doc: initialValueRef.current,
       extensions: [
-        ...editorExtensions,
+        ...getCodeMirrorExtensions({
+          language,
+          onKeyDown: (event) => onKeyDownRef.current?.(event),
+          placeholder,
+          readOnly,
+          showLineNumbers,
+        }),
         EditorView.updateListener.of((update) => {
           if (update.docChanged) {
             onChangeRef.current?.(update.state.doc.toString())
@@ -379,7 +424,7 @@ function CodeMirrorCodeView({
       editorView.destroy()
       editorViewRef.current = null
     }
-  }, [autoFocus, editorExtensions])
+  }, [autoFocus, language, placeholder, readOnly, showLineNumbers])
 
   useEffect(() => {
     // Track the latest value so a future editor rebuild (e.g. language change)

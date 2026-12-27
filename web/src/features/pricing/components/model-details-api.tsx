@@ -26,7 +26,6 @@ import {
 } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import type { BundledLanguage } from 'shiki/bundle/web'
 
 import {
   CodeBlock,
@@ -66,13 +65,6 @@ const LANG_LABELS: Record<Lang, string> = {
   python: 'Python',
   typescript: 'TypeScript',
   javascript: 'JavaScript',
-}
-
-const LANG_HIGHLIGHT: Record<Lang, BundledLanguage> = {
-  curl: 'bash',
-  python: 'python',
-  typescript: 'typescript',
-  javascript: 'javascript',
 }
 
 type SampleContext = {
@@ -529,11 +521,7 @@ export function CodeSamplesSection(props: {
       </div>
 
       <div className='mt-3'>
-        <CodeBlock
-          code={code}
-          language={LANG_HIGHLIGHT[lang]}
-          showToolbar={props.showToolbar}
-        >
+        <CodeBlock code={code} language={lang} showToolbar={props.showToolbar}>
           <CodeBlockCopyButton />
         </CodeBlock>
       </div>
