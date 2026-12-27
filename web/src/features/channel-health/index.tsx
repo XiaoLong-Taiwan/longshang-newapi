@@ -48,6 +48,13 @@ import { requireServerSuccess } from '@/lib/server-error-message'
 import { cn } from '@/lib/utils'
 import { useAuthStore } from '@/stores/auth-store'
 
+import {
+  responseStatus,
+  segmentColors,
+  segmentLabels,
+  slowMs,
+  verySlowMs,
+} from './latency'
 import { type GroupMonitor, MonitorRow } from './monitor'
 
 type Report = {
@@ -102,6 +109,13 @@ function MonitorList({ report }: { report: Report }) {
   if (failed) {
     summary = t('Some groups are offline')
     tone = 'destructive'
+  } else if (
+    rows.some(
+      (row) => row.status === 'up' && responseStatus(row.latency_ms) !== 'up'
+    )
+  ) {
+    summary = t('Some groups are responding slowly')
+    tone = 'warning'
   } else if (online === rows.length) {
     summary = t('All systems operational')
     tone = 'success'
@@ -109,11 +123,20 @@ function MonitorList({ report }: { report: Report }) {
     summary = t('Monitoring paused')
     tone = 'neutral'
   }
+  const labels = segmentLabels(t)
   const legend = [
-    [t('Online'), 'bg-success'],
-    [t('Partial outage'), 'bg-warning'],
-    [t('Offline'), 'bg-destructive'],
-    [t('No data'), 'bg-muted-foreground/20'],
+    [labels.up, segmentColors.up],
+    [
+      `${labels.slow} (>${t('{{value}}s', { value: formatNumber(slowMs / 1000, locale) })})`,
+      segmentColors.slow,
+    ],
+    [
+      `${labels.verySlow} (>${t('{{value}}s', { value: formatNumber(verySlowMs / 1000, locale) })})`,
+      segmentColors.verySlow,
+    ],
+    [labels.partial, segmentColors.partial],
+    [labels.down, segmentColors.down],
+    [labels.missing, segmentColors.missing],
   ]
   return (
     <Card
@@ -158,6 +181,8 @@ function MonitorList({ report }: { report: Report }) {
               monitor={monitor}
               asOf={report.as_of}
               clock={clock}
+              locale={locale}
+              labels={labels}
             />
           ))}
         </ul>
@@ -202,14 +227,14 @@ export function ChannelHealth() {
 
   return (
     <PublicLayout showMainContainer={false}>
-      <main className='w-full min-w-0 pt-20 sm:pt-24'>
-        <GroupHealthReport />
+      <main className='public-page-frame pt-20 lg:pt-24'>
+        <GroupHealthReport publicPage />
       </main>
     </PublicLayout>
   )
 }
 
-function GroupHealthReport() {
+function GroupHealthReport({ publicPage }: { publicPage?: boolean }) {
   const { t, i18n } = useTranslation()
   const health = useQuery({
     queryKey: ['group-health'],
@@ -223,7 +248,7 @@ function GroupHealthReport() {
   const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
   return (
     <PageTransition className='flex min-h-0 w-full min-w-0 flex-1 flex-col'>
-      <SectionPageLayout scrollWholePage>
+      <SectionPageLayout scrollWholePage flushOnDesktop={publicPage}>
         <SectionPageLayout.Title>{t('Group status')}</SectionPageLayout.Title>
         <SectionPageLayout.Actions>
           <Button

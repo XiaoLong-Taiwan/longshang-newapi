@@ -94,11 +94,13 @@ it('keeps the console header and active navigation on group status for signed-in
     expect(header.getByRole('button', { name })).toBeVisible()
   }
   const main = screen.getByRole('main')
+  expect(main.closest('.public-page-frame')).toBeNull()
   const title = within(main).getByRole('heading', {
     level: 2,
     name: 'Group status',
   })
   expect(title).toHaveClass('text-lg', 'sm:text-xl')
+  expect(title.closest('.border-b')).toHaveClass('lg:px-8')
   expect(title.closest('.border-b')).toContainElement(
     within(main).getByRole('button', { name: 'Refresh' })
   )
@@ -109,6 +111,12 @@ it('keeps the console header and active navigation on group status for signed-in
 
 it('keeps public navigation and sign-in available to guests on group status', async () => {
   const header = await renderChannelHealth()
+  expect(header.getByRole('navigation').parentElement).toHaveClass(
+    'public-page-frame'
+  )
+  const main = screen.getByRole('main')
+  expect(main).toHaveClass('public-page-frame', 'pt-20', 'lg:pt-24')
+  expect(main.querySelector('.public-page-frame')).toBeNull()
   expect(header.getByText('Sign in').closest('a')).toHaveAttribute(
     'href',
     '/sign-in'

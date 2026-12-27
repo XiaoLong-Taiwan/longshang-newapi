@@ -56,12 +56,16 @@ export type SectionPageLayoutProps = {
   fixedContent?: boolean
   scrollWholePage?: boolean
   stackActionsOnMobile?: boolean
+  flushOnDesktop?: boolean
 }
 
 export function SectionPageLayout(props: SectionPageLayoutProps) {
   const [footerContainer, setFooterContainer] = useState<HTMLDivElement | null>(
     null
   )
+  const horizontalPadding = props.flushOnDesktop
+    ? 'px-4 sm:px-6 lg:px-0'
+    : 'px-4 sm:px-6 lg:px-8'
 
   let title: ReactNode = null
   let actions: ReactNode = null
@@ -84,9 +88,17 @@ export function SectionPageLayout(props: SectionPageLayoutProps) {
   return (
     <PageFooterProvider container={footerContainer}>
       <Main
-        className={cn('bg-background', props.scrollWholePage && 'overflow-auto')}
+        className={cn(
+          'bg-background',
+          props.scrollWholePage && 'overflow-auto'
+        )}
       >
-        <div className='border-border/50 bg-card/35 shrink-0 border-b px-4 pt-4 pb-3 sm:px-6 sm:pt-5 sm:pb-4 lg:px-8'>
+        <div
+          className={cn(
+            'border-border/50 bg-card/35 shrink-0 border-b pt-4 pb-3 sm:pt-5 sm:pb-4',
+            horizontalPadding
+          )}
+        >
           {breadcrumb != null && (
             <div className='mb-2 sm:mb-3'>{breadcrumb}</div>
           )}
@@ -112,7 +124,8 @@ export function SectionPageLayout(props: SectionPageLayoutProps) {
 
         <div
           className={cn(
-            'min-h-0 flex-1 px-4 pt-1 pb-4 sm:px-6 sm:pt-1.5 sm:pb-6 lg:px-8',
+            'min-h-0 flex-1 pt-1 pb-4 sm:pt-1.5 sm:pb-6',
+            horizontalPadding,
             props.fixedContent ? 'overflow-hidden' : 'overflow-auto',
             props.scrollWholePage && 'isolate flex-none overflow-visible'
           )}
@@ -122,7 +135,10 @@ export function SectionPageLayout(props: SectionPageLayoutProps) {
 
         <div
           ref={setFooterContainer}
-          className='bg-card border-border/70 relative z-10 shrink-0 border-t px-4 py-3 empty:hidden sm:px-6 sm:py-4 lg:px-8'
+          className={cn(
+            'bg-card border-border/70 relative z-10 shrink-0 border-t py-3 empty:hidden sm:py-4',
+            horizontalPadding
+          )}
         />
       </Main>
     </PageFooterProvider>

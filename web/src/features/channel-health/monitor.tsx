@@ -24,15 +24,19 @@ import {
   Pause,
   Timer,
 } from 'lucide-react'
-import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { StatusBadge } from '@/components/status-badge'
-import {
-  formatLatency,
-  formatUptimePct,
-} from '@/features/performance-metrics/lib/format'
+import { formatUptimePct } from '@/features/performance-metrics/lib/format'
+import { formatNumber } from '@/lib/format'
 import { cn } from '@/lib/utils'
+
+import { HistoryStrip } from './history-strip'
+import {
+  type HistoryBucket,
+  responseStatus,
+  type SegmentLabels,
+} from './latency'
 
 export interface GroupMonitor {
   name: string
@@ -42,14 +46,23 @@ export interface GroupMonitor {
   checked_at: number
   latency_ms: number
   availability: number | null
-  history: { availability: number | null }[]
+  history: HistoryBucket[]
 }
 
-function CheckStatus({ status }: { status: GroupMonitor['status'] }) {
+function CheckStatus({
+  monitor,
+  labels,
+}: Pick<MonitorProps, 'monitor' | 'labels'>) {
   const { t } = useTranslation()
+  const status =
+    monitor.status === 'up'
+      ? responseStatus(monitor.latency_ms)
+      : monitor.status
   const states = {
-    up: { label: t('Online'), variant: 'success', icon: CheckCircle2 },
-    down: { label: t('Offline'), variant: 'danger', icon: CircleAlert },
+    up: { label: labels.up, variant: 'success', icon: CheckCircle2 },
+    slow: { label: labels.slow, variant: 'warning', icon: Timer },
+    verySlow: { label: labels.verySlow, variant: 'warning', icon: Timer },
+    down: { label: labels.down, variant: 'danger', icon: CircleAlert },
     paused: { label: t('Monitoring paused'), variant: 'neutral', icon: Pause },
     pending: {
       label: t('Awaiting first check'),
@@ -59,88 +72,23 @@ function CheckStatus({ status }: { status: GroupMonitor['status'] }) {
     stale: { label: t('No recent checks'), variant: 'warning', icon: Clock3 },
   } as const
   return (
-    <StatusBadge {...states[status]} copyable={false} className='max-w-full' />
+    <StatusBadge
+      {...states[status]}
+      copyable={false}
+      className={cn(
+        'max-w-full',
+        status === 'verySlow' && 'text-orange-700 dark:text-orange-400'
+      )}
+    />
   )
 }
 
-type MonitorProps = {
+export type MonitorProps = {
   monitor: GroupMonitor
   asOf: number
   clock: Intl.DateTimeFormat
-}
-
-// A single range control makes the whole strip one keyboard stop and allows
-// touch scrubbing. Missing observations are distinct from 0% availability.
-function HistoryStrip({ monitor, asOf, clock }: MonitorProps) {
-  const { t } = useTranslation()
-  const [active, setActive] = useState<number | null>(null)
-  const history = monitor.history
-  const last = history.length - 1
-  const index = active ?? last
-  const bucket = history[index]
-  if (!bucket) return null
-  const step = 86400 / history.length
-  const end = asOf - (last - index) * step
-  const range = `${clock.format((end - step) * 1000)} – ${clock.format(end * 1000)}`
-  const detail = formatUptimePct(bucket.availability ?? Number.NaN)
-  return (
-    <div className='min-w-0 space-y-1'>
-      <div
-        className='focus-within:ring-ring/70 relative flex h-9 items-center gap-0.5 rounded-md focus-within:ring-2 focus-within:ring-offset-2 @3xl/monitors:gap-1'
-        onPointerLeave={(event) => {
-          if (event.pointerType === 'mouse') setActive(null)
-        }}
-        onPointerMove={(event) => {
-          if (event.pointerType !== 'mouse') return
-          const rect = event.currentTarget.getBoundingClientRect()
-          const part = (event.clientX - rect.left) / rect.width
-          setActive(
-            Math.max(0, Math.min(last, Math.floor(part * history.length)))
-          )
-        }}
-      >
-        {history.map((item, i) => (
-          <span
-            key={asOf - (last - i) * step}
-            aria-hidden='true'
-            className={cn(
-              'h-6 flex-1 rounded-[3px] motion-safe:transition-[height,opacity] sm:h-7',
-              item.availability === null && 'bg-muted-foreground/20',
-              item.availability === 100 && 'bg-success',
-              item.availability === 0 && 'bg-destructive',
-              item.availability !== null &&
-                item.availability > 0 &&
-                item.availability < 100 &&
-                'bg-warning',
-              active === i && 'h-9 sm:h-9',
-              active !== null && active !== i && 'opacity-65'
-            )}
-          />
-        ))}
-        <input
-          type='range'
-          className='absolute inset-0 m-0 h-full w-full cursor-crosshair opacity-0'
-          min={0}
-          max={last}
-          value={index}
-          aria-label={t('Availability history for {{name}}', {
-            name: monitor.name,
-          })}
-          aria-valuetext={`${range} · ${bucket.availability === null ? t('No data') : detail}`}
-          onChange={(event) => setActive(event.currentTarget.valueAsNumber)}
-          onFocus={() => setActive((current) => current ?? last)}
-          onBlur={() => setActive(null)}
-          onKeyDown={(event) => {
-            if (event.key === 'Escape') event.currentTarget.blur()
-          }}
-        />
-      </div>
-      <div className='text-muted-foreground flex flex-wrap items-center justify-between gap-x-2 text-xs tabular-nums'>
-        <span>{active === null ? t('24 hours ago') : range}</span>
-        <span>{active === null ? t('Current') : detail}</span>
-      </div>
-    </div>
-  )
+  locale: string | undefined
+  labels: SegmentLabels
 }
 
 export function MonitorRow(props: MonitorProps) {
@@ -153,7 +101,7 @@ export function MonitorRow(props: MonitorProps) {
           <h3 className='min-w-0 text-base font-semibold wrap-anywhere'>
             {monitor.name}
           </h3>
-          <CheckStatus status={monitor.status} />
+          <CheckStatus monitor={monitor} labels={props.labels} />
           {monitor.source && (
             <StatusBadge
               label={
@@ -176,8 +124,10 @@ export function MonitorRow(props: MonitorProps) {
             <Timer className='size-3.5' aria-hidden />
             {t('Latency')}
             <span className='text-foreground font-medium'>
-              {monitor.status === 'up'
-                ? formatLatency(monitor.latency_ms)
+              {monitor.status === 'up' && monitor.latency_ms > 0
+                ? t('{{value}}ms', {
+                    value: formatNumber(monitor.latency_ms, props.locale),
+                  })
                 : '—'}
             </span>
           </span>

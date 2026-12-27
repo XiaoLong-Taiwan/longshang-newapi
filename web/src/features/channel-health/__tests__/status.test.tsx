@@ -25,7 +25,9 @@ import { I18nextProvider } from 'react-i18next'
 import { afterEach, expect, it, vi } from 'vitest'
 
 import { resources } from '@/i18n/config'
+import { toIntlLocale } from '@/i18n/languages'
 import { api } from '@/lib/api'
+import { formatNumber } from '@/lib/format'
 
 import { ChannelHealth } from '..'
 import type { GroupMonitor } from '../monitor'
@@ -78,7 +80,15 @@ it('uses the console section heading below fixed public navigation on phones and
     name: 'Group status',
   })
   expect(heading).toHaveClass('text-lg', 'sm:text-xl')
-  expect(heading.closest('main')).toHaveClass('w-full', 'pt-20', 'sm:pt-24')
+  expect(heading.closest('main')).toHaveClass(
+    'public-page-frame',
+    'pt-20',
+    'lg:pt-24'
+  )
+  expect(heading.closest('.border-b')).toHaveClass('px-4', 'lg:px-0')
+  expect(
+    screen.getByText('No public group monitors yet').closest('.isolate')
+  ).toHaveClass('px-4', 'lg:px-0')
 })
 
 it('keeps mobile refresh accessible without squeezing the heading or placing the timestamp beside it', () => {
@@ -160,10 +170,109 @@ it('shows the reported group availability and lets users inspect each interval w
   expect(screen.getByText('24 hours ago')).toBeVisible()
 })
 
-it('keeps the selected availability when switching languages or falling back from an invalid locale', async () => {
+it('colors successful segments by peak latency while preserving outages and missing samples', async () => {
+  renderPage([
+    {
+      ...online,
+      history: [
+        { availability: null, latency_ms: null, max_latency_ms: null },
+        { availability: 0, latency_ms: 36000, max_latency_ms: 36000 },
+        { availability: 50, latency_ms: 18000, max_latency_ms: 36000 },
+        { availability: 100, latency_ms: 200, max_latency_ms: 10000 },
+        { availability: 100, latency_ms: 250, max_latency_ms: 10001 },
+        { availability: 100, latency_ms: 300, max_latency_ms: 30000 },
+        { availability: 100, latency_ms: 350, max_latency_ms: 30001 },
+      ],
+    },
+  ])
+  const slider = screen.getByRole('slider')
+  const cells = screen
+    .getByRole('listitem')
+    .querySelectorAll('span[aria-hidden="true"]')
+  expect(cells[0]).toHaveClass('bg-muted-foreground/20')
+  expect(cells[1]).toHaveClass('bg-destructive')
+  expect(cells[2]).toHaveClass('bg-warning')
+  expect(cells[3]).toHaveClass('bg-success')
+  for (const i of [4, 5]) {
+    expect(cells[i]).toHaveClass('from-yellow-400', 'to-success')
+  }
+  expect(cells[6]).toHaveClass('bg-orange-500')
+  expect(screen.getByText(/Slow response.*>\s*10s/)).toBeVisible()
+  expect(screen.getByText(/Very slow response.*>\s*30s/)).toBeVisible()
+  vi.spyOn(slider, 'getBoundingClientRect').mockReturnValue(
+    new DOMRect(20, 0, 350, 36)
+  )
+  fireEvent.pointerMove(slider, { pointerType: 'mouse', clientX: 245 })
+  const tooltip = await screen.findByRole('tooltip')
+  expect(tooltip).toHaveTextContent('Slow response')
+  expect(tooltip).toHaveTextContent('100.00%')
+  expect(tooltip).toHaveTextContent(/Average latency\s*250ms/)
+  expect(tooltip).toHaveTextContent(/Highest latency\s*10,001ms/)
+  fireEvent.pointerMove(slider, { pointerType: 'mouse', clientX: 369 })
+  expect(tooltip).toHaveTextContent('Very slow response')
+  expect(tooltip).toHaveTextContent('30,001ms')
+  fireEvent.pointerMove(slider, { pointerType: 'mouse', clientX: 145 })
+  expect(tooltip).toHaveTextContent('Partial outage')
+  expect(tooltip).toHaveTextContent('50.00%')
+  fireEvent.pointerLeave(slider, { pointerType: 'mouse' })
+  expect(screen.getByText('24 hours ago')).toBeVisible()
+})
+
+it('lets keyboard and touch users inspect zero, missing and legacy latencies from a single slider', async () => {
+  renderPage([
+    {
+      ...online,
+      history: [
+        { availability: null, latency_ms: null, max_latency_ms: null },
+        { availability: 100 },
+        { availability: 100, latency_ms: 0, max_latency_ms: 0 },
+      ],
+    },
+  ])
+  const slider = screen.getByRole('slider')
+  act(() => slider.focus())
+  const tooltip = await screen.findByRole('tooltip')
+  expect(tooltip).toHaveTextContent(/Average latency\s*0ms/)
+  expect(slider).toHaveAttribute(
+    'aria-valuetext',
+    expect.stringContaining('Highest latency 0ms')
+  )
+  fireEvent.change(slider, { target: { value: '1' } })
+  expect(tooltip).toHaveTextContent('No latency data available')
+  expect(tooltip).not.toHaveTextContent('0ms')
+  fireEvent.keyDown(slider, { key: 'Escape' })
+  expect(screen.getByText('24 hours ago')).toBeVisible()
+  vi.spyOn(slider, 'getBoundingClientRect').mockReturnValue(
+    new DOMRect(0, 0, 300, 36)
+  )
+  fireEvent.pointerDown(slider, { pointerType: 'touch', clientX: 25 })
+  expect(await screen.findByRole('tooltip')).toHaveTextContent('No data')
+  expect(slider).toHaveAttribute(
+    'aria-valuetext',
+    expect.stringContaining('No data')
+  )
+})
+
+it('keeps slow groups online but distinguishes their latest latency in the summary and rows', () => {
+  renderPage([
+    { ...online, latency_ms: 10000 },
+    { ...online, name: 'Slow', latency_ms: 10001 },
+    { ...online, name: 'Very slow', latency_ms: 30001 },
+  ])
+  expect(screen.getByText('3 of 3 groups online')).toBeVisible()
+  expect(screen.getByText('Some groups are responding slowly')).toBeVisible()
+  const [fast, slow, verySlow] = screen.getAllByRole('listitem')
+  expect(within(fast).getByText('Online')).toBeVisible()
+  expect(within(slow).getByText('Slow response')).toBeVisible()
+  expect(within(verySlow).getByText('Very slow response')).toBeVisible()
+})
+
+it('keeps selected availability and latency when switching languages or falling back from an invalid locale', async () => {
   const instance = createInstance()
   await instance.init({ lng: 'en', resources, fallbackLng: false })
-  renderPage([online], instance)
+  const history = [...online.history]
+  history[46] = { availability: 42.5, latency_ms: 1234, max_latency_ms: 3456 }
+  renderPage([{ ...online, history }], instance)
   const slider = screen.getByRole('slider')
   fireEvent.change(slider, { target: { value: '46' } })
   for (const language of [...Object.keys(resources), 'invalid_locale']) {
@@ -173,6 +282,13 @@ it('keeps the selected availability when switching languages or falling back fro
     expect(screen.getByText(instance.t('Actual request'))).toBeVisible()
     expect(screen.getByText('42.50%')).toBeVisible()
     expect(screen.getByText('91.25%')).toBeVisible()
+    const locale = toIntlLocale(instance.resolvedLanguage || instance.language)
+    expect(slider).toHaveAttribute(
+      'aria-valuetext',
+      expect.stringContaining(
+        instance.t('{{value}}ms', { value: formatNumber(3456, locale) })
+      )
+    )
   }
 })
 
@@ -207,7 +323,7 @@ it('distinguishes a failed idle check from a group with no observations', () => 
 it('distinguishes missing samples, paused monitoring and an outage, and filters by model', async () => {
   const user = userEvent.setup()
   renderPage([
-    online,
+    { ...online, latency_ms: 30001 },
     { ...online, name: 'Backup', model: 'beta', status: 'down' },
     { ...online, name: 'Paused', status: 'paused' },
     { ...online, name: 'Old', status: 'stale' },
