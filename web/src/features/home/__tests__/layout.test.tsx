@@ -34,13 +34,16 @@ import userEvent from '@testing-library/user-event'
 import { afterAll, afterEach, beforeAll, expect, it, vi } from 'vitest'
 
 import { api } from '@/lib/api'
+import { getSystemName } from '@/stores/system-config-store'
 
+import { Home } from '..'
 import { DefaultHome } from '../components/default-home'
 import { HeroTerminalDemo } from '../components/hero-terminal-demo'
 import { Features } from '../components/sections/features'
 import { HowItWorks } from '../components/sections/how-it-works'
 import { useHomePageContent } from '../hooks'
 import { getHomeAccess } from '../lib/home-access'
+import { defaultHomeLayout, serializeHomeLayout } from '../lib/home-layout'
 
 const getAnimationsDescriptor = Object.getOwnPropertyDescriptor(
   HTMLElement.prototype,
@@ -144,6 +147,60 @@ it('gates actions until status resolves and respects configured destinations', (
   ).toEqual({ primary: '/dashboard', pricing: true, docs: null })
 })
 
+it('fills the viewport and keeps the footer beneath a short home page with a long custom title', async () => {
+  const title = 'Gateway'.repeat(20)
+  const content = serializeHomeLayout({
+    ...defaultHomeLayout,
+    title,
+    hidden: defaultHomeLayout.sections.filter((section) => section !== 'hero'),
+  })
+  const client = new QueryClient()
+  client.setQueryData(['status'], {})
+  client.setQueryData(['notice'], { success: true, data: '' })
+  client.setQueryData(['home_page_content'], content)
+  vi.spyOn(api, 'get').mockResolvedValue({
+    data: { success: true, data: content },
+  })
+  const router = createRouter({
+    routeTree: createRootRoute({ component: Home }),
+    history: createMemoryHistory({ initialEntries: ['/'] }),
+  })
+  await router.load()
+  const view = render(
+    <QueryClientProvider client={client}>
+      <RouterProvider router={router} />
+    </QueryClientProvider>
+  )
+  try {
+    const heading = await screen.findByRole('heading', {
+      name: title,
+      level: 1,
+    })
+    const hero = screen.getByRole('region', { name: title })
+    expect(hero).not.toHaveTextContent(getSystemName())
+    expect(heading).toHaveClass(
+      '[overflow-wrap:anywhere]',
+      '@3xl/hero:text-[clamp(2.25rem,4.85cqw,4.5rem)]'
+    )
+    const main = screen.getByRole('main')
+    expect(main).toHaveClass('grow', 'w-full', 'min-w-0', 'px-3', 'sm:px-6')
+    expect(main).not.toHaveClass('max-w-7xl')
+    expect(screen.getByRole('banner').firstElementChild).toHaveClass(
+      'max-w-none',
+      'px-3',
+      'sm:px-6'
+    )
+    const page = main.closest('.min-h-dvh')
+    expect(page).toHaveClass('flex', 'flex-col')
+    const footer = screen.getByRole('contentinfo')
+    expect(page).toContainElement(footer)
+    expect(footer.firstElementChild).toHaveClass('w-full', 'px-3', 'sm:px-6')
+  } finally {
+    view.unmount()
+    client.clear()
+  }
+})
+
 it('hides registration and private catalog data, even when prices are cached', async () => {
   const client = new QueryClient()
   client.setQueryData(['status'], {
@@ -179,12 +236,6 @@ it('hides registration and private catalog data, even when prices are cached', a
     const name = 'One API gateway for your AI models'
     const hero = screen.getByRole('region', { name })
     const title = screen.getByRole('heading', { name, level: 1 })
-    expect(screen.getByRole('main')).toHaveClass(
-      'mx-auto',
-      'max-w-7xl',
-      'px-3',
-      'sm:px-6'
-    )
     expect(hero).toContainElement(title)
     expect(hero).toHaveClass('@container/hero', 'rounded-md')
     expect(title).toHaveClass('[overflow-wrap:anywhere]')

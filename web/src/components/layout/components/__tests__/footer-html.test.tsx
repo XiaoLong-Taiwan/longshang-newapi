@@ -55,6 +55,17 @@ describe('custom footer HTML', () => {
     )
   })
 
+  test('custom footer follows the home page gutters and wraps long site names', () => {
+    renderFooterWithHtml('<p>Support</p>')
+    const content = document.querySelector('footer > div')
+    expect(content).toHaveClass('w-full', 'px-3', 'sm:px-6')
+    expect(content).not.toHaveClass('max-w-6xl')
+    expect(content?.querySelector('.custom-footer')).toHaveClass(
+      'min-w-0',
+      'wrap-anywhere'
+    )
+  })
+
   test('footer HTML with an inline event handler renders without the handler', () => {
     renderFooterWithHtml(
       '<a href="https://example.com">Support</a><img src="x" onerror="alert(1)">'
@@ -84,7 +95,7 @@ describe('custom footer HTML', () => {
       '<p id="contact">Contact: <a href="https://example.com">example.com</a></p>'
     )
 
-    expect(document.getElementById('contact')).toHaveTextContent(
+    expect(document.querySelector('#contact')).toHaveTextContent(
       'Contact: example.com'
     )
   })

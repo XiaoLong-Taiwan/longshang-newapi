@@ -64,7 +64,7 @@ export function Home() {
   if (!isLoaded) {
     return (
       <PublicLayout showMainContainer={false} navLinks={[]}>
-        <main className='flex min-h-screen items-center justify-center'>
+        <main className='flex min-h-dvh items-center justify-center'>
           <LoadingState className='w-full max-w-md' />
         </main>
       </PublicLayout>
@@ -124,12 +124,18 @@ export function Home() {
   }
 
   return (
-    <PublicLayout showMainContainer={false} navLinks={[]}>
-      <DefaultHome
-        authenticated={isAuthenticated}
-        layout={source.mode === 'layout' ? source.layout : undefined}
-      />
-      <Footer />
+    <PublicLayout
+      showMainContainer={false}
+      navLinks={[]}
+      headerProps={{ className: 'max-w-none' }}
+    >
+      <div className='flex min-h-dvh w-full min-w-0 flex-col'>
+        <DefaultHome
+          authenticated={isAuthenticated}
+          layout={source.mode === 'layout' ? source.layout : undefined}
+        />
+        <Footer />
+      </div>
     </PublicLayout>
   )
 }

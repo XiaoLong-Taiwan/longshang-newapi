@@ -137,8 +137,8 @@ export function DefaultHome(props: {
   return (
     <Container
       className={cn(
-        'relative isolate mx-auto w-full max-w-7xl px-3 pb-6 sm:px-6',
-        props.preview ? 'pt-4' : 'pt-24'
+        'relative isolate w-full min-w-0 px-3 pb-6 sm:px-6',
+        props.preview ? 'pt-4' : 'grow pt-22 sm:pt-24'
       )}
     >
       {visible.map((section) => (

@@ -20,7 +20,6 @@ import { useId } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Card } from '@/components/ui/card'
-import { useSystemConfigStore } from '@/stores/system-config-store'
 
 import type { HomeAccess } from '../../lib/home-access'
 import type { HomeLayout } from '../../lib/home-layout'
@@ -29,7 +28,6 @@ import { HeroButtons } from '../hero-buttons'
 export function Hero(props: { access: HomeAccess; layout: HomeLayout }) {
   const { t } = useTranslation()
   const headingId = useId()
-  const systemName = useSystemConfigStore((state) => state.config.systemName)
 
   return (
     <div className='pb-2'>
@@ -38,13 +36,10 @@ export function Hero(props: { access: HomeAccess; layout: HomeLayout }) {
         aria-labelledby={headingId}
         className='@container/hero relative isolate gap-0 py-0'
       >
-        <div className='relative z-10 px-5 pt-8 pb-2 text-center @3xl/hero:w-[56%] @3xl/hero:py-[5cqw] @3xl/hero:pr-0 @3xl/hero:pl-[5cqw] @3xl/hero:text-left'>
-          <p className='text-primary mb-4 flex items-center justify-center gap-3 text-sm font-semibold tracking-wider before:h-px before:w-8 before:shrink-0 before:bg-current @3xl/hero:justify-start'>
-            <span className='truncate'>{systemName}</span>
-          </p>
+        <div className='relative z-10 min-w-0 px-4 pt-8 pb-2 text-center @md/hero:px-6 @3xl/hero:w-[56%] @3xl/hero:max-w-[60rem] @3xl/hero:py-[clamp(2.5rem,5cqw,5rem)] @3xl/hero:pr-0 @3xl/hero:pl-[clamp(2rem,5cqw,7rem)] @3xl/hero:text-left'>
           <h1
             id={headingId}
-            className='font-serif text-[clamp(1.8rem,8.5cqw,3rem)] leading-[1.25] font-semibold text-balance [overflow-wrap:anywhere] @3xl/hero:text-[4.85cqw]'
+            className='font-serif text-[clamp(1.8rem,8.5cqw,3rem)] leading-[1.25] font-semibold text-balance [overflow-wrap:anywhere] @3xl/hero:text-[clamp(2.25rem,4.85cqw,4.5rem)]'
           >
             {props.layout.title.trim() || (
               <>
@@ -65,7 +60,7 @@ export function Hero(props: { access: HomeAccess; layout: HomeLayout }) {
         </div>
         <div
           aria-hidden
-          className='home-landscape pointer-events-none h-[clamp(9rem,45cqw,15rem)] mask-t-from-80% bg-cover bg-position-[72%_42%] @3xl/hero:absolute @3xl/hero:inset-0 @3xl/hero:h-auto @3xl/hero:mask-t-from-100% @3xl/hero:mask-l-from-45% @3xl/hero:mask-l-to-76%'
+          className='home-landscape pointer-events-none h-[clamp(9rem,45cqw,15rem)] mask-t-from-80% bg-cover bg-position-[72%_32%] @3xl/hero:absolute @3xl/hero:inset-y-0 @3xl/hero:right-0 @3xl/hero:h-auto @3xl/hero:w-full @3xl/hero:max-w-[112rem] @3xl/hero:mask-t-from-100% @3xl/hero:mask-l-from-45% @3xl/hero:mask-l-to-76%'
         />
       </Card>
     </div>
