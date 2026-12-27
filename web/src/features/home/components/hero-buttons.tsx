@@ -45,7 +45,7 @@ export function HeroButtons(props: { access: HomeAccess; layout: HomeLayout }) {
     'bg-card max-w-full min-h-12 rounded-md px-4 py-2 whitespace-normal [overflow-wrap:anywhere] sm:px-6'
 
   return (
-    <div className='mt-6 flex flex-wrap items-center justify-center gap-2 sm:mt-8 sm:gap-3'>
+    <div className='mt-6 flex flex-wrap items-center justify-center gap-2 sm:gap-3 @3xl/hero:mt-8 @3xl/hero:justify-start @4xl/cta:mt-0 @4xl/cta:min-w-0 @4xl/cta:justify-end'>
       {primary && action?.enabled && (
         <Button
           className='shadow-primary/15 h-auto min-h-12 max-w-full rounded-md px-4 py-2 [overflow-wrap:anywhere] whitespace-normal shadow-md sm:px-6'

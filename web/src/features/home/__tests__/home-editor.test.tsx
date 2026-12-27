@@ -103,10 +103,18 @@ it('previews edits in a visitor layout and applies a reversible draft without pu
       target: { value: 'My gateway' },
     })
     expect(
-      await screen.findByRole('heading', { name: 'My gateway' })
-    ).toBeInTheDocument()
+      await screen.findByRole('region', { name: 'My gateway' })
+    ).toContainElement(screen.getByRole('heading', { name: 'My gateway' }))
     await user.click(screen.getByRole('button', { name: 'Move Statistics up' }))
     await user.click(screen.getByRole('switch', { name: 'Code samples' }))
+    await waitFor(() =>
+      expect(
+        screen
+          .getByRole('heading', { name: 'Three steps to get started' })
+          .closest('section')
+      ).toHaveClass('@container/steps')
+    )
+    expect(screen.queryByRole('heading', { name: 'Code samples' })).toBeNull()
     await user.click(screen.getByRole('switch', { name: 'Docs' }))
     fireEvent.change(
       screen.getByLabelText('Get Started', { selector: 'input' }),

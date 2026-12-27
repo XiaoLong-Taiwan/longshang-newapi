@@ -54,6 +54,7 @@ const defaultMap: Endpoints = {
 export function HeroTerminalDemo(props: {
   models: ExampleModel[]
   endpointMap: Endpoints
+  embedded?: boolean
 }) {
   const { t } = useTranslation()
   const [selected, setSelected] = useState('')
@@ -81,45 +82,44 @@ export function HeroTerminalDemo(props: {
     examples.find((item) => item.model_name === selected) ?? examples[0]
 
   return (
-    <section className='px-4 py-8 sm:px-6 sm:py-12'>
-      <div className='mx-auto max-w-6xl'>
-        <div className='mb-5 flex flex-wrap items-center justify-between gap-3'>
-          <h2 className='text-2xl font-semibold tracking-tight sm:text-3xl'>
-            {t('Code samples')}
-          </h2>
-          {active && (
-            <Select
-              value={active.model_name}
-              onValueChange={(value) => setSelected(value ?? '')}
+    <section className={props.embedded ? 'min-w-0' : 'py-8 sm:py-10'}>
+      <div className='mb-5 flex flex-wrap items-center justify-between gap-3'>
+        <h2 className='text-2xl font-semibold tracking-tight sm:text-3xl'>
+          {t('Code samples')}
+        </h2>
+        {active && (
+          <Select
+            value={active.model_name}
+            onValueChange={(value) => setSelected(value ?? '')}
+          >
+            <SelectTrigger
+              aria-label={t('Model')}
+              className='max-w-full min-w-0'
             >
-              <SelectTrigger
-                aria-label={t('Model')}
-                className='max-w-full min-w-0'
-              >
-                <SelectValue className='min-w-0 truncate' />
-              </SelectTrigger>
-              <SelectContent>
-                {examples.map(({ model_name }) => (
-                  <SelectItem key={model_name} value={model_name}>
-                    {model_name}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          )}
-        </div>
-        <div className='bg-card min-w-0 rounded-md border p-3 shadow-xs sm:p-5'>
-          <CodeSamplesSection
-            showTitle={false}
-            model={active ?? fallback}
-            endpointMap={active ? props.endpointMap : defaultMap}
-          />
-          {!active && (
-            <p className='text-muted-foreground mt-2 text-xs'>
-              {t('Replace MODEL_ID with a model available to your account.')}
-            </p>
-          )}
-        </div>
+              <SelectValue className='min-w-0 truncate' />
+            </SelectTrigger>
+            <SelectContent>
+              {examples.map(({ model_name }) => (
+                <SelectItem key={model_name} value={model_name}>
+                  {model_name}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        )}
+      </div>
+      <div className='bg-card min-w-0 rounded-md border p-3 shadow-xs sm:p-5'>
+        <CodeSamplesSection
+          showToolbar
+          showTitle={false}
+          model={active ?? fallback}
+          endpointMap={active ? props.endpointMap : defaultMap}
+        />
+        {!active && (
+          <p className='text-muted-foreground mt-2 text-xs'>
+            {t('Replace MODEL_ID with a model available to your account.')}
+          </p>
+        )}
       </div>
     </section>
   )

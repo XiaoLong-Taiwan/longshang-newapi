@@ -482,6 +482,15 @@ For commercial licensing, please contact support@quantumnous.com
   }
 }
 
+/* The public home and its editor preview follow the site's active theme. */
+.home-landscape {
+  background-image: url('../assets/home/blue-ridges.webp');
+}
+
+.dark .home-landscape {
+  background-image: url('../assets/home/blue-ridges-night.webp');
+}
+
 /* ── Landing page scroll-triggered animations ── */
 @keyframes landing-fade-up {
   from {

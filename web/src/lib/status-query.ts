@@ -20,6 +20,7 @@ import { queryOptions, type QueryClient } from '@tanstack/react-query'
 
 import { getStatus } from '@/lib/api'
 import { DEFAULT_SYSTEM_NAME, DEFAULT_LOGO } from '@/lib/constants'
+import { isHttpUrl } from '@/lib/content-format'
 import {
   useSystemConfigStore,
   type CurrencyConfig,
@@ -46,6 +47,29 @@ export const STATUS_STORAGE_KEY = 'status'
 
 /** Status payload shape — loose on purpose; the backend map is open-ended. */
 export type StatusData = Record<string, unknown>
+
+/** Public gateway root shared by the home page and runnable API examples. */
+export function getApiServerUrl(status: StatusData | null): string {
+  const nested = status?.data as StatusData | undefined
+  const candidate =
+    status?.server_address ??
+    status?.serverAddress ??
+    nested?.server_address ??
+    nested?.serverAddress
+  const origin = typeof window !== 'undefined' ? window.location.origin : ''
+  if (typeof candidate === 'string' && isHttpUrl(candidate)) {
+    const url = new URL(candidate)
+    // An unconfigured deployment advertises localhost even to remote visitors.
+    if (
+      !url.username &&
+      !url.password &&
+      (!origin || url.hostname !== 'localhost')
+    ) {
+      return url.origin + url.pathname.replace(/\/+$/, '')
+    }
+  }
+  return origin || 'https://api.example.com'
+}
 
 /** Coerce a status field to a number, keeping `fallback` for unusable values. */
 function toNumber(value: unknown, fallback: number): number {

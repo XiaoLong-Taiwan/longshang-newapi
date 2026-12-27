@@ -18,11 +18,18 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { Link, useNavigate } from '@tanstack/react-router'
 import { ArrowUpRight } from 'lucide-react'
+import { useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button } from '@/components/ui/button'
-import { ModelCard } from '@/features/pricing/components/model-card'
+import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
+import { EmptyState } from '@/features/pricing/components/empty-state'
+import { ModelCardGrid } from '@/features/pricing/components/model-card-grid'
+import { SearchBar } from '@/features/pricing/components/search-bar'
+import { FILTER_ALL } from '@/features/pricing/constants'
+import { filterBySearch, filterByVendor } from '@/features/pricing/lib/filters'
 import type { PricingModel } from '@/features/pricing/types'
+import { getLobeIcon } from '@/lib/lobe-icon'
 
 export function RecommendedModels(props: {
   models: PricingModel[]
@@ -31,34 +38,92 @@ export function RecommendedModels(props: {
 }) {
   const { t } = useTranslation()
   const navigate = useNavigate()
+  const [search, setSearch] = useState('')
+  const [vendor, setVendor] = useState(FILTER_ALL)
+  const vendors = useMemo(() => {
+    const options = new Map<string, string | undefined>()
+    for (const model of props.models) {
+      if (model.vendor_name) options.set(model.vendor_name, model.vendor_icon)
+    }
+    return options
+  }, [props.models])
+  const activeVendor = vendors.has(vendor) ? vendor : FILTER_ALL
+  const query = search.trim()
+  const matches = useMemo(
+    () => filterBySearch(filterByVendor(props.models, activeVendor), query),
+    [props.models, activeVendor, query]
+  )
+
   const openDetails = (modelId: string) => {
     void navigate({ to: '/pricing/$modelId', params: { modelId } })
   }
 
   return (
-    <section className='px-4 py-8 sm:px-6 sm:py-12'>
-      <div className='mx-auto max-w-6xl'>
-        <div className='mb-5 flex flex-wrap items-center justify-between gap-3'>
-          <h2 className='text-2xl font-semibold tracking-tight sm:text-3xl'>
-            {t('Recommended models')}
-          </h2>
-          <Button variant='outline' render={<Link to='/pricing' />}>
-            {t('Model Square')} <ArrowUpRight aria-hidden />
-          </Button>
-        </div>
-        <div className='grid grid-cols-[repeat(auto-fit,minmax(min(100%,18rem),1fr))] gap-4'>
-          {props.models.slice(0, 3).map((model) => (
-            <ModelCard
-              compact
-              key={model.model_name}
-              model={model}
-              onClick={openDetails}
-              priceRate={props.priceRate}
-              usdExchangeRate={props.usdExchangeRate}
-            />
-          ))}
-        </div>
+    <section className='@container/catalog space-y-4 py-6 sm:py-9'>
+      <div className='flex flex-wrap items-center justify-between gap-3 @3xl/catalog:grid @3xl/catalog:grid-cols-[1fr_minmax(15rem,26rem)_auto]'>
+        <h2 className='text-2xl font-semibold tracking-tight [overflow-wrap:anywhere] @3xl/catalog:text-3xl'>
+          {t('Recommended models')}
+        </h2>
+        <SearchBar
+          value={search}
+          onChange={setSearch}
+          onClear={() => setSearch('')}
+          enableShortcut={false}
+          className='order-last min-w-0 basis-full @3xl/catalog:order-none'
+        />
+        <Button
+          variant='outline'
+          className='text-primary min-h-10'
+          render={<Link to='/pricing' />}
+        >
+          {t('Model Square')} <ArrowUpRight aria-hidden />
+        </Button>
       </div>
+      {vendors.size > 0 && (
+        <ToggleGroup
+          aria-label={t('Providers')}
+          variant='outline'
+          spacing={2}
+          value={[activeVendor]}
+          onValueChange={([value]) => setVendor(value ?? FILTER_ALL)}
+          className='max-h-24 max-w-full flex-wrap overflow-y-auto p-1'
+        >
+          {[FILTER_ALL, ...vendors.keys()].map((name) => {
+            const label = name === FILTER_ALL ? t('All Vendors') : name
+            const icon = vendors.get(name)
+            return (
+              <ToggleGroupItem
+                key={name}
+                value={name}
+                title={label}
+                className='bg-card border-border aria-pressed:border-primary/35 aria-pressed:bg-primary/10 aria-pressed:text-primary h-9 max-w-full gap-1.5'
+              >
+                {icon && <span aria-hidden>{getLobeIcon(icon, 16)}</span>}
+                <span className='truncate'>{label}</span>
+              </ToggleGroupItem>
+            )
+          })}
+        </ToggleGroup>
+      )}
+      {matches.length ? (
+        <ModelCardGrid
+          key={JSON.stringify([activeVendor, query])}
+          compact
+          models={matches}
+          onModelClick={openDetails}
+          priceRate={props.priceRate}
+          usdExchangeRate={props.usdExchangeRate}
+        />
+      ) : (
+        <EmptyState
+          searchQuery={query}
+          hasActiveFilters={activeVendor !== FILTER_ALL}
+          onClearFilters={() => {
+            setSearch('')
+            setVendor(FILTER_ALL)
+          }}
+        />
+      )}
     </section>
   )
 }

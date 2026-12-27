@@ -39,7 +39,7 @@ import {
 import { Badge } from '@/components/ui/badge'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { useStatus } from '@/hooks/use-status'
-import { isHttpUrl } from '@/lib/content-format'
+import { getApiServerUrl } from '@/lib/status-query'
 
 import {
   buildRateLimits,
@@ -438,32 +438,14 @@ function buildSample(
 
 export function CodeSamplesSection(props: {
   showTitle?: boolean
+  showToolbar?: boolean
   model: Pick<PricingModel, 'model_name' | 'supported_endpoint_types'>
   endpointMap: Record<string, { path?: string; method?: string }>
 }) {
   const { t } = useTranslation()
   const { status } = useStatus()
 
-  const baseUrl = useMemo(() => {
-    const candidate =
-      (status as Record<string, unknown> | null)?.server_address ??
-      (status as Record<string, unknown> | null)?.serverAddress ??
-      (status?.data as Record<string, unknown> | undefined)?.server_address ??
-      (status?.data as Record<string, unknown> | undefined)?.serverAddress
-    const origin = typeof window !== 'undefined' ? window.location.origin : ''
-    if (typeof candidate === 'string' && isHttpUrl(candidate)) {
-      const url = new URL(candidate)
-      // An unconfigured deployment advertises localhost even to remote visitors.
-      if (
-        !url.username &&
-        !url.password &&
-        (!origin || url.hostname !== 'localhost')
-      ) {
-        return url.origin + url.pathname.replace(/\/+$/, '')
-      }
-    }
-    return origin || 'https://api.example.com'
-  }, [status])
+  const baseUrl = useMemo(() => getApiServerUrl(status), [status])
 
   const endpoints = useMemo(() => {
     const types = props.model.supported_endpoint_types || []
@@ -547,7 +529,11 @@ export function CodeSamplesSection(props: {
       </div>
 
       <div className='mt-3'>
-        <CodeBlock code={code} language={LANG_HIGHLIGHT[lang]}>
+        <CodeBlock
+          code={code}
+          language={LANG_HIGHLIGHT[lang]}
+          showToolbar={props.showToolbar}
+        >
           <CodeBlockCopyButton />
         </CodeBlock>
       </div>

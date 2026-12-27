@@ -23,7 +23,13 @@ import {
   createRouter,
   RouterProvider,
 } from '@tanstack/react-router'
-import { render, renderHook, screen, waitFor } from '@testing-library/react'
+import {
+  fireEvent,
+  render,
+  renderHook,
+  screen,
+  waitFor,
+} from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterAll, afterEach, beforeAll, expect, it, vi } from 'vitest'
 
@@ -85,6 +91,7 @@ it('copies samples for the selected language, model and site URL', async () => {
     </QueryClientProvider>
   )
   try {
+    expect(screen.getByRole('button', { name: 'Download' })).toBeVisible()
     for (const [name, snippet] of [
       ['cURL', 'curl https://gateway.example/api/v1/chat/completions'],
       ['Python', 'base_url="https://gateway.example/api/v1"'],
@@ -169,6 +176,22 @@ it('hides registration and private catalog data, even when prices are cached', a
   )
   try {
     const docs = await screen.findByRole('button', { name: 'Docs' })
+    const name = 'One API gateway for your AI models'
+    const hero = screen.getByRole('region', { name })
+    const title = screen.getByRole('heading', { name, level: 1 })
+    expect(screen.getByRole('main')).toHaveClass(
+      'mx-auto',
+      'max-w-7xl',
+      'px-3',
+      'sm:px-6'
+    )
+    expect(hero).toContainElement(title)
+    expect(hero).toHaveClass('@container/hero', 'rounded-md')
+    expect(title).toHaveClass('[overflow-wrap:anywhere]')
+    expect(hero.querySelector('a[href="/sign-in"]')).toHaveClass(
+      'rounded-md',
+      'whitespace-normal'
+    )
     expect(docs).toHaveClass('bg-card', 'border-border', 'rounded-md', 'h-12')
     expect(docs).toHaveAttribute('href', 'https://docs.newapi.pro')
     expect(screen.getByRole('button', { name: 'Sign in' })).toHaveAttribute(
@@ -177,12 +200,22 @@ it('hides registration and private catalog data, even when prices are cached', a
     )
     expect(screen.queryByText('Get Started')).not.toBeInTheDocument()
     expect(screen.queryByText('View Pricing')).not.toBeInTheDocument()
+    expect(screen.queryByRole('searchbox')).not.toBeInTheDocument()
     expect(screen.getByText('Planned maintenance')).toBeInTheDocument()
     expect(
       await screen.findByText(
         'Replace MODEL_ID with a model available to your account.'
       )
     ).toBeInTheDocument()
+    const guide = screen
+      .getByRole('heading', {
+        name: 'Three steps to get started',
+      })
+      .closest('section')
+    expect(guide).toHaveClass('@container/guide')
+    expect(guide).toContainElement(
+      screen.getByRole('heading', { name: 'Code samples' })
+    )
     expect(view.container).not.toHaveTextContent('restricted-model')
     expect(request).not.toHaveBeenCalled()
   } finally {
@@ -192,8 +225,15 @@ it('hides registration and private catalog data, even when prices are cached', a
 })
 
 it('shows models and providers only from the visible catalog in recommended order', async () => {
+  const user = userEvent.setup()
+  const write = vi
+    .spyOn(navigator.clipboard, 'writeText')
+    .mockResolvedValue(undefined)
   const client = new QueryClient()
-  client.setQueryData(['status'], { uptime_kuma_enabled: true })
+  client.setQueryData(['status'], {
+    uptime_kuma_enabled: true,
+    server_address: 'https://gateway.example/relay/?ignored=true',
+  })
   client.setQueryData(
     ['uptime', 'status'],
     [
@@ -211,7 +251,7 @@ it('shows models and providers only from the visible catalog in recommended orde
     success: true,
     data: ['small', 'compact', 'vision', 'large'].map((model_name, index) => ({
       model_name,
-      vendor_id: 1,
+      vendor_id: index === 1 ? 3 : 1,
       quota_type: 0,
       model_ratio: 1,
       completion_ratio: 2,
@@ -221,9 +261,11 @@ it('shows models and providers only from the visible catalog in recommended orde
     vendors: [
       { id: 1, name: 'public' },
       { id: 2, name: 'unused' },
+      { id: 3, name: 'Other Provider' },
     ],
     model_order: { recommended: ['vision', 'small', 'large'] },
   })
+  const request = vi.spyOn(api, 'get')
   const router = createRouter({
     routeTree: createRootRoute({
       component: () => <DefaultHome authenticated={false} />,
@@ -241,7 +283,7 @@ it('shows models and providers only from the visible catalog in recommended orde
       await screen.findByRole('heading', { name: 'vision' })
     ).toBeInTheDocument()
     expect(screen.getByText('Providers').nextElementSibling).toHaveTextContent(
-      '1'
+      '2'
     )
     expect(screen.getByText('Models').nextElementSibling).toHaveTextContent('4')
     expect(
@@ -249,9 +291,59 @@ it('shows models and providers only from the visible catalog in recommended orde
     ).toHaveTextContent('1 / 2')
     expect(screen.getByRole('img', { name: 'Maintenance' })).toBeInTheDocument()
     expect(
+      screen
+        .getByRole('heading', { name: 'Updates and support' })
+        .closest('section')
+    ).toHaveClass(
+      '[&_[data-slot=scroll-area]]:h-auto',
+      '[&_[data-slot=scroll-area-viewport]]:max-h-72'
+    )
+    expect(
       screen.queryByRole('heading', { name: 'compact' })
     ).not.toBeInTheDocument()
     expect(screen.getByText('Vision')).toBeVisible()
+    expect(screen.getByRole('button', { name: 'Details vision' })).toBeVisible()
+    expect(
+      screen.getByRole('button', { name: 'Copy model name vision' })
+    ).toBeVisible()
+    await user.click(screen.getByRole('button', { name: 'Copy API URL' }))
+    expect(write).toHaveBeenCalledWith('https://gateway.example/relay/v1')
+    expect(screen.queryByText('unused')).not.toBeInTheDocument()
+    const input = screen.getByRole('searchbox', { name: 'Search models' })
+    await user.keyboard('{Control>}k{/Control}')
+    expect(input).not.toHaveFocus()
+    await user.click(screen.getByRole('button', { name: 'Next page' }))
+    expect(screen.getByRole('heading', { name: 'compact' })).toBeVisible()
+    expect(screen.getByRole('button', { name: 'Next page' })).toBeDisabled()
+
+    await user.type(input, '  OthER  ')
+    expect(screen.getByRole('heading', { name: 'compact' })).toBeVisible()
+    expect(screen.queryByRole('heading', { name: 'vision' })).toBeNull()
+    const provider = screen.getByRole('button', { name: 'public' })
+    await user.click(provider)
+    expect(provider).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getByText('No models found')).toBeVisible()
+    const longName = 'long-model-name-'.repeat(8)
+    fireEvent.change(input, { target: { value: longName } })
+    expect(screen.getByText(longName, { exact: false })).toHaveClass(
+      'w-full',
+      '[overflow-wrap:anywhere]'
+    )
+    await user.click(screen.getByRole('button', { name: 'Clear all filters' }))
+    expect(input).toHaveValue('')
+    expect(screen.getByRole('heading', { name: 'vision' })).toBeVisible()
+    expect(screen.queryByRole('heading', { name: 'compact' })).toBeNull()
+
+    await user.type(input, 'COMPACT')
+    expect(screen.getByRole('heading', { name: 'compact' })).toBeVisible()
+    await user.click(screen.getByRole('button', { name: 'Clear search' }))
+    await user.click(screen.getByRole('button', { name: 'Other Provider' }))
+    expect(screen.getByRole('heading', { name: 'compact' })).toBeVisible()
+    expect(screen.queryByRole('heading', { name: 'vision' })).toBeNull()
+    expect(request).not.toHaveBeenCalledWith(
+      '/api/perf-metrics/summary',
+      expect.anything()
+    )
   } finally {
     view.unmount()
     client.clear()

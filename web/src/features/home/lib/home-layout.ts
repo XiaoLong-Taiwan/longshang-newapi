@@ -24,9 +24,9 @@ export const homeSections = [
   'hero',
   'stats',
   'models',
+  'steps',
   'examples',
   'features',
-  'steps',
   'updates',
   'signup',
 ] as const

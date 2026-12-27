@@ -52,36 +52,34 @@ export function Features() {
     },
   ]
   return (
-    <section className='px-4 py-8 text-center sm:px-6 sm:py-12'>
-      <div className='mx-auto max-w-6xl text-center'>
-        <AnimateInView className='mb-10 flex flex-col items-center gap-6 text-center'>
-          <div className='text-center'>
-            <p className='text-primary mb-3 text-sm font-medium'>
-              {t('Core Features')}
-            </p>
-            <h2 className='text-3xl leading-tight font-semibold tracking-tight sm:text-4xl'>
-              {t('Built for developers,')}
-              <br />
-              {t('designed for scale')}
-            </h2>
-          </div>
-        </AnimateInView>
-        <div className='grid gap-4 sm:grid-cols-2 lg:grid-cols-4'>
-          {capabilities.map((capability) => (
-            <div
-              key={capability.title}
-              className='bg-card rounded-md border p-5 text-center'
-            >
-              <span className='bg-primary/10 text-primary mx-auto mb-4 flex size-10 items-center justify-center rounded-md'>
-                <capability.icon aria-hidden className='size-5' />
-              </span>
-              <h3 className='mb-2 text-sm font-semibold'>{capability.title}</h3>
-              <p className='text-muted-foreground text-sm leading-6'>
-                {capability.description}
-              </p>
-            </div>
-          ))}
+    <section className='@container/features py-8 text-center sm:py-10'>
+      <AnimateInView className='mb-10 flex flex-col items-center gap-6 text-center'>
+        <div className='text-center'>
+          <p className='text-primary mb-3 text-sm font-medium'>
+            {t('Core Features')}
+          </p>
+          <h2 className='text-3xl leading-tight font-semibold tracking-tight sm:text-4xl'>
+            {t('Built for developers,')}
+            <br />
+            {t('designed for scale')}
+          </h2>
         </div>
+      </AnimateInView>
+      <div className='grid gap-4 @lg/features:grid-cols-2 @5xl/features:grid-cols-4'>
+        {capabilities.map((capability) => (
+          <div
+            key={capability.title}
+            className='bg-card rounded-md border p-5 text-center'
+          >
+            <span className='bg-primary/10 text-primary mx-auto mb-4 flex size-10 items-center justify-center rounded-md'>
+              <capability.icon aria-hidden className='size-5' />
+            </span>
+            <h3 className='mb-2 text-sm font-semibold'>{capability.title}</h3>
+            <p className='text-muted-foreground text-sm leading-6'>
+              {capability.description}
+            </p>
+          </div>
+        ))}
       </div>
     </section>
   )

@@ -32,9 +32,9 @@ export function CTA(props: { access: HomeAccess; layout: HomeLayout }) {
   }
 
   return (
-    <section className='px-4 py-8 sm:px-6 sm:py-12'>
-      <div className='border-primary/15 bg-primary/5 mx-auto max-w-6xl rounded-md border px-5 py-9 text-center sm:py-12'>
-        <h2 className='text-2xl font-semibold tracking-tight text-balance sm:text-3xl'>
+    <section className='@container/cta py-8 sm:py-10'>
+      <div className='border-primary/15 bg-primary/5 rounded-md border px-5 py-8 text-center @4xl/cta:flex @4xl/cta:items-center @4xl/cta:justify-between @4xl/cta:gap-8 @4xl/cta:px-9 @4xl/cta:text-left'>
+        <h2 className='text-2xl font-semibold tracking-tight text-balance @4xl/cta:max-w-1/2 @4xl/cta:shrink-0 @4xl/cta:text-3xl'>
           {t('Ready to simplify')} {t('your AI integration?')}
         </h2>
         <HeroButtons access={props.access} layout={props.layout} />

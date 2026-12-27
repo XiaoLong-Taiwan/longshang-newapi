@@ -283,8 +283,19 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
   }
 
   return (
-    <Card className='hover:ring-foreground/20 @container/model-card h-full min-w-0 gap-4 py-5 transition-colors'>
-      <CardHeader className='flex flex-row items-center gap-3 px-5'>
+    <Card
+      className={cn(
+        'hover:ring-foreground/20 @container/model-card h-full min-w-0 gap-4 py-5 transition-colors',
+        props.compact &&
+          'grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 p-4 has-data-[slot=card-footer]:pb-4 @4xl/model-list:grid-cols-[minmax(0,1fr)_minmax(0,2fr)_auto]'
+      )}
+    >
+      <CardHeader
+        className={cn(
+          'flex flex-row items-center gap-3 px-5',
+          props.compact && 'min-w-0 gap-2 px-0'
+        )}
+      >
         <div
           aria-hidden
           className='bg-muted/50 flex size-10 shrink-0 items-center justify-center rounded-lg'
@@ -314,13 +325,24 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
         <CopyButton
           value={props.model.model_name}
           tooltip={t('Copy model name')}
-          className='size-7'
+          aria-label={
+            props.compact
+              ? `${t('Copy model name')} ${props.model.model_name}`
+              : undefined
+          }
+          className={props.compact ? 'size-9' : 'size-7'}
           iconClassName='size-3.5'
         />
       </CardHeader>
-      <CardContent className='flex flex-1 flex-col gap-4 px-5'>
+      <CardContent
+        className={cn(
+          'flex flex-1 flex-col gap-4 px-5',
+          props.compact &&
+            'col-span-full min-w-0 gap-3 px-0 @4xl/model-list:col-span-1 @4xl/model-list:grid @4xl/model-list:grid-cols-[minmax(0,1fr)_minmax(0,2.2fr)] @4xl/model-list:items-center'
+        )}
+      >
         {props.compact ? (
-          <div className='flex flex-wrap justify-center gap-1.5 text-xs'>
+          <div className='flex min-w-0 flex-wrap gap-1.5 text-xs empty:hidden'>
             {(highlights.length ? highlights : tags).slice(0, 3).map((item) => (
               <span
                 key={item}
@@ -357,7 +379,11 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
         <div
           role='group'
           aria-label={t('Pricing')}
-          className='bg-muted/40 mt-auto flex min-w-0 flex-col gap-3 rounded-md p-3'
+          className={cn(
+            'bg-muted/40 mt-auto flex min-w-0 flex-col gap-3 rounded-md p-3',
+            props.compact &&
+              'my-auto gap-1.5 px-2 py-2 [overflow-wrap:anywhere] @4xl/model-list:col-start-2'
+          )}
         >
           <ModelBillingModeBadge model={props.model} appearance='caption' />
           {dynamicSummary?.providerCount && (
@@ -369,7 +395,13 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
                 ` · ${t('Not configured for some providers')}`}
             </span>
           )}
-          <div className='grid grid-cols-[repeat(auto-fit,minmax(min(88px,100%),1fr))] gap-x-3 gap-y-3 text-center'>
+          <div
+            className={cn(
+              'grid grid-cols-[repeat(auto-fit,minmax(min(88px,100%),1fr))] gap-x-3 gap-y-3 text-center',
+              props.compact &&
+                'grid-cols-[repeat(auto-fit,minmax(min(68px,100%),1fr))] gap-x-1'
+            )}
+          >
             {priceSummary}
           </div>
         </div>
@@ -418,15 +450,35 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
           </dl>
         )}
       </CardContent>
-      <CardFooter className='border-border/60 mt-auto flex-col items-stretch gap-4 bg-transparent px-5 py-4'>
+      <CardFooter
+        className={cn(
+          'border-border/60 mt-auto flex-col items-stretch gap-4 bg-transparent px-5 py-4',
+          props.compact &&
+            'col-start-2 row-start-1 my-auto border-0 p-0 @4xl/model-list:col-start-3'
+        )}
+      >
         {!props.compact && <ModelPerfBadge perf={props.perf} />}
         <Button
           variant='outline'
           size='sm'
-          className='w-full rounded-md'
+          aria-label={
+            props.compact
+              ? `${t('Details')} ${props.model.model_name}`
+              : undefined
+          }
+          className={cn(
+            'w-full rounded-md',
+            props.compact && 'text-primary h-9 min-w-9 px-2'
+          )}
           onClick={() => props.onClick(props.model.model_name || '')}
         >
-          {t('Details')}
+          <span
+            className={
+              props.compact ? 'sr-only @sm/model-card:not-sr-only' : undefined
+            }
+          >
+            {t('Details')}
+          </span>
           <ChevronRight aria-hidden className='size-3.5' />
         </Button>
       </CardFooter>

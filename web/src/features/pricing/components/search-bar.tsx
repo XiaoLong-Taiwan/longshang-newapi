@@ -30,6 +30,7 @@ export interface SearchBarProps {
   onClear: () => void
   placeholder?: string
   className?: string
+  enableShortcut?: boolean
 }
 
 export function SearchBar(props: SearchBarProps) {
@@ -37,6 +38,8 @@ export function SearchBar(props: SearchBarProps) {
   const inputRef = useRef<HTMLInputElement>(null)
 
   useEffect(() => {
+    if (props.enableShortcut === false) return
+
     function handleKeyDown(e: KeyboardEvent) {
       if ((e.metaKey || e.ctrlKey) && e.key === 'k') {
         e.preventDefault()
@@ -48,7 +51,7 @@ export function SearchBar(props: SearchBarProps) {
     }
     document.addEventListener('keydown', handleKeyDown)
     return () => document.removeEventListener('keydown', handleKeyDown)
-  }, [])
+  }, [props.enableShortcut])
 
   return (
     <div className={cn('relative', props.className)}>
@@ -79,9 +82,11 @@ export function SearchBar(props: SearchBarProps) {
             <X className='size-4' />
           </Button>
         ) : (
-          <kbd className='bg-muted text-muted-foreground pointer-events-none hidden rounded border px-1.5 py-0.5 font-mono text-[10px] sm:inline-block'>
-            ⌘K
-          </kbd>
+          props.enableShortcut !== false && (
+            <kbd className='bg-muted text-muted-foreground pointer-events-none hidden rounded border px-1.5 py-0.5 font-mono text-[10px] sm:inline-block'>
+              ⌘K
+            </kbd>
+          )
         )}
       </div>
     </div>

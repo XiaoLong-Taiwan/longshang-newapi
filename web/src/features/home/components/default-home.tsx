@@ -93,7 +93,20 @@ export function DefaultHome(props: {
     enabled && !uptime.error
       ? (uptime.data?.flatMap((group) => group.monitors ?? []) ?? [])
       : []
-  const fallback = <Skeleton className='mx-auto my-6 h-72 w-[90%] max-w-6xl' />
+  const fallback = <Skeleton className='my-6 h-72 w-full' />
+  // Pair adjacent instructions and samples without overriding a saved order.
+  const guided = visible.some(
+    (section, index) => section === 'steps' && visible[index + 1] === 'examples'
+  )
+  const examples = (
+    <Suspense fallback={fallback}>
+      <HeroTerminalDemo
+        models={ordered}
+        endpointMap={endpointMap}
+        embedded={guided}
+      />
+    </Suspense>
+  )
 
   const sections: Record<HomeSection, ReactNode> = {
     hero: <Hero access={access} layout={layout} />,
@@ -101,7 +114,7 @@ export function DefaultHome(props: {
       <Stats
         catalog={hasCatalog ? { models: ordered.length, vendors } : undefined}
         monitors={monitors}
-        siteOnline={!!status}
+        siteStatus={status}
       />
     ),
     models: ordered.length > 0 && (
@@ -113,13 +126,9 @@ export function DefaultHome(props: {
         />
       </Suspense>
     ),
-    examples: (
-      <Suspense fallback={fallback}>
-        <HeroTerminalDemo models={ordered} endpointMap={endpointMap} />
-      </Suspense>
-    ),
+    examples: !guided && examples,
     features: <Features />,
-    steps: <HowItWorks />,
+    steps: <HowItWorks>{guided && examples}</HowItWorks>,
     updates: <Updates showUptime={monitors.length > 0} />,
     signup: <CTA access={access} layout={layout} />,
   }
@@ -128,14 +137,10 @@ export function DefaultHome(props: {
   return (
     <Container
       className={cn(
-        'relative isolate pb-6',
-        !props.preview && 'pt-20 sm:pt-24'
+        'relative isolate mx-auto w-full max-w-7xl px-3 pb-6 sm:px-6',
+        props.preview ? 'pt-4' : 'pt-24'
       )}
     >
-      <div
-        aria-hidden
-        className='from-primary/10 pointer-events-none absolute inset-x-0 top-0 -z-10 h-[32rem] bg-radial to-transparent to-75%'
-      />
       {visible.map((section) => (
         <Fragment key={section}>{sections[section]}</Fragment>
       ))}

@@ -20,11 +20,11 @@ import type { ReactNode } from 'react'
 
 export function StatItem(props: { value: ReactNode; description: string }) {
   return (
-    <div className='bg-card flex min-w-0 flex-col-reverse items-center justify-center gap-1.5 px-2 py-5 text-center [overflow-wrap:anywhere] sm:py-7'>
-      <dt className='text-muted-foreground text-xs font-medium sm:text-sm'>
+    <div className='flex min-w-0 flex-col-reverse items-center justify-center gap-1.5 px-2 text-center [overflow-wrap:anywhere] @2xl/stats:flex-row-reverse @2xl/stats:gap-3'>
+      <dt className='text-muted-foreground text-xs font-medium @2xl/stats:text-sm'>
         {props.description}
       </dt>
-      <dd className='inline-flex items-center gap-2 text-base leading-tight font-semibold tracking-tight tabular-nums sm:text-2xl'>
+      <dd className='text-primary inline-flex min-w-0 items-center gap-2 text-lg leading-tight font-semibold tracking-tight tabular-nums @2xl/stats:text-2xl'>
         {props.value}
       </dd>
     </div>

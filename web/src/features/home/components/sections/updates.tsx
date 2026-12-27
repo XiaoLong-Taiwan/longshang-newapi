@@ -36,26 +36,24 @@ export function Updates(props: { showUptime: boolean }) {
   }
 
   return (
-    <section className='px-4 py-8 sm:px-6 sm:py-12'>
-      <div className='mx-auto max-w-6xl space-y-5'>
-        <h2 className='text-2xl font-semibold tracking-tight sm:text-3xl'>
-          {t('Updates and support')}
-        </h2>
-        {notice && (
-          <div className='bg-primary/5 border-primary/15 flex items-start gap-3 rounded-md border p-4'>
-            <Info aria-hidden className='text-primary mt-0.5 size-5 shrink-0' />
-            <RichContent
-              breaks
-              content={notice}
-              className='max-h-56 min-w-0 overflow-auto text-sm [overflow-wrap:anywhere]'
-            />
-          </div>
-        )}
-        <div className='grid grid-cols-[repeat(auto-fit,minmax(min(100%,20rem),1fr))] gap-4'>
-          {!!announcements.length && <AnnouncementsPanel />}
-          {props.showUptime && <UptimePanel />}
-          {!!faq.length && <FAQPanel />}
+    <section className='space-y-5 py-8 sm:py-10 [&_[data-slot=scroll-area-viewport]]:max-h-72 [&_[data-slot=scroll-area]]:h-auto'>
+      <h2 className='text-2xl font-semibold tracking-tight sm:text-3xl'>
+        {t('Updates and support')}
+      </h2>
+      {notice && (
+        <div className='bg-primary/5 border-primary/15 flex items-start gap-3 rounded-md border p-4'>
+          <Info aria-hidden className='text-primary mt-0.5 size-5 shrink-0' />
+          <RichContent
+            breaks
+            content={notice}
+            className='max-h-56 min-w-0 overflow-auto text-sm [overflow-wrap:anywhere]'
+          />
         </div>
+      )}
+      <div className='grid grid-cols-[repeat(auto-fit,minmax(min(100%,20rem),1fr))] gap-4'>
+        {!!announcements.length && <AnnouncementsPanel />}
+        {props.showUptime && <UptimePanel />}
+        {!!faq.length && <FAQPanel />}
       </div>
     </section>
   )

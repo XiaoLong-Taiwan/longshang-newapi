@@ -39,7 +39,10 @@ export function EmptyState(props: EmptyStateProps) {
         {t('No models found')}
       </h3>
 
-      <p className='text-muted-foreground mb-5 max-w-xs text-sm'>
+      <p
+        role='status'
+        className='text-muted-foreground mb-5 w-full max-w-xs text-sm [overflow-wrap:anywhere]'
+      >
         {hasSearch
           ? t(
               'No results for "{{query}}". Try adjusting your search or filters.',
