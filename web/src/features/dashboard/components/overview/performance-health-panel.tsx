@@ -51,6 +51,8 @@ import { useAuthStore } from '@/stores/auth-store'
 
 const TOP_MODEL_LIMIT = 6
 const MIN_RANKING_REQUESTS = 10
+const columnHeaderClassName =
+  'py-1.5 wrap-anywhere whitespace-normal normal-case'
 const filterGroupClassName =
   'grid w-full grid-cols-3 items-stretch @2xl/health:flex @2xl/health:w-fit @2xl/health:flex-wrap @max-2xl/health:[&>button]:h-auto @max-2xl/health:[&>button]:min-h-9 @max-2xl/health:[&>button]:px-1 @max-2xl/health:[&>button]:py-1 @max-2xl/health:[&>button]:wrap-anywhere @max-2xl/health:[&>button]:whitespace-normal'
 
@@ -64,6 +66,7 @@ function metricColumn(
   return {
     id,
     header,
+    className: columnHeaderClassName,
     cell: (model) => (
       <>
         <span
@@ -262,7 +265,10 @@ export function PerformanceHealthPanel({
                 </p>
               )}
               <StaticDataTable
-                className='max-h-96 overflow-auto text-xs tabular-nums'
+                className={cn(
+                  'overflow-auto text-xs tabular-nums @2xl/health:max-h-96',
+                  expanded && 'max-h-240'
+                )}
                 tableClassName={cn(
                   '@max-2xl/health:[&_thead]:sr-only',
                   models.length > 0 &&
@@ -279,6 +285,7 @@ export function PerformanceHealthPanel({
                   {
                     id: 'model',
                     header: t('Model'),
+                    className: columnHeaderClassName,
                     cellClassName:
                       '@max-2xl/health:col-span-2 @2xl/health:min-w-36',
                     cell: (model) => {

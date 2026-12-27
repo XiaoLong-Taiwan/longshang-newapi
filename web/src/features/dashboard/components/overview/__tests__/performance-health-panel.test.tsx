@@ -138,12 +138,44 @@ it.each([true, false])(
       const cell = within(metrics[index])
       expect(cell.getByText(label)).toHaveClass('@2xl/health:hidden')
       expect(cell.getByText(value)).toBeVisible()
-      expect(
-        screen.getByRole('columnheader', { name: label })
-      ).toBeInTheDocument()
+      expect(screen.getByRole('columnheader', { name: label })).toHaveClass(
+        'whitespace-normal',
+        'wrap-anywhere'
+      )
     })
   }
 )
+
+it('shows the full shortlist in narrow panels and limits scrolling to the expanded list', async () => {
+  const response = healthResponse(1700500000)
+  response.data.data.models = Array.from({ length: 7 }, (_, index) => ({
+    ...models[0],
+    model_name: `model-${index + 1}`,
+  }))
+  vi.spyOn(api, 'get').mockResolvedValueOnce(response)
+  const user = userEvent.setup()
+  await renderHealth()
+
+  const expand = await screen.findByRole('button', {
+    name: 'Show all models',
+    expanded: false,
+  })
+  const viewport = screen.getByRole('table').closest('.overflow-auto')
+  expect(viewport).toHaveClass('@2xl/health:max-h-96')
+  expect(viewport).not.toHaveClass('max-h-96')
+  expect(viewport).not.toHaveClass('max-h-240')
+  expect(screen.getByText('model-6')).toBeVisible()
+  expect(screen.queryByText('model-7')).not.toBeInTheDocument()
+
+  await user.click(expand)
+  expect(viewport).toHaveClass('max-h-240')
+  expect(screen.getByText('model-7')).toBeVisible()
+  await user.click(
+    screen.getByRole('button', { name: 'Collapse', expanded: true })
+  )
+  expect(viewport).not.toHaveClass('max-h-240')
+  expect(screen.queryByText('model-7')).not.toBeInTheDocument()
+})
 
 it('keeps the filters evenly sized and the search on its own line in narrow panels', async () => {
   vi.spyOn(api, 'get').mockResolvedValueOnce(healthResponse(1700500000))
