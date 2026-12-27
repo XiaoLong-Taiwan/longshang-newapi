@@ -328,7 +328,7 @@ export function NotificationPopover({
       <PopoverContent
         align='end'
         sideOffset={8}
-        className='w-[min(26rem,calc(100vw-1rem))] gap-3 p-3'
+        className='w-[min(26rem,calc(100vw-1rem))] gap-3 p-3 max-md:max-h-(--available-height) max-md:overflow-y-auto'
       >
         <PopoverHeader className='gap-1 px-1'>
           <PopoverTitle>{t('System Announcements')}</PopoverTitle>
@@ -366,7 +366,11 @@ export function NotificationPopover({
         </Tabs>
 
         <div className='flex justify-end'>
-          <Button size='sm' onClick={() => onOpenChange(false)}>
+          <Button
+            size='sm'
+            className='max-md:min-h-[44px] max-md:min-w-[88px] max-md:text-base'
+            onClick={() => onOpenChange(false)}
+          >
             {t('Close')}
           </Button>
         </div>

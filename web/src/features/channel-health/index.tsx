@@ -29,7 +29,7 @@ import { useTranslation } from 'react-i18next'
 
 import { EmptyState } from '@/components/empty-state'
 import { ErrorState } from '@/components/error-state'
-import { PublicLayout } from '@/components/layout'
+import { AuthenticatedLayout, Main, PublicLayout } from '@/components/layout'
 import { PageTransition } from '@/components/page-transition'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
@@ -42,6 +42,7 @@ import { formatNumber } from '@/lib/format'
 import { canRetryQuery } from '@/lib/query-client'
 import { requireServerSuccess } from '@/lib/server-error-message'
 import { cn } from '@/lib/utils'
+import { useAuthStore } from '@/stores/auth-store'
 
 import { type ChannelMonitor, MonitorRow } from './monitor'
 
@@ -74,6 +75,7 @@ function MonitorList({ report }: { report: Report }) {
     return (
       <EmptyState
         bordered
+        className='max-sm:min-h-48'
         icon={HeartPulse}
         title={t('No public channel monitors yet')}
       />
@@ -178,6 +180,31 @@ function MonitorList({ report }: { report: Report }) {
 }
 
 export function ChannelHealth() {
+  const signedIn = useAuthStore((state) => !!state.auth.user)
+  if (signedIn) {
+    return (
+      <AuthenticatedLayout>
+        <Main className='overflow-auto pt-5 sm:pt-7'>
+          <ChannelHealthReport />
+        </Main>
+      </AuthenticatedLayout>
+    )
+  }
+
+  return (
+    <PublicLayout showMainContainer={false}>
+      <main className='relative pt-24 sm:pt-28'>
+        <div
+          aria-hidden
+          className='public-page-glow pointer-events-none absolute inset-x-0 top-0 h-[520px]'
+        />
+        <ChannelHealthReport />
+      </main>
+    </PublicLayout>
+  )
+}
+
+function ChannelHealthReport() {
   const { t, i18n } = useTranslation()
   const health = useQuery({
     queryKey: ['channel-health'],
@@ -190,59 +217,55 @@ export function ChannelHealth() {
   const report = health.data
   const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
   return (
-    <PublicLayout showMainContainer={false}>
-      <div className='relative'>
-        <div
-          aria-hidden
-          className='public-page-glow pointer-events-none absolute inset-x-0 top-0 h-[520px]'
-        />
-        <PageTransition className='relative mx-auto w-full max-w-[1180px] space-y-6 px-3 pt-16 pb-10 sm:px-6 sm:pt-20 sm:pb-12 xl:px-8'>
-          <header className='flex flex-wrap items-end justify-between gap-4'>
-            <div className='space-y-2'>
-              <h1 className='text-[clamp(1.75rem,4vw,2.5rem)] leading-[1.15] font-bold tracking-tight'>
-                {t('Channel health')}
-              </h1>
-              <p className='text-muted-foreground max-w-xl text-sm'>
-                {t(
-                  'Availability reflects requests across all models on each channel. Every 5 minutes, only channels with no requests in the previous 5 minutes get an idle check. Image generation models use real traffic only. Periods without data are excluded.'
-                )}
-              </p>
-            </div>
-            <div className='flex items-center gap-3'>
-              {report && (
-                <span className='text-muted-foreground text-xs tabular-nums'>
-                  {t('Last updated')}{' '}
+    <PageTransition className='relative mx-auto flex w-full max-w-[1180px] flex-col gap-5 px-4 pb-10 sm:gap-6 sm:px-6 sm:pb-12 xl:px-8'>
+      <header className='flex flex-col gap-3'>
+        <div className='flex flex-wrap items-center gap-3'>
+          <div className='flex min-w-0 flex-auto flex-col gap-1 sm:flex-1 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:gap-x-4'>
+            <h1 className='text-[clamp(1.75rem,4vw,2.5rem)] leading-tight font-bold tracking-tight wrap-anywhere'>
+              {t('Channel health')}
+            </h1>
+            {report && (
+              <span className='text-muted-foreground text-xs tabular-nums'>
+                {t('Last updated')}{' '}
+                <span className='whitespace-nowrap'>
                   {new Date(report.as_of * 1000).toLocaleTimeString(locale)}
                 </span>
-              )}
-              <Button
-                variant='outline'
-                disabled={health.isFetching}
-                onClick={() => void health.refetch()}
-              >
-                <RefreshCw
-                  className={cn('size-4', health.isFetching && 'animate-spin')}
-                  aria-hidden
-                />
-                {t('Refresh')}
-              </Button>
-            </div>
-          </header>
-          {health.isLoading && <Skeleton className='h-72 w-full rounded-md' />}
-          {health.isError && !report && (
-            <ErrorState
-              title={t('Unable to load channel health')}
-              onRetry={() => void health.refetch()}
+              </span>
+            )}
+          </div>
+          <Button
+            variant='outline'
+            className='max-sm:min-h-11'
+            disabled={health.isFetching}
+            onClick={() => void health.refetch()}
+          >
+            <RefreshCw
+              data-icon='inline-start'
+              className={cn(health.isFetching && 'animate-spin')}
+              aria-hidden
             />
+            {t('Refresh')}
+          </Button>
+        </div>
+        <p className='text-muted-foreground max-w-3xl text-sm leading-relaxed'>
+          {t(
+            'Availability reflects requests across all models on each channel. Every 5 minutes, only channels with no requests in the previous 5 minutes get an idle check. Image generation models use real traffic only. Periods without data are excluded.'
           )}
-          {health.isError && report && (
-            <p role='alert' className='text-warning text-sm'>
-              {t('Refresh failed. Showing the last successful snapshot.')}
-            </p>
-          )}
-          {report && <MonitorList report={report} />}
-        </PageTransition>
-      </div>
-    </PublicLayout>
+        </p>
+      </header>
+      {health.isLoading && <Skeleton className='h-72 w-full rounded-md' />}
+      {health.isError && !report && (
+        <ErrorState
+          title={t('Unable to load channel health')}
+          onRetry={() => void health.refetch()}
+        />
+      )}
+      {health.isError && report && (
+        <p role='alert' className='text-warning text-sm'>
+          {t('Refresh failed. Showing the last successful snapshot.')}
+        </p>
+      )}
+      {report && <MonitorList report={report} />}
+    </PageTransition>
   )
 }

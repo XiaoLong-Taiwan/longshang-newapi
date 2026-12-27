@@ -29,6 +29,7 @@ import userEvent from '@testing-library/user-event'
 import { afterEach, expect, it } from 'vitest'
 
 import { SidebarProvider } from '@/components/ui/sidebar'
+import { SearchProvider } from '@/context/search-provider'
 import { ROLE } from '@/lib/roles'
 import { STATUS_QUERY_KEY } from '@/lib/status-query'
 import { useAuthStore } from '@/stores/auth-store'
@@ -113,6 +114,32 @@ it('lets guests open channel health from desktop and mobile navigation even when
     expect(router.state.location.pathname).toBe('/channel-health')
   )
   expect(trigger).toHaveAttribute('aria-expanded', 'false')
+})
+
+it('centers the search icon on mobile and starts the labeled search at the leading edge on wider screens', async () => {
+  await renderHeader(
+    <SearchProvider>
+      <SidebarProvider>
+        <AppHeader
+          showTopNav={false}
+          showNotifications={false}
+          showConfigDrawer={false}
+          showProfileDropdown={false}
+        />
+      </SidebarProvider>
+    </SearchProvider>
+  )
+
+  const search = await screen.findByRole('button', { name: 'Search' })
+  expect(search).toHaveClass(
+    'h-9',
+    'w-9',
+    'items-center',
+    'justify-center',
+    'sm:justify-start'
+  )
+  expect(search.querySelector('svg')).not.toHaveClass('absolute')
+  expect(search).toHaveClass('[&>span]:hidden', 'sm:[&>span]:inline')
 })
 
 it('offers channel health in the console header for regular users', async () => {

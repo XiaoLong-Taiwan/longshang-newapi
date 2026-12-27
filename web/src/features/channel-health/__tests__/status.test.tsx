@@ -31,9 +31,7 @@ import { ChannelHealth } from '..'
 import type { ChannelMonitor } from '../monitor'
 
 vi.mock('@/components/layout', () => ({
-  PublicLayout: ({ children }: { children: ReactNode }) => (
-    <main>{children}</main>
-  ),
+  PublicLayout: ({ children }: { children: ReactNode }) => children,
 }))
 
 const asOf = 1796101200
@@ -67,6 +65,31 @@ function renderPage(channels: ChannelMonitor[], instance = i18next) {
     </QueryClientProvider>
   )
 }
+
+it('keeps the title below the fixed navigation on phones and wider screens', () => {
+  renderPage([])
+  const heading = screen.getByRole('heading', {
+    level: 1,
+    name: 'Channel health',
+  })
+  expect(heading.closest('main')).toHaveClass('pt-24', 'sm:pt-28')
+})
+
+it('lets the refresh button wrap below long titles without shrinking its touch target', () => {
+  renderPage([])
+  const refresh = screen.getByRole('button', { name: 'Refresh' })
+  expect(refresh.parentElement).toHaveClass('flex-wrap')
+  expect(refresh).toHaveClass('max-sm:min-h-11')
+})
+
+it('keeps the unpublished channel placeholder compact on phones', () => {
+  renderPage([])
+  expect(
+    screen
+      .getByText('No public channel monitors yet')
+      .closest('[data-slot="empty"]')
+  ).toHaveClass('max-sm:min-h-48')
+})
 
 it('shows the reported channel availability and lets users inspect each interval without exposing request counts', () => {
   renderPage([online])
