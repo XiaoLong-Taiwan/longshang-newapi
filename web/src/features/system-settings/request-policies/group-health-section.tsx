@@ -17,12 +17,14 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { useQuery } from '@tanstack/react-query'
+import { useState } from 'react'
 import { useForm } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
 
 import { ErrorState } from '@/components/error-state'
 import { LoadingState } from '@/components/loading-state'
 import { Form } from '@/components/ui/form'
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 
 import { SettingsForm } from '../components/settings-form-layout'
 import { SettingsPageFormActions } from '../components/settings-page-context'
@@ -38,6 +40,7 @@ export function GroupHealthSection(props: {
   defaultValues: GroupHealthSettings
 }) {
   const { t } = useTranslation()
+  const [activeTab, setActiveTab] = useState('list')
   const targets = useQuery({
     queryKey: ['group-health-targets'],
     queryFn: ({ signal }) => getGroupHealthTargets(signal),
@@ -67,31 +70,33 @@ export function GroupHealthSection(props: {
     )
   }
   if (!targets.data) return <LoadingState />
-  const submit = form.handleSubmit(async (values) => {
-    const next = values.monitors.map((item) => ({
-      ...item,
-      name: item.name.trim(),
-    }))
-    const options: Record<string, string> = {}
-    if (dirtyFields.monitors) options.GroupHealthMonitors = JSON.stringify(next)
-    for (const { name } of groupHealthScheduleFields) {
-      if (dirtyFields[name]) options[name] = String(Number(values[name]))
+  const submit = form.handleSubmit(
+    async (values) => {
+      const next = values.monitors.map((item) => ({
+        ...item,
+        name: item.name.trim(),
+      }))
+      const options: Record<string, string> = {}
+      if (dirtyFields.monitors) {
+        options.GroupHealthMonitors = JSON.stringify(next)
+      }
+      for (const { name } of groupHealthScheduleFields) {
+        if (dirtyFields[name]) options[name] = String(Number(values[name]))
+      }
+      try {
+        await save.mutateAsync(options)
+        form.reset({ ...values, monitors: next })
+      } catch {
+        // useSavePolicy displays the error. Keep unsaved edits in the form.
+      }
+    },
+    (errors) => {
+      setActiveTab(errors.monitors ? 'list' : 'settings')
     }
-    try {
-      await save.mutateAsync(options)
-      form.reset({ ...values, monitors: next })
-    } catch {
-      // useSavePolicy displays the error. Keep unsaved edits in the form.
-    }
-  })
+  )
 
   return (
     <SettingsSection title={t('Group status')}>
-      <p className='text-muted-foreground text-sm'>
-        {t(
-          'Only the alias and idle check model are public. Each group routes checks to its available channels. Idle checks may incur upstream charges and do not affect Auto Ban.'
-        )}
-      </p>
       <Form {...form}>
         <SettingsForm noValidate onSubmit={submit}>
           <SettingsPageFormActions
@@ -101,8 +106,36 @@ export function GroupHealthSection(props: {
             isResetDisabled={!form.formState.isDirty}
             isSaveDisabled={!form.formState.isDirty}
           />
-          <GroupHealthSchedule />
-          <GroupHealthList routes={targets.data} />
+          <Tabs
+            value={activeTab}
+            onValueChange={setActiveTab}
+            className='min-w-0'
+          >
+            <div className='overflow-x-auto pb-1'>
+              <TabsList
+                aria-label={t('Group status')}
+                className='w-max min-w-full [&>[data-slot=tabs-trigger]]:flex-auto'
+              >
+                <TabsTrigger value='list'>{t('List')}</TabsTrigger>
+                <TabsTrigger value='settings'>{t('Settings')}</TabsTrigger>
+              </TabsList>
+            </div>
+            <TabsContent
+              keepMounted
+              value='list'
+              className='mt-6 min-w-0 space-y-4'
+            >
+              <p className='text-muted-foreground text-sm'>
+                {t(
+                  'Only the alias and idle check model are public. Each group routes checks to its available channels. Idle checks may incur upstream charges and do not affect Auto Ban.'
+                )}
+              </p>
+              <GroupHealthList routes={targets.data} />
+            </TabsContent>
+            <TabsContent keepMounted value='settings' className='mt-6 min-w-0'>
+              <GroupHealthSchedule />
+            </TabsContent>
+          </Tabs>
         </SettingsForm>
       </Form>
     </SettingsSection>

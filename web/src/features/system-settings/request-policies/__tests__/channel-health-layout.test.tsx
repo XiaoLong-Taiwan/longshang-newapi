@@ -133,6 +133,17 @@ it('validates the idle check schedule, saves zero retries and resets to the save
         </SettingsPageProvider>
       </QueryClientProvider>
     )
+    const listTab = await screen.findByRole('tab', {
+      name: 'List',
+      selected: true,
+    })
+    const settingsTab = screen.getByRole('tab', { name: 'Settings' })
+    expect(screen.queryByRole('spinbutton')).not.toBeInTheDocument()
+    await user.click(settingsTab)
+    expect(settingsTab).toHaveAttribute('aria-selected', 'true')
+    expect(
+      screen.queryByRole('button', { name: 'Add group' })
+    ).not.toBeInTheDocument()
     const interval = await screen.findByRole('spinbutton', {
       name: 'Monitoring interval (minutes)',
     })
@@ -147,7 +158,13 @@ it('validates the idle check schedule, saves zero retries and resets to the save
     fireEvent.change(interval, { target: { value: '0' } })
     fireEvent.change(count, { target: { value: '1.5' } })
     fireEvent.change(delay, { target: { value: '61' } })
+    await user.click(listTab)
+    expect(interval).not.toBeVisible()
     await user.click(save)
+    await waitFor(() =>
+      expect(settingsTab).toHaveAttribute('aria-selected', 'true')
+    )
+    expect(delay).toHaveValue(61)
     for (const field of [interval, count, delay]) {
       expect(field).toHaveAttribute('aria-invalid', 'true')
     }
@@ -211,7 +228,16 @@ it('publishes one alias and idle model per group and clears the model when switc
     expect(model).toHaveValue('')
     await user.click(model)
     await user.click(screen.getByRole('option', { name: 'beta' }))
+    await user.click(screen.getByRole('tab', { name: 'Settings' }))
+    expect(model).not.toBeVisible()
     await user.click(screen.getByRole('button', { name: 'Save Changes' }))
+    await waitFor(() =>
+      expect(screen.getByRole('tab', { name: 'List' })).toHaveAttribute(
+        'aria-selected',
+        'true'
+      )
+    )
+    expect(model).toHaveValue('beta')
     expect(
       await screen.findByText('Enter a public alias of up to 80 characters.')
     ).toBeVisible()
