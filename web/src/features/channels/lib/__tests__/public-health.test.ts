@@ -20,7 +20,6 @@ import { expect, test } from 'vitest'
 
 import {
   CHANNEL_FORM_DEFAULT_VALUES,
-  channelFormSchema,
   transformFormDataToCreatePayload,
 } from '../channel-form'
 
@@ -38,33 +37,16 @@ test('new channels do not publish their name or test model by default', () => {
   expect(settings).not.toHaveProperty('health_model')
 })
 
-test('public monitoring accepts an 80-character alias and preserves the exact model ID', () => {
-  const alias = '🌏'.repeat(80)
-  const form = channelFormSchema.parse({
+test('creating a channel cannot opt a group into monitoring through legacy form fields', () => {
+  const data = {
     ...channel,
     health_enabled: true,
-    health_name: `  ${alias}  `,
+    health_name: 'Public',
     health_model: 'beta',
-  })
-  const payload = transformFormDataToCreatePayload(form).channel
-  expect(JSON.parse(payload.settings ?? '{}')).toMatchObject({
-    health_name: alias,
-    health_model: 'beta',
-  })
-})
-
-test.each([
-  ['blank alias', '  ', 'alpha', 'health_name'],
-  ['oversized alias', 'x'.repeat(81), 'alpha', 'health_name'],
-  ['removed model', 'Public', 'previous-model', 'health_model'],
-  ['wrong case', 'Public', 'ALPHA', 'health_model'],
-  ['multiple models', 'Public', 'alpha,beta', 'health_model'],
-])('public monitoring rejects a %s', (_, name, model, field) => {
-  const result = channelFormSchema.safeParse({
-    ...channel,
-    health_enabled: true,
-    health_name: name,
-    health_model: model,
-  })
-  expect(result.error?.issues).toMatchObject([{ path: [field] }])
+  }
+  const settings = JSON.parse(
+    transformFormDataToCreatePayload(data).channel.settings ?? '{}'
+  )
+  expect(settings).not.toHaveProperty('health_name')
+  expect(settings).not.toHaveProperty('health_model')
 })

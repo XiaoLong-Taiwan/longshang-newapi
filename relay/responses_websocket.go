@@ -245,7 +245,9 @@ func (s *responsesWSSession) runCall(c *gin.Context, state *responsesWSCallState
 	policy := service.RequestPolicy(c)
 	modelName := create.Request.Model
 	started := time.Now()
-	var finishTraffic func(*types.NewAPIError)
+	var traffic service.GroupTraffic
+	defer traffic.Finish()
+	var observing bool
 	var info *relaycommon.RelayInfo
 	billingPrepared := false
 	var ingressSteps []relaycommon.RequestPluginStep
@@ -262,8 +264,8 @@ func (s *responsesWSSession) runCall(c *gin.Context, state *responsesWSCallState
 			info = &relaycommon.RelayInfo{OriginModelName: modelName, UsingGroup: common.GetContextKeyString(c, appconstant.ContextKeyUsingGroup), StartTime: started}
 			info.SetRequestPluginIngress(ingressSteps, ingressRecord)
 		}
-		if finishTraffic != nil {
-			finishTraffic(apiErr)
+		if observing {
+			traffic.Observe(c.Request.Context(), info, apiErr)
 		}
 		perfmetrics.RecordRelayResult(c.Request.Context(), info, apiErr)
 		// Settlement already marks the request policy successful, and nothing
@@ -330,7 +332,8 @@ func (s *responsesWSSession) runCall(c *gin.Context, state *responsesWSCallState
 			return apiErr
 		}
 		common.SetContextKey(c, appconstant.ContextKeyUpstreamRequestModel, info.UpstreamModelName)
-		finishTraffic = service.BeginWebSocketChannelTraffic(c.Request.Context(), info)
+		traffic.Begin(c.Request.Context(), info)
+		observing = true
 		if err := s.writeTarget(websocket.TextMessage, payload); err != nil {
 			state.closeCode = websocket.CloseInternalServerErr
 			return types.NewError(err, types.ErrorCodeBadResponse, types.ErrOptionWithSkipRetry())
@@ -392,7 +395,8 @@ func (s *responsesWSSession) runCall(c *gin.Context, state *responsesWSCallState
 			apiErr = nil
 			adaptor := GetAdaptor(info.ApiType)
 			adaptor.Init(info)
-			finishTraffic = service.BeginWebSocketChannelTraffic(c.Request.Context(), info)
+			traffic.Begin(c.Request.Context(), info)
+			observing = true
 			target, dialErr := relaychannel.DoWssRequest(adaptor, c, info, nil)
 			var first responsesWSMessage
 			var stopReader, readerDone chan struct{}
@@ -438,8 +442,8 @@ func (s *responsesWSSession) runCall(c *gin.Context, state *responsesWSCallState
 						retry.ExcludedChannelIDs = append(retry.ExcludedChannelIDs, channel.Id)
 					}
 					if decision.Action == "retry" {
-						finishTraffic(apiErr)
-						finishTraffic = nil
+						traffic.Observe(c.Request.Context(), info, apiErr)
+						observing = false
 						continue
 					}
 					return apiErr

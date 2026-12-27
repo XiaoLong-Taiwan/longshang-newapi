@@ -119,7 +119,7 @@ export function useSidebarData(badges: SidebarBadges = {}): SidebarData {
             icon: LayoutDashboard,
           },
           {
-            title: t('Channel health'),
+            title: t('Group status'),
             url: '/channel-health',
             icon: HeartPulse,
           },

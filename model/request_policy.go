@@ -21,13 +21,15 @@ import (
 // settings API. It is rebuilt from the option map on every option write, so
 // the runtime globals updated by the same write never disagree with it.
 type RequestPolicySnapshot struct {
-	Affinity        operation_setting.ChannelAffinitySetting
-	RetryTimes      int
-	RetryCodes      []operation_setting.StatusCodeRange
-	DisableCodes    []operation_setting.StatusCodeRange
-	DisableKeywords []string
-	AutoDisable     bool
-	Options         map[string]string
+	GroupMonitors     []GroupHealthMonitor
+	GroupHealthModels map[string]string
+	Affinity          operation_setting.ChannelAffinitySetting
+	RetryTimes        int
+	RetryCodes        []operation_setting.StatusCodeRange
+	DisableCodes      []operation_setting.StatusCodeRange
+	DisableKeywords   []string
+	AutoDisable       bool
+	Options           map[string]string
 }
 
 var requestPolicySnapshot atomic.Pointer[RequestPolicySnapshot]
@@ -68,7 +70,7 @@ func IsRequestPolicyOption(key string) bool {
 		return true
 	}
 	switch key {
-	case operation_setting.RelayFirstOutputPolicyKey, "AutomaticEnableChannelEnabled", "ChannelDisableThreshold", "monitor_setting.auto_test_channel_enabled", "monitor_setting.auto_test_channel_minutes", "monitor_setting.channel_test_concurrency", "monitor_setting.channel_test_mode", "RetryTimes", "AutomaticRetryStatusCodes", "AutomaticDisableChannelEnabled", "AutomaticDisableStatusCodes", "AutomaticDisableKeywords":
+	case GroupHealthOption, operation_setting.RelayFirstOutputPolicyKey, "AutomaticEnableChannelEnabled", "ChannelDisableThreshold", "monitor_setting.auto_test_channel_enabled", "monitor_setting.auto_test_channel_minutes", "monitor_setting.channel_test_concurrency", "monitor_setting.channel_test_mode", "RetryTimes", "AutomaticRetryStatusCodes", "AutomaticDisableChannelEnabled", "AutomaticDisableStatusCodes", "AutomaticDisableKeywords":
 		return true
 	}
 	return false
@@ -97,6 +99,24 @@ func BuildRequestPolicy(options map[string]string) (*RequestPolicySnapshot, erro
 	}
 	maps.Copy(raw, options)
 	snapshot := &RequestPolicySnapshot{Options: raw}
+	if value, ok := raw[GroupHealthOption]; ok {
+		if err := common.UnmarshalJsonStr(value, &snapshot.GroupMonitors); err != nil || snapshot.GroupMonitors == nil {
+			return nil, common.NewMessage("Invalid group monitoring settings")
+		}
+		snapshot.GroupHealthModels = make(map[string]string, len(snapshot.GroupMonitors))
+		for i := range snapshot.GroupMonitors {
+			monitor := &snapshot.GroupMonitors[i]
+			if !monitor.normalize() || snapshot.GroupHealthModels[monitor.Group] != "" {
+				return nil, common.NewMessage("Invalid group monitoring settings")
+			}
+			snapshot.GroupHealthModels[monitor.Group] = monitor.Model
+		}
+		canonical, err := common.Marshal(snapshot.GroupMonitors)
+		if err != nil {
+			return nil, err
+		}
+		raw[GroupHealthOption] = string(canonical)
+	}
 	if _, err := operation_setting.ParseRelayFirstOutputPolicy(raw[operation_setting.RelayFirstOutputPolicyKey]); err != nil {
 		return nil, err
 	}
@@ -229,6 +249,13 @@ func UpdateRequestPolicyOptions(values map[string]string) error {
 	snapshot, err := BuildRequestPolicy(options)
 	if err != nil {
 		return err
+	}
+	if _, changed := values[GroupHealthOption]; changed {
+		if err := validateGroupHealthTargets(snapshot); err != nil {
+			return err
+		}
+		values = maps.Clone(values)
+		values[GroupHealthOption] = snapshot.Options[GroupHealthOption]
 	}
 	if err := DB.Transaction(func(tx *gorm.DB) error {
 		for key, value := range values {

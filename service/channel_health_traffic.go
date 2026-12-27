@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/model"
 	perfmetrics "github.com/QuantumNous/new-api/pkg/perf_metrics"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/relaykit/types"
@@ -16,10 +17,10 @@ import (
 )
 
 // Internal task results never contain upstream responses or errors. The model
-// is stored with the channel ID so that changing it starts a fresh history.
-type ChannelHealthSample struct {
+// is stored with the resolved routing group so that changing it starts a fresh history.
+type GroupHealthSample struct {
 	UsedAt    int64  `json:"used,omitempty"`
-	ChannelID int    `json:"id"`
+	Group     string `json:"group"`
 	Model     string `json:"model"`
 	At        int64  `json:"at"`
 	LatencyMS int64  `json:"ms"`
@@ -32,24 +33,24 @@ type ChannelHealthSample struct {
 
 // A window belongs to the public monitor, not to the model requested by a
 // customer. No user identifiers, request bodies or upstream messages are kept.
-const ChannelHealthInterval = 5 * time.Minute
-const trafficWindowSeconds = int64(ChannelHealthInterval / time.Second)
+const GroupHealthInterval = 5 * time.Minute
+const trafficWindowSeconds = int64(GroupHealthInterval / time.Second)
 
-type ChannelTrafficWindow struct {
-	channelID int
-	model     string
-	slot      int64
+type GroupTrafficWindow struct {
+	group string
+	model string
+	slot  int64
 }
 
-func (w ChannelTrafficWindow) redisKey() string {
-	return fmt.Sprintf("channel-health:v2:%d:%d:%s", w.channelID, w.slot, w.model)
+func (w GroupTrafficWindow) redisKey() string {
+	return fmt.Sprintf("group-health:v1:%d:%d:%s:%s", w.slot, len(w.group), w.group, w.model)
 }
 
-func (s ChannelHealthSample) Window() ChannelTrafficWindow {
-	return ChannelTrafficWindow{s.ChannelID, s.Model, s.At / trafficWindowSeconds}
+func (s GroupHealthSample) Window() GroupTrafficWindow {
+	return GroupTrafficWindow{s.Group, s.Model, s.At / trafficWindowSeconds}
 }
 
-func (s ChannelHealthSample) RecentlyUsed(now int64) bool {
+func (s GroupHealthSample) RecentlyUsed(now int64) bool {
 	return s.UsedAt > now-trafficWindowSeconds
 }
 
@@ -58,17 +59,17 @@ func (s ChannelHealthSample) RecentlyUsed(now int64) bool {
 // counters, including on another master or after a failed write.
 var localTraffic = struct {
 	sync.Mutex
-	windows     map[ChannelTrafficWindow]ChannelHealthSample
+	windows     map[GroupTrafficWindow]GroupHealthSample
 	lastCleanup int64
 	sequence    uint64
-}{windows: make(map[ChannelTrafficWindow]ChannelHealthSample)}
+}{windows: make(map[GroupTrafficWindow]GroupHealthSample)}
 
 // Each process owns one cumulative snapshot per window. Publishing the same
 // snapshot twice after a timeout is safe. A slow write cannot undo a newer one.
 var trafficSource = common.GetUUID()
 
 type trafficSnapshot struct {
-	sample   ChannelHealthSample
+	sample   GroupHealthSample
 	sequence uint64
 }
 
@@ -78,7 +79,7 @@ func (s trafficSnapshot) publish(ctx context.Context, target redis.Scripter) {
 		return
 	}
 	// Activity-only windows have no result timestamp.
-	key := ChannelTrafficWindow{s.sample.ChannelID, s.sample.Model, s.sample.UsedAt / trafficWindowSeconds}
+	key := GroupTrafficWindow{s.sample.Group, s.sample.Model, s.sample.UsedAt / trafficWindowSeconds}
 	// EVAL also works in a pipeline on a cold Redis server, where Run
 	// cannot see NOSCRIPT until after the commands have been sent.
 	recordTrafficScript.Eval(ctx, target, []string{key.redisKey()}, trafficSource, s.sequence, payload, 3*trafficWindowSeconds)
@@ -94,75 +95,61 @@ redis.call('EXPIRE', KEYS[1], ARGV[4])
 return 1
 `)
 
-func channelHealthModel(info *relaycommon.RelayInfo) string {
-	if info == nil || info.ChannelMeta == nil || info.IsChannelTest || info.ChannelId <= 0 ||
-		strings.TrimSpace(info.ChannelOtherSettings.HealthName) == "" {
-		return ""
+// GroupTraffic belongs to one request (or one WebSocket generation).
+// The relay coordinator records one final outcome per resolved group, even
+// when it retries a different channel or races several providers in parallel.
+type GroupTraffic struct {
+	groups map[string]*groupAttempt
+}
+
+type groupAttempt struct {
+	model   string
+	started time.Time
+	stop    context.CancelFunc
+	outcome perfmetrics.Outcome
+	ended   time.Time
+}
+
+func (traffic *GroupTraffic) Begin(ctx context.Context, info *relaycommon.RelayInfo) {
+	if info == nil || info.ChannelMeta == nil || info.ChannelId <= 0 || info.IsChannelTest {
+		return
 	}
-	return strings.TrimSpace(info.ChannelOtherSettings.HealthModel)
-}
-
-// MarkChannelInUse suppresses idle probes without recording a result for
-// in-progress or canceled generations.
-func MarkChannelInUse(info *relaycommon.RelayInfo) {
-	markChannelInUse(info, nil)
-}
-
-func (lease *HTTPRelayLease) MarkChannelInUse(info *relaycommon.RelayInfo) {
-	markChannelInUse(info, lease)
-}
-
-func markChannelInUse(info *relaycommon.RelayInfo, lease *HTTPRelayLease) {
-	if modelName := channelHealthModel(info); modelName != "" {
-		recordChannelTraffic(info.ChannelId, modelName, time.Now().Unix(), 0, perfmetrics.OutcomeIgnored, lease)
+	group := info.UsingGroup
+	if group == "" || group == "auto" || traffic.groups[group] != nil {
+		return
 	}
-}
-
-// WebSocket generations have no HTTP capacity lease. Mark the channel as
-// in use until the call finishes, even if a response spans several checks.
-// An idle Responses socket between calls does not keep the channel busy.
-func BeginWebSocketChannelTraffic(ctx context.Context, info *relaycommon.RelayInfo) func(*types.NewAPIError) {
-	modelName := channelHealthModel(info)
+	modelName := model.CurrentRequestPolicy().GroupHealthModels[group]
 	if modelName == "" {
-		return func(*types.NewAPIError) {}
+		return
 	}
-	id := info.ChannelId
-	MarkChannelInUse(info)
+	if traffic.groups == nil {
+		traffic.groups = make(map[string]*groupAttempt)
+	}
+	active, stop := context.WithCancel(ctx)
 	started := time.Now()
-	done := make(chan struct{})
+	traffic.groups[group] = &groupAttempt{model: modelName, started: started, stop: stop, outcome: perfmetrics.OutcomeIgnored}
+	recordGroupTraffic(group, modelName, started.Unix(), 0, perfmetrics.OutcomeIgnored)
+	// Long streams stay busy even after the initial five-minute window.
 	go func() {
-		ticker := time.NewTicker(ChannelHealthInterval / 2)
+		ticker := time.NewTicker(GroupHealthInterval / 2)
 		defer ticker.Stop()
 		for {
 			select {
-			case <-done:
-				return
-			case <-ctx.Done():
+			case <-active.Done():
 				return
 			case now := <-ticker.C:
-				recordChannelTraffic(id, modelName, now.Unix(), 0, perfmetrics.OutcomeIgnored, nil)
+				recordGroupTraffic(group, modelName, now.Unix(), 0, perfmetrics.OutcomeIgnored)
 			}
 		}
 	}()
-	return func(apiErr *types.NewAPIError) {
-		close(done)
-		ObserveChannelTraffic(ctx, info, started, apiErr)
+}
+
+func (traffic *GroupTraffic) Observe(ctx context.Context, info *relaycommon.RelayInfo, apiErr *types.NewAPIError) {
+	if info == nil {
+		return
 	}
-}
-
-// Record each attempted upstream separately, before the next retry reuses
-// RelayInfo. A rejected user prompt is activity but is not an outage.
-func ObserveChannelTraffic(ctx context.Context, info *relaycommon.RelayInfo, started time.Time, apiErr *types.NewAPIError) {
-	observeChannelTraffic(ctx, info, started, apiErr, nil)
-}
-
-func (lease *HTTPRelayLease) ObserveChannelTraffic(ctx context.Context, info *relaycommon.RelayInfo, started time.Time, apiErr *types.NewAPIError) {
-	observeChannelTraffic(ctx, info, started, apiErr, lease)
-}
-
-func observeChannelTraffic(ctx context.Context, info *relaycommon.RelayInfo, started time.Time, apiErr *types.NewAPIError, lease *HTTPRelayLease) {
-	modelName := channelHealthModel(info)
-	if modelName == "" || started.IsZero() {
+	attempt := traffic.groups[info.UsingGroup]
+	if attempt == nil || attempt.outcome == perfmetrics.OutcomeSuccess {
 		return
 	}
 	if apiErr != nil {
@@ -186,12 +173,25 @@ func observeChannelTraffic(ctx context.Context, info *relaycommon.RelayInfo, sta
 			outcome = perfmetrics.OutcomeFailure
 		}
 	}
-	now := time.Now()
-	recordChannelTraffic(info.ChannelId, modelName, now.Unix(), now.Sub(started).Milliseconds(), outcome, lease)
+	if outcome != perfmetrics.OutcomeIgnored {
+		attempt.outcome, attempt.ended = outcome, time.Now()
+	}
 }
 
-func recordChannelTraffic(channelID int, modelName string, at, latencyMS int64, outcome perfmetrics.Outcome, lease *HTTPRelayLease) {
-	key := ChannelTrafficWindow{channelID, modelName, at / trafficWindowSeconds}
+func (traffic *GroupTraffic) Finish() {
+	for group, attempt := range traffic.groups {
+		attempt.stop()
+		ended := attempt.ended
+		if ended.IsZero() {
+			ended = time.Now()
+		}
+		recordGroupTraffic(group, attempt.model, ended.Unix(), ended.Sub(attempt.started).Milliseconds(), attempt.outcome)
+	}
+	traffic.groups = nil
+}
+
+func recordGroupTraffic(group, modelName string, at, latencyMS int64, outcome perfmetrics.Outcome) {
+	key := GroupTrafficWindow{group, modelName, at / trafficWindowSeconds}
 	localTraffic.Lock()
 	if key.slot > localTraffic.lastCleanup {
 		for window := range localTraffic.windows {
@@ -202,7 +202,7 @@ func recordChannelTraffic(channelID int, modelName string, at, latencyMS int64, 
 		localTraffic.lastCleanup = key.slot
 	}
 	entry := localTraffic.windows[key]
-	entry.ChannelID, entry.Model = channelID, modelName
+	entry.Group, entry.Model = group, modelName
 	entry.UsedAt = max(entry.UsedAt, at)
 	if outcome != perfmetrics.OutcomeIgnored {
 		entry.Total++
@@ -218,31 +218,23 @@ func recordChannelTraffic(channelID int, modelName string, at, latencyMS int64, 
 	snapshot := trafficSnapshot{sample: entry, sequence: localTraffic.sequence}
 	localTraffic.Unlock()
 
-	if lease != nil {
-		// Publish with the lease release so another scheduler never sees
-		// an idle channel between the last generation and its snapshot.
-		if lease.client != nil {
-			lease.traffic = &snapshot
-		}
-		return
-	}
 	if !common.RedisEnabled || common.RDB == nil {
 		return
 	}
 	queueTrafficSnapshot(common.RDB, key, snapshot)
 }
 
-// WebSockets have no lease. Coalesce updates to each window while Redis
+// Coalesce updates to each window while Redis
 // is busy and bound both the backlog and the number of connections used.
 const maxPendingTraffic = 1024
 
 var trafficPublisher = struct {
 	sync.Mutex
-	pending map[ChannelTrafficWindow]trafficSnapshot
+	pending map[GroupTrafficWindow]trafficSnapshot
 	running bool
-}{pending: make(map[ChannelTrafficWindow]trafficSnapshot)}
+}{pending: make(map[GroupTrafficWindow]trafficSnapshot)}
 
-func queueTrafficSnapshot(client *redis.Client, key ChannelTrafficWindow, snapshot trafficSnapshot) {
+func queueTrafficSnapshot(client *redis.Client, key GroupTrafficWindow, snapshot trafficSnapshot) {
 	trafficPublisher.Lock()
 	defer trafficPublisher.Unlock()
 	current, queued := trafficPublisher.pending[key]
@@ -288,30 +280,33 @@ func publishPendingTraffic(client *redis.Client) {
 
 // A public refresh batches all the reads. The worker also checks the target
 // immediately before its turn, rather than using a snapshot from queue time.
-func RecentChannelTraffic(ctx context.Context, monitors map[int]string, now int64) (map[ChannelTrafficWindow]ChannelHealthSample, error) {
-	entries := make(map[ChannelTrafficWindow]ChannelHealthSample)
+func RecentGroupTraffic(ctx context.Context, monitors map[string]string, now int64) (map[GroupTrafficWindow]GroupHealthSample, error) {
+	entries := make(map[GroupTrafficWindow]GroupHealthSample)
 	slot := now / trafficWindowSeconds
 	localTraffic.Lock()
-	for id, modelName := range monitors {
+	for group, modelName := range monitors {
 		for offset := range int64(3) {
-			key := ChannelTrafficWindow{id, modelName, slot - offset}
+			key := GroupTrafficWindow{group, modelName, slot - offset}
 			if sample, ok := localTraffic.windows[key]; ok {
 				entries[key] = sample
 			}
 		}
 	}
 	localTraffic.Unlock()
-	if !common.RedisEnabled || common.RDB == nil || len(monitors) == 0 {
+	if !common.RedisEnabled || len(monitors) == 0 {
 		return entries, nil
 	}
 
+	if common.RDB == nil {
+		return entries, errors.New("group traffic cache unavailable")
+	}
 	readCtx, cancel := context.WithTimeout(ctx, time.Second)
 	defer cancel()
-	commands := make(map[ChannelTrafficWindow]*redis.StringStringMapCmd, len(monitors)*3)
+	commands := make(map[GroupTrafficWindow]*redis.StringStringMapCmd, len(monitors)*3)
 	_, err := common.RDB.Pipelined(readCtx, func(pipe redis.Pipeliner) error {
-		for id, modelName := range monitors {
+		for group, modelName := range monitors {
 			for offset := range int64(3) {
-				key := ChannelTrafficWindow{id, modelName, slot - offset}
+				key := GroupTrafficWindow{group, modelName, slot - offset}
 				commands[key] = pipe.HGetAll(readCtx, key.redisKey())
 			}
 		}
@@ -327,13 +322,13 @@ func RecentChannelTraffic(ctx context.Context, monitors map[int]string, now int6
 				continue
 			}
 			_, payload, ok := strings.Cut(value, ":")
-			var snapshot ChannelHealthSample
+			var snapshot GroupHealthSample
 			if !ok || common.UnmarshalJsonStr(payload, &snapshot) != nil ||
-				snapshot.ChannelID != key.channelID || snapshot.Model != key.model || snapshot.UsedAt/trafficWindowSeconds != key.slot ||
+				snapshot.Group != key.group || snapshot.Model != key.model || snapshot.UsedAt/trafficWindowSeconds != key.slot ||
 				snapshot.Passed < 0 || snapshot.Passed > snapshot.Total || (snapshot.Total > 0 && snapshot.Window() != key) {
-				return entries, errors.New("invalid channel traffic snapshot")
+				return entries, errors.New("invalid group traffic snapshot")
 			}
-			entry.ChannelID, entry.Model = key.channelID, key.model
+			entry.Group, entry.Model = key.group, key.model
 			entry.UsedAt = max(entry.UsedAt, snapshot.UsedAt)
 			entry.Total += snapshot.Total
 			entry.Passed += snapshot.Passed

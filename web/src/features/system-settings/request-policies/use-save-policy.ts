@@ -15,6 +15,9 @@ export function useSavePolicy() {
       client.setQueryData(['request-policy'], data)
       void client.invalidateQueries({ queryKey: ['system-options'] })
       void client.invalidateQueries({ queryKey: ['channel-ops'] })
+      if ('GroupHealthMonitors' in options) {
+        void client.invalidateQueries({ queryKey: ['group-health'] })
+      }
       if ('channel_affinity_setting.rules' in options) {
         void client.invalidateQueries({ queryKey: ['channel-affinity-cache'] })
       }

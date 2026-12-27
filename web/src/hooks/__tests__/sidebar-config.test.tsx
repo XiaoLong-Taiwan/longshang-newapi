@@ -94,12 +94,12 @@ function sidebarFor(admin?: object, user?: object, canConfigure = true) {
   return result
 }
 
-it('lists channel health with the dashboard in the regular user sidebar', () => {
+it('lists group status with the dashboard in the regular user sidebar', () => {
   const { result } = sidebarFor()
   expect(
     result.current.find((group) => group.id === 'general')?.items
   ).toContainEqual(
-    expect.objectContaining({ title: 'Channel health', url: '/channel-health' })
+    expect.objectContaining({ title: 'Group status', url: '/channel-health' })
   )
 })
 

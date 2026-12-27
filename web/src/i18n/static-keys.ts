@@ -229,6 +229,7 @@ export const STATIC_I18N_KEYS = [
   'Back to Dashboard',
   'Auto-disable rules',
   'Channel health checks',
+  'Invalid group monitoring settings',
   'Request retry',
 
   // System settings sidebar

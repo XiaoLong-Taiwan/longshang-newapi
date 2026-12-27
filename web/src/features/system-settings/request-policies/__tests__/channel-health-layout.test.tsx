@@ -17,11 +17,22 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { cleanup, render, screen, within } from '@testing-library/react'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import {
+  cleanup,
+  render,
+  screen,
+  within,
+  waitFor,
+} from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { api } from '@/lib/api'
+
+import { SettingsPageProvider } from '../../components/settings-page-context'
 import { ChannelHealthSection } from '../channel-health-section'
 import { defaultRequestPolicySettings } from '../defaults'
+import { getPolicySectionContent } from '../section-registry'
 
 let client: QueryClient
 
@@ -98,4 +109,66 @@ describe('channel health layout', () => {
       expect(formItemOf(control)?.parentElement).toBe(grid)
     }
   })
+})
+
+it('publishes one alias and idle model per group and clears the model when switching groups', async () => {
+  const user = userEvent.setup()
+  vi.spyOn(api, 'get').mockResolvedValue({
+    data: { success: true, data: { standard: ['alpha'], premium: ['beta'] } },
+  })
+  const patch = vi
+    .spyOn(api, 'patch')
+    .mockResolvedValue({ data: { success: true, data: { options: {} } } })
+  const actions = document.createElement('div')
+  document.body.appendChild(actions)
+  try {
+    render(
+      <QueryClientProvider client={client}>
+        <SettingsPageProvider actionsContainer={actions}>
+          {getPolicySectionContent(
+            'group-health',
+            defaultRequestPolicySettings
+          )}
+        </SettingsPageProvider>
+      </QueryClientProvider>
+    )
+    await user.click(await screen.findByRole('button', { name: 'Add group' }))
+    const group = screen.getByRole('combobox', { name: 'Group' })
+    const model = screen.getByRole('combobox', { name: 'Idle check model' })
+    await user.click(group)
+    await user.click(await screen.findByRole('option', { name: 'standard' }))
+    await user.click(model)
+    expect(
+      screen.queryByRole('option', { name: 'beta' })
+    ).not.toBeInTheDocument()
+    await user.click(screen.getByRole('option', { name: 'alpha' }))
+    await user.click(group)
+    await user.click(screen.getByRole('option', { name: 'premium' }))
+    expect(model).toHaveValue('')
+    await user.click(model)
+    await user.click(screen.getByRole('option', { name: 'beta' }))
+    await user.click(screen.getByRole('button', { name: 'Save Changes' }))
+    expect(
+      await screen.findByText('Enter a public alias of up to 80 characters.')
+    ).toBeVisible()
+    expect(patch).not.toHaveBeenCalled()
+    await user.type(screen.getByLabelText('Public alias'), '  Plus  ')
+    await user.click(screen.getByRole('button', { name: 'Save Changes' }))
+    await waitFor(() => expect(patch).toHaveBeenCalledOnce())
+    const payload = patch.mock.calls[0]?.[1] as {
+      options: Record<string, string>
+    }
+    expect(JSON.parse(payload.options.GroupHealthMonitors)).toEqual([
+      { group: 'premium', name: 'Plus', model: 'beta' },
+    ])
+    await user.click(screen.getByRole('button', { name: 'Remove' }))
+    await user.click(screen.getByRole('button', { name: 'Save Changes' }))
+    await waitFor(() =>
+      expect(patch).toHaveBeenLastCalledWith('/api/option/request_policy', {
+        options: { GroupHealthMonitors: '[]' },
+      })
+    )
+  } finally {
+    actions.remove()
+  }
 })

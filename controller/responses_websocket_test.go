@@ -570,7 +570,8 @@ func TestResponsesWebSocketReusesConnectionAndSettlesEachRequest(t *testing.T) {
 		}
 	})
 	client, user, token := fixture.client, fixture.user, fixture.token
-	fixture.channel.SetOtherSettings(dto.ChannelOtherSettings{AllowServiceTier: true, HealthName: "Public", HealthModel: "ws-billing"})
+	useGroupMonitors(t, []model.GroupHealthMonitor{{Group: "default", Name: "Public", Model: "ws-billing"}})
+	fixture.channel.SetOtherSettings(dto.ChannelOtherSettings{AllowServiceTier: true})
 	require.NoError(t, model.DB.Model(fixture.channel).Update("settings", fixture.channel.OtherSettings).Error)
 
 	for index, payload := range []string{
@@ -616,7 +617,7 @@ func TestResponsesWebSocketReusesConnectionAndSettlesEachRequest(t *testing.T) {
 	assert.Equal(t, http.StatusUnauthorized, rejection.Status)
 	assert.Equal(t, int32(1), fixture.connections.Load())
 	assert.Empty(t, received, "exhausted token must be rejected before contacting upstream")
-	windows, err := service.RecentChannelTraffic(t.Context(), map[int]string{fixture.channel.Id: "ws-billing"}, common.GetTimestamp())
+	windows, err := service.RecentGroupTraffic(t.Context(), map[string]string{"default": "ws-billing"}, common.GetTimestamp())
 	require.NoError(t, err)
 	var total, passed int
 	for _, window := range windows {
@@ -1114,10 +1115,9 @@ func TestResponsesHTTP504UsesRemainingPriorityChannelsOnce(t *testing.T) {
 			// IDs. Use independent monitor keys in the process-wide activity cache.
 			idleModel := fmt.Sprintf("idle-%d", fixture.user.Id)
 			models := "ws-billing," + idleModel
-			fixture.channel.SetOtherSettings(dto.ChannelOtherSettings{HealthName: "Public", HealthModel: idleModel})
-			healthSettings := fixture.channel.OtherSettings
-			require.NoError(t, model.DB.Model(fixture.channel).Updates(map[string]any{"settings": healthSettings, "models": models}).Error)
-			monitorIDs := []int{fixture.channel.Id}
+			require.NoError(t, model.DB.Model(fixture.channel).Update("models", models).Error)
+			require.NoError(t, model.DB.Create(&model.Ability{ChannelId: fixture.channel.Id, Group: "default", Model: idleModel, Enabled: true}).Error)
+			useGroupMonitors(t, []model.GroupHealthMonitor{{Group: "default", Name: "Public", Model: idleModel}})
 			var callsMu sync.Mutex
 			calls := []int{}
 			fixture.httpUpstream = func(w http.ResponseWriter, r *http.Request) {
@@ -1154,10 +1154,8 @@ func TestResponsesHTTP504UsesRemainingPriorityChannelsOnce(t *testing.T) {
 				t.Cleanup(upstream.Close)
 				channel := model.Channel{Name: fmt.Sprintf("fallback-%d", index), Key: fmt.Sprintf("key-%d", index), Status: common.ChannelStatusEnabled, Type: constant.ChannelTypeOpenAI, Group: "default", Models: "ws-billing", BaseURL: &upstream.URL, Priority: common.GetPointer(-int64(index))}
 				channel.StatusCodeMapping = mapping
-				channel.OtherSettings = healthSettings
 				channel.Models = models
 				require.NoError(t, channel.Insert())
-				monitorIDs = append(monitorIDs, channel.Id)
 				t.Cleanup(func() { require.NoError(t, channel.Delete()) })
 			}
 			request, err := http.NewRequest(http.MethodPost, fixture.gatewayURL+"/v1/responses", strings.NewReader(`{"model":"ws-billing","input":"hello"}`))
@@ -1183,17 +1181,17 @@ func TestResponsesHTTP504UsesRemainingPriorityChannelsOnce(t *testing.T) {
 			callsMu.Lock()
 			assert.Equal(t, []int{1, 2, 3}, calls)
 			callsMu.Unlock()
-			// Every upstream gets its own health sample even if the whole
-			// request eventually succeeds or an upstream 504 is remapped.
-			for index, id := range monitorIDs {
-				windows, err := service.RecentChannelTraffic(t.Context(), map[int]string{id: idleModel}, common.GetTimestamp())
-				require.NoError(t, err)
-				require.Len(t, windows, 1)
-				for _, sample := range windows {
-					assert.Equal(t, 1, sample.Total)
-					assert.Equal(t, index == 2 && !scenario.exhausted, sample.OK)
-				}
+			// Several attempts produce one group outcome, including a
+			// remapped upstream status or a successful fallback.
+			windows, err := service.RecentGroupTraffic(t.Context(), map[string]string{"default": idleModel}, common.GetTimestamp())
+			require.NoError(t, err)
+			var total, passed int
+			for _, sample := range windows {
+				total += sample.Total
+				passed += sample.Passed
 			}
+			assert.Equal(t, 1, total)
+			assert.Equal(t, !scenario.exhausted, passed == 1)
 			fixture.closeAndWait(t)
 			waitPerfCounters(t, 1)
 			if scenario.exhausted {

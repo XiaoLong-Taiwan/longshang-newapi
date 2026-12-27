@@ -239,7 +239,6 @@ import {
 } from '../model-mapping-editor'
 import { ModelRedirectPanel } from '../model-redirect-panel'
 import { PluginChannelRoutes } from '../plugin-channel-routes'
-import { PublicHealthSettings } from '../public-health-settings'
 import { ResponsesWebSocketSetting } from '../responses-websocket-setting'
 import { UpstreamModelSelection } from '../upstream-model-selection'
 import {
@@ -328,9 +327,6 @@ const SENSITIVE_FORM_FIELDS = [
   'param_override',
   'header_override',
   'settings',
-  'health_enabled',
-  'health_name',
-  'health_model',
   'setting',
   'advanced_custom',
   'is_enterprise_account',
@@ -2448,16 +2444,6 @@ export function ChannelMutateDrawer({
             </FormControl>
           </FormItem>
         )}
-      />
-      <Separator />
-      <PublicHealthSettings
-        models={currentModelsArray}
-        disabled={sensitiveLocked || isSubmitting}
-        supported={
-          currentType === CHANNEL_TYPE_TASK_PLUGIN
-            ? boundTaskPlugin?.provider === true
-            : ![2, 5, 36, 50, 51, 52, 54, 55].includes(currentType)
-        }
       />
     </div>
   )

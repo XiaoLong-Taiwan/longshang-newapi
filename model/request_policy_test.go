@@ -53,7 +53,7 @@ func TestRequestPolicyDatabaseMatrix(t *testing.T) {
 			common.SetMainDatabaseType(common.DatabaseType(dialect))
 			initCol()
 			t.Cleanup(func() {
-				require.NoError(t, db.Migrator().DropTable(&Option{}))
+				require.NoError(t, db.Migrator().DropTable(&Option{}, &Ability{}, &SystemTask{}))
 				for k, v := range previousSnapshot.Options {
 					require.NoError(t, updateOptionMap(k, v))
 				}
@@ -66,7 +66,7 @@ func TestRequestPolicyDatabaseMatrix(t *testing.T) {
 				initCol()
 				require.NoError(t, sqlDB.Close())
 			})
-			require.NoError(t, db.AutoMigrate(&Option{}))
+			require.NoError(t, db.AutoMigrate(&Option{}, &Ability{}, &SystemTask{}))
 			var version string
 			query := "SELECT version()"
 			if dialect == "sqlite" {
@@ -74,6 +74,24 @@ func TestRequestPolicyDatabaseMatrix(t *testing.T) {
 			}
 			require.NoError(t, db.Raw(query).Scan(&version).Error)
 			t.Logf("database version: %s", version)
+			require.NoError(t, db.Create(&Ability{Group: "standard", Model: "test", ChannelId: 1, Enabled: true}).Error)
+			const valid = `[{"group":"standard","name":"Public","model":"test"}]`
+			require.NoError(t, UpdateRequestPolicyOptions(map[string]string{GroupHealthOption: valid}))
+			var notifications int64
+			require.NoError(t, db.Model(&SystemTask{}).Where("type = ?", SyncTaskType(SyncTopicOptions)).Count(&notifications).Error)
+			assert.EqualValues(t, 1, notifications)
+			require.NoError(t, LoadOptionsFromDatabase())
+			assert.Equal(t, "test", CurrentRequestPolicy().GroupHealthModels["standard"])
+			for _, invalid := range []string{"null", `[{}]`, `[{"group":"auto","name":"Public","model":"test"}]`,
+				`[{"group":"standard","name":" ","model":"test"}]`, `[{"group":"standard","name":"Public","model":"unavailable"}]`,
+				`[{"group":"standard","name":"Public","model":"test"},{"group":" standard ","name":"Other","model":"test"}]`} {
+				assert.Error(t, UpdateOption(GroupHealthOption, invalid))
+				assert.Error(t, UpdateOptionsBulk(map[string]string{GroupHealthOption: invalid}))
+			}
+			assert.Equal(t, valid, CurrentRequestPolicy().Options[GroupHealthOption])
+			require.NoError(t, UpdateOption(GroupHealthOption, "[]"))
+			require.NoError(t, LoadOptionsFromDatabase())
+			assert.Empty(t, CurrentRequestPolicy().GroupMonitors)
 			rules := `[{"name":"session","model_regex":[".*"],"key_sources":[{"type":"request_header","key":"X-Session"}],"ttl_seconds":0,"skip_retry_on_failure":false,"include_using_group":false,"param_override_template":{"temperature":0},"future_field":{"enabled":false}}]`
 			require.NoError(t, UpdateRequestPolicyOptions(map[string]string{"RetryTimes": "2", "channel_affinity_setting.rules": rules}))
 			assert.Equal(t, 2, CurrentRequestPolicy().RetryTimes)

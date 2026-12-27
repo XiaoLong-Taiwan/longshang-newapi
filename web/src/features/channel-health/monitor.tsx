@@ -34,7 +34,7 @@ import {
 } from '@/features/performance-metrics/lib/format'
 import { cn } from '@/lib/utils'
 
-export interface ChannelMonitor {
+export interface GroupMonitor {
   name: string
   model: string
   status: 'up' | 'down' | 'paused' | 'pending' | 'stale'
@@ -45,7 +45,7 @@ export interface ChannelMonitor {
   history: { availability: number | null }[]
 }
 
-function CheckStatus({ status }: { status: ChannelMonitor['status'] }) {
+function CheckStatus({ status }: { status: GroupMonitor['status'] }) {
   const { t } = useTranslation()
   const states = {
     up: { label: t('Online'), variant: 'success', icon: CheckCircle2 },
@@ -64,7 +64,7 @@ function CheckStatus({ status }: { status: ChannelMonitor['status'] }) {
 }
 
 type MonitorProps = {
-  monitor: ChannelMonitor
+  monitor: GroupMonitor
   asOf: number
   clock: Intl.DateTimeFormat
 }

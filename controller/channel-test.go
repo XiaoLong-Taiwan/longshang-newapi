@@ -47,6 +47,7 @@ type testResult struct {
 }
 
 type channelTestOptions struct {
+	group       string
 	model       string
 	endpoint    string
 	stream      bool
@@ -221,8 +222,11 @@ func testChannel(ctx context.Context, channel *model.Channel, testUserID int, op
 	c.Request.Header.Set("Content-Type", "application/json")
 	c.Set("channel", channel.Type)
 	c.Set("base_url", channel.GetBaseURL())
-	group, _ := model.GetUserGroup(testUserID, false)
-	c.Set("group", group)
+	group := options.group
+	if group == "" {
+		group, _ = model.GetUserGroup(testUserID, false)
+	}
+	common.SetContextKey(c, constant.ContextKeyUsingGroup, group)
 
 	newAPIError := middleware.SetupContextForSelectedChannel(c, channel, testModel)
 	if newAPIError != nil {
@@ -1096,20 +1100,20 @@ func testChannelForHealthCheck(ctx context.Context, channel *model.Channel, test
 	return summary
 }
 
-// runChannelTestWorkers executes independent channel tests with bounded
+// runHealthWorkers executes independent channel or group tests with bounded
 // concurrency. Results and progress are reduced by the caller goroutine, so
 // summary counts and the progress reporter remain serialized.
-func runChannelTestWorkers(
+func runHealthWorkers[T any](
 	ctx context.Context,
-	channels []*model.Channel,
+	targets []T,
 	concurrency int,
-	run func(context.Context, *model.Channel) channelTestSummary,
+	run func(context.Context, T) channelTestSummary,
 	report func(processed, total int),
 ) channelTestSummary {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	total := len(channels)
+	total := len(targets)
 	if report != nil {
 		report(0, total)
 	}
@@ -1118,19 +1122,17 @@ func runChannelTestWorkers(
 	}
 
 	workerCount := min(operation_setting.NormalizeChannelTestConcurrency(concurrency), total)
-	jobs := make(chan *model.Channel)
+	jobs := make(chan T)
 	results := make(chan channelTestSummary)
 
 	var workers sync.WaitGroup
-	workers.Add(workerCount)
 	for range workerCount {
-		go func() {
-			defer workers.Done()
+		workers.Go(func() {
 			for {
 				select {
 				case <-ctx.Done():
 					return
-				case channel, ok := <-jobs:
+				case target, ok := <-jobs:
 					if !ok {
 						return
 					}
@@ -1138,12 +1140,7 @@ func runChannelTestWorkers(
 						return
 					}
 
-					result := channelTestSummary{}
-					if channel != nil && channel.Status != common.ChannelStatusManuallyDisabled {
-						result = run(ctx, channel)
-					}
-
-					results <- result
+					results <- run(ctx, target)
 
 					if common.RequestInterval > 0 {
 						select {
@@ -1154,16 +1151,16 @@ func runChannelTestWorkers(
 					}
 				}
 			}
-		}()
+		})
 	}
 
 	go func() {
 		defer close(jobs)
-		for _, channel := range channels {
+		for _, target := range targets {
 			select {
 			case <-ctx.Done():
 				return
-			case jobs <- channel:
+			case jobs <- target:
 			}
 		}
 	}()
@@ -1200,11 +1197,14 @@ func performChannelTests(ctx context.Context, channels []*model.Channel, testUse
 	if disableThreshold == 0 {
 		disableThreshold = 10000000 // an impossible value
 	}
-	return runChannelTestWorkers(
+	return runHealthWorkers(
 		ctx,
 		channels,
 		concurrency,
 		func(ctx context.Context, channel *model.Channel) channelTestSummary {
+			if channel == nil || channel.Status == common.ChannelStatusManuallyDisabled {
+				return channelTestSummary{}
+			}
 			return testChannelForHealthCheck(ctx, channel, testUserID, allowDisable, disableThreshold)
 		},
 		report,

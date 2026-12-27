@@ -1634,68 +1634,7 @@ test('a failed detail request blocks updating until retry loads the saved channe
   expect(screen.getByRole('button', { name: 'Update Channel' })).toBeEnabled()
 })
 
-test('public health monitoring is opt-in and saves a selected channel model independently of Test Model', async () => {
-  editingChannel.models = 'my-model,other-model'
-  editingChannel.test_model = 'my-model'
-  const put = vi
-    .spyOn(api, 'put')
-    .mockResolvedValue({ data: { success: true } })
-  const user = userEvent.setup()
-  render(<ConfigurationHarness currentRow={editingChannel} />)
-  await screen.findByDisplayValue('Existing channel')
-  await user.click(screen.getByRole('tab', { name: /Routing & Mapping/ }))
-  const toggle = screen.getByRole('switch', {
-    name: 'Public health monitoring',
-  })
-  expect(toggle).not.toBeChecked()
-  expect(toggle).toHaveAccessibleDescription(/requests across all models/i)
-  expect(toggle).toHaveAccessibleDescription(
-    /every 5 minutes.*only if the channel received no requests in the previous 5 minutes/i
-  )
-  expect(toggle).toHaveAccessibleDescription(
-    /image generation models use real traffic only/i
-  )
-  expect(toggle).toHaveAccessibleDescription(
-    /may incur upstream charges and do not affect Auto Ban/
-  )
-  expect(screen.queryByLabelText('Public alias')).not.toBeInTheDocument()
-  await user.click(toggle)
-  const alias = screen.getByLabelText('Public alias')
-  const model = screen.getByRole('combobox', { name: 'Idle check model' })
-  expect(alias).toHaveValue('')
-  expect(model).toHaveValue('')
-  await user.click(screen.getByRole('button', { name: 'Update Channel' }))
-  expect(
-    await screen.findByText('Enter a public alias of up to 80 characters.')
-  ).toBeVisible()
-  expect(model).toHaveAttribute('aria-invalid', 'true')
-  expect(put).not.toHaveBeenCalled()
-
-  fireEvent.change(alias, { target: { value: '  Public service  ' } })
-  await user.click(model)
-  expect(screen.getByRole('option', { name: 'my-model' })).toBeVisible()
-  expect(
-    screen.queryByRole('option', { name: 'custom-model' })
-  ).not.toBeInTheDocument()
-  await user.type(model, 'other')
-  expect(
-    screen.queryByRole('option', { name: 'my-model' })
-  ).not.toBeInTheDocument()
-  await user.click(screen.getByRole('option', { name: 'other-model' }))
-  await user.click(screen.getByRole('button', { name: 'Update Channel' }))
-  await waitFor(() => expect(put).toHaveBeenCalledOnce())
-  const payload = put.mock.calls[0]?.[1] as {
-    settings: string
-    test_model: string
-  }
-  expect(payload.test_model).toBe('my-model')
-  expect(JSON.parse(payload.settings)).toMatchObject({
-    health_model: 'other-model',
-    health_name: 'Public service',
-  })
-})
-
-test('disabling public health monitoring clears saved fields without changing other channel settings', async () => {
+test('editing a channel keeps legacy settings without publishing a group or offering per-channel monitoring', async () => {
   editingChannel.settings = JSON.stringify({
     health_model: 'custom-model',
     health_name: 'Public service',
@@ -1708,23 +1647,19 @@ test('disabling public health monitoring clears saved fields without changing ot
   render(<ConfigurationHarness currentRow={editingChannel} />)
   await screen.findByDisplayValue('Existing channel')
   await user.click(screen.getByRole('tab', { name: /Routing & Mapping/ }))
-  const toggle = screen.getByRole('switch', {
-    name: 'Public health monitoring',
-  })
-  expect(toggle).toBeChecked()
-  expect(screen.getByLabelText('Public alias')).toHaveValue('Public service')
   expect(
-    screen.getByRole('combobox', { name: 'Idle check model' })
-  ).toHaveValue('custom-model')
-  await user.click(toggle)
+    screen.queryByRole('switch', { name: 'Public health monitoring' })
+  ).not.toBeInTheDocument()
   expect(screen.queryByLabelText('Public alias')).not.toBeInTheDocument()
+  fireEvent.change(screen.getByLabelText('Priority'), {
+    target: { value: '8' },
+  })
   await user.click(screen.getByRole('button', { name: 'Update Channel' }))
   await waitFor(() => expect(put).toHaveBeenCalledOnce())
   const payload = put.mock.calls[0]?.[1] as { settings: string }
-  const settings = JSON.parse(payload.settings)
-  expect(settings).toHaveProperty('custom_option', true)
-  expect(settings).not.toHaveProperty('health_name')
-  expect(settings).not.toHaveProperty('health_model')
+  expect(JSON.parse(payload.settings)).toMatchObject(
+    JSON.parse(editingChannel.settings)
+  )
 })
 
 test('restoring routing defaults clears the configured indicator for both the block and category', async () => {
@@ -2395,9 +2330,6 @@ test('an operator without sensitive write permission can discover saved models a
   await user.click(screen.getByRole('tab', { name: /Other Settings/ }))
   expect(screen.getByLabelText('Proxy Address')).toBeDisabled()
   await user.click(screen.getByRole('tab', { name: /Routing & Mapping/ }))
-  expect(
-    screen.getByRole('switch', { name: 'Public health monitoring' })
-  ).toHaveAttribute('aria-disabled', 'true')
   fireEvent.change(screen.getByLabelText('Priority'), {
     target: { value: '8' },
   })

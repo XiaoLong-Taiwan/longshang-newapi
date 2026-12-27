@@ -418,6 +418,13 @@ func UpdateOptionsBulk(values map[string]string) error {
 			if err != nil {
 				return err
 			}
+			if _, changed := values[GroupHealthOption]; changed {
+				if err := validateGroupHealthTargets(policySnapshot); err != nil {
+					return err
+				}
+				values = maps.Clone(values)
+				values[GroupHealthOption] = policySnapshot.Options[GroupHealthOption]
+			}
 			break
 		}
 	}

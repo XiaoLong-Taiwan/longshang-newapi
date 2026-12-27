@@ -44,16 +44,16 @@ import { requireServerSuccess } from '@/lib/server-error-message'
 import { cn } from '@/lib/utils'
 import { useAuthStore } from '@/stores/auth-store'
 
-import { type ChannelMonitor, MonitorRow } from './monitor'
+import { type GroupMonitor, MonitorRow } from './monitor'
 
-type Report = { as_of: number; channels: ChannelMonitor[] }
+type Report = { as_of: number; groups: GroupMonitor[] }
 
-async function getChannelHealth() {
+async function getGroupHealth() {
   const result = await api.get<{
     success: boolean
     message?: string
     data: Report
-  }>('/api/channel-health')
+  }>('/api/group-health')
   return requireServerSuccess(result.data).data
 }
 
@@ -70,14 +70,14 @@ function MonitorList({ report }: { report: Report }) {
       }),
     [locale]
   )
-  const rows = report.channels
+  const rows = report.groups
   if (!rows.length) {
     return (
       <EmptyState
         bordered
         className='max-sm:min-h-48'
         icon={HeartPulse}
-        title={t('No public channel monitors yet')}
+        title={t('No public group monitors yet')}
       />
     )
   }
@@ -92,7 +92,7 @@ function MonitorList({ report }: { report: Report }) {
   let summary = t('Waiting for fresh checks')
   let tone: IconBadgeTone = 'info'
   if (failed) {
-    summary = t('Some channels are offline')
+    summary = t('Some groups are offline')
     tone = 'destructive'
   } else if (online === rows.length) {
     summary = t('All systems operational')
@@ -117,7 +117,7 @@ function MonitorList({ report }: { report: Report }) {
           <div>
             <p className='font-semibold'>{summary}</p>
             <p className='text-muted-foreground mt-0.5 text-xs tabular-nums'>
-              {t('{{online}} of {{total}} channels online', {
+              {t('{{online}} of {{total}} groups online', {
                 online: formatNumber(online, locale),
                 total: formatNumber(rows.length, locale),
               })}
@@ -134,8 +134,8 @@ function MonitorList({ report }: { report: Report }) {
             className='bg-background pl-9'
             value={search}
             onChange={(event) => setSearch(event.currentTarget.value)}
-            aria-label={t('Search channels or models')}
-            placeholder={t('Search channels or models')}
+            aria-label={t('Search groups or models')}
+            placeholder={t('Search groups or models')}
           />
         </div>
       </div>
@@ -152,7 +152,7 @@ function MonitorList({ report }: { report: Report }) {
         </ul>
       ) : (
         <EmptyState
-          title={t('No matching channels')}
+          title={t('No matching groups')}
           icon={Search}
           action={
             <Button variant='outline' onClick={() => setSearch('')}>
@@ -185,7 +185,7 @@ export function ChannelHealth() {
     return (
       <AuthenticatedLayout>
         <Main className='overflow-auto pt-5 sm:pt-7'>
-          <ChannelHealthReport />
+          <GroupHealthReport />
         </Main>
       </AuthenticatedLayout>
     )
@@ -198,17 +198,17 @@ export function ChannelHealth() {
           aria-hidden
           className='public-page-glow pointer-events-none absolute inset-x-0 top-0 h-[520px]'
         />
-        <ChannelHealthReport />
+        <GroupHealthReport />
       </main>
     </PublicLayout>
   )
 }
 
-function ChannelHealthReport() {
+function GroupHealthReport() {
   const { t, i18n } = useTranslation()
   const health = useQuery({
-    queryKey: ['channel-health'],
-    queryFn: getChannelHealth,
+    queryKey: ['group-health'],
+    queryFn: getGroupHealth,
     refetchInterval: 60_000,
     staleTime: 15_000,
     retry: (failureCount, error) => failureCount < 1 && canRetryQuery(error),
@@ -222,7 +222,7 @@ function ChannelHealthReport() {
         <div className='flex flex-wrap items-center gap-3'>
           <div className='flex min-w-0 flex-auto flex-col gap-1 sm:flex-1 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:gap-x-4'>
             <h1 className='text-[clamp(1.75rem,4vw,2.5rem)] leading-tight font-bold tracking-tight wrap-anywhere'>
-              {t('Channel health')}
+              {t('Group status')}
             </h1>
             {report && (
               <span className='text-muted-foreground text-xs tabular-nums'>
@@ -249,14 +249,14 @@ function ChannelHealthReport() {
         </div>
         <p className='text-muted-foreground max-w-3xl text-sm leading-relaxed'>
           {t(
-            'Availability reflects requests across all models on each channel. Every 5 minutes, only channels with no requests in the previous 5 minutes get an idle check. Image generation models use real traffic only. Periods without data are excluded.'
+            'Each request counts once per group, including retries. Every 5 minutes, groups with no traffic in the previous 5 minutes route a check to an available channel. Image models use real traffic only. Periods without data are excluded.'
           )}
         </p>
       </header>
       {health.isLoading && <Skeleton className='h-72 w-full rounded-md' />}
       {health.isError && !report && (
         <ErrorState
-          title={t('Unable to load channel health')}
+          title={t('Unable to load group status')}
           onRetry={() => void health.refetch()}
         />
       )}

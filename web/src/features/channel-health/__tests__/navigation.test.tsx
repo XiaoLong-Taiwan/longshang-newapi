@@ -49,7 +49,7 @@ async function renderChannelHealth() {
   client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   client.setQueryData(STATUS_QUERY_KEY, {})
   client.setQueryData(['notice'], { success: true, data: '' })
-  client.setQueryData(['channel-health'], { as_of: 1796101200, channels: [] })
+  client.setQueryData(['group-health'], { as_of: 1796101200, groups: [] })
   useSystemConfigStore.setState({ loading: false })
   const root = createRootRoute()
   const router = createRouter({
@@ -74,13 +74,13 @@ async function renderChannelHealth() {
   return within(header)
 }
 
-it('keeps the console header and active navigation on channel health for signed-in users', async () => {
+it('keeps the console header and active navigation on group status for signed-in users', async () => {
   const user = userEvent.setup()
   useAuthStore
     .getState()
     .auth.setUser({ id: 1, username: 'alice', role: ROLE.USER })
   const header = await renderChannelHealth()
-  expect(header.getByRole('link', { name: 'Channel health' })).toHaveAttribute(
+  expect(header.getByRole('link', { name: 'Group status' })).toHaveAttribute(
     'aria-current',
     'page'
   )
@@ -94,13 +94,13 @@ it('keeps the console header and active navigation on channel health for signed-
     expect(header.getByRole('button', { name })).toBeVisible()
   }
   const main = screen.getByRole('main')
-  const title = within(main).getByRole('heading', { name: 'Channel health' })
+  const title = within(main).getByRole('heading', { name: 'Group status' })
   expect(main).toContainElement(title.closest('.overflow-auto'))
   await user.click(header.getByRole('button', { name: 'Change language' }))
   expect(await screen.findByRole('menu')).toBeVisible()
 })
 
-it('keeps public navigation and sign-in available to guests on channel health', async () => {
+it('keeps public navigation and sign-in available to guests on group status', async () => {
   const header = await renderChannelHealth()
   expect(header.getByText('Sign in').closest('a')).toHaveAttribute(
     'href',

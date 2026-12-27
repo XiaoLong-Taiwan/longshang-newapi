@@ -339,9 +339,29 @@ func TestDecideStreamFailover(t *testing.T) {
 	}
 }
 
-func TestChannelHealthTrafficWithoutRedis(t *testing.T) {
+func useGroupTrafficMonitor(t *testing.T) {
+	t.Helper()
+	originalDB, originalOptions := model.DB, common.OptionMap
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	require.NoError(t, err)
+	sqlDB, err := db.DB()
+	require.NoError(t, err)
+	sqlDB.SetMaxOpenConns(1)
+	model.DB, common.OptionMap = db, make(map[string]string)
+	require.NoError(t, db.AutoMigrate(&model.Option{}, &model.Ability{}, &model.SystemTask{}))
+	require.NoError(t, db.Create(&model.Ability{Group: "pool", Model: "idle-check", ChannelId: 1, Enabled: true}).Error)
+	require.NoError(t, model.UpdateOption(model.GroupHealthOption, `[{"group":"pool","name":"Public","model":"idle-check"}]`))
+	t.Cleanup(func() {
+		require.NoError(t, model.UpdateOption(model.GroupHealthOption, "[]"))
+		model.DB, common.OptionMap = originalDB, originalOptions
+		require.NoError(t, sqlDB.Close())
+	})
+}
+
+func TestGroupHealthTrafficWithoutRedis(t *testing.T) {
+	useGroupTrafficMonitor(t)
 	previous, cleanup, enabled := localTraffic.windows, localTraffic.lastCleanup, common.RedisEnabled
-	localTraffic.windows, localTraffic.lastCleanup, common.RedisEnabled = make(map[ChannelTrafficWindow]ChannelHealthSample), 0, false
+	localTraffic.windows, localTraffic.lastCleanup, common.RedisEnabled = make(map[GroupTrafficWindow]GroupHealthSample), 0, false
 	t.Cleanup(func() {
 		localTraffic.windows, localTraffic.lastCleanup, common.RedisEnabled = previous, cleanup, enabled
 	})
@@ -349,26 +369,30 @@ func TestChannelHealthTrafficWithoutRedis(t *testing.T) {
 		const id = 913
 		const name = "idle-check"
 		ctx := t.Context()
-		monitors := map[int]string{id: name}
-		info := &relaycommon.RelayInfo{ChannelMeta: &relaycommon.ChannelMeta{
-			ChannelId: id, ChannelOtherSettings: kitdto.ChannelOtherSettings{HealthModel: name},
-		}}
-		ObserveChannelTraffic(ctx, info, time.Now(), nil)
-		info.ChannelOtherSettings.HealthName = "Public"
+		monitors := map[string]string{"pool": name}
+		info := &relaycommon.RelayInfo{UsingGroup: "unmonitored", ChannelMeta: &relaycommon.ChannelMeta{ChannelId: id}}
+		var traffic GroupTraffic
+		traffic.Begin(ctx, info)
+		traffic.Observe(ctx, info, nil)
+		traffic.Finish()
+		info.UsingGroup = "pool"
 		info.IsChannelTest = true
-		ObserveChannelTraffic(ctx, info, time.Now(), nil)
+		traffic.Begin(ctx, info)
+		traffic.Observe(ctx, info, nil)
+		traffic.Finish()
 		info.IsChannelTest = false
-		ObserveChannelTraffic(ctx, info, time.Now(), types.NewError(errors.New("bad input"), types.ErrorCodeInvalidRequest))
-		windows, err := RecentChannelTraffic(ctx, monitors, time.Now().Unix())
+		windows, err := RecentGroupTraffic(ctx, monitors, time.Now().Unix())
 		require.NoError(t, err)
 		require.Empty(t, windows)
-
-		// Advance the fake clock past two checks during a single generation.
-		finish := BeginWebSocketChannelTraffic(ctx, info)
-		time.Sleep(2*ChannelHealthInterval + time.Second)
+		traffic.Begin(ctx, info)
+		traffic.Observe(ctx, info, types.NewError(errors.New("bad input"), types.ErrorCodeInvalidRequest))
+		traffic.Finish()
+		// Long generations are activity, even across multiple check intervals.
+		traffic.Begin(ctx, info)
+		time.Sleep(2*GroupHealthInterval + time.Second)
 		synctest.Wait()
 		now := time.Now().Unix()
-		windows, err = RecentChannelTraffic(ctx, monitors, now)
+		windows, err = RecentGroupTraffic(ctx, monitors, now)
 		require.NoError(t, err)
 		var active bool
 		for _, sample := range windows {
@@ -376,19 +400,26 @@ func TestChannelHealthTrafficWithoutRedis(t *testing.T) {
 			assert.Zero(t, sample.Total)
 		}
 		assert.True(t, active)
-		finish(nil)
+		traffic.Observe(ctx, info, nil)
+		traffic.Finish()
 
 		info.StreamStatus = relaycommon.NewStreamStatus()
 		info.StreamStatus.SetEndReason(relaycommon.StreamEndReasonTimeout, context.DeadlineExceeded)
-		ObserveChannelTraffic(ctx, info, time.Now(), nil)
+		traffic.Begin(ctx, info)
+		traffic.Observe(ctx, info, nil)
+		traffic.Finish()
 		info.StreamStatus = relaycommon.NewStreamStatus()
 		info.StreamStatus.RequireTerminal()
 		info.StreamStatus.SetEndReason(relaycommon.StreamEndReasonDone, nil)
-		ObserveChannelTraffic(ctx, info, time.Now(), nil)
+		traffic.Begin(ctx, info)
+		traffic.Observe(ctx, info, nil)
+		traffic.Finish()
 		info.StreamStatus = relaycommon.NewStreamStatus()
 		info.StreamStatus.MarkCancelled()
-		ObserveChannelTraffic(ctx, info, time.Now(), nil)
-		windows, err = RecentChannelTraffic(ctx, monitors, now)
+		traffic.Begin(ctx, info)
+		traffic.Observe(ctx, info, nil)
+		traffic.Finish()
+		windows, err = RecentGroupTraffic(ctx, monitors, now)
 		require.NoError(t, err)
 		var total, passed int
 		for _, sample := range windows {
@@ -402,16 +433,17 @@ func TestChannelHealthTrafficWithoutRedis(t *testing.T) {
 		}
 		assert.Equal(t, 3, total)
 		assert.Equal(t, 1, passed)
-		windows, err = RecentChannelTraffic(ctx, map[int]string{id: "new-model"}, now)
+		windows, err = RecentGroupTraffic(ctx, map[string]string{"pool": "new-model"}, now)
 		require.NoError(t, err)
 		assert.Empty(t, windows)
-		windows, err = RecentChannelTraffic(ctx, monitors, now+900)
+		windows, err = RecentGroupTraffic(ctx, monitors, now+900)
 		require.NoError(t, err)
 		assert.Empty(t, windows)
 	})
 }
 
-func TestChannelHealthTrafficDoesNotWaitForRedis(t *testing.T) {
+func TestGroupHealthTrafficDoesNotWaitForRedis(t *testing.T) {
+	useGroupTrafficMonitor(t)
 	synctest.Test(t, func(t *testing.T) {
 		blocked := make(chan struct{})
 		client := redis.NewClient(&redis.Options{
@@ -423,7 +455,7 @@ func TestChannelHealthTrafficDoesNotWaitForRedis(t *testing.T) {
 		})
 		previousClient, enabled := common.RDB, common.RedisEnabled
 		previous, cleanup := localTraffic.windows, localTraffic.lastCleanup
-		localTraffic.windows, localTraffic.lastCleanup = make(map[ChannelTrafficWindow]ChannelHealthSample), 0
+		localTraffic.windows, localTraffic.lastCleanup = make(map[GroupTrafficWindow]GroupHealthSample), 0
 		common.RDB, common.RedisEnabled = client, true
 		t.Cleanup(func() {
 			common.RDB, common.RedisEnabled = previousClient, enabled
@@ -431,26 +463,26 @@ func TestChannelHealthTrafficDoesNotWaitForRedis(t *testing.T) {
 			require.NoError(t, client.Close())
 		})
 
-		info := &relaycommon.RelayInfo{ChannelMeta: &relaycommon.ChannelMeta{
-			ChannelId: 920, ChannelOtherSettings: kitdto.ChannelOtherSettings{HealthName: "Public", HealthModel: "probe"},
-		}}
+		info := &relaycommon.RelayInfo{UsingGroup: "pool", ChannelMeta: &relaycommon.ChannelMeta{ChannelId: 920}}
 		returned := make(chan struct{})
 		go func() {
-			ObserveChannelTraffic(t.Context(), info, time.Now(), nil)
-			MarkChannelInUse(info)
-			finish := BeginWebSocketChannelTraffic(t.Context(), info)
-			finish(nil)
+			for range 2 {
+				var traffic GroupTraffic
+				traffic.Begin(t.Context(), info)
+				traffic.Observe(t.Context(), info, nil)
+				traffic.Finish()
+			}
 			close(returned)
 		}()
 		synctest.Wait()
 		select {
 		case <-returned:
 		default:
-			t.Error("channel monitoring blocked the relay on Redis")
+			t.Error("group monitoring blocked the relay on Redis")
 		}
 		close(blocked)
 		synctest.Wait()
-		windows, err := RecentChannelTraffic(t.Context(), map[int]string{920: "probe"}, time.Now().Unix())
+		windows, err := RecentGroupTraffic(t.Context(), map[string]string{"pool": "idle-check"}, time.Now().Unix())
 		require.Error(t, err)
 		require.Len(t, windows, 1)
 		for _, sample := range windows {
@@ -460,12 +492,12 @@ func TestChannelHealthTrafficDoesNotWaitForRedis(t *testing.T) {
 	})
 }
 
-func TestChannelHealthTrafficAcrossNodes(t *testing.T) {
+func TestGroupHealthTrafficAcrossNodes(t *testing.T) {
 	server := miniredis.RunT(t)
 	client := redis.NewClient(&redis.Options{Addr: server.Addr(), MaxRetries: -1})
 	previousClient, enabled := common.RDB, common.RedisEnabled
 	previous, cleanup := localTraffic.windows, localTraffic.lastCleanup
-	localTraffic.windows, localTraffic.lastCleanup = make(map[ChannelTrafficWindow]ChannelHealthSample), 0
+	localTraffic.windows, localTraffic.lastCleanup = make(map[GroupTrafficWindow]GroupHealthSample), 0
 	common.RDB, common.RedisEnabled = client, true
 	t.Cleanup(func() {
 		common.RDB, common.RedisEnabled = previousClient, enabled
@@ -477,7 +509,7 @@ func TestChannelHealthTrafficAcrossNodes(t *testing.T) {
 	const id = 919
 	const name = "shared"
 	const now = int64(1800000100)
-	remote := ChannelHealthSample{ChannelID: id, Model: name, At: now - 1, UsedAt: now - 1, Total: 2, Passed: 1}
+	remote := GroupHealthSample{Group: "pool", Model: name, At: now - 1, UsedAt: now - 1, Total: 2, Passed: 1}
 	key := remote.Window()
 	// Two identical deliveries, then a late older update from the other node.
 	for _, version := range []int{2, 2, 1} {
@@ -489,17 +521,17 @@ func TestChannelHealthTrafficAcrossNodes(t *testing.T) {
 	lease, reason := AcquireHTTPRelayChannel(ctx, id, HTTPRelaySource("provider", name, "key"))
 	require.NotNil(t, lease, reason)
 	defer lease.Finish("neutral", time.Time{})
-	recordChannelTraffic(id, name, now, 17, perfmetrics.OutcomeSuccess, lease)
+	recordGroupTraffic("pool", name, now, 17, perfmetrics.OutcomeSuccess)
 	busy, err := HTTPRelayChannelBusy(ctx, id)
 	require.NoError(t, err)
 	assert.True(t, busy)
-	assert.Empty(t, server.HGet(key.redisKey(), trafficSource))
+
 	lease.Finish("success", time.Time{})
 	busy, err = HTTPRelayChannelBusy(ctx, id)
 	require.NoError(t, err)
 	assert.False(t, busy)
-	assert.NotEmpty(t, server.HGet(key.redisKey(), trafficSource))
-	windows, err := RecentChannelTraffic(ctx, map[int]string{id: name}, now)
+	require.Eventually(t, func() bool { return server.HGet(key.redisKey(), trafficSource) != "" }, 3*time.Second, 10*time.Millisecond)
+	windows, err := RecentGroupTraffic(ctx, map[string]string{"pool": name}, now)
 	require.NoError(t, err)
 	require.Len(t, windows, 1)
 	assert.Equal(t, 3, windows[key].Total)
@@ -507,22 +539,23 @@ func TestChannelHealthTrafficAcrossNodes(t *testing.T) {
 	assert.True(t, windows[key].OK)
 	assert.EqualValues(t, 17, windows[key].LatencyMS)
 
-	recordChannelTraffic(id, name, now, 25, perfmetrics.OutcomeFailure, nil)
+	recordGroupTraffic("pool", name, now, 25, perfmetrics.OutcomeFailure)
 	require.Eventually(t, func() bool {
 		data, err := client.HGet(ctx, key.redisKey(), trafficSource).Result()
 		_, payload, ok := strings.Cut(data, ":")
-		var sample ChannelHealthSample
+		var sample GroupHealthSample
 		return err == nil && ok && common.UnmarshalJsonStr(payload, &sample) == nil &&
 			sample.Total == 2 && sample.Passed == 1 && !sample.OK && sample.LatencyMS == 25
 	}, 3*time.Second, 10*time.Millisecond)
 
 	// A wrong-type monitor key must not suppress the independent release
-	// or the provider cooldown in the same Redis pipeline.
+	// or the provider cooldown.
 	lease, reason = AcquireHTTPRelayChannel(ctx, id, HTTPRelaySource("provider", name, "key"))
 	require.NotNil(t, lease, reason)
 	defer lease.Finish("neutral", time.Time{})
 	require.NoError(t, client.Set(ctx, key.redisKey(), "wrong type", time.Minute).Err())
-	recordChannelTraffic(id, name, now, 30, perfmetrics.OutcomeFailure, lease)
+	_, err = RecentGroupTraffic(ctx, map[string]string{"pool": name}, now)
+	require.Error(t, err)
 	retryAfter := time.Now().Add(time.Minute)
 	assert.True(t, lease.Finish("failure", retryAfter).After(time.Now()))
 	busy, err = HTTPRelayChannelBusy(ctx, id)

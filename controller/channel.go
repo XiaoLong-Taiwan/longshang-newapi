@@ -630,11 +630,6 @@ func validateChannel(channel *model.Channel, isAdd bool) error {
 	if err := channel.ValidateSettings(); err != nil {
 		return common.NewMessage("Invalid channel settings format: {{error}}", map[string]any{"error": err.Error()})
 	}
-	if isAdd {
-		if err := validateChannelMonitor(channel); err != nil {
-			return err
-		}
-	}
 	if channel.Type == constant.ChannelTypeTaskPlugin {
 		pluginKey := strings.TrimSpace(channel.GetSetting().TaskPluginKey)
 		if pluginKey == "" {
@@ -1303,27 +1298,6 @@ func UpdateChannel(c *gin.Context) {
 	if err != nil {
 		common.ApiError(c, err)
 		return
-	}
-	// Partial edits keep the omitted settings or models. Validate the pair
-	// against the resulting channel, before persisting any part of the edit.
-	if channel.OtherSettings != "" || channel.Models != "" || channel.Type != 0 || channel.Setting != nil {
-		effective := channel.Channel
-		if effective.Type == 0 {
-			effective.Type = originChannel.Type
-		}
-		if effective.Setting == nil {
-			effective.Setting = originChannel.Setting
-		}
-		if effective.Models == "" {
-			effective.Models = originChannel.Models
-		}
-		if effective.OtherSettings == "" {
-			effective.OtherSettings = originChannel.OtherSettings
-		}
-		if err := validateChannelMonitor(&effective); err != nil {
-			common.ApiError(c, err)
-			return
-		}
 	}
 	originProxy := originChannel.GetSetting().Proxy
 	proxyChanged := false

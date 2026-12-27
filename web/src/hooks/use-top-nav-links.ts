@@ -86,7 +86,7 @@ export function useTopNavLinks(): TopNavLink[] {
     links.push({ title: t('Rankings'), href: '/rankings', requiresAuth })
   }
 
-  links.push({ title: t('Channel health'), href: '/channel-health' })
+  links.push({ title: t('Group status'), href: '/channel-health' })
 
   // Docs (supports external links)
   if (modules?.docs !== false) {

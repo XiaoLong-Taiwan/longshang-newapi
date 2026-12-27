@@ -28,8 +28,12 @@ func WssHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *types.
 	//requestBody = bytes.NewBuffer(firstWssRequest.([]byte))
 
 	statusCodeMappingStr := c.GetString("status_code_mapping")
-	finishTraffic := service.BeginWebSocketChannelTraffic(c.Request.Context(), info)
-	defer func() { finishTraffic(newAPIError) }()
+	var traffic service.GroupTraffic
+	traffic.Begin(c.Request.Context(), info)
+	defer func() {
+		traffic.Observe(c.Request.Context(), info, newAPIError)
+		traffic.Finish()
+	}()
 	resp, err := adaptor.DoRequest(c, info, nil)
 	if err != nil {
 		return types.NewError(err, types.ErrorCodeDoRequestFailed)

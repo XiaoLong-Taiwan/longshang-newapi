@@ -28,14 +28,14 @@ import { resources } from '@/i18n/config'
 import { api } from '@/lib/api'
 
 import { ChannelHealth } from '..'
-import type { ChannelMonitor } from '../monitor'
+import type { GroupMonitor } from '../monitor'
 
 vi.mock('@/components/layout', () => ({
   PublicLayout: ({ children }: { children: ReactNode }) => children,
 }))
 
 const asOf = 1796101200
-const online: ChannelMonitor = {
+const online: GroupMonitor = {
   name: 'Primary',
   model: 'chat-alpha',
   checked_at: asOf - 60,
@@ -54,9 +54,9 @@ const online: ChannelMonitor = {
 let client: QueryClient
 afterEach(() => client.clear())
 
-function renderPage(channels: ChannelMonitor[], instance = i18next) {
+function renderPage(groups: GroupMonitor[], instance = i18next) {
   client = new QueryClient({ defaultOptions: { queries: { retryDelay: 0 } } })
-  client.setQueryData(['channel-health'], { as_of: asOf, channels })
+  client.setQueryData(['group-health'], { as_of: asOf, groups })
   return render(
     <QueryClientProvider client={client}>
       <I18nextProvider i18n={instance}>
@@ -70,7 +70,7 @@ it('keeps the title below the fixed navigation on phones and wider screens', () 
   renderPage([])
   const heading = screen.getByRole('heading', {
     level: 1,
-    name: 'Channel health',
+    name: 'Group status',
   })
   expect(heading.closest('main')).toHaveClass('pt-24', 'sm:pt-28')
 })
@@ -82,16 +82,16 @@ it('lets the refresh button wrap below long titles without shrinking its touch t
   expect(refresh).toHaveClass('max-sm:min-h-11')
 })
 
-it('keeps the unpublished channel placeholder compact on phones', () => {
+it('keeps the unpublished group placeholder compact on phones', () => {
   renderPage([])
   expect(
     screen
-      .getByText('No public channel monitors yet')
+      .getByText('No public group monitors yet')
       .closest('[data-slot="empty"]')
   ).toHaveClass('max-sm:min-h-48')
 })
 
-it('shows the reported channel availability and lets users inspect each interval without exposing request counts', () => {
+it('shows the reported group availability and lets users inspect each interval without exposing request counts', () => {
   renderPage([online])
   expect(screen.getByText('All systems operational')).toBeVisible()
   expect(screen.getByText('91.25%')).toBeVisible()
@@ -141,7 +141,7 @@ it('keeps the selected availability when switching languages or falling back fro
   }
 })
 
-it('distinguishes a failed idle check from a channel with no observations', () => {
+it('distinguishes a failed idle check from a group with no observations', () => {
   renderPage([
     {
       ...online,
@@ -186,7 +186,8 @@ it('distinguishes missing samples, paused monitoring and an outage, and filters 
       history: Array.from({ length: 48 }, () => ({ availability: null })),
     },
   ])
-  expect(screen.getByText('Some channels are offline')).toBeVisible()
+  expect(screen.getByText('Some groups are offline')).toBeVisible()
+  expect(screen.getByText('1 of 5 groups online')).toBeVisible()
   expect(screen.getByText('Monitoring paused')).toBeVisible()
   expect(screen.getByText('No recent checks')).toBeVisible()
   expect(screen.getByText('Awaiting first check')).toBeVisible()
@@ -196,7 +197,7 @@ it('distinguishes missing samples, paused monitoring and an outage, and filters 
   expect(screen.getAllByRole('listitem')).toHaveLength(1)
   expect(within(screen.getByRole('listitem')).getByText('Backup')).toBeVisible()
   await user.type(search, 'unknown')
-  expect(screen.getByText('No matching channels')).toBeVisible()
+  expect(screen.getByText('No matching groups')).toBeVisible()
   await user.click(screen.getByRole('button', { name: 'Clear search' }))
   expect(screen.getAllByRole('listitem')).toHaveLength(5)
 })
@@ -204,14 +205,14 @@ it('distinguishes missing samples, paused monitoring and an outage, and filters 
 it('does not claim full uptime before publication and only fetches a snapshot on refresh', async () => {
   const user = userEvent.setup()
   const get = vi.spyOn(api, 'get').mockResolvedValue({
-    data: { success: true, data: { as_of: asOf, channels: [online] } },
+    data: { success: true, data: { as_of: asOf, groups: [online] } },
   })
   renderPage([])
-  expect(screen.getByText('No public channel monitors yet')).toBeVisible()
+  expect(screen.getByText('No public group monitors yet')).toBeVisible()
   expect(screen.queryByText('All systems operational')).not.toBeInTheDocument()
   await user.click(screen.getByRole('button', { name: 'Refresh' }))
   expect(await screen.findByText(online.name)).toBeVisible()
-  expect(get).toHaveBeenCalledWith('/api/channel-health')
+  expect(get).toHaveBeenCalledWith('/api/group-health')
 })
 
 it('keeps the last snapshot after HTTP 499 and lets the user refresh without an automatic replay', async () => {
@@ -229,11 +230,9 @@ it('keeps the last snapshot after HTTP 499 and lets the user refresh without an 
   expect(get).toHaveBeenCalledTimes(1)
 
   get.mockResolvedValueOnce({
-    data: { success: true, data: { as_of: asOf, channels: [] } },
+    data: { success: true, data: { as_of: asOf, groups: [] } },
   })
   await user.click(refresh)
-  expect(
-    await screen.findByText('No public channel monitors yet')
-  ).toBeVisible()
+  expect(await screen.findByText('No public group monitors yet')).toBeVisible()
   expect(get).toHaveBeenCalledTimes(2)
 })

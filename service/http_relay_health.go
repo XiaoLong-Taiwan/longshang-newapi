@@ -95,7 +95,6 @@ type HTTPRelayLease struct {
 	done       chan struct{}
 	renewed    chan struct{}
 	client     *redis.Client
-	traffic    *trafficSnapshot
 	keys       []string
 	owner      string
 	id         int
@@ -231,19 +230,7 @@ func (lease *HTTPRelayLease) Finish(outcome string, retryAfter time.Time) time.T
 			ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 			defer cancel()
 			args := []any{lease.owner, outcome, max(time.Until(retryAfter).Milliseconds(), 0), rand.N(100)}
-			var finish *redis.Cmd
-			if lease.traffic == nil {
-				finish = httpRelayFinish.Run(ctx, lease.client, lease.keys, args...)
-			} else {
-				// One round trip, in order. Read the release result separately:
-				// a Redis error on the monitor key must not mask the cooldown.
-				_, _ = lease.client.Pipelined(ctx, func(pipe redis.Pipeliner) error {
-					lease.traffic.publish(ctx, pipe)
-					finish = httpRelayFinish.Eval(ctx, pipe, lease.keys, args...)
-					return nil
-				})
-			}
-			delay, err := finish.Int64()
+			delay, err := httpRelayFinish.Run(ctx, lease.client, lease.keys, args...).Int64()
 			if err == nil && delay > 0 {
 				lease.until = time.Now().Add(time.Duration(delay) * time.Millisecond)
 			}

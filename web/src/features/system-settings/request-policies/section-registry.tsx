@@ -19,6 +19,7 @@ For commercial licensing, please contact support@quantumnous.com
 import { createSectionRegistry } from '../utils/section-registry'
 import { ChannelHealthSection } from './channel-health-section'
 import type { RequestPolicySettings } from './defaults'
+import { GroupHealthSection } from './group-health-section'
 import { RoutingPolicySection } from './routing-section'
 
 const POLICY_SECTIONS = [
@@ -29,9 +30,16 @@ const POLICY_SECTIONS = [
   },
   {
     id: 'health',
-    titleKey: 'Channel health',
+    titleKey: 'Channel health checks',
     build: (settings: RequestPolicySettings) => (
       <ChannelHealthSection defaultValues={settings} />
+    ),
+  },
+  {
+    id: 'group-health',
+    titleKey: 'Group status',
+    build: (settings: RequestPolicySettings) => (
+      <GroupHealthSection monitors={settings.GroupHealthMonitors} />
     ),
   },
 ] as const

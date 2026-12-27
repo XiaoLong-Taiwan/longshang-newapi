@@ -82,12 +82,12 @@ type relayHedgeAttempt struct {
 	permit      chan struct{}
 	done        chan struct{}
 	err         *types.NewAPIError
-	started     time.Time
 	interrupted bool
 	retryAfter  time.Time
 }
 
 type relayHedgeSelection struct {
+	traffic          service.GroupTraffic
 	c                *gin.Context
 	template         *gin.Context
 	info             *relaycommon.RelayInfo
@@ -270,24 +270,22 @@ func (attempt *relayHedgeAttempt) run(ready chan<- *relayHedgeAttempt, finished 
 	}
 }
 
-func (attempt *relayHedgeAttempt) observeTraffic(ctx context.Context, roundExpired bool) {
+func (attempt *relayHedgeAttempt) observeTraffic(ctx context.Context, traffic *service.GroupTraffic, roundExpired bool) {
 	// Canceled losers count as activity only. A real failure already waiting
 	// in the finished queue still counts even if the winner is handled first.
 	if !attempt.interrupted {
-		attempt.lease.ObserveChannelTraffic(ctx, attempt.info, attempt.started, attempt.err)
+		traffic.Observe(ctx, attempt.info, attempt.err)
 		return
 	}
 	if ctx.Err() == context.DeadlineExceeded || (roundExpired && ctx.Err() == nil) {
 		timeout := types.NewErrorWithStatusCode(context.DeadlineExceeded, types.ErrorCodeChannelResponseTimeExceeded, http.StatusGatewayTimeout)
-		attempt.lease.ObserveChannelTraffic(ctx, attempt.info, attempt.started, timeout)
-		return
+		traffic.Observe(ctx, attempt.info, timeout)
 	}
-	attempt.lease.MarkChannelInUse(attempt.info)
 }
 
 func (selection *relayHedgeSelection) collectDiscarded(attempt *relayHedgeAttempt, roundExpired bool) {
 	<-attempt.done
-	attempt.observeTraffic(selection.c.Request.Context(), roundExpired)
+	attempt.observeTraffic(selection.c.Request.Context(), &selection.traffic, roundExpired)
 	// A real upstream response can already be queued when the winner or
 	// round timer is selected. Keep its exclusion if another round starts.
 	if attempt.err == nil || !skipHTTPRelayRevisit(attempt.err) {
@@ -311,12 +309,13 @@ func relayHTTPHedged(c *gin.Context, info *relaycommon.RelayInfo, budget *servic
 	primary, primaryErr := middleware.DistributedChannel(c)
 	frozenInfo := info.CloneHTTPAttempt(info.Request)
 	selection := &relayHedgeSelection{c: c, template: template, info: frozenInfo, budget: budget, storage: storage, headers: baseHeaders, requirements: requirements, initial: primary, initialErr: primaryErr, sources: make(map[[32]byte]bool), rejected: make(map[[32]byte]bool), retry: &service.RetryParam{Ctx: c, TokenGroup: info.TokenGroup, ModelName: info.OriginModelName, RequestPath: common.NormalizeRelayPath(c.Request.URL.Path), ExcludedChannelIDs: []int{}}}
+	defer selection.traffic.Finish()
 	ready := make(chan *relayHedgeAttempt, policy.MaxParallelAttempts)
 	finished := make(chan *relayHedgeAttempt, policy.MaxParallelAttempts)
 	active := make(map[*relayHedgeAttempt]bool, policy.MaxParallelAttempts)
 	start := func(attempt *relayHedgeAttempt) {
 		active[attempt] = true
-		attempt.started = time.Now()
+		selection.traffic.Begin(c.Request.Context(), attempt.info)
 		go attempt.run(ready, finished)
 	}
 	fillBackups := func() *types.NewAPIError {
@@ -420,7 +419,7 @@ func relayHTTPHedged(c *gin.Context, info *relaycommon.RelayInfo, budget *servic
 					<-finished
 				}
 
-				winner.observeTraffic(c.Request.Context(), false)
+				winner.observeTraffic(c.Request.Context(), &selection.traffic, false)
 				if winner.err == nil {
 					winner.err = helper.HTTPStreamFailure(winner.c, winner.info)
 				}
@@ -468,7 +467,7 @@ func relayHTTPHedged(c *gin.Context, info *relaycommon.RelayInfo, budget *servic
 				if attempt.err == nil {
 					attempt.err = types.NewErrorWithStatusCode(errors.New("upstream returned no response"), types.ErrorCodeEmptyResponse, http.StatusBadGateway)
 				}
-				attempt.observeTraffic(c.Request.Context(), false)
+				attempt.observeTraffic(c.Request.Context(), &selection.traffic, false)
 				attempt.err = service.NormalizeViolationFeeError(attempt.err)
 				decision, transient := classifyHTTPRelayFailure(attempt.err)
 				if attempt.lease.Context().Err() != nil && errors.Is(attempt.err, context.Canceled) {

@@ -544,33 +544,46 @@ func TestChannelHealthDatabaseMatrix(t *testing.T) {
 	for _, dialect := range []string{"sqlite", "mysql", "postgres"} {
 		t.Run(dialect, func(t *testing.T) {
 			db := useSystemTaskMatrixDB(t, dialect)
-			require.NoError(t, db.AutoMigrate(&Channel{}))
-			t.Cleanup(func() { require.NoError(t, db.Migrator().DropTable(&Channel{})) })
+			require.NoError(t, db.AutoMigrate(&Channel{}, &Ability{}, &Option{}))
+			t.Cleanup(func() { require.NoError(t, db.Migrator().DropTable(&Channel{}, &Ability{}, &Option{})) })
+			var saved Option
+			for range 2 {
+				require.NoError(t, MigrateGroupHealthMonitors())
+				require.NoError(t, db.First(&saved, Option{Key: GroupHealthOption}).Error)
+				assert.JSONEq(t, "[]", saved.Value)
+			}
+			require.NoError(t, db.Delete(&saved).Error)
 			const settings = `{"health_name":"Public","health_model":"test"}`
 			ctx := t.Context()
 			require.NoError(t, db.Create(&[]Channel{
 				{Name: "ordinary", Key: "not-monitored", Models: "test", OtherSettings: "{}"},
-				{Name: "paused", Key: "never-probe", Models: "test", OtherSettings: settings, Status: common.ChannelStatusManuallyDisabled},
+				{Group: "disabled", Models: "test", OtherSettings: settings, Status: common.ChannelStatusManuallyDisabled},
+				{Group: "standard", Models: "test", OtherSettings: settings, Status: common.ChannelStatusEnabled},
+				{Group: "standard", Models: "test", OtherSettings: `{"health_name":"Duplicate","health_model":"test"}`, Status: common.ChannelStatusEnabled},
+				{Group: "one,two", Models: "test", OtherSettings: settings, Status: common.ChannelStatusEnabled},
 			}).Error)
-			enabled, err := HasActiveChannelMonitors(ctx)
-			require.NoError(t, err)
-			assert.False(t, enabled)
-			require.NoError(t, db.Create(&Channel{Name: "internal", Key: "worker-only", Models: "test", OtherSettings: settings, Status: common.ChannelStatusEnabled}).Error)
-			enabled, err = HasActiveChannelMonitors(ctx)
-			require.NoError(t, err)
-			assert.True(t, enabled)
-			public, err := ChannelHealthTargets(ctx, false)
-			require.NoError(t, err)
-			require.Len(t, public, 2)
-			for _, row := range public {
-				assert.Empty(t, row.Key)
-				assert.Empty(t, row.Name)
-				assert.Equal(t, settings, row.OtherSettings)
+			for range 2 {
+				require.NoError(t, MigrateGroupHealthMonitors())
+				require.NoError(t, db.First(&saved, Option{Key: GroupHealthOption}).Error)
+				assert.JSONEq(t, `[{"group":"standard","model":"test","name":"Public"}]`, saved.Value)
 			}
-			probes, err := ChannelHealthTargets(ctx, true)
+			// Clearing group monitors is an explicit opt-out, even on restart.
+			require.NoError(t, db.Model(&saved).Update("value", "[]").Error)
+			require.NoError(t, MigrateGroupHealthMonitors())
+			require.NoError(t, db.First(&saved, Option{Key: GroupHealthOption}).Error)
+			assert.JSONEq(t, "[]", saved.Value)
+			var original Channel
+			require.NoError(t, db.First(&original, 3).Error)
+			assert.Equal(t, settings, original.OtherSettings)
+			require.NoError(t, db.Create(&[]Ability{
+				{Group: "standard", Model: "test", ChannelId: 3, Enabled: true},
+				{Group: "standard", Model: "test", ChannelId: 4, Enabled: true},
+				{Group: "standard", Model: "off", ChannelId: 2},
+				{Group: "premium", Model: "fast", ChannelId: 5, Enabled: true},
+			}).Error)
+			targets, err := GroupHealthTargets(ctx)
 			require.NoError(t, err)
-			require.Len(t, probes, 1)
-			assert.Equal(t, "worker-only", probes[0].Key)
+			assert.Equal(t, map[string][]string{"standard": {"test"}, "premium": {"fast"}}, targets)
 
 			now := common.GetTimestamp()
 			require.NoError(t, db.Create(&[]SystemTask{

@@ -30,6 +30,7 @@ var accessTokenExemptRoutes = []string{
 	"GET /api/status",
 	"GET /api/uptime/status",
 	"GET /api/channel-health",
+	"GET /api/group-health",
 	"GET /api/notice",
 	"GET /api/user-agreement",
 	"GET /api/privacy-policy",
@@ -185,6 +186,33 @@ func TestEmailTemplateDeliveryRequiresWriteAccess(t *testing.T) {
 	SetApiRouter(engine)
 	response := httptest.NewRecorder()
 	engine.ServeHTTP(response, httptest.NewRequest(http.MethodPost, "/api/option/email/test", nil))
+	assert.Equal(t, http.StatusUnauthorized, response.Code)
+}
+
+func TestPublicGroupHealthRoutes(t *testing.T) {
+	setupRelayRouterTestDB(t)
+	engine := gin.New()
+	SetApiRouter(engine)
+	for path, field := range map[string]string{"/api/group-health": "groups", "/api/channel-health": "channels"} {
+		response := httptest.NewRecorder()
+		engine.ServeHTTP(response, httptest.NewRequest(http.MethodGet, path, nil))
+		require.Equal(t, http.StatusOK, response.Code)
+		var body struct {
+			Success bool           `json:"success"`
+			Data    map[string]any `json:"data"`
+		}
+		require.NoError(t, common.Unmarshal(response.Body.Bytes(), &body))
+		require.True(t, body.Success)
+		assert.Contains(t, body.Data, field)
+		assert.Contains(t, body.Data, "as_of")
+		assert.Len(t, body.Data, 2)
+	}
+	const path = "/api/option/group_health_targets"
+	rule, ok := middleware.AccessTokenRouteRule("GET " + path)
+	require.True(t, ok)
+	assert.Equal(t, "option:read", rule.Scope())
+	response := httptest.NewRecorder()
+	engine.ServeHTTP(response, httptest.NewRequest(http.MethodGet, path, nil))
 	assert.Equal(t, http.StatusUnauthorized, response.Code)
 }
 

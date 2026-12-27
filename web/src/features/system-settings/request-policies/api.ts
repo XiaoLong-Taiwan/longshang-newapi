@@ -32,3 +32,11 @@ export async function savePolicyConfig(options: Record<string, string>) {
   )
   return requireServerSuccess(response.data).data
 }
+
+export async function getGroupHealthTargets(signal: AbortSignal) {
+  const response = await api.get<Response<Record<string, string[]>>>(
+    '/api/option/group_health_targets',
+    { signal }
+  )
+  return requireServerSuccess(response.data).data
+}

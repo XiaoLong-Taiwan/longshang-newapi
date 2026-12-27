@@ -37,11 +37,15 @@ export type HealthSettings = {
     | 'auto_ban_only'
     | 'passive_recovery'
 }
-export type RequestPolicySettings = RetrySettings &
+export type GroupHealthMonitor = { group: string; name: string; model: string }
+export type RequestPolicySettings = {
+  GroupHealthMonitors: GroupHealthMonitor[]
+} & RetrySettings &
   HealthSettings &
   Pick<ChannelAffinitySettings, keyof ChannelAffinitySettings>
 
 export const defaultRequestPolicySettings: RequestPolicySettings = {
+  GroupHealthMonitors: [],
   RetryTimes: 0,
   AutomaticRetryStatusCodes: '100-199,300-399,401-407,409-499,500-599',
   RelayFirstOutputPolicy: '',

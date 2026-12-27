@@ -100,16 +100,16 @@ it('opens keyboard-accessible mobile navigation and returns focus on Escape', as
   expect(trigger).toHaveFocus()
 })
 
-it('lets guests open channel health from desktop and mobile navigation even when rankings requires sign-in', async () => {
+it('lets guests open group status from desktop and mobile navigation even when rankings requires sign-in', async () => {
   const user = userEvent.setup()
   const router = await renderHeader(publicHeader)
   expect(
-    await screen.findByRole('link', { name: 'Channel health' })
+    await screen.findByRole('link', { name: 'Group status' })
   ).toHaveAttribute('href', '/channel-health')
   const trigger = screen.getByRole('button', { name: 'Toggle navigation menu' })
   await user.click(trigger)
   const drawer = await screen.findByRole('dialog', { name: 'New API' })
-  await user.click(within(drawer).getByRole('link', { name: 'Channel health' }))
+  await user.click(within(drawer).getByRole('link', { name: 'Group status' }))
   await waitFor(() =>
     expect(router.state.location.pathname).toBe('/channel-health')
   )
@@ -142,7 +142,7 @@ it('centers the search icon on mobile and starts the labeled search at the leadi
   expect(search).toHaveClass('[&>span]:hidden', 'sm:[&>span]:inline')
 })
 
-it('offers channel health in the console header for regular users', async () => {
+it('offers group status in the console header for regular users', async () => {
   useAuthStore
     .getState()
     .auth.setUser({ id: 1, username: 'alice', role: ROLE.USER })
@@ -157,6 +157,6 @@ it('offers channel health in the console header for regular users', async () => 
     </SidebarProvider>
   )
   expect(
-    await screen.findByRole('link', { name: 'Channel health' })
+    await screen.findByRole('link', { name: 'Group status' })
   ).toHaveAttribute('href', '/channel-health')
 })
