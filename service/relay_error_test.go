@@ -398,6 +398,7 @@ func TestGroupHealthTrafficWithoutRedis(t *testing.T) {
 		for _, sample := range windows {
 			active = active || sample.RecentlyUsed(now, time.Minute)
 			assert.Zero(t, sample.Total)
+			assert.Zero(t, sample.Timing.Count)
 		}
 		assert.True(t, active)
 		traffic.Observe(ctx, info, nil)
@@ -426,6 +427,7 @@ func TestGroupHealthTrafficWithoutRedis(t *testing.T) {
 			total += sample.Total
 			passed += sample.Passed
 			if sample.Total > 0 {
+				assert.Equal(t, GroupHealthLatency{Count: 3, SumMS: 361000, MaxMS: 361000}, sample.Timing)
 				assert.False(t, sample.OK)
 				assert.True(t, sample.RecentlyUsed(now+59, time.Minute))
 				assert.False(t, sample.RecentlyUsed(now+60, time.Minute))
@@ -521,7 +523,7 @@ func TestGroupHealthTrafficAcrossNodes(t *testing.T) {
 	const id = 919
 	const name = "shared"
 	const now = int64(1800000100)
-	remote := GroupHealthSample{Group: "pool", Model: name, At: now - 1, UsedAt: now - 1, Total: 2, Passed: 1}
+	remote := GroupHealthSample{Group: "pool", Model: name, At: now - 1, UsedAt: now - 1, Total: 2, Passed: 1, LatencyMS: common.GetPointer(int64(53))}
 	key := remote.Window()
 	// Two identical deliveries, then a late older update from the other node.
 	for _, version := range []int{2, 2, 1} {
@@ -549,7 +551,8 @@ func TestGroupHealthTrafficAcrossNodes(t *testing.T) {
 	assert.Equal(t, 3, windows[key].Total)
 	assert.Equal(t, 2, windows[key].Passed)
 	assert.True(t, windows[key].OK)
-	assert.EqualValues(t, 17, windows[key].LatencyMS)
+	assert.Equal(t, common.GetPointer(int64(17)), windows[key].LatencyMS)
+	assert.Equal(t, GroupHealthLatency{Count: 2, SumMS: 70, MaxMS: 53}, windows[key].Timing)
 
 	recordGroupTraffic("pool", name, now, 25, perfmetrics.OutcomeFailure)
 	require.Eventually(t, func() bool {
@@ -557,8 +560,17 @@ func TestGroupHealthTrafficAcrossNodes(t *testing.T) {
 		_, payload, ok := strings.Cut(data, ":")
 		var sample GroupHealthSample
 		return err == nil && ok && common.UnmarshalJsonStr(payload, &sample) == nil &&
-			sample.Total == 2 && sample.Passed == 1 && !sample.OK && sample.LatencyMS == 25
+			sample.Total == 2 && sample.Passed == 1 && !sample.OK && sample.LatencyMS != nil && *sample.LatencyMS == 25
 	}, 3*time.Second, 10*time.Millisecond)
+	remote.Total = 3
+	remote.Timing = GroupHealthLatency{Count: 3, SumMS: 120053, MaxMS: 120000}
+	payload, err := common.Marshal(remote)
+	require.NoError(t, err)
+	require.NoError(t, recordTrafficScript.Run(ctx, client, []string{key.redisKey()}, "peer", 3, payload, 900).Err())
+	windows, err = RecentGroupTraffic(ctx, map[string]string{"pool": name}, now)
+	require.NoError(t, err)
+	assert.Equal(t, GroupHealthLatency{Count: 5, SumMS: 120095, MaxMS: 120000}, windows[key].Timing)
+	assert.Equal(t, common.GetPointer(int64(25)), windows[key].LatencyMS)
 
 	// A wrong-type monitor key must not suppress the independent release
 	// or the provider cooldown.

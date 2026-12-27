@@ -1,6 +1,7 @@
 package controller
 
 import (
+	"cmp"
 	"context"
 	"slices"
 	"strings"
@@ -187,6 +188,9 @@ func probeGroup(ctx context.Context, monitor model.GroupHealthMonitor, schedule 
 			break
 		}
 		attempted = true
+		// One end-to-end duration per check, including retries and backoff.
+		// A group with no route has an availability result but no response time.
+		item.LatencyMS = common.GetPointer(time.Since(start).Milliseconds())
 		if !timedOut && result.localErr == nil && result.newAPIError == nil {
 			item.OK = true
 			break
@@ -202,7 +206,7 @@ func probeGroup(ctx context.Context, monitor model.GroupHealthMonitor, schedule 
 		}
 		retry.ExcludedChannelIDs = append(retry.ExcludedChannelIDs, channel.Id)
 	}
-	item.At, item.LatencyMS = time.Now().Unix(), time.Since(start).Milliseconds()
+	item.At = common.GetTimestamp()
 	return item, attempted && ctx.Err() == nil
 }
 
@@ -211,6 +215,9 @@ type healthBucket struct {
 	Passed       int      `json:"-"`
 	Total        int      `json:"-"`
 	Availability *float64 `json:"availability"`
+	LatencyMS    *int64   `json:"latency_ms"`
+	MaxLatencyMS *int64   `json:"max_latency_ms"`
+	timing       service.GroupHealthLatency
 }
 
 func (b healthBucket) rate() *float64 {
@@ -274,7 +281,12 @@ func buildGroupHealthReport(ctx context.Context, now int64, policy *model.Reques
 			}
 			if item.Total > 0 {
 				key := item.Window()
-				if current := traffic[key]; item.Total > current.Total || (item.Total == current.Total && item.At > current.At) {
+				current := traffic[key]
+				if cmp.Or(
+					cmp.Compare(item.Total, current.Total),
+					cmp.Compare(item.At, current.At),
+					cmp.Compare(item.Timing.Count, current.Timing.Count),
+				) > 0 {
 					traffic[key] = item
 				}
 				continue
@@ -294,6 +306,10 @@ func buildGroupHealthReport(ctx context.Context, now int64, policy *model.Reques
 			overall.Passed += bucket.Passed
 			overall.Total += bucket.Total
 			bucket.Availability = bucket.rate()
+			if n := int64(bucket.timing.Count); n > 0 {
+				bucket.LatencyMS = common.GetPointer((bucket.timing.SumMS + n/2) / n)
+				bucket.MaxLatencyMS = &bucket.timing.MaxMS
+			}
 		}
 		row.Availability = overall.rate()
 	}
@@ -305,6 +321,8 @@ func (row *publicMonitor) addObservation(item service.GroupHealthSample, now int
 	// count as neither downtime nor uptime.
 	start := now - int64(channelHealthWindow/time.Second)
 	index := (item.At - start - 1) / int64(channelHealthWindow/channelHealthBuckets/time.Second)
+	bucket := &row.History[index]
+	bucket.timing.Merge(item)
 	source := "traffic"
 	if item.Total == 0 {
 		source = "probe"
@@ -313,12 +331,16 @@ func (row *publicMonitor) addObservation(item service.GroupHealthSample, now int
 			item.Passed = 1
 		}
 	}
-	row.History[index].Total += item.Total
-	row.History[index].Passed += item.Passed
+	bucket.Total += item.Total
+	bucket.Passed += item.Passed
 	if item.At < row.CheckedAt || (item.At == row.CheckedAt && source != "traffic") {
 		return
 	}
-	row.CheckedAt, row.LatencyMS, row.Source = item.At, item.LatencyMS, source
+	row.CheckedAt, row.Source = item.At, source
+	row.LatencyMS = 0
+	if item.LatencyMS != nil {
+		row.LatencyMS = *item.LatencyMS
+	}
 	switch {
 	case now-item.At > int64(3*interval/time.Second):
 		row.Status = "stale"

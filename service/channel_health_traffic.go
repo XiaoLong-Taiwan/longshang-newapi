@@ -23,12 +23,42 @@ type GroupHealthSample struct {
 	Group     string `json:"group"`
 	Model     string `json:"model"`
 	At        int64  `json:"at"`
-	LatencyMS int64  `json:"ms"`
+	LatencyMS *int64 `json:"ms,omitempty"`
 	OK        bool   `json:"ok"`
 	// A positive total denotes a traffic window. Existing task results
 	// without counters still represent one scheduled check.
-	Total  int `json:"total,omitempty"`
-	Passed int `json:"passed,omitempty"`
+	Total  int                `json:"total,omitempty"`
+	Passed int                `json:"passed,omitempty"`
+	Timing GroupHealthLatency `json:"timing,omitzero"`
+}
+
+// Keep the latest latency for the live status, and cumulative timings for
+// traffic windows. Counts may be smaller than Total during a rolling upgrade.
+type GroupHealthLatency struct {
+	Count int   `json:"n"`
+	SumMS int64 `json:"sum"`
+	MaxMS int64 `json:"max"`
+}
+
+func (l *GroupHealthLatency) record(ms int64) {
+	l.Count++
+	l.SumMS += ms
+	l.MaxMS = max(l.MaxMS, ms)
+}
+
+func (l *GroupHealthLatency) Merge(sample GroupHealthSample) {
+	timing := sample.Timing
+	if timing.Count > 0 && timing.Count <= sample.Total && timing.MaxMS >= 0 && timing.SumMS >= timing.MaxMS {
+		l.Count += timing.Count
+		l.SumMS += timing.SumMS
+		l.MaxMS = max(l.MaxMS, timing.MaxMS)
+		return
+	}
+	// Probes and older traffic snapshots carry just one measured duration.
+	// A missing measurement differs from a request completed in under 1 ms.
+	if sample.LatencyMS != nil && *sample.LatencyMS >= 0 {
+		l.record(*sample.LatencyMS)
+	}
 }
 
 // Keep the existing slot boundaries across schedule changes so that matching
@@ -210,11 +240,12 @@ func recordGroupTraffic(group, modelName string, at, latencyMS int64, outcome pe
 	entry.UsedAt = max(entry.UsedAt, at)
 	if outcome != perfmetrics.OutcomeIgnored {
 		entry.Total++
+		entry.Timing.record(latencyMS)
 		if outcome == perfmetrics.OutcomeSuccess {
 			entry.Passed++
 		}
 		if at >= entry.At {
-			entry.At, entry.LatencyMS, entry.OK = at, latencyMS, outcome == perfmetrics.OutcomeSuccess
+			entry.At, entry.LatencyMS, entry.OK = at, &latencyMS, outcome == perfmetrics.OutcomeSuccess
 		}
 	}
 	localTraffic.windows[key] = entry
@@ -343,6 +374,9 @@ func GroupTrafficSince(ctx context.Context, monitors map[string]string, now, sin
 			entry.UsedAt = max(entry.UsedAt, snapshot.UsedAt)
 			entry.Total += snapshot.Total
 			entry.Passed += snapshot.Passed
+			if snapshot.Total > 0 {
+				entry.Timing.Merge(snapshot)
+			}
 			if snapshot.At > entry.At || (snapshot.At == entry.At && !snapshot.OK) {
 				entry.At, entry.OK, entry.LatencyMS = snapshot.At, snapshot.OK, snapshot.LatencyMS
 			}

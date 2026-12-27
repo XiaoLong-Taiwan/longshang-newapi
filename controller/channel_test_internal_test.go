@@ -560,6 +560,7 @@ func TestPublicGroupHealthSelection(t *testing.T) {
 	results = checkGroupHealth(t.Context(), policy, 0, probe)
 	require.Len(t, results, 1)
 	assert.False(t, results[0].OK)
+	assert.Nil(t, results[0].LatencyMS, "no route did not produce a timed request")
 	assert.Len(t, calls, 2)
 }
 
@@ -587,6 +588,7 @@ func TestPublicGroupHealthRetries(t *testing.T) {
 		item, observed := probeGroup(t.Context(), monitor, schedule, probe)
 		require.True(t, observed)
 		assert.False(t, item.OK)
+		assert.Equal(t, common.GetPointer(int64(0)), item.LatencyMS)
 		assert.Equal(t, []time.Duration{0}, calls)
 
 		schedule.RetryCount = 2
@@ -594,6 +596,7 @@ func TestPublicGroupHealthRetries(t *testing.T) {
 		item, observed = probeGroup(t.Context(), monitor, schedule, probe)
 		require.True(t, observed)
 		assert.True(t, item.OK)
+		assert.Equal(t, common.GetPointer((2 * time.Minute).Milliseconds()), item.LatencyMS)
 		assert.Equal(t, []time.Duration{0, time.Minute, 2 * time.Minute}, calls)
 
 		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
@@ -702,6 +705,8 @@ func TestPublicGroupHealthScheduledChecks(t *testing.T) {
 		assert.Equal(t, interval, response.Data.IntervalMinutes)
 		assert.Equal(t, "up", response.Data.Groups[0].Status)
 		assert.Equal(t, "down", response.Data.Groups[1].Status)
+		assert.Equal(t, &response.Data.Groups[0].LatencyMS, response.Data.Groups[0].History[47].LatencyMS)
+		assert.Equal(t, &response.Data.Groups[1].LatencyMS, response.Data.Groups[1].History[47].MaxLatencyMS)
 		assert.Equal(t, "probe", response.Data.Groups[0].Source)
 		assert.Equal(t, "pending", response.Data.Groups[2].Status)
 		assert.Equal(t, "up", response.Data.Groups[3].Status)
@@ -789,14 +794,17 @@ func TestPublicGroupHealthTraffic(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, 2, report.Groups[0].History[47].Total)
 		assert.Equal(t, common.GetPointer(50.0), report.Groups[0].History[47].Availability)
+		assert.NotNil(t, report.Groups[0].History[47].LatencyMS)
 		assert.Equal(t, "probe", report.Groups[1].Source)
 		assert.Equal(t, "pending", report.Groups[2].Status)
+		assert.Nil(t, report.Groups[2].History[47].LatencyMS)
 		assert.Equal(t, "down", report.Groups[3].Status)
+		assert.NotNil(t, report.Groups[3].History[47].LatencyMS)
 		assert.Nil(t, report.Groups[4].Availability)
 		assert.Nil(t, report.Groups[5].Availability)
 		public, err := common.Marshal(report)
 		require.NoError(t, err)
-		for _, private := range []string{"private", "customer-model", `"total"`, `"passed"`} {
+		for _, private := range []string{"private", "customer-model", `"total"`, `"passed"`, `"timing"`} {
 			assert.NotContains(t, string(public), private)
 		}
 	}
@@ -812,15 +820,24 @@ func TestPublicGroupHealthReport(t *testing.T) {
 		{Group: "private", Model: "test", At: now - 86400, OK: true},
 		{Group: "private", Model: "test", At: now - 86399, OK: true},
 		{Group: "private", Model: "test", At: now - 100, OK: true},
-		{Group: "private", Model: "test", At: now - 10, OK: false, LatencyMS: 456},
+		{Group: "private", Model: "test", At: now - 10, OK: false, LatencyMS: common.GetPointer(int64(456))},
 		{Group: "private", Model: "test", At: now + 1, OK: true},
 		{Group: "hidden", Model: "test", At: now - 5, OK: true},
-		{Group: "archive", Model: "test", At: now - 901, OK: true, Total: 4, Passed: 3},
-		{Group: "archive", Model: "test", At: now - 901, OK: false, Total: 2, Passed: 1},
+		{Group: "archive", Model: "test", At: now - 1500, OK: true, LatencyMS: common.GetPointer(int64(7))},
+		{Group: "archive", Model: "test", At: now - 901, OK: true, Total: 4, Passed: 3, LatencyMS: common.GetPointer(int64(16))},
+		{Group: "archive", Model: "test", At: now - 901, OK: true, Total: 4, Passed: 3, LatencyMS: common.GetPointer(int64(16)),
+			Timing: service.GroupHealthLatency{Count: 4, SumMS: 120046, MaxMS: 120000}},
+		{Group: "archive", Model: "test", At: now - 901, OK: false, Total: 2, Passed: 1, LatencyMS: common.GetPointer(int64(999999))},
 		{Group: "changed", Model: "before-change", At: now - 2, OK: true},
 	})
 	require.NoError(t, err)
-	legacy := fmt.Sprintf(`[{"id":1,"model":"test","at":%d,"ok":true}]`, now)
+	legacy := fmt.Sprintf(`[
+		{"id":1,"model":"test","at":%d,"ok":true},
+		{"group":"private","model":"test","at":%d,"ms":0,"ok":true},
+		{"group":"private","model":"test","at":%d,"ok":false},
+		{"group":"private","model":"test","at":%d,"ms":1001,"ok":true,"total":9,"passed":9},
+		{"group":"private","model":"test","at":%d,"ms":2,"ok":true}
+	]`, now, now-1800, now-1801, now-5400, now-5401)
 	require.NoError(t, db.Create(&[]model.SystemTask{
 		{TaskID: "cycle", Type: model.SystemTaskTypeChannelHealth, Status: model.SystemTaskStatusSucceeded, Result: string(data)},
 		{TaskID: "legacy", Type: model.SystemTaskTypeChannelHealth, Status: model.SystemTaskStatusSucceeded, Result: legacy},
@@ -833,11 +850,15 @@ func TestPublicGroupHealthReport(t *testing.T) {
 	assert.Equal(t, "down", row.Status)
 	assert.EqualValues(t, 456, row.LatencyMS)
 	assert.Equal(t, healthBucket{Total: 1, Passed: 1, Availability: common.GetPointer(100.0)}, row.History[0])
-	assert.Equal(t, healthBucket{Total: 2, Passed: 1, Availability: common.GetPointer(50.0)}, row.History[47])
-	assert.Empty(t, row.History[46])
+	assert.Equal(t, 2, row.History[47].Total)
+	assert.Equal(t, 1, row.History[47].Passed)
+	assert.Empty(t, row.History[45])
 	assert.Equal(t, "stale", report.Groups[1].Status)
 	assert.Equal(t, "traffic", report.Groups[1].Source)
-	assert.Equal(t, common.GetPointer(75.0), report.Groups[1].Availability)
+	assert.Equal(t, common.GetPointer(80.0), report.Groups[1].Availability)
+	assert.EqualValues(t, 16, report.Groups[1].LatencyMS)
+	assert.Equal(t, common.GetPointer(int64(24011)), report.Groups[1].History[47].LatencyMS)
+	assert.Equal(t, common.GetPointer(int64(120000)), report.Groups[1].History[47].MaxLatencyMS)
 	assert.Equal(t, "pending", report.Groups[2].Status)
 	policy.GroupHealthSchedule.Interval = 10 * time.Minute
 	report, err = buildGroupHealthReport(t.Context(), now, policy)
@@ -845,7 +866,25 @@ func TestPublicGroupHealthReport(t *testing.T) {
 	assert.Equal(t, "up", report.Groups[1].Status, "staleness follows the configured cadence")
 	public, err := common.Marshal(report)
 	require.NoError(t, err)
+	var response struct {
+		Groups []struct {
+			History []map[string]any `json:"history"`
+		} `json:"groups"`
+	}
+	require.NoError(t, common.Unmarshal(public, &response))
+	require.Len(t, response.Groups, 3)
+	history := response.Groups[0].History
+	require.Len(t, history, 48)
+	assert.Equal(t, map[string]any{"availability": nil, "latency_ms": nil, "max_latency_ms": nil}, history[45])
+	assert.Equal(t, map[string]any{"availability": 50.0, "latency_ms": 0.0, "max_latency_ms": 0.0}, history[46])
+	assert.Equal(t, map[string]any{"availability": 50.0, "latency_ms": 456.0, "max_latency_ms": 456.0}, history[47])
+	assert.Equal(t, 502.0, history[44]["latency_ms"], "a legacy traffic window reports just its last known duration")
+	assert.Equal(t, 1001.0, history[44]["max_latency_ms"])
 	for _, private := range []string{"private", "hidden", "before-change", "channel_id", "settings", "archive"} {
 		assert.NotContains(t, string(public), private)
 	}
+	shifted, err := buildGroupHealthReport(t.Context(), now+1800, policy)
+	require.NoError(t, err)
+	assert.Equal(t, report.Groups[1].History[47], shifted.Groups[1].History[46])
+	assert.Empty(t, shifted.Groups[1].History[47])
 }
