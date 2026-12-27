@@ -12,7 +12,7 @@ import { STATUS_QUERY_KEY } from '@/lib/status-query'
 
 import { SystemBrand } from '../system-brand'
 
-it('shows the inline brand with a 28px logo and 16px title', async () => {
+it('keeps the home logo visible and hides the site name on phones or when it cannot fit', async () => {
   const client = new QueryClient({
     defaultOptions: { queries: { staleTime: Infinity, retry: false } },
   })
@@ -33,13 +33,25 @@ it('shows the inline brand with a 28px logo and 16px title', async () => {
     )
 
     const brand = await screen.findByRole('link', { name: 'Go to home' })
-    expect(brand).toHaveClass('h-9', 'text-base', 'rounded-md')
+    expect(brand).toHaveAttribute('href', '/')
+    expect(brand).toHaveAttribute('title', 'New API')
+    expect(brand).toHaveClass(
+      'h-9',
+      'min-w-10',
+      'text-base',
+      'rounded-md',
+      'flex-wrap',
+      'content-start',
+      'overflow-clip'
+    )
     expect(screen.getByRole('img', { name: 'Logo' }).parentElement).toHaveClass(
       'size-7',
       'shrink-0',
       'rounded-md'
     )
-    expect(screen.getByText('New API')).toHaveClass('truncate')
+    const label = screen.getByText('New API')
+    expect(label).toHaveClass('max-md:hidden', 'shrink-0', 'whitespace-nowrap')
+    expect(label).not.toHaveClass('truncate')
   } finally {
     cleanup()
     client.clear()

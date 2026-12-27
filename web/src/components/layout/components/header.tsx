@@ -30,7 +30,7 @@ export function Header({ className, children, ...props }: HeaderProps) {
       )}
       {...props}
     >
-      <div className='flex h-full items-center gap-2 px-3 sm:gap-3 sm:px-5'>
+      <div className='flex h-full items-center gap-1 px-2 min-[21rem]:gap-2 min-[21rem]:px-3 sm:gap-3 sm:px-5'>
         <SidebarTrigger variant='ghost' className='size-9' />
         {children}
       </div>

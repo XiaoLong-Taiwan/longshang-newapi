@@ -80,6 +80,29 @@ const publicHeader = (
   />
 )
 
+it('keeps the public home link named when the title is hidden on phones and narrow tablets', async () => {
+  const name = 'A custom site name wider than the navigation bar'
+  await renderHeader(<PublicHeader siteName={name} homeUrl='/channel-health' />)
+  const home = await screen.findByRole('link', { name })
+  expect(home).toHaveAttribute('aria-label', name)
+  expect(home).toHaveAttribute('href', '/channel-health')
+  expect(home).toHaveAttribute('title', name)
+  expect(home).toHaveClass(
+    'min-w-7',
+    'h-9',
+    'flex-wrap',
+    'content-start',
+    'overflow-clip'
+  )
+  expect(within(home).getByRole('img').parentElement).toHaveClass(
+    'size-7',
+    'shrink-0'
+  )
+  const label = within(home).getByText(name)
+  expect(label).toHaveClass('max-md:hidden', 'shrink-0', 'whitespace-nowrap')
+  expect(label).not.toHaveClass('truncate')
+})
+
 it('opens keyboard-accessible mobile navigation and returns focus on Escape', async () => {
   const user = userEvent.setup()
   await renderHeader(publicHeader)
@@ -116,7 +139,7 @@ it('lets guests open group status from desktop and mobile navigation even when r
   expect(trigger).toHaveAttribute('aria-expanded', 'false')
 })
 
-it('centers the search icon on mobile and starts the labeled search at the leading edge on wider screens', async () => {
+it('keeps console controls compact around the logo and expands search on wider screens', async () => {
   await renderHeader(
     <SearchProvider>
       <SidebarProvider>
@@ -131,6 +154,9 @@ it('centers the search icon on mobile and starts the labeled search at the leadi
   )
 
   const search = await screen.findByRole('button', { name: 'Search' })
+  expect(
+    screen.getByRole('button', { name: 'Toggle Sidebar' }).parentElement
+  ).toHaveClass('gap-1', 'px-2', 'min-[21rem]:gap-2', 'min-[21rem]:px-3')
   expect(search).toHaveClass(
     'h-9',
     'w-9',

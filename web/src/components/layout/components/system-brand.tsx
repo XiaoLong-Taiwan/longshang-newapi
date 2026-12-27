@@ -60,8 +60,9 @@ export function SystemBrand(props: SystemBrandProps) {
       <Link
         to='/'
         aria-label={t('Go to home')}
+        title={name}
         className={cn(
-          'text-foreground inline-flex h-9 min-w-0 items-center gap-2 rounded-md px-1.5 text-base font-medium transition-colors outline-none select-none',
+          'text-foreground inline-flex h-9 min-w-10 flex-wrap content-start items-center gap-2 overflow-clip rounded-md px-1.5 py-1 text-base font-medium transition-colors outline-none select-none',
           'hover:bg-accent focus-visible:ring-ring/40 focus-visible:ring-2'
         )}
       >
@@ -72,7 +73,8 @@ export function SystemBrand(props: SystemBrandProps) {
             className='size-full rounded-md object-cover'
           />
         </div>
-        <span className='max-w-[12rem] truncate'>{name}</span>
+        {/* On larger screens, wrap names that do not fit below the visible row. */}
+        <span className='shrink-0 whitespace-nowrap max-md:hidden'>{name}</span>
       </Link>
     )
   }

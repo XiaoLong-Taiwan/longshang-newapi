@@ -216,15 +216,14 @@ export function PublicHeader(props: PublicHeaderProps) {
             <div className='@container/system-brand flex min-w-0 flex-1 items-center gap-1 lg:min-w-36'>
               <Link
                 to={homeUrl}
-                className='group flex min-w-0 items-center gap-2.5'
+                aria-label={displaySiteName || t('Go to home')}
+                title={displaySiteName}
+                className='group flex h-9 min-w-7 flex-wrap content-start items-center gap-2.5 overflow-clip py-1'
               >
                 <div className='flex size-7 shrink-0 items-center justify-center transition-all duration-300 group-hover:scale-105'>
                   {logoContent}
                 </div>
-                <span
-                  className='max-w-48 truncate text-sm font-semibold tracking-tight'
-                  title={displaySiteName}
-                >
+                <span className='shrink-0 text-sm font-semibold tracking-tight whitespace-nowrap max-md:hidden'>
                   {loading ? (
                     <Skeleton className='h-4 w-16' />
                   ) : (
