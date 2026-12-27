@@ -202,14 +202,13 @@ export function PublicHeader(props: PublicHeaderProps) {
       <header className='pointer-events-none fixed inset-x-0 top-0 z-50'>
         <div
           className={cn(
-            'pointer-events-auto mx-auto transition-all duration-700 ease-[cubic-bezier(0.16,1,0.3,1)]',
-            'max-w-7xl px-3 pt-3 sm:px-6',
+            'public-page-frame pointer-events-auto lg:pt-3',
             props.className
           )}
         >
           <nav
             className={cn(
-              'bg-card/95 border-border/70 flex min-h-16 items-center justify-between gap-2 rounded-xl border px-3 shadow-[var(--surface-shadow)] backdrop-blur-xl transition-shadow duration-200 sm:px-4',
+              'bg-card/95 border-border/70 flex min-h-16 items-center justify-between gap-2 border-b px-3 shadow-[var(--surface-shadow)] backdrop-blur-xl transition-shadow duration-200 sm:px-4 lg:rounded-xl lg:border',
               scrolled && 'shadow-md'
             )}
           >

@@ -63,7 +63,7 @@ export function Home() {
 
   if (!isLoaded) {
     return (
-      <PublicLayout showMainContainer={false} navLinks={[]}>
+      <PublicLayout showMainContainer={false}>
         <main className='flex min-h-dvh items-center justify-center'>
           <LoadingState className='w-full max-w-md' />
         </main>
@@ -74,7 +74,7 @@ export function Home() {
   if (source.mode === 'custom') {
     if (isUrl) {
       return (
-        <PublicLayout showMainContainer={false} navLinks={[]}>
+        <PublicLayout showMainContainer={false}>
           {/*
             allow-top-navigation-by-user-activation: the custom home page URL is
             admin-configured (trusted); this lets its target="_top" nav/menu links
@@ -99,7 +99,7 @@ export function Home() {
 
     if (contentIsHtml) {
       return (
-        <PublicLayout showMainContainer={false} navLinks={[]}>
+        <PublicLayout showMainContainer={false}>
           <RichContent
             mode='html'
             htmlVariant='isolated'
@@ -111,7 +111,7 @@ export function Home() {
     }
 
     return (
-      <PublicLayout navLinks={[]}>
+      <PublicLayout>
         <div className='mx-auto max-w-6xl px-4 py-8'>
           <RichContent
             mode='markdown'
@@ -124,11 +124,7 @@ export function Home() {
   }
 
   return (
-    <PublicLayout
-      showMainContainer={false}
-      navLinks={[]}
-      headerProps={{ className: 'max-w-none' }}
-    >
+    <PublicLayout showMainContainer={false}>
       <div className='flex min-h-dvh w-full min-w-0 flex-col'>
         <DefaultHome
           authenticated={isAuthenticated}

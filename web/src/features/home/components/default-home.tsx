@@ -137,8 +137,10 @@ export function DefaultHome(props: {
   return (
     <Container
       className={cn(
-        'relative isolate w-full min-w-0 px-3 pb-6 sm:px-6',
-        props.preview ? 'pt-4' : 'grow pt-22 sm:pt-24'
+        'relative isolate pb-6',
+        props.preview
+          ? 'w-full min-w-0 px-3 pt-4 sm:px-6'
+          : 'public-page-frame grow pt-20 lg:pt-24'
       )}
     >
       {visible.map((section) => (

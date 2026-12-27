@@ -183,18 +183,21 @@ it('fills the viewport and keeps the footer beneath a short home page with a lon
       '@3xl/hero:text-[clamp(2.25rem,4.85cqw,4.5rem)]'
     )
     const main = screen.getByRole('main')
-    expect(main).toHaveClass('grow', 'w-full', 'min-w-0', 'px-3', 'sm:px-6')
-    expect(main).not.toHaveClass('max-w-7xl')
-    expect(screen.getByRole('banner').firstElementChild).toHaveClass(
-      'max-w-none',
-      'px-3',
-      'sm:px-6'
-    )
+    expect(main).toHaveClass('grow', 'pt-20', 'lg:pt-24')
     const page = main.closest('.min-h-dvh')
     expect(page).toHaveClass('flex', 'flex-col')
     const footer = screen.getByRole('contentinfo')
     expect(page).toContainElement(footer)
-    expect(footer.firstElementChild).toHaveClass('w-full', 'px-3', 'sm:px-6')
+    for (const frame of [
+      screen.getByRole('banner').firstElementChild,
+      main,
+      footer.firstElementChild,
+    ]) {
+      expect(frame).toHaveClass('public-page-frame')
+      expect(frame).not.toHaveClass('max-w-7xl')
+      expect(frame).not.toHaveClass('px-3')
+      expect(frame).not.toHaveClass('sm:px-6')
+    }
   } finally {
     view.unmount()
     client.clear()
@@ -267,6 +270,11 @@ it('hides registration and private catalog data, even when prices are cached', a
     expect(guide).toContainElement(
       screen.getByRole('heading', { name: 'Code samples' })
     )
+    for (const name of ['Three steps to get started', 'Code samples']) {
+      expect(screen.getByRole('heading', { name }).parentElement).toHaveClass(
+        'max-lg:px-3'
+      )
+    }
     expect(view.container).not.toHaveTextContent('restricted-model')
     expect(request).not.toHaveBeenCalled()
   } finally {
@@ -361,6 +369,14 @@ it('shows models and providers only from the visible catalog in recommended orde
     expect(write).toHaveBeenCalledWith('https://gateway.example/relay/v1')
     expect(screen.queryByText('unused')).not.toBeInTheDocument()
     const input = screen.getByRole('searchbox', { name: 'Search models' })
+    const controls = screen.getByRole('heading', {
+      name: 'Recommended models',
+    }).parentElement
+    expect(controls).toHaveClass('max-lg:px-3')
+    expect(controls).toContainElement(input)
+    expect(
+      screen.getByRole('heading', { name: 'Updates and support' })
+    ).toHaveClass('max-lg:px-3')
     await user.keyboard('{Control>}k{/Control}')
     expect(input).not.toHaveFocus()
     await user.click(screen.getByRole('button', { name: 'Next page' }))

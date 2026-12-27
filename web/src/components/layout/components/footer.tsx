@@ -233,7 +233,7 @@ export function Footer(props: FooterProps) {
           props.className
         )}
       >
-        <div className='w-full px-3 py-5 sm:px-6'>
+        <div className='public-page-frame py-5'>
           <div className='bg-muted/20 border-border/50 flex flex-col items-center justify-between gap-4 rounded-2xl border px-4 py-4 backdrop-blur-sm sm:px-5 lg:flex-row'>
             <HtmlContent
               variant='embedded'
@@ -254,8 +254,8 @@ export function Footer(props: FooterProps) {
     <footer
       className={cn('border-border/40 relative z-10 border-t', props.className)}
     >
-      <div className='w-full px-3 py-8 sm:px-6 md:py-12'>
-        <div className='flex flex-col justify-between gap-10 md:flex-row md:gap-16'>
+      <div className='public-page-frame py-8 md:py-12'>
+        <div className='flex flex-col justify-between gap-10 max-lg:px-3 md:flex-row md:gap-16'>
           {/* Brand column */}
           <div className='min-w-0 wrap-anywhere'>
             <Link to='/' className='group flex items-center gap-2.5'>
@@ -296,7 +296,7 @@ export function Footer(props: FooterProps) {
 
         {/* Copyright + optional legal links inline on the left, project
             attribution on the right; wraps on narrow screens. */}
-        <div className='border-border/30 mt-8 flex flex-col items-center justify-between gap-x-3 gap-y-2 border-t pt-6 wrap-anywhere lg:flex-row'>
+        <div className='border-border/30 mt-8 flex flex-col items-center justify-between gap-x-3 gap-y-2 border-t pt-6 wrap-anywhere max-lg:px-3 lg:flex-row'>
           <div className='text-muted-foreground/40 flex min-w-0 flex-wrap items-center justify-center gap-x-2 gap-y-1 text-center text-xs lg:justify-start lg:text-left'>
             <span>
               &copy; {currentYear} {displayName}.{' '}

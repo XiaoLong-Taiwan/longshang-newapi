@@ -83,7 +83,7 @@ export function HeroTerminalDemo(props: {
 
   return (
     <section className={props.embedded ? 'min-w-0' : 'py-8 sm:py-10'}>
-      <div className='mb-5 flex flex-wrap items-center justify-between gap-3'>
+      <div className='mb-5 flex flex-wrap items-center justify-between gap-3 max-lg:px-3'>
         <h2 className='text-2xl font-semibold tracking-tight sm:text-3xl'>
           {t('Code samples')}
         </h2>

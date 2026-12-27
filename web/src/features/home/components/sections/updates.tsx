@@ -37,7 +37,7 @@ export function Updates(props: { showUptime: boolean }) {
 
   return (
     <section className='space-y-5 py-8 sm:py-10 [&_[data-slot=scroll-area-viewport]]:max-h-72 [&_[data-slot=scroll-area]]:h-auto'>
-      <h2 className='text-2xl font-semibold tracking-tight sm:text-3xl'>
+      <h2 className='text-2xl font-semibold tracking-tight max-lg:px-3 sm:text-3xl'>
         {t('Updates and support')}
       </h2>
       {notice && (

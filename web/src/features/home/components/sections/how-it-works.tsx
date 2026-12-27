@@ -54,7 +54,7 @@ export function HowItWorks(props: { children?: ReactNode }) {
     return (
       <section className='@container/guide py-8 sm:py-10'>
         <div className='grid grid-cols-1 items-center gap-7 @4xl/guide:grid-cols-[minmax(0,2fr)_minmax(0,3fr)] @4xl/guide:gap-12'>
-          <div className='min-w-0'>
+          <div className='min-w-0 max-lg:px-3'>
             <h2 className='text-2xl font-semibold tracking-tight sm:text-3xl'>
               {t('Three steps to get started')}
             </h2>
@@ -85,7 +85,7 @@ export function HowItWorks(props: { children?: ReactNode }) {
 
   return (
     <section className='@container/steps py-8 sm:py-10'>
-      <AnimateInView className='mx-auto mb-10 max-w-xl text-center'>
+      <AnimateInView className='mx-auto mb-10 max-w-xl text-center max-lg:px-3'>
         <p className='text-muted-foreground mb-3 text-xs font-medium tracking-widest uppercase'>
           {t('How It Works')}
         </p>

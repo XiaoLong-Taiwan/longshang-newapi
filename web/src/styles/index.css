@@ -191,6 +191,18 @@ For commercial licensing, please contact support@quantumnous.com
   padding-inline: 2rem;
 }
 
+@utility public-page-frame {
+  --public-gutter: 0px;
+  width: 100%;
+  min-width: 0;
+  padding-left: max(var(--public-gutter), env(safe-area-inset-left, 0px));
+  padding-right: max(var(--public-gutter), env(safe-area-inset-right, 0px));
+
+  @variant lg {
+    --public-gutter: clamp(2rem, 4vw, 6rem);
+  }
+}
+
 @utility max-w-container {
   max-width: 1280px;
 }

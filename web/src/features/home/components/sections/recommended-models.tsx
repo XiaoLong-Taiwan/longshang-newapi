@@ -60,7 +60,7 @@ export function RecommendedModels(props: {
 
   return (
     <section className='@container/catalog space-y-4 py-6 sm:py-9'>
-      <div className='flex flex-wrap items-center justify-between gap-3 @3xl/catalog:grid @3xl/catalog:grid-cols-[1fr_minmax(15rem,26rem)_auto]'>
+      <div className='flex flex-wrap items-center justify-between gap-3 max-lg:px-3 @3xl/catalog:grid @3xl/catalog:grid-cols-[1fr_minmax(15rem,26rem)_auto]'>
         <h2 className='text-2xl font-semibold tracking-tight [overflow-wrap:anywhere] @3xl/catalog:text-3xl'>
           {t('Recommended models')}
         </h2>
@@ -86,7 +86,7 @@ export function RecommendedModels(props: {
           spacing={2}
           value={[activeVendor]}
           onValueChange={([value]) => setVendor(value ?? FILTER_ALL)}
-          className='max-h-24 max-w-full flex-wrap overflow-y-auto p-1'
+          className='max-h-24 max-w-full flex-wrap overflow-y-auto p-1 max-lg:px-3'
         >
           {[FILTER_ALL, ...vendors.keys()].map((name) => {
             const label = name === FILTER_ALL ? t('All Vendors') : name

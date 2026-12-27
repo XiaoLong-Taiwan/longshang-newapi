@@ -53,7 +53,7 @@ export function Features() {
   ]
   return (
     <section className='@container/features py-8 text-center sm:py-10'>
-      <AnimateInView className='mb-10 flex flex-col items-center gap-6 text-center'>
+      <AnimateInView className='mb-10 flex flex-col items-center gap-6 text-center max-lg:px-3'>
         <div className='text-center'>
           <p className='text-primary mb-3 text-sm font-medium'>
             {t('Core Features')}

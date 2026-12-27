@@ -80,6 +80,19 @@ const publicHeader = (
   />
 )
 
+it('shares the public page width and keeps the mobile toolbar flush with the viewport', async () => {
+  await renderHeader(publicHeader)
+  const banner = await screen.findByRole('banner')
+  const nav = within(banner).getByRole('navigation')
+  expect(nav.parentElement).toHaveClass('public-page-frame', 'lg:pt-3')
+  expect(nav.parentElement).not.toHaveClass('max-w-7xl')
+  expect(nav.parentElement).not.toHaveClass('pt-3')
+  expect(nav).toHaveClass('min-h-16', 'px-3', 'sm:px-4', 'lg:rounded-xl')
+  expect(
+    within(nav).getByRole('button', { name: 'Toggle navigation menu' })
+  ).toHaveClass('size-11')
+})
+
 it('keeps the public home link named when the title is hidden on phones and narrow tablets', async () => {
   const name = 'A custom site name wider than the navigation bar'
   await renderHeader(<PublicHeader siteName={name} homeUrl='/channel-health' />)
