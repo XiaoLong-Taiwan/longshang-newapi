@@ -86,7 +86,7 @@ function HistoryStrip({ monitor, asOf, clock }: MonitorProps) {
   return (
     <div className='min-w-0 space-y-1'>
       <div
-        className='focus-within:ring-ring/70 relative flex h-9 items-center gap-[2px] rounded-md focus-within:ring-2 focus-within:ring-offset-2 sm:gap-1'
+        className='focus-within:ring-ring/70 relative flex h-9 items-center gap-0.5 rounded-md focus-within:ring-2 focus-within:ring-offset-2 @3xl/monitors:gap-1'
         onPointerLeave={(event) => {
           if (event.pointerType === 'mouse') setActive(null)
         }}
@@ -147,12 +147,12 @@ export function MonitorRow(props: MonitorProps) {
   const { t } = useTranslation()
   const { monitor } = props
   return (
-    <li className='grid min-w-0 items-center gap-3 px-4 py-5 sm:px-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.45fr)] lg:gap-8'>
-      <div className='min-w-0 space-y-2'>
+    <li className='grid min-w-0 grid-cols-1 items-center gap-3 px-4 py-5 @xl/monitors:px-6 @3xl/monitors:grid-cols-[minmax(0,1fr)_minmax(0,1.45fr)] @3xl/monitors:gap-8'>
+      <div className='flex min-w-0 flex-col gap-2'>
         <div className='flex flex-wrap items-center gap-x-3 gap-y-1'>
-          <h2 className='min-w-0 text-base font-semibold [overflow-wrap:anywhere]'>
+          <h3 className='min-w-0 text-base font-semibold wrap-anywhere'>
             {monitor.name}
-          </h2>
+          </h3>
           <CheckStatus status={monitor.status} />
           {monitor.source && (
             <StatusBadge
@@ -167,7 +167,7 @@ export function MonitorRow(props: MonitorProps) {
             />
           )}
         </div>
-        <p className='text-muted-foreground text-xs [overflow-wrap:anywhere]'>
+        <p className='text-muted-foreground text-xs wrap-anywhere'>
           {t('Idle check model')}{' '}
           <span className='font-mono'>{monitor.model}</span>
         </p>

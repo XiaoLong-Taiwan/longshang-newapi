@@ -94,7 +94,14 @@ it('keeps the console header and active navigation on group status for signed-in
     expect(header.getByRole('button', { name })).toBeVisible()
   }
   const main = screen.getByRole('main')
-  const title = within(main).getByRole('heading', { name: 'Group status' })
+  const title = within(main).getByRole('heading', {
+    level: 2,
+    name: 'Group status',
+  })
+  expect(title).toHaveClass('text-lg', 'sm:text-xl')
+  expect(title.closest('.border-b')).toContainElement(
+    within(main).getByRole('button', { name: 'Refresh' })
+  )
   expect(main).toContainElement(title.closest('.overflow-auto'))
   await user.click(header.getByRole('button', { name: 'Change language' }))
   expect(await screen.findByRole('menu')).toBeVisible()

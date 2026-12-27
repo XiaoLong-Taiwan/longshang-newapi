@@ -29,7 +29,11 @@ import { useTranslation } from 'react-i18next'
 
 import { EmptyState } from '@/components/empty-state'
 import { ErrorState } from '@/components/error-state'
-import { AuthenticatedLayout, Main, PublicLayout } from '@/components/layout'
+import {
+  AuthenticatedLayout,
+  PublicLayout,
+  SectionPageLayout,
+} from '@/components/layout'
 import { PageTransition } from '@/components/page-transition'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
@@ -108,13 +112,16 @@ function MonitorList({ report }: { report: Report }) {
     [t('No data'), 'bg-muted-foreground/20'],
   ]
   return (
-    <Card className='gap-0 py-0' data-card-hover='false'>
-      <div className='bg-muted/20 flex flex-wrap items-center justify-between gap-4 border-b px-4 py-5 sm:px-6'>
+    <Card
+      className='@container/monitors w-full min-w-0 gap-0 py-0'
+      data-card-hover='false'
+    >
+      <div className='bg-muted/20 flex flex-wrap items-center justify-between gap-4 border-b px-4 py-4 @xl/monitors:px-6'>
         <div className='flex min-w-0 items-center gap-3'>
           <IconBadge size='lg' tone={tone}>
             {failed ? <CircleAlert /> : <Activity />}
           </IconBadge>
-          <div>
+          <div className='min-w-0 wrap-anywhere'>
             <p className='font-semibold'>{summary}</p>
             <p className='text-muted-foreground mt-0.5 text-xs tabular-nums'>
               {t('{{online}} of {{total}} groups online', {
@@ -124,7 +131,7 @@ function MonitorList({ report }: { report: Report }) {
             </p>
           </div>
         </div>
-        <div className='relative w-full sm:w-64'>
+        <div className='relative w-full @xl/monitors:w-64'>
           <Search
             className='text-muted-foreground pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2'
             aria-hidden
@@ -161,7 +168,7 @@ function MonitorList({ report }: { report: Report }) {
           }
         />
       )}
-      <div className='text-muted-foreground flex flex-wrap items-center justify-between gap-3 border-t px-4 py-4 text-xs sm:px-6'>
+      <div className='text-muted-foreground flex flex-wrap items-center justify-between gap-3 border-t px-4 py-4 text-xs @xl/monitors:px-6'>
         <div className='flex flex-wrap gap-x-4 gap-y-2'>
           {legend.map(([label, color]) => (
             <span key={label} className='flex items-center gap-1.5'>
@@ -184,20 +191,14 @@ export function ChannelHealth() {
   if (signedIn) {
     return (
       <AuthenticatedLayout>
-        <Main className='overflow-auto pt-5 sm:pt-7'>
-          <GroupHealthReport />
-        </Main>
+        <GroupHealthReport />
       </AuthenticatedLayout>
     )
   }
 
   return (
     <PublicLayout showMainContainer={false}>
-      <main className='relative pt-24 sm:pt-28'>
-        <div
-          aria-hidden
-          className='public-page-glow pointer-events-none absolute inset-x-0 top-0 h-[520px]'
-        />
+      <main className='w-full min-w-0 pt-20 sm:pt-24'>
         <GroupHealthReport />
       </main>
     </PublicLayout>
@@ -217,25 +218,13 @@ function GroupHealthReport() {
   const report = health.data
   const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
   return (
-    <PageTransition className='relative mx-auto flex w-full max-w-[1180px] flex-col gap-5 px-4 pb-10 sm:gap-6 sm:px-6 sm:pb-12 xl:px-8'>
-      <header className='flex flex-col gap-3'>
-        <div className='flex flex-wrap items-center gap-3'>
-          <div className='flex min-w-0 flex-auto flex-col gap-1 sm:flex-1 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:gap-x-4'>
-            <h1 className='text-[clamp(1.75rem,4vw,2.5rem)] leading-tight font-bold tracking-tight wrap-anywhere'>
-              {t('Group status')}
-            </h1>
-            {report && (
-              <span className='text-muted-foreground text-xs tabular-nums'>
-                {t('Last updated')}{' '}
-                <span className='whitespace-nowrap'>
-                  {new Date(report.as_of * 1000).toLocaleTimeString(locale)}
-                </span>
-              </span>
-            )}
-          </div>
+    <PageTransition className='flex min-h-0 w-full min-w-0 flex-1 flex-col'>
+      <SectionPageLayout scrollWholePage>
+        <SectionPageLayout.Title>{t('Group status')}</SectionPageLayout.Title>
+        <SectionPageLayout.Actions>
           <Button
             variant='outline'
-            className='max-sm:min-h-11'
+            className='max-sm:size-11'
             disabled={health.isFetching}
             onClick={() => void health.refetch()}
           >
@@ -244,28 +233,44 @@ function GroupHealthReport() {
               className={cn(health.isFetching && 'animate-spin')}
               aria-hidden
             />
-            {t('Refresh')}
+            <span className='max-sm:sr-only'>{t('Refresh')}</span>
           </Button>
-        </div>
-        <p className='text-muted-foreground max-w-3xl text-sm leading-relaxed'>
-          {t(
-            'Each request counts once per group, including retries. Every 5 minutes, groups with no traffic in the previous 5 minutes route a check to an available channel. Image models use real traffic only. Periods without data are excluded.'
-          )}
-        </p>
-      </header>
-      {health.isLoading && <Skeleton className='h-72 w-full rounded-md' />}
-      {health.isError && !report && (
-        <ErrorState
-          title={t('Unable to load group status')}
-          onRetry={() => void health.refetch()}
-        />
-      )}
-      {health.isError && report && (
-        <p role='alert' className='text-warning text-sm'>
-          {t('Refresh failed. Showing the last successful snapshot.')}
-        </p>
-      )}
-      {report && <MonitorList report={report} />}
+        </SectionPageLayout.Actions>
+        <SectionPageLayout.Content>
+          <div className='flex min-w-0 flex-col gap-4 pt-3'>
+            <div className='text-muted-foreground flex flex-wrap items-baseline justify-between gap-x-6 gap-y-2'>
+              <p className='min-w-0 flex-[1_1_32rem] text-sm leading-relaxed wrap-anywhere'>
+                {t(
+                  'Each request counts once per group, including retries. Every 5 minutes, groups with no traffic in the previous 5 minutes route a check to an available channel. Image models use real traffic only. Periods without data are excluded.'
+                )}
+              </p>
+              {report && (
+                <span className='text-xs tabular-nums'>
+                  {t('Last updated')}{' '}
+                  <span className='whitespace-nowrap'>
+                    {new Date(report.as_of * 1000).toLocaleTimeString(locale)}
+                  </span>
+                </span>
+              )}
+            </div>
+            {health.isLoading && (
+              <Skeleton className='h-72 w-full rounded-md' />
+            )}
+            {health.isError && !report && (
+              <ErrorState
+                title={t('Unable to load group status')}
+                onRetry={() => void health.refetch()}
+              />
+            )}
+            {health.isError && report && (
+              <p role='alert' className='text-warning text-sm'>
+                {t('Refresh failed. Showing the last successful snapshot.')}
+              </p>
+            )}
+            {report && <MonitorList report={report} />}
+          </div>
+        </SectionPageLayout.Content>
+      </SectionPageLayout>
     </PageTransition>
   )
 }

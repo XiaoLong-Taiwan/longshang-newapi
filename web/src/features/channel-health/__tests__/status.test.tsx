@@ -30,9 +30,14 @@ import { api } from '@/lib/api'
 import { ChannelHealth } from '..'
 import type { GroupMonitor } from '../monitor'
 
-vi.mock('@/components/layout', () => ({
-  PublicLayout: ({ children }: { children: ReactNode }) => children,
-}))
+vi.mock('@/components/layout', async () => {
+  const { SectionPageLayout } =
+    await import('@/components/layout/components/section-page-layout')
+  return {
+    SectionPageLayout,
+    PublicLayout: ({ children }: { children: ReactNode }) => children,
+  }
+})
 
 const asOf = 1796101200
 const online: GroupMonitor = {
@@ -66,20 +71,50 @@ function renderPage(groups: GroupMonitor[], instance = i18next) {
   )
 }
 
-it('keeps the title below the fixed navigation on phones and wider screens', () => {
+it('uses the console section heading below fixed public navigation on phones and wider screens', () => {
   renderPage([])
   const heading = screen.getByRole('heading', {
-    level: 1,
+    level: 2,
     name: 'Group status',
   })
-  expect(heading.closest('main')).toHaveClass('pt-24', 'sm:pt-28')
+  expect(heading).toHaveClass('text-lg', 'sm:text-xl')
+  expect(heading.closest('main')).toHaveClass('w-full', 'pt-20', 'sm:pt-24')
 })
 
-it('lets the refresh button wrap below long titles without shrinking its touch target', () => {
+it('keeps mobile refresh accessible without squeezing the heading or placing the timestamp beside it', () => {
   renderPage([])
   const refresh = screen.getByRole('button', { name: 'Refresh' })
-  expect(refresh.parentElement).toHaveClass('flex-wrap')
-  expect(refresh).toHaveClass('max-sm:min-h-11')
+  expect(refresh).toHaveClass('max-sm:size-11')
+  expect(within(refresh).getByText('Refresh')).toHaveClass('max-sm:sr-only')
+  expect(refresh.parentElement).not.toContainElement(
+    screen.getByText(/Last updated/)
+  )
+})
+
+it('fits long group and model names and adapts the search and history to the available panel width', () => {
+  const group = { ...online, name: 'G'.repeat(80), model: 'm'.repeat(255) }
+  renderPage([group])
+  const row = screen.getByRole('listitem')
+  expect(row.closest('[data-slot="card"]')).toHaveClass(
+    '@container/monitors',
+    'w-full'
+  )
+  expect(row).toHaveClass(
+    'grid-cols-1',
+    '@3xl/monitors:grid-cols-[minmax(0,1fr)_minmax(0,1.45fr)]'
+  )
+  expect(
+    within(row).getByRole('heading', { level: 3, name: group.name })
+  ).toHaveClass('wrap-anywhere')
+  expect(screen.getByText('Idle check model')).toHaveClass('wrap-anywhere')
+  expect(screen.getByRole('searchbox').parentElement).toHaveClass(
+    'w-full',
+    '@xl/monitors:w-64'
+  )
+  expect(screen.getByRole('slider').parentElement).toHaveClass(
+    'gap-0.5',
+    '@3xl/monitors:gap-1'
+  )
 })
 
 it('keeps the unpublished group placeholder compact on phones', () => {
