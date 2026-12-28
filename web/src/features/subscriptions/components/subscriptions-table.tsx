@@ -21,7 +21,11 @@ import { useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { DataTablePage, useDataTable } from '@/components/data-table'
-import { requireServerSuccess } from '@/lib/server-error-message'
+import { ErrorState } from '@/components/error-state'
+import {
+  getServerErrorMessage,
+  requireServerSuccess,
+} from '@/lib/server-error-message'
 
 import { getAdminPlans } from '../api'
 import { useSubscriptionsColumns } from './subscriptions-columns'
@@ -32,7 +36,8 @@ export function SubscriptionsTable() {
   const columns = useSubscriptionsColumns()
   const { refreshTrigger } = useSubscriptions()
 
-  const { data, isLoading } = useQuery({
+  const { data, isLoading, isError, error, refetch } = useQuery({
+    meta: { errorToast: false, errorRedirect: false },
     queryKey: ['admin-subscription-plans', refreshTrigger],
     queryFn: async () => {
       const result = requireServerSuccess(await getAdminPlans())
@@ -49,6 +54,18 @@ export function SubscriptionsTable() {
     withFilteredRowModel: false,
     withFacetedRowModel: false,
   })
+
+  if (isError) {
+    const title = t('Failed to load subscription plans')
+    const reason = getServerErrorMessage(error, '')
+    return (
+      <ErrorState
+        title={title}
+        description={reason && reason !== title ? reason : undefined}
+        onRetry={() => void refetch()}
+      />
+    )
+  }
 
   return (
     <DataTablePage

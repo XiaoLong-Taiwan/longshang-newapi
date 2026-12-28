@@ -27,9 +27,13 @@ import {
   DataTablePage,
   useDataTable,
 } from '@/components/data-table'
+import { ErrorState } from '@/components/error-state'
 import { useMediaQuery } from '@/hooks'
 import { useTableUrlState } from '@/hooks/use-table-url-state'
-import { createServerError } from '@/lib/server-error-message'
+import {
+  createServerError,
+  getServerErrorMessage,
+} from '@/lib/server-error-message'
 
 import { getRedemptions, searchRedemptions } from '../api'
 import {
@@ -80,8 +84,9 @@ export function RedemptionsTable() {
       | undefined) ?? []
   const statusFilterValue = statusFilter[0] ?? ''
 
-  // Fetch data with React Query
-  const { data, isLoading, isFetching } = useQuery({
+  const hasFilters = Boolean(globalFilter?.trim() || statusFilterValue)
+  const { data, isLoading, isFetching, isError, error, refetch } = useQuery({
+    meta: { errorToast: false, errorRedirect: false },
     queryKey: [
       'redemptions',
       pagination.pageIndex + 1,
@@ -91,27 +96,24 @@ export function RedemptionsTable() {
       refreshTrigger,
     ],
     queryFn: async () => {
-      const hasFilter = globalFilter?.trim()
-      const hasStatusFilter = statusFilterValue !== ''
       const params = {
         p: pagination.pageIndex + 1,
         page_size: pagination.pageSize,
       }
 
-      const result =
-        hasFilter || hasStatusFilter
-          ? await searchRedemptions({
-              ...params,
-              keyword: globalFilter,
-              status: statusFilterValue,
-            })
-          : await getRedemptions(params)
+      const result = hasFilters
+        ? await searchRedemptions({
+            ...params,
+            keyword: globalFilter,
+            status: statusFilterValue,
+          })
+        : await getRedemptions(params)
 
       if (!result.success) {
         throw createServerError(
           result,
           t(
-            hasFilter || hasStatusFilter
+            hasFilters
               ? ERROR_MESSAGES.SEARCH_FAILED
               : ERROR_MESSAGES.LOAD_FAILED
           )
@@ -157,19 +159,39 @@ export function RedemptionsTable() {
     [t]
   )
 
+  if (isError) {
+    const title = t(ERROR_MESSAGES.LOAD_FAILED)
+    const reason = getServerErrorMessage(error, '')
+    return (
+      <ErrorState
+        title={title}
+        description={reason && reason !== title ? reason : undefined}
+        onRetry={() => void refetch()}
+      />
+    )
+  }
+
+  const emptyTitle = hasFilters
+    ? t('No matching results')
+    : t('No Redemption Codes Found')
+  const emptyDescription = hasFilters
+    ? t('No records found. Try adjusting your filters.')
+    : t(
+        'No redemption codes available. Create your first redemption code to get started.'
+      )
+
   return (
     <DataTablePage
       table={table}
       columns={columns}
       isLoading={isLoading}
       isFetching={isFetching}
-      emptyTitle={t('No Redemption Codes Found')}
-      emptyDescription={t(
-        'No redemption codes available. Create your first redemption code to get started.'
-      )}
+      emptyTitle={emptyTitle}
+      emptyDescription={emptyDescription}
       skeletonKeyPrefix='redemptions-skeleton'
       applyHeaderSize
       toolbarProps={{
+        hideViewOptions: isMobile,
         searchPlaceholder: t('Filter by name or ID...'),
         searchDebounceMs: 500,
         filters: [
@@ -181,7 +203,15 @@ export function RedemptionsTable() {
           },
         ],
       }}
-      mobile={<RedemptionsMobileList table={table} isLoading={isLoading} />}
+      mobile={
+        <RedemptionsMobileList
+          table={table}
+          isLoading={isLoading}
+          emptyTitle={emptyTitle}
+          emptyDescription={emptyDescription}
+        />
+      }
+      showMobileBulkActions
       getRowClassName={(row, { isMobile }) => {
         if (!isDisabledRedemptionRow(row.original)) return undefined
         return isMobile ? DISABLED_ROW_MOBILE : DISABLED_ROW_DESKTOP

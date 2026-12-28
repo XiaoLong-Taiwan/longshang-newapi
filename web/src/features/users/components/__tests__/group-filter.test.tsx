@@ -53,10 +53,15 @@ afterEach(() => {
   useAuthStore.getState().auth.reset()
 })
 
-async function renderUsers(initialEntry = '/users/') {
+async function renderUsers(initialEntry = '/users/', failFirst = false) {
+  let unavailable = failFirst
   const get = vi.spyOn(api, 'get').mockImplementation(async (url) => {
     if (url === '/api/group/') {
       return { data: { success: true, data: ['default', 'image', 'premium'] } }
+    }
+    if (url === premiumSearchUrl && unavailable) {
+      unavailable = false
+      return { data: { success: false } }
     }
     return {
       data: {
@@ -108,7 +113,7 @@ async function renderUsers(initialEntry = '/users/') {
       <RouterProvider router={router} />
     </QueryClientProvider>
   )
-  await screen.findByText('premium-user')
+  if (!failFirst) await screen.findByText('premium-user')
   return { get, router }
 }
 
@@ -175,4 +180,17 @@ it('restores the user group filter from the page URL on load', async () => {
   expect(get).toHaveBeenCalledWith(premiumSearchUrl)
   expect(get).not.toHaveBeenCalledWith('/api/user/', expect.anything())
   expect(getGroupFilterTrigger()).toHaveTextContent('premium')
+})
+
+it('retries failed users with the same group instead of showing an empty list', async () => {
+  const { get } = await renderUsers('/users/?group=%5B%22premium%22%5D', true)
+  expect(await screen.findByRole('alert')).toHaveTextContent(
+    'Failed to load users'
+  )
+  expect(screen.queryByText('No Users Found')).not.toBeInTheDocument()
+  await userEvent.click(screen.getByRole('button', { name: 'Retry' }))
+  expect(await screen.findByText('premium-user')).toBeVisible()
+  expect(
+    get.mock.calls.filter(([url]) => url === premiumSearchUrl)
+  ).toHaveLength(2)
 })

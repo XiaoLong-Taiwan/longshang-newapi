@@ -56,7 +56,10 @@ async function renderLogs(props: {
   role: number
   enabledPlans: boolean[]
   activeSubscription: boolean
+  failFirst?: boolean
+  noMatches?: boolean
 }) {
+  let unavailable = props.failFirst
   useAuthStore
     .getState()
     .auth.setUser({ id: 1, username: 'tester', role: props.role })
@@ -86,7 +89,13 @@ async function renderLogs(props: {
       url.startsWith('/api/log/?') ||
       url.startsWith('/api/log/self?')
     ) {
-      data = { items: records, total: records.length }
+      if (unavailable) {
+        unavailable = false
+        return { data: { success: false } }
+      }
+      data = props.noMatches
+        ? { items: [], total: 0 }
+        : { items: records, total: records.length }
     } else if (url === '/api/group/') {
       data = []
     } else if (url === '/api/user/self/groups') {
@@ -104,7 +113,13 @@ async function renderLogs(props: {
   })
   const router = createRouter({
     routeTree: root.addChildren([auth.addChildren([logs])]),
-    history: createMemoryHistory({ initialEntries: ['/usage-logs/common'] }),
+    history: createMemoryHistory({
+      initialEntries: [
+        props.noMatches
+          ? '/usage-logs/common?requestId=missing'
+          : '/usage-logs/common',
+      ],
+    }),
   })
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
@@ -116,7 +131,7 @@ async function renderLogs(props: {
       </UsageLogsProvider>
     </QueryClientProvider>
   )
-  await screen.findAllByText('$0.01')
+  if (!props.failFirst && !props.noMatches) await screen.findAllByText('$0.01')
   await waitFor(() => expect(client.isFetching()).toBe(0))
   return client
 }
@@ -193,4 +208,29 @@ test('uses personal subscriptions when an admin switches to only-self view', asy
 
   await user.click(screen.getByRole('button', { name: 'Switch scope' }))
   expect(await screen.findByRole('img', { name: 'Wallet' })).toBeVisible()
+})
+
+test('retries failed logs without suggesting there has been no activity', async () => {
+  await renderLogs({
+    role: ROLE.ADMIN,
+    enabledPlans: [],
+    activeSubscription: false,
+    failFirst: true,
+  })
+  expect(await screen.findByRole('alert')).toHaveTextContent(
+    'Failed to load logs'
+  )
+  expect(screen.queryByText('No Logs Found')).not.toBeInTheDocument()
+  await userEvent.click(screen.getByRole('button', { name: 'Retry' }))
+  expect((await screen.findAllByText('$0.01'))[0]).toBeVisible()
+})
+test('distinguishes a missing request from an empty log history', async () => {
+  await renderLogs({
+    role: ROLE.ADMIN,
+    enabledPlans: [],
+    activeSubscription: false,
+    noMatches: true,
+  })
+  expect(await screen.findByText('No matching results')).toBeVisible()
+  expect(screen.queryByText('No Logs Found')).not.toBeInTheDocument()
 })

@@ -17,93 +17,47 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import type { Table as TanstackTable } from '@tanstack/react-table'
-import { Database } from 'lucide-react'
+import { ChevronDown } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 
-import { DISABLED_ROW_MOBILE } from '@/components/data-table'
+import { DISABLED_ROW_MOBILE, MobileCardList } from '@/components/data-table'
 import { MaskedValueDisplay } from '@/components/masked-value-display'
 import { StatusBadge } from '@/components/status-badge'
+import { TableId } from '@/components/table-id'
+import { Button } from '@/components/ui/button'
 import {
-  Empty,
-  EmptyDescription,
-  EmptyHeader,
-  EmptyMedia,
-  EmptyTitle,
-} from '@/components/ui/empty'
-import { Skeleton } from '@/components/ui/skeleton'
-import { formatQuota } from '@/lib/format'
-import { cn } from '@/lib/utils'
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
+} from '@/components/ui/collapsible'
+import { formatQuota, formatTimestampToDate } from '@/lib/format'
 
 import { REDEMPTION_STATUS, REDEMPTION_STATUSES } from '../constants'
 import { isRedemptionExpired } from '../lib'
 import type { Redemption } from '../types'
 import { DataTableRowActions } from './data-table-row-actions'
 
-const MOBILE_SKELETON_KEYS = [
-  'redemption-mobile-skeleton-1',
-  'redemption-mobile-skeleton-2',
-  'redemption-mobile-skeleton-3',
-  'redemption-mobile-skeleton-4',
-  'redemption-mobile-skeleton-5',
-]
-
-function RedemptionsMobileSkeleton() {
-  return (
-    <div className='divide-border overflow-hidden rounded-lg border'>
-      {MOBILE_SKELETON_KEYS.map((key) => (
-        <div
-          key={key}
-          className='space-y-2 border-b px-3 py-2.5 last:border-b-0'
-        >
-          <div className='flex items-center justify-between'>
-            <Skeleton className='h-4 w-32' />
-            <Skeleton className='h-5 w-16 rounded-md' />
-          </div>
-          <div className='flex items-center justify-between gap-3'>
-            <Skeleton className='h-7 w-44' />
-            <Skeleton className='h-8 w-16' />
-          </div>
-          <Skeleton className='h-3 w-28' />
-        </div>
-      ))}
-    </div>
-  )
-}
-
 interface RedemptionsMobileListProps {
   table: TanstackTable<Redemption>
   isLoading: boolean
+  emptyTitle: string
+  emptyDescription: string
 }
 
 export function RedemptionsMobileList(props: RedemptionsMobileListProps) {
   const { t } = useTranslation()
-  const rows = props.table.getRowModel().rows
-
-  if (props.isLoading) return <RedemptionsMobileSkeleton />
-
-  if (!rows.length) {
-    return (
-      <div className='rounded-lg border p-8'>
-        <Empty className='border-none p-0'>
-          <EmptyHeader>
-            <EmptyMedia variant='icon'>
-              <Database className='size-6' />
-            </EmptyMedia>
-            <EmptyTitle>{t('No Redemption Codes Found')}</EmptyTitle>
-            <EmptyDescription>
-              {t(
-                'No redemption codes available. Create your first redemption code to get started.'
-              )}
-            </EmptyDescription>
-          </EmptyHeader>
-        </Empty>
-      </div>
-    )
-  }
 
   return (
-    <div className='divide-border overflow-hidden rounded-lg border'>
-      {rows.map((row) => {
+    <MobileCardList
+      {...props}
+      enableRowSelection
+      getRowClassName={({ original }) =>
+        original.status !== REDEMPTION_STATUS.ENABLED ||
+        isRedemptionExpired(original.expired_time, original.status)
+          ? DISABLED_ROW_MOBILE
+          : undefined
+      }
+      renderRowContent={(row) => {
         const redemption = row.original
         const expired = isRedemptionExpired(
           redemption.expired_time,
@@ -113,18 +67,10 @@ export function RedemptionsMobileList(props: RedemptionsMobileListProps) {
         const maskedKey = `${redemption.key.slice(0, 8)}******${redemption.key.slice(-8)}`
 
         return (
-          <div
-            key={row.id}
-            className={cn(
-              'bg-card space-y-2.5 border-b px-3 py-2.5 last:border-b-0',
-              expired || redemption.status !== REDEMPTION_STATUS.ENABLED
-                ? DISABLED_ROW_MOBILE
-                : undefined
-            )}
-          >
-            <div className='flex items-start justify-between gap-3'>
+          <div className='space-y-2'>
+            <div className='flex items-start justify-between gap-2'>
               <div className='min-w-0'>
-                <div className='truncate text-sm font-semibold'>
+                <div className='text-sm font-semibold wrap-anywhere'>
                   {redemption.name}
                 </div>
                 <div className='text-muted-foreground text-[11px]'>
@@ -161,15 +107,67 @@ export function RedemptionsMobileList(props: RedemptionsMobileListProps) {
               <DataTableRowActions row={row} />
             </div>
 
-            <div className='flex items-center justify-between gap-2 text-xs'>
-              <span className='text-muted-foreground'>{t('Quota')}</span>
-              <span className='font-medium tabular-nums'>
-                {formatQuota(redemption.quota)}
-              </span>
-            </div>
+            <Collapsible className='group/code'>
+              <div className='flex min-w-0 flex-wrap items-center justify-between gap-x-2 text-xs'>
+                <div className='flex min-w-0 flex-wrap gap-x-1'>
+                  <span className='text-muted-foreground'>{t('Quota')}</span>
+                  <span className='font-medium wrap-anywhere tabular-nums'>
+                    {formatQuota(redemption.quota)}
+                  </span>
+                </div>
+                <CollapsibleTrigger
+                  render={
+                    <Button variant='ghost' size='sm' className='h-10 px-1' />
+                  }
+                >
+                  {t('Details')}
+                  <ChevronDown
+                    aria-hidden='true'
+                    data-icon='inline-end'
+                    className='group-data-open/code:rotate-180'
+                  />
+                </CollapsibleTrigger>
+              </div>
+              <CollapsibleContent>
+                <dl className='[&_dt]:text-muted-foreground bg-muted/40 grid min-w-0 gap-2 rounded-md p-2 text-xs wrap-anywhere tabular-nums [&>div]:flex [&>div]:flex-wrap [&>div]:justify-between [&>div]:gap-x-2'>
+                  <div>
+                    <dt>{t('ID')}</dt>
+                    <dd>
+                      <TableId value={redemption.id} />
+                    </dd>
+                  </div>
+                  <div>
+                    <dt>{t('Created')}</dt>
+                    <dd>{formatTimestampToDate(redemption.created_time)}</dd>
+                  </div>
+                  <div>
+                    <dt>{t('Expires')}</dt>
+                    <dd>
+                      {redemption.expired_time
+                        ? formatTimestampToDate(redemption.expired_time)
+                        : t('Never')}
+                    </dd>
+                  </div>
+                  {redemption.used_user_id > 0 && (
+                    <div>
+                      <dt>{t('Redeemed By')}</dt>
+                      <dd>
+                        {t('User {{id}}', { id: redemption.used_user_id })}
+                      </dd>
+                    </div>
+                  )}
+                  {redemption.redeemed_time > 0 && (
+                    <div>
+                      <dt>{t('Redeemed at')}</dt>
+                      <dd>{formatTimestampToDate(redemption.redeemed_time)}</dd>
+                    </div>
+                  )}
+                </dl>
+              </CollapsibleContent>
+            </Collapsible>
           </div>
         )
-      })}
-    </div>
+      }}
+    />
   )
 }

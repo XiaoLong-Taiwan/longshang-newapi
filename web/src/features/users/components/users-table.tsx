@@ -28,10 +28,12 @@ import {
   DataTablePage,
   useDataTable,
 } from '@/components/data-table'
+import { ErrorState } from '@/components/error-state'
 import { useMediaQuery } from '@/hooks'
 import { useTableUrlState } from '@/hooks/use-table-url-state'
 import {
   createServerError,
+  getServerErrorMessage,
   requireServerSuccess,
 } from '@/lib/server-error-message'
 
@@ -129,8 +131,9 @@ export function UsersTable() {
     }
   }
 
-  // Fetch data with React Query
-  const { data, isLoading, isFetching } = useQuery({
+  const hasFilters = Boolean(globalFilter?.trim()) || columnFilters.length > 0
+  const { data, isLoading, isFetching, isError, error, refetch } = useQuery({
+    meta: { errorToast: false, errorRedirect: false },
     queryKey: [
       'users',
       pagination.pageIndex + 1,
@@ -143,32 +146,26 @@ export function UsersTable() {
       refreshTrigger,
     ],
     queryFn: async () => {
-      const hasFilter = globalFilter?.trim()
-      const hasColumnFilter =
-        statusFilter.length > 0 ||
-        roleFilter.length > 0 ||
-        groupFilter.length > 0
       const params = {
         p: pagination.pageIndex + 1,
         page_size: pagination.pageSize,
         ...sortParams,
       }
 
-      const result =
-        hasFilter || hasColumnFilter
-          ? await searchUsers({
-              ...params,
-              keyword: globalFilter,
-              status: statusFilter[0] ?? '',
-              role: roleFilter[0] ?? '',
-              group: groupFilter[0] ?? '',
-            })
-          : await getUsers(params)
+      const result = hasFilters
+        ? await searchUsers({
+            ...params,
+            keyword: globalFilter,
+            status: statusFilter[0] ?? '',
+            role: roleFilter[0] ?? '',
+            group: groupFilter[0] ?? '',
+          })
+        : await getUsers(params)
 
       if (!result.success) {
         throw createServerError(
           result,
-          t(hasFilter ? 'Failed to search users' : 'Failed to load users')
+          t(hasFilters ? 'Failed to search users' : 'Failed to load users')
         )
       }
 
@@ -215,16 +212,30 @@ export function UsersTable() {
     ensurePageInRange,
   })
 
+  if (isError) {
+    const title = t('Failed to load users')
+    const reason = getServerErrorMessage(error, '')
+    return (
+      <ErrorState
+        title={title}
+        description={reason && reason !== title ? reason : undefined}
+        onRetry={() => void refetch()}
+      />
+    )
+  }
+
   return (
     <DataTablePage
       table={table}
       columns={columns}
       isLoading={isLoading}
       isFetching={isFetching}
-      emptyTitle={t('No Users Found')}
-      emptyDescription={t(
-        'No users available. Try adjusting your search or filters.'
-      )}
+      emptyTitle={hasFilters ? t('No matching results') : t('No Users Found')}
+      emptyDescription={
+        hasFilters
+          ? t('No records found. Try adjusting your filters.')
+          : t('No users available. Try adjusting your search or filters.')
+      }
       skeletonKeyPrefix='users-skeleton'
       applyHeaderSize
       toolbarProps={{
@@ -259,6 +270,8 @@ export function UsersTable() {
         if (!isDisabledUserRow(row.original)) return undefined
         return isMobile ? DISABLED_ROW_MOBILE : DISABLED_ROW_DESKTOP
       }}
+      showMobileBulkActions
+      mobileProps={{ enableRowSelection: true }}
       bulkActions={<DataTableBulkActions table={table} />}
     />
   )

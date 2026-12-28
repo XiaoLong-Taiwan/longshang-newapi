@@ -27,13 +27,17 @@ import {
   DataTableRow,
   useDataTable,
 } from '@/components/data-table'
+import { ErrorState } from '@/components/error-state'
 import {
   getAdminPlans,
   getSelfSubscriptionFull,
 } from '@/features/subscriptions/api'
 import { useMediaQuery } from '@/hooks'
 import { useTableUrlState } from '@/hooks/use-table-url-state'
-import { createServerError } from '@/lib/server-error-message'
+import {
+  createServerError,
+  getServerErrorMessage,
+} from '@/lib/server-error-message'
 import { cn } from '@/lib/utils'
 import { useAuthStore } from '@/stores/auth-store'
 
@@ -132,7 +136,7 @@ export function UsageLogsTable({ logCategory }: UsageLogsTableProps) {
     onPaginationChange,
     ensurePageInRange,
   } = useTableUrlState({
-    search: route.useSearch(),
+    search: searchParams,
     navigate: route.useNavigate(),
     pagination: { defaultPage: 1, defaultPageSize: isMobile ? 20 : 100 },
     globalFilter: { enabled: false },
@@ -163,7 +167,8 @@ export function UsageLogsTable({ logCategory }: UsageLogsTableProps) {
     ],
   })
 
-  const { data, isLoading, isFetching } = useQuery({
+  const { data, isLoading, isFetching, isError, error, refetch } = useQuery({
+    meta: { errorToast: false, errorRedirect: false },
     queryKey: [
       'logs',
       logCategory,
@@ -230,6 +235,34 @@ export function UsageLogsTable({ logCategory }: UsageLogsTableProps) {
 
   const isCommon = logCategory === 'common'
 
+  if (isError) {
+    const title = t('Failed to load logs')
+    const reason = getServerErrorMessage(error, '')
+    return (
+      <ErrorState
+        title={title}
+        description={reason && reason !== title ? reason : undefined}
+        onRetry={() => void refetch()}
+      />
+    )
+  }
+
+  const hasFilters =
+    columnFilters.length > 0 ||
+    searchParams.startTime != null ||
+    searchParams.endTime != null ||
+    Boolean(
+      isCommon
+        ? searchParams.requestId || searchParams.upstreamRequestId
+        : searchParams.filter
+    )
+  const emptyTitle = hasFilters ? t('No matching results') : t('No Logs Found')
+  const emptyDescription = hasFilters
+    ? t('No records found. Try adjusting your filters.')
+    : t(
+        'No usage logs available. Logs will appear here once API calls are made.'
+      )
+
   return (
     <DataTablePage
       table={table}
@@ -238,10 +271,8 @@ export function UsageLogsTable({ logCategory }: UsageLogsTableProps) {
       columns={columns as ColumnDef<Record<string, unknown>>[]}
       isLoading={isLoadingData}
       isFetching={isFetching}
-      emptyTitle={t('No Logs Found')}
-      emptyDescription={t(
-        'No usage logs available. Logs will appear here once API calls are made.'
-      )}
+      emptyTitle={emptyTitle}
+      emptyDescription={emptyDescription}
       skeletonKeyPrefix='usage-log-skeleton'
       applyHeaderSize
       tableClassName={cn(
@@ -251,6 +282,8 @@ export function UsageLogsTable({ logCategory }: UsageLogsTableProps) {
         <UsageLogsMobileList
           table={table}
           isLoading={isLoadingData}
+          emptyTitle={emptyTitle}
+          emptyDescription={emptyDescription}
           logCategory={logCategory}
         />
       }
