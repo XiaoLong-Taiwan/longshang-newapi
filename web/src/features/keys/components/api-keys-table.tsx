@@ -19,9 +19,11 @@ For commercial licensing, please contact support@quantumnous.com
 import { useQuery } from '@tanstack/react-query'
 import { getRouteApi } from '@tanstack/react-router'
 import { flexRender, type Row } from '@tanstack/react-table'
+import { KeyRound, X } from 'lucide-react'
 import { useEffect, useId, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
+import { ConfirmDialog } from '@/components/confirm-dialog'
 import {
   DISABLED_ROW_DESKTOP,
   DISABLED_ROW_MOBILE,
@@ -129,9 +131,15 @@ function ApiKeyMobileContent({ row, now }: { row: Row<ApiKey>; now: number }) {
 }
 
 export function ApiKeysTable() {
+  const userId = useAuthStore((state) => state.auth.user?.id)
+  return <AccountKeysTable key={userId} userId={userId} />
+}
+
+function AccountKeysTable({ userId }: { userId?: number }) {
   const { t } = useTranslation()
   const { refreshTrigger } = useApiKeys()
-  const userId = useAuthStore((state) => state.auth.user?.id)
+  const [searchByKey, setSearchByKey] = useState(false)
+  const [confirmClear, setConfirmClear] = useState(false)
   const isMobile = useMediaQuery('(max-width: 640px)')
   const [now, setNow] = useState(() => Date.now())
   const columns = useApiKeysColumns(now)
@@ -181,6 +189,7 @@ export function ApiKeysTable() {
     },
     500
   )
+  const hasTokenSearch = Boolean(tokenSearch.inputValue || tokenFilter.value)
   const resetTokenSearch = () => {
     tokenSearch.resetInput()
     setTokenFilter((prev) => ({ value: '', revision: prev.revision + 1 }))
@@ -365,22 +374,72 @@ export function ApiKeysTable() {
         searchPlaceholder: t('Filter by name...'),
         searchDebounceMs: 500,
         hideViewOptions: isMobile,
-        hasAdditionalFilters: Boolean(
-          tokenSearch.inputValue || tokenFilter.value
-        ),
+        hasAdditionalFilters: hasTokenSearch,
         onReset: resetTokenSearch,
         additionalSearch: (
-          <Input
-            placeholder={t('Filter by API key...')}
-            aria-label={t('Filter by API key...')}
-            autoComplete='off'
-            spellCheck={false}
-            value={tokenSearch.inputValue}
-            onChange={tokenSearch.onChange}
-            onCompositionStart={tokenSearch.onCompositionStart}
-            onCompositionEnd={tokenSearch.onCompositionEnd}
-            className='w-full sm:w-[200px] lg:w-[240px]'
-          />
+          <>
+            <Button
+              type='button'
+              variant='outline'
+              aria-expanded={searchByKey}
+              className='h-auto min-h-8 max-w-full whitespace-normal'
+              onClick={() => {
+                if (searchByKey && hasTokenSearch) setConfirmClear(true)
+                else setSearchByKey(!searchByKey)
+              }}
+            >
+              <KeyRound aria-hidden='true' />
+              {t('Search by API key')}
+              {!!tokenFilter.value && (
+                <span className='text-primary text-xs'>{t('Active')}</span>
+              )}
+            </Button>
+            {searchByKey && (
+              <div className='relative w-full sm:w-auto'>
+                <Input
+                  type='password'
+                  autoCapitalize='none'
+                  data-1p-ignore
+                  data-lpignore='true'
+                  placeholder={t('Filter by API key...')}
+                  aria-label={t('Filter by API key...')}
+                  autoComplete='off'
+                  spellCheck={false}
+                  value={tokenSearch.inputValue}
+                  onChange={tokenSearch.onChange}
+                  onCompositionStart={tokenSearch.onCompositionStart}
+                  onCompositionEnd={tokenSearch.onCompositionEnd}
+                  className='w-full pe-9 sm:w-[200px] lg:w-[240px]'
+                />
+                {hasTokenSearch && (
+                  <Button
+                    type='button'
+                    size='icon'
+                    variant='ghost'
+                    className='absolute end-0 top-1/2 -translate-y-1/2'
+                    aria-label={t('Clear API key search')}
+                    onClick={resetTokenSearch}
+                  >
+                    <X aria-hidden='true' />
+                  </Button>
+                )}
+              </div>
+            )}
+            <ConfirmDialog
+              open={confirmClear}
+              onOpenChange={setConfirmClear}
+              title={t('Clear API key search')}
+              desc={t(
+                'Closing this filter clears the API key and its search results.'
+              )}
+              confirmText={t('Clear')}
+              handleConfirm={() => {
+                resetTokenSearch()
+                setSearchByKey(false)
+                setConfirmClear(false)
+              }}
+            />
+          </>
         ),
         filters: [
           {

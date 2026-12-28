@@ -403,7 +403,13 @@ it('keeps the name and API key filters at the same responsive size', async () =>
   await renderKeysPage()
 
   const nameFilter = screen.getByPlaceholderText('Filter by name...')
+  expect(screen.queryByPlaceholderText('Filter by API key...')).toBeNull()
+  await userEvent.click(
+    screen.getByRole('button', { name: 'Search by API key' })
+  )
   const apiKeyFilter = screen.getByPlaceholderText('Filter by API key...')
+  expect(apiKeyFilter).toHaveAttribute('type', 'password')
+  expect(apiKeyFilter).toHaveAttribute('autocomplete', 'off')
 
   expect(nameFilter).toHaveClass(
     'h-8',
@@ -887,6 +893,8 @@ it('keeps key searches out of URLs and query identities and clears both pending 
   post.mockResolvedValue({
     data: { success: true, data: { items: [], total: 0 } },
   })
+  const toggle = screen.getByRole('button', { name: 'Search by API key' })
+  await user.click(toggle)
   const input = screen.getByLabelText('Filter by API key...')
   await user.click(input)
   await user.paste('synthetic-test')
@@ -907,9 +915,24 @@ it('keeps key searches out of URLs and query identities and clears both pending 
     )
   ).not.toContain('synthetic-test')
   expect(await screen.findByText('Try adjusting your search')).toBeVisible()
+  await user.click(toggle)
+  const confirm = await screen.findByRole('alertdialog')
+  expect(confirm).not.toHaveTextContent('synthetic-test')
+  await user.click(within(confirm).getByRole('button', { name: 'Cancel' }))
+  expect(input).toHaveValue('synthetic-test')
+  await user.click(input)
   await user.paste('-pending')
   await user.click(screen.getByLabelText('Reset'))
   expect(input).toHaveValue('')
+  await user.click(input)
+  await user.paste('synthetic-filter')
+  await user.click(toggle)
+  await user.click(
+    within(await screen.findByRole('alertdialog')).getByRole('button', {
+      name: 'Clear',
+    })
+  )
+  expect(screen.queryByLabelText('Filter by API key...')).toBeNull()
   expect(
     await screen.findByText('production', {}, { timeout: 5000 })
   ).toBeVisible()

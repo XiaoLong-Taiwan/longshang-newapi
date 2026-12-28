@@ -40,6 +40,7 @@ import { GroupRatioBadge } from './auto-group-visuals'
 type AutoGroupOrderEditorProps = Omit<ComponentProps<'div'>, 'onChange'> & {
   value: string[]
   mode: 'inherit' | 'custom'
+  savedGroups?: string[] | null
   options: ApiKeyGroupOption[]
   globalOptions: ApiKeyGroupOption[]
   maxCount: number
@@ -54,6 +55,24 @@ export function AutoGroupOrderEditor(props: AutoGroupOrderEditorProps) {
     Number.isInteger(props.maxCount) && props.maxCount > 0 ? props.maxCount : 5
   const isInheriting = props.mode === 'inherit'
   const atLimit = props.value.length >= maxCount
+  const globalGroups = props.globalOptions.map((option) => option.value)
+  const wasInheriting = !props.savedGroups?.length
+  const previous = props.savedGroups?.length ? props.savedGroups : globalGroups
+  const next = isInheriting ? globalGroups : props.value
+  const removed = previous.filter((group) => !next.includes(group))
+  const changed =
+    wasInheriting !== isInheriting ||
+    previous.length !== next.length ||
+    previous.some((group, index) => group !== next[index])
+  const labels = new Map(
+    props.options.map((group) => [group.value, group.label])
+  )
+  const formatOrder = (groups: string[], inherited: boolean) => {
+    const names = inherited
+      ? props.globalOptions.map((group) => group.label)
+      : groups.map((group) => labels.get(group) ?? group)
+    return names.join(' → ') || t('None')
+  }
   const candidates = useMemo(
     () =>
       props.options.filter(
@@ -98,8 +117,11 @@ export function AutoGroupOrderEditor(props: AutoGroupOrderEditorProps) {
       aria-invalid={props['aria-invalid']}
       className={cn('flex flex-col gap-3', props.className)}
     >
-      <div className='flex items-center justify-between gap-3'>
-        <p className='text-muted-foreground text-xs' aria-live='polite'>
+      <div className='flex flex-wrap items-center justify-between gap-3'>
+        <p
+          className='text-muted-foreground min-w-0 text-xs wrap-anywhere'
+          aria-live='polite'
+        >
           {isInheriting
             ? t('Using the complete global Auto order ({{count}} groups)', {
                 count: props.globalOptions.length,
@@ -122,6 +144,35 @@ export function AutoGroupOrderEditor(props: AutoGroupOrderEditorProps) {
         </Button>
       </div>
 
+      <p className='text-muted-foreground text-xs wrap-anywhere'>
+        {t(
+          'This order prioritizes groups. Channel availability can vary by model.'
+        )}
+      </p>
+      {changed && (
+        <dl className='bg-muted/30 space-y-2 rounded-md border p-3 text-xs wrap-anywhere'>
+          <div>
+            <dt className='font-medium'>{t('Current order')}</dt>
+            <dd className='text-muted-foreground'>
+              {wasInheriting ? t('Inherit global Auto order') : t('Custom')} ·{' '}
+              {formatOrder(previous, wasInheriting)}
+            </dd>
+          </div>
+          <div>
+            <dt className='font-medium'>{t('After saving')}</dt>
+            <dd>
+              {isInheriting ? t('Inherit global Auto order') : t('Custom')} ·{' '}
+              {formatOrder(next, isInheriting)}
+            </dd>
+          </div>
+          {removed.length > 0 && (
+            <div>
+              <dt className='font-medium'>{t('Removed')}</dt>
+              <dd>{formatOrder(removed, false)}</dd>
+            </div>
+          )}
+        </dl>
+      )}
       <ApiKeyGroupCombobox
         options={candidates}
         value={undefined}
@@ -174,7 +225,7 @@ export function AutoGroupOrderEditor(props: AutoGroupOrderEditorProps) {
                 </span>
                 <span
                   data-slot='global-auto-order-name'
-                  className='max-w-40 truncate text-xs font-medium'
+                  className='min-w-0 text-xs font-medium wrap-anywhere'
                 >
                   {option.label}
                 </span>
@@ -217,6 +268,7 @@ export function AutoGroupOrderEditor(props: AutoGroupOrderEditorProps) {
             <AutoGroupOrderItem
               key={group}
               group={group}
+              className='[&_span.truncate]:overflow-visible [&_span.truncate]:wrap-anywhere [&_span.truncate]:whitespace-normal'
               index={index}
               count={props.value.length}
               onMove={handleMove}

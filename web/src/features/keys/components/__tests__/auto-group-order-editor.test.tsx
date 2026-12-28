@@ -64,7 +64,7 @@ const globalOptions = [
   { value: 'team', label: 'Team', desc: 'Shared access', ratio: 2 },
 ]
 
-function Harness(props: { initialGroups?: string[] }) {
+function Harness(props: { initialGroups?: string[]; savedGroups?: string[] }) {
   const [groups, setGroups] = useState(
     props.initialGroups ?? ['default', 'vip']
   )
@@ -73,6 +73,7 @@ function Harness(props: { initialGroups?: string[] }) {
     <I18nextProvider i18n={i18n}>
       <AutoGroupOrderEditor
         value={groups}
+        savedGroups={props.savedGroups}
         mode={mode}
         options={[
           { value: 'auto', label: 'auto' },
@@ -154,6 +155,27 @@ function getCommandItem(label: string): HTMLElement {
 }
 
 describe('Auto group order editor', () => {
+  test('contrasts the original order including revoked groups with moves and inheritance', () => {
+    const { container } = render(
+      <Harness savedGroups={['retired', 'default', 'vip']} />
+    )
+    const view = within(container)
+    expect(view.getByText('Current order').parentElement).toHaveTextContent(
+      'retired → default → vip'
+    )
+    expect(view.getByText('Removed').parentElement).toHaveTextContent('retired')
+    fireEvent.click(findButton(container, 'Move default down'))
+    expect(view.getByText('After saving').parentElement).toHaveTextContent(
+      'vip → default'
+    )
+    fireEvent.click(findButton(container, 'Restore global Auto'))
+    expect(view.getByText('After saving').parentElement).toHaveTextContent(
+      'Inherit global Auto order'
+    )
+    expect(view.getByText('After saving').parentElement).toHaveTextContent(
+      'VIP → Default → Team'
+    )
+  })
   test('enforces the limit and exposes accessible reorder controls', () => {
     const { container } = render(<Harness />)
 

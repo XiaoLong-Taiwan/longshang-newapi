@@ -28,6 +28,7 @@ import {
 } from '@/components/data-table'
 import { EmptyState } from '@/components/empty-state'
 import { ErrorState } from '@/components/error-state'
+import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { IconBadge, type IconBadgeTone } from '@/components/ui/icon-badge'
 import { Input } from '@/components/ui/input'
@@ -43,7 +44,7 @@ import {
 import type { PerfModelSummary } from '@/features/performance-metrics/types'
 import { LOG_TYPE_ENUM } from '@/features/usage-logs/constants'
 import { useIsSidebarModuleVisible } from '@/hooks/use-sidebar-config'
-import { formatNumber } from '@/lib/format'
+import { formatNumber, formatTimestampToDate } from '@/lib/format'
 import { ROLE } from '@/lib/roles'
 import { requireServerSuccess } from '@/lib/server-error-message'
 import { cn } from '@/lib/utils'
@@ -99,7 +100,8 @@ export function PerformanceHealthPanel({
     queryKey: ['dashboard-perf-metrics-summary', user?.id, hours],
     queryFn: async () =>
       requireServerSuccess(await getDashboardPerfMetricsSummary(hours)).data,
-    enabled: isAdmin,
+    enabled: isAdmin && Boolean(userId),
+    meta: { errorToast: false, errorRedirect: false },
     staleTime: 60_000,
     retry: false,
   })
@@ -172,14 +174,33 @@ export function PerformanceHealthPanel({
         </ToggleGroup>
       </div>
 
-      {metrics.isError && (
+      {metrics.isError && !data && (
         <ErrorState
           className='min-h-36 border-0'
           onRetry={() => void metrics.refetch()}
         />
       )}
-      {!metrics.isError && (
+      {(!metrics.isError || data) && (
         <div className='space-y-3 p-3 @2xl/health:p-4'>
+          {metrics.isError && data && (
+            <Alert variant='destructive'>
+              <AlertDescription className='flex flex-wrap items-center justify-between gap-2'>
+                <span>
+                  {t('Refresh failed. Showing the last successful snapshot.')}{' '}
+                  {t('Last updated')}{' '}
+                  {formatTimestampToDate(metrics.dataUpdatedAt, 'milliseconds')}
+                </span>
+                <Button
+                  size='sm'
+                  variant='outline'
+                  disabled={metrics.isFetching}
+                  onClick={() => void metrics.refetch()}
+                >
+                  {t('Retry')}
+                </Button>
+              </AlertDescription>
+            </Alert>
+          )}
           <div className='grid grid-cols-3 gap-1.5 @md/health:gap-2'>
             <MetricCell
               icon={HeartPulse}
@@ -207,13 +228,13 @@ export function PerformanceHealthPanel({
             />
           </div>
           {loading && <Skeleton className='h-28 rounded-md' />}
-          {metrics.isSuccess && !data?.models?.length && (
+          {data && !data.models?.length && (
             <EmptyState
               title={t('No performance data available')}
               className='min-h-36'
             />
           )}
-          {metrics.isSuccess && !!data?.models?.length && (
+          {!!data?.models?.length && (
             <>
               <div className='flex flex-wrap items-center justify-between gap-2'>
                 <ToggleGroup

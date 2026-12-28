@@ -47,6 +47,7 @@ const pointerCaptureDescriptor = Object.getOwnPropertyDescriptor(
 )
 
 function FilterFixture() {
+  // eslint-disable-next-line react/incompatible-library -- React Table fixtures use the public hook.
   const table = useReactTable({
     data: [],
     columns: [],
@@ -222,7 +223,9 @@ it('keeps the compact input and masks the dropdown together with other sensitive
   await renderFilter()
   const input = screen.getByRole('combobox', { name: 'Group' })
   expect(input).toHaveClass('h-8', 'text-sm', 'leading-5')
-  await userEvent.click(screen.getByRole('button', { name: /^Hide$/ }))
+  await userEvent.click(
+    screen.getByRole('button', { name: 'Hide usage and costs' })
+  )
   await userEvent.click(input)
   const option = await screen.findByRole('option', { name: 'premium' })
   const maskedField = input.closest('.\\[-webkit-text-security\\:disc\\]')
@@ -256,7 +259,9 @@ it('lets mobile users select a long group name inside the filter drawer and subm
   await userEvent.click(option)
   expect(input).toHaveValue(longGroup)
   expect(dialog).toBeVisible()
-  await userEvent.click(within(dialog).getByRole('button', { name: 'Search' }))
+  await userEvent.click(
+    within(dialog).getByRole('button', { name: 'Apply Filters' })
+  )
   await waitFor(() =>
     expect(router.state.location.search).toMatchObject({ group: longGroup })
   )

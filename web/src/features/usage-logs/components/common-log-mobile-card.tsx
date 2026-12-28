@@ -86,6 +86,7 @@ export function CommonLogMobileCard<TData>(props: {
       label: t('Cost'),
       value: formatLogQuota(log.quota),
       visible: displayable && props.cells.has('quota'),
+      sensitive: true,
     },
     time: {
       label: t('Time'),
@@ -134,6 +135,7 @@ export function CommonLogMobileCard<TData>(props: {
     other?.cache_creation_tokens ||
     0
   const showTokens =
+    context.sensitiveVisible &&
     displayable &&
     props.cells.has('prompt_tokens') &&
     (log.prompt_tokens > 0 ||
@@ -196,7 +198,9 @@ export function CommonLogMobileCard<TData>(props: {
                   isTask={other?.is_task === true}
                   isSyncTask={other?.task_sync === true}
                   tokensPerSecond={
-                    log.use_time > 0 && log.completion_tokens > 0
+                    context.sensitiveVisible &&
+                    log.use_time > 0 &&
+                    log.completion_tokens > 0
                       ? log.completion_tokens / log.use_time
                       : null
                   }
@@ -206,7 +210,9 @@ export function CommonLogMobileCard<TData>(props: {
               {props.cells.has('use_time') && (
                 <TimingMetricsCell
                   useTimeSec={log.use_time}
-                  completionTokens={log.completion_tokens}
+                  completionTokens={
+                    context.sensitiveVisible ? log.completion_tokens : 0
+                  }
                   frtMs={other?.frt}
                   isStream={log.is_stream}
                   indicator='dot'
@@ -278,7 +284,8 @@ export function CommonLogMobileCard<TData>(props: {
               </div>
             )
           })}
-          {groupRatio != null &&
+          {context.sensitiveVisible &&
+            groupRatio != null &&
             groupRatio !== 1 &&
             Number.isFinite(groupRatio) &&
             props.cells.has('token_name') && (
@@ -314,7 +321,7 @@ export function CommonLogMobileCard<TData>(props: {
           )}
         </div>
       )}
-      {contentCell && (
+      {context.sensitiveVisible && contentCell && (
         <div className='relative min-w-0 border-t pt-2 [&_button]:min-h-8 [&_button]:w-full [&_button]:max-w-full [&_button]:pr-5 [&_button]:text-sm [&_button>span]:line-clamp-2 [&_button>span]:[overflow-wrap:anywhere] [&_button>span]:whitespace-normal'>
           {flexRender(
             contentCell.column.columnDef.cell,

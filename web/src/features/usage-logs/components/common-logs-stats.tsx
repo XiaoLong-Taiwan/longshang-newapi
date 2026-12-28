@@ -20,13 +20,20 @@ import { useQuery } from '@tanstack/react-query'
 import { getRouteApi } from '@tanstack/react-router'
 import { useTranslation } from 'react-i18next'
 
+import { ErrorState } from '@/components/error-state'
+import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
-import { formatLogQuota } from '@/lib/format'
+import { toIntlLocale } from '@/i18n/languages'
+import {
+  formatLogQuota,
+  formatNumber,
+  formatTimestampToDate,
+} from '@/lib/format'
 import { requireServerSuccess } from '@/lib/server-error-message'
 import { cn } from '@/lib/utils'
+import { useAuthStore } from '@/stores/auth-store'
 
 import { getLogStats, getUserLogStats } from '../api'
-import { DEFAULT_LOG_STATS } from '../constants'
 import { buildApiParams } from '../lib/utils'
 import { useLogsViewScope, useUsageLogsContext } from './usage-logs-provider'
 
@@ -38,10 +45,10 @@ function StatBadge(props: {
   accent: string
 }) {
   return (
-    <span className='border-border/60 bg-muted/25 inline-flex h-7 items-center gap-2 rounded-md border px-2.5 text-xs shadow-xs'>
+    <span className='border-border/60 bg-muted/25 inline-flex min-h-7 max-w-full min-w-0 flex-wrap items-center gap-1.5 rounded-md border px-2 py-1 text-xs shadow-xs'>
       <span className={cn('h-3.5 w-0.5 rounded-full', props.accent)} />
       <span className='text-muted-foreground'>{props.label}</span>
-      <span className='text-foreground/85 font-mono font-semibold tabular-nums'>
+      <span className='text-foreground/85 min-w-0 overflow-x-auto font-mono font-semibold whitespace-nowrap tabular-nums'>
         {props.value}
       </span>
     </span>
@@ -49,13 +56,17 @@ function StatBadge(props: {
 }
 
 export function CommonLogsStats() {
-  const { t } = useTranslation()
-  const { isAdminView: isAdmin } = useLogsViewScope()
+  const { t, i18n } = useTranslation()
+  const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
+  const userId = useAuthStore((state) => state.auth.user?.id)
+  const { isAdminView: isAdmin, viewAccess } = useLogsViewScope()
   const searchParams = route.useSearch()
   const { sensitiveVisible } = useUsageLogsContext()
 
-  const { data: stats, isLoading } = useQuery({
-    queryKey: ['usage-logs-stats', isAdmin, searchParams],
+  const query = useQuery({
+    queryKey: ['usage-logs-stats', userId, viewAccess, searchParams],
+    meta: { errorToast: false, errorRedirect: false },
+    retry: false,
     queryFn: async () => {
       const params = buildApiParams({
         page: 1,
@@ -69,16 +80,35 @@ export function CommonLogsStats() {
         ? requireServerSuccess(await getLogStats(params))
         : requireServerSuccess(await getUserLogStats(params))
 
-      return result.success
-        ? result.data || DEFAULT_LOG_STATS
-        : DEFAULT_LOG_STATS
+      const stats = result?.data
+      if (
+        !result?.success ||
+        !stats ||
+        ![stats.quota, stats.rpm, stats.tpm].every(Number.isFinite)
+      ) {
+        throw new Error('Unable to load usage statistics')
+      }
+      return stats
     },
-    placeholderData: (previousData) => previousData,
   })
+  const stats = query.data
 
-  if (isLoading) {
+  if (query.isError && !stats) {
     return (
-      <div className='flex items-center gap-2'>
+      <ErrorState
+        className='min-h-20 py-2'
+        title={t('Unable to load usage statistics')}
+        onRetry={() => void query.refetch()}
+      />
+    )
+  }
+  if (!stats) {
+    return (
+      <div
+        role='status'
+        aria-label={t('Loading')}
+        className='flex min-w-0 flex-wrap items-center gap-2'
+      >
         <Skeleton className='h-7 w-[150px] rounded-md' />
         <Skeleton className='h-7 w-[100px] rounded-md' />
         <Skeleton className='h-7 w-[120px] rounded-md' />
@@ -87,20 +117,44 @@ export function CommonLogsStats() {
   }
 
   return (
-    <div className='flex flex-wrap items-center gap-2'>
+    <div
+      className='flex flex-wrap items-center gap-1.5 sm:gap-2'
+      aria-busy={query.isFetching}
+    >
+      {query.isError && (
+        <div
+          role='alert'
+          className='text-destructive flex w-full flex-wrap items-center gap-2 text-xs'
+        >
+          <span>
+            {t('Refresh failed. Showing the last successful snapshot.')}{' '}
+            {t('Last updated')}{' '}
+            {formatTimestampToDate(query.dataUpdatedAt, 'milliseconds')}
+          </span>
+          <Button
+            type='button'
+            variant='outline'
+            size='sm'
+            disabled={query.isFetching}
+            onClick={() => void query.refetch()}
+          >
+            {t('Retry')}
+          </Button>
+        </div>
+      )}
       <StatBadge
         label={t('Usage')}
-        value={sensitiveVisible ? formatLogQuota(stats?.quota || 0) : '••••'}
+        value={sensitiveVisible ? formatLogQuota(stats.quota) : '••••'}
         accent='bg-sky-500/70'
       />
       <StatBadge
         label={t('RPM')}
-        value={stats?.rpm || 0}
+        value={sensitiveVisible ? formatNumber(stats.rpm, locale) : '••••'}
         accent='bg-rose-500/65'
       />
       <StatBadge
         label={t('TPM')}
-        value={stats?.tpm || 0}
+        value={sensitiveVisible ? formatNumber(stats.tpm, locale) : '••••'}
         accent='bg-slate-400/70'
       />
     </div>

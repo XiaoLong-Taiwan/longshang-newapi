@@ -21,6 +21,7 @@ import { createContext, useContext, useState, type ReactNode } from 'react'
 
 import { ROLE } from '@/lib/roles'
 import { useAuthStore } from '@/stores/auth-store'
+import { useUsagePrivacy } from '@/stores/usage-privacy-store'
 
 import type { ChannelAffinityInfo } from '../types'
 
@@ -60,7 +61,7 @@ export function UsageLogsProvider({ children }: { children: ReactNode }) {
   const [affinityTarget, setAffinityTarget] =
     useState<ChannelAffinityInfo | null>(null)
   const [affinityDialogOpen, setAffinityDialogOpen] = useState(false)
-  const [sensitiveVisible, setSensitiveVisible] = useState(true)
+  const { sensitiveVisible, setSensitiveVisible } = useUsagePrivacy()
   const [viewScope, setViewScope] = useState<LogsViewScope>('all')
 
   return (

@@ -41,6 +41,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import zhTW from '@/i18n/locales/zh-TW.json'
 import zh from '@/i18n/locales/zh.json'
 import { api } from '@/lib/api'
+import { useUsagePrivacy } from '@/stores/usage-privacy-store'
 
 import { CommonLogsFilterBar } from '../common-logs-filter-bar'
 import { CompactDateTimeRangePicker } from '../compact-date-time-range-picker'
@@ -112,6 +113,7 @@ async function renderMobileFilter() {
   return router
 }
 afterEach(async () => {
+  useUsagePrivacy.setState(useUsagePrivacy.getInitialState(), true)
   if (captureDescriptor) {
     Object.defineProperty(
       HTMLElement.prototype,
@@ -125,7 +127,7 @@ afterEach(async () => {
   await i18next.changeLanguage('en')
 })
 
-it('applies the selected mobile date range directly and resets pagination while retaining filters', async () => {
+it('keeps mobile dates pending until applied and retains other filters', async () => {
   const router = await renderMobileFilter()
   const user = userEvent.setup()
   await user.click(screen.getByRole('button', { name: /^\d{4}-\d{2}/ }))
@@ -136,6 +138,9 @@ it('applies the selected mobile date range directly and resets pagination while 
     target: { value: '2026-09-08T17:45' },
   })
   await user.click(screen.getByRole('button', { name: 'Confirm' }))
+  expect(router.state.location.search).not.toHaveProperty('startTime')
+  expect(await screen.findByText(/Unapplied changes/)).toBeVisible()
+  await user.click(screen.getByRole('button', { name: 'Apply Filters' }))
   await waitFor(() =>
     expect(router.state.location.search).toMatchObject({
       page: 1,
@@ -157,7 +162,9 @@ it('applies mobile drawer filters only when Search is pressed', async () => {
     'gemini-3.7-flash'
   )
   expect(router.state.location.search).not.toHaveProperty('model')
-  await user.click(within(dialog).getByRole('button', { name: 'Search' }))
+  await user.click(
+    within(dialog).getByRole('button', { name: 'Apply Filters' })
+  )
   await waitFor(() =>
     expect(router.state.location.search).toMatchObject({
       page: 1,
@@ -171,20 +178,24 @@ it('applies mobile drawer filters only when Search is pressed', async () => {
   )
 })
 
-it('keeps all quick actions visible without opening a menu', async () => {
+it('exposes privacy and applied count while keeping export and columns in More', async () => {
   await renderMobileFilter()
   const user = userEvent.setup()
-  for (const name of ['Hide', 'Filter', 'Search', 'Export', 'View']) {
-    expect(screen.getByRole('button', { name })).toBeVisible()
-  }
-  expect(screen.queryByRole('button', { name: 'More' })).not.toBeInTheDocument()
-  await user.click(screen.getByRole('button', { name: 'Hide' }))
-  expect(screen.getByRole('button', { name: 'Show' })).toBeVisible()
-  screen.getByRole('button', { name: 'Show' }).focus()
-  for (const name of ['Filter', 'Search', 'Export', 'View']) {
-    await user.tab()
-    expect(screen.getByRole('button', { name })).toHaveFocus()
-  }
+  expect(screen.getByRole('button', { name: 'Filter' })).toHaveTextContent('2')
+  expect(screen.queryByRole('button', { name: 'View' })).toBeNull()
+  expect(screen.queryByRole('button', { name: 'Export' })).toBeNull()
+  await user.click(screen.getByRole('button', { name: 'Hide usage and costs' }))
+  expect(
+    screen.getByRole('button', { name: 'Show usage and costs' })
+  ).toBeVisible()
+  const more = screen.getByRole('button', { name: 'More actions' })
+  more.focus()
+  await user.keyboard('{Enter}')
+  expect(await screen.findByRole('button', { name: 'View' })).toBeVisible()
+  await user.click(screen.getByRole('button', { name: 'Export' }))
+  expect(
+    await screen.findByRole('dialog', { name: 'Export logs' })
+  ).toBeVisible()
 })
 
 function LoadingFixture(props: { loading: boolean; onSearch: () => void }) {
@@ -216,7 +227,7 @@ it('keeps Search visible while loading and prevents repeated searches', async ()
   const onSearch = vi.fn()
   const user = userEvent.setup()
   const view = render(<LoadingFixture loading onSearch={onSearch} />)
-  const search = screen.getByRole('button', { name: 'Search' })
+  const search = screen.getByRole('button', { name: 'Apply Filters' })
   expect(search).toBeVisible()
   expect(search).toBeDisabled()
   expect(search).toHaveAttribute('aria-busy', 'true')
@@ -253,7 +264,7 @@ it('places the end action between Search and View on desktop', () => {
   expect(names.slice(-4)).toEqual(['Reset', 'Search', 'Export', 'View'])
 })
 
-it('collapses only date and statistics while keeping the right-hand quick actions visible', async () => {
+it('keeps the date and apply button visible when statistics collapse', async () => {
   await renderMobileFilter()
   const user = userEvent.setup()
   const date =
@@ -266,10 +277,15 @@ it('collapses only date and statistics while keeping the right-hand quick action
     'aria-expanded',
     'false'
   )
-  expect(screen.queryByRole('button', { name: date })).not.toBeInTheDocument()
+  expect(screen.getByRole('button', { name: date })).toBeVisible()
   expect(screen.queryByText('Usage')).not.toBeInTheDocument()
   const actions = screen.getByRole('group', { name: 'Actions' })
-  for (const name of ['Hide', 'Filter', 'Search', 'Export', 'View']) {
+  for (const name of [
+    'Hide usage and costs',
+    'Filter',
+    'Apply Filters',
+    'More actions',
+  ]) {
     expect(within(actions).getByRole('button', { name })).toBeVisible()
   }
   expect(

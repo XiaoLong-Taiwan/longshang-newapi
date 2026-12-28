@@ -145,6 +145,40 @@ it('keeps Export for administrators when user export is off', async () => {
   expect(await screen.findByRole('button', { name: 'Export' })).toBeVisible()
 })
 
+it.each([
+  [ROLE.USER, 'Only Mine'],
+  [ROLE.ADMIN, 'All users'],
+] as const)(
+  'summarizes allowed CSV columns without echoing the filter value for role %s',
+  async (role, scope) => {
+    const user = userEvent.setup()
+    renderExport({
+      role,
+      search: {
+        ...recentRange(),
+        token: 'private-filter',
+        username: 'private-name',
+      },
+    })
+    await user.click(await screen.findByRole('button', { name: 'Export' }))
+    const dialog = await screen.findByRole('dialog')
+    expect(dialog).toHaveTextContent(scope)
+    expect(dialog).toHaveTextContent('Token Name')
+    expect(dialog).not.toHaveTextContent('private-filter')
+    expect(dialog).not.toHaveTextContent('private-name')
+    expect(dialog).toHaveTextContent('Timezone')
+    expect(dialog).toHaveTextContent('Input Tokens')
+    expect(dialog).toHaveTextContent('Cost')
+    expect(dialog).toHaveTextContent(
+      'Screen masking does not apply to the CSV file.'
+    )
+    if (role === ROLE.ADMIN) expect(dialog).toHaveTextContent('Channel')
+    else expect(dialog).not.toHaveTextContent('Channel')
+    await user.click(within(dialog).getByRole('button', { name: 'Cancel' }))
+    expect(createObjectURL).not.toHaveBeenCalled()
+  }
+)
+
 it('blocks a range longer than the configured limit before any request', async () => {
   const fetchSpy = vi.spyOn(globalThis, 'fetch')
   const user = userEvent.setup()

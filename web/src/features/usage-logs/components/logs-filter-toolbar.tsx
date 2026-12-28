@@ -17,7 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import type { Table } from '@tanstack/react-table'
-import { ChevronDown, Loader2 } from 'lucide-react'
+import { ChevronDown, Ellipsis, ListFilter, Loader2 } from 'lucide-react'
 import { useState, type ComponentProps, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -37,6 +37,11 @@ import {
   DrawerTrigger,
 } from '@/components/ui/drawer'
 import { Input } from '@/components/ui/input'
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from '@/components/ui/popover'
 import { useMediaQuery } from '@/hooks'
 import { cn } from '@/lib/utils'
 
@@ -48,6 +53,7 @@ interface LogsFilterToolbarProps<TData> {
   mobilePinnedFilters?: ReactNode
   mobileFilters?: ReactNode
   mobileFilterCount?: number
+  mobileSummary?: ReactNode
   stats?: ReactNode
   actionStart?: ReactNode
   actionEnd?: ReactNode
@@ -142,9 +148,18 @@ export function LogsFilterToolbar<TData>(props: LogsFilterToolbarProps<TData>) {
   if (isMobile && props.mobilePinnedFilters != null) {
     return (
       <Drawer open={mobileFiltersOpen} onOpenChange={setMobileFiltersOpen}>
+        {props.compactMobile && (
+          <div className='flex min-w-0 flex-col gap-1 pt-1'>
+            <div className='w-full min-w-0 [&_button]:min-h-9'>
+              {props.mobilePinnedFilters}
+            </div>
+            {props.mobileSummary}
+          </div>
+        )}
         <DataTableMobileFilterPanel
           compact={props.compactMobile}
           collapsedActions={
+            !props.compactMobile &&
             props.hasActiveFilters && (
               <Button
                 type='button'
@@ -171,7 +186,11 @@ export function LogsFilterToolbar<TData>(props: LogsFilterToolbarProps<TData>) {
                       'text-primary hover:text-primary'
                   )}
                 >
-                  {t('Filter')}
+                  {props.compactMobile ? (
+                    <ListFilter aria-hidden='true' />
+                  ) : (
+                    t('Filter')
+                  )}
                   {activeMobileFilterCount > 0 && (
                     <Badge
                       className={cn(
@@ -191,20 +210,50 @@ export function LogsFilterToolbar<TData>(props: LogsFilterToolbarProps<TData>) {
                 aria-busy={props.searchLoading}
               >
                 {props.searchLoading && <Loader2 className='animate-spin' />}
-                {t('Search')}
+                {props.compactMobile ? t('Apply Filters') : t('Search')}
               </Button>
-              {props.actionEnd}
-              <DataTableViewOptions table={props.table} />
+              {props.compactMobile ? (
+                <Popover>
+                  <PopoverTrigger
+                    render={
+                      <Button
+                        type='button'
+                        variant='ghost'
+                        size='icon'
+                        aria-label={t('More actions')}
+                        className='size-9'
+                      />
+                    }
+                  >
+                    <Ellipsis aria-hidden='true' />
+                  </PopoverTrigger>
+                  <PopoverContent
+                    align='end'
+                    className='w-48 [&_button]:min-h-10'
+                  >
+                    {props.actionEnd}
+                    <DataTableViewOptions table={props.table} />
+                    <Button
+                      type='button'
+                      variant='outline'
+                      disabled={!props.hasActiveFilters}
+                      onClick={handleMobileReset}
+                    >
+                      {t('Reset')}
+                    </Button>
+                  </PopoverContent>
+                </Popover>
+              ) : (
+                <>
+                  {props.actionEnd}
+                  <DataTableViewOptions table={props.table} />
+                </>
+              )}
             </>
           }
         >
           {props.compactMobile ? (
-            <div className='flex min-w-0 flex-col gap-2.5'>
-              {props.stats}
-              <div className='w-full min-w-0 [&_button]:min-h-9'>
-                {props.mobilePinnedFilters}
-              </div>
-            </div>
+            props.stats
           ) : (
             <div className='grid gap-2'>
               <div className='grid gap-2'>{props.mobilePinnedFilters}</div>
@@ -218,7 +267,9 @@ export function LogsFilterToolbar<TData>(props: LogsFilterToolbarProps<TData>) {
             <DrawerHeader className='border-border/70 border-b px-4 py-3 text-left'>
               <DrawerTitle>{t('Filter')}</DrawerTitle>
               <DrawerDescription>
-                {t('Adjust filters, then search to refresh the logs.')}
+                {props.compactMobile
+                  ? t('Apply Filters')
+                  : t('Adjust filters, then search to refresh the logs.')}
               </DrawerDescription>
             </DrawerHeader>
             <div className='flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto px-4 py-3'>
@@ -244,7 +295,7 @@ export function LogsFilterToolbar<TData>(props: LogsFilterToolbarProps<TData>) {
                 disabled={props.searchLoading}
               >
                 {props.searchLoading && <Loader2 className='animate-spin' />}
-                {t('Search')}
+                {props.compactMobile ? t('Apply Filters') : t('Search')}
               </Button>
             </DrawerFooter>
           </div>

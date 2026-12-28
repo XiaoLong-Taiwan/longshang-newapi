@@ -342,7 +342,7 @@ export function FlowCharts(props: FlowChartsProps) {
     isError,
     isLoading,
   } = useQuery({
-    queryKey: ['dashboard', 'flow', flowQueryParams, flowRole],
+    queryKey: ['dashboard', 'flow', flowQueryParams, flowRole, user?.id],
     queryFn: async () =>
       requireServerSuccess(await getFlowQuotaDates(flowQueryParams, isAdmin)),
     select: (res) =>
@@ -384,11 +384,13 @@ export function FlowCharts(props: FlowChartsProps) {
   )
   const userFilterOptions = useMemo(
     () =>
-      flowData.filterOptions.users.map((user) => ({
-        label: `${user.label} · ${user.valueLabel}`,
+      flowData.filterOptions.users.map((user, index) => ({
+        label: maskSensitive
+          ? `•••• ${index + 1}`
+          : `${user.label} · ${user.valueLabel}`,
         value: user.value,
       })),
-    [flowData.filterOptions.users]
+    [flowData.filterOptions.users, maskSensitive]
   )
   const nodeFilterStages = useMemo(
     () => visibleStages.filter((stage) => stage !== 'user'),
@@ -396,14 +398,24 @@ export function FlowCharts(props: FlowChartsProps) {
   )
   const nodeFilterOptions = useMemo(
     () =>
-      flowData.filterOptions.nodes.filter((option) => option.kind !== 'user'),
-    [flowData.filterOptions.nodes]
+      flowData.filterOptions.nodes
+        .filter((option) => option.kind !== 'user')
+        .map((option, index) =>
+          maskSensitive && option.kind !== 'model'
+            ? { ...option, label: `•••• ${index + 1}` }
+            : option
+        ),
+    [flowData.filterOptions.nodes, maskSensitive]
   )
   const metricLabel = t(FLOW_METRIC_LABEL_KEYS[metric])
   const formatNodeMetricValue = useCallback(
-    (value: number) =>
-      metric === 'quota' ? formatQuota(value) : formatFlowMetricNumber(value),
-    [metric]
+    (value: number) => {
+      if (maskSensitive) return '••••'
+      return metric === 'quota'
+        ? formatQuota(value)
+        : formatFlowMetricNumber(value)
+    },
+    [metric, maskSensitive]
   )
   // Explicit filters (the chips/dropdown control) narrow the rows that feed the
   // chart. They are intentionally independent from the click-to-highlight state
@@ -508,6 +520,7 @@ export function FlowCharts(props: FlowChartsProps) {
       key={`flow-${chartKey}`}
       spec={{
         ...flowSpec,
+        ...(maskSensitive ? { tooltip: { visible: false } } : {}),
         theme: chartTheme,
         background: 'transparent',
       }}

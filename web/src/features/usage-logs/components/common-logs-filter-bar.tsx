@@ -19,12 +19,10 @@ For commercial licensing, please contact support@quantumnous.com
 import { useQueryClient, useIsFetching, useQuery } from '@tanstack/react-query'
 import { useNavigate, getRouteApi } from '@tanstack/react-router'
 import type { Table } from '@tanstack/react-table'
-import { Eye, EyeOff } from 'lucide-react'
 import { useState, useCallback, useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Badge } from '@/components/ui/badge'
-import { Button } from '@/components/ui/button'
 import { Combobox } from '@/components/ui/combobox'
 import {
   Select,
@@ -34,19 +32,15 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipTrigger,
-} from '@/components/ui/tooltip'
+import { UsagePrivacyToggle } from '@/components/usage-privacy-toggle'
 import { getGroups } from '@/features/users/api'
-import { useMediaQuery } from '@/hooks'
 import { getUserGroups } from '@/lib/api'
+import { formatTimestampToDate } from '@/lib/format'
 import { requireServerSuccess } from '@/lib/server-error-message'
 
 import { LOG_TYPE_ALL_VALUE, LOG_TYPE_FILTERS } from '../constants'
-import { buildSearchParams } from '../lib/filter'
-import { getDefaultTimeRange } from '../lib/utils'
+import { buildSearchParams, getLogFilterLabels } from '../lib/filter'
+import { buildApiParams, getDefaultTimeRange } from '../lib/utils'
 import type { CommonLogFilters } from '../types'
 import { CommonLogsStats } from './common-logs-stats'
 import { CompactDateTimeRangePicker } from './compact-date-time-range-picker'
@@ -120,12 +114,11 @@ export function CommonLogsFilterBar<TData>(
   props: CommonLogsFilterBarProps<TData>
 ) {
   const { t } = useTranslation()
-  const isMobile = useMediaQuery('(max-width: 640px)')
   const navigate = useNavigate()
   const queryClient = useQueryClient()
   const searchParams = route.useSearch()
   const { isAdminView: isAdmin } = useLogsViewScope()
-  const { sensitiveVisible, setSensitiveVisible } = useUsageLogsContext()
+  const { sensitiveVisible } = useUsageLogsContext()
   const fetchingLogs = useIsFetching({ queryKey: ['logs'] })
   const { data: adminGroups } = useQuery({
     queryKey: ['groups'],
@@ -269,9 +262,23 @@ export function CommonLogsFilterBar<TData>(
     !!filters.requestId ||
     !!filters.upstreamRequestId
 
+  const appliedLabels = getLogFilterLabels(
+    buildApiParams({ page: 1, pageSize: 1, searchParams, isAdmin }),
+    t
+  )
+  const unapplied =
+    logType !== searchState.logType ||
+    buildSearchSourceKey(buildSearchParams(filters, 'common')) !==
+      buildSearchSourceKey(buildSearchParams(searchState.filters, 'common'))
   const hasTypeFilter = logType !== LOG_TYPE_ALL_VALUE
   const hasAdditionalFilters =
-    !!filters.model || !!filters.group || hasTypeFilter || hasExpandedFilters
+    !!filters.model ||
+    !!filters.group ||
+    hasTypeFilter ||
+    hasExpandedFilters ||
+    unapplied ||
+    searchParams.startTime != null ||
+    searchParams.endTime != null
 
   const expandedFilterCount = [
     filters.token,
@@ -298,27 +305,6 @@ export function CommonLogsFilterBar<TData>(
   )
 
   const statsBar = <CommonLogsStats />
-  const sensitiveToggle = (
-    <Tooltip>
-      <TooltipTrigger
-        render={
-          <Button
-            variant='ghost'
-            size='icon'
-            onClick={() => setSensitiveVisible(!sensitiveVisible)}
-            aria-label={sensitiveVisible ? t('Hide') : t('Show')}
-            className='text-muted-foreground hover:text-foreground size-7 max-sm:size-11'
-          />
-        }
-      >
-        {sensitiveVisible ? <Eye /> : <EyeOff />}
-      </TooltipTrigger>
-      <TooltipContent>
-        {sensitiveVisible ? t('Hide') : t('Show')}
-      </TooltipContent>
-    </Tooltip>
-  )
-
   const dateRangeFilter = (
     <LogsFilterField wide>
       <CompactDateTimeRangePicker
@@ -327,9 +313,6 @@ export function CommonLogsFilterBar<TData>(
         onChange={({ start, end }) => {
           handleChange('startTime', start)
           handleChange('endTime', end)
-          if (isMobile) {
-            handleApply({ ...filters, startTime: start, endTime: end })
-          }
         }}
       />
     </LogsFilterField>
@@ -489,7 +472,7 @@ export function CommonLogsFilterBar<TData>(
       table={props.table}
       compactMobile
       stats={statsBar}
-      actionStart={sensitiveToggle}
+      actionStart={<UsagePrivacyToggle />}
       actionEnd={<ExportLogsDialog />}
       primaryFilters={
         <>
@@ -509,9 +492,37 @@ export function CommonLogsFilterBar<TData>(
           {advancedFilters}
         </>
       }
-      mobileFilterCount={
-        [filters.model, filters.group, hasTypeFilter].filter(Boolean).length +
-        expandedFilterCount
+      mobileFilterCount={appliedLabels.length}
+      mobileSummary={
+        (unapplied || appliedLabels.length > 0) && (
+          <div
+            role='status'
+            className='text-muted-foreground text-xs wrap-anywhere'
+          >
+            {unapplied && (
+              <p className='text-primary font-medium'>
+                {t('Unapplied changes')} · {t('Current results')}{' '}
+                {formatTimestampToDate(
+                  searchState.filters.startTime?.getTime() ?? 0,
+                  'milliseconds'
+                )}{' '}
+                –{' '}
+                {formatTimestampToDate(
+                  searchState.filters.endTime?.getTime() ?? 0,
+                  'milliseconds'
+                )}
+              </p>
+            )}
+            {appliedLabels.length > 0 && (
+              <p>
+                {t('Active filters: {{count}}', {
+                  count: appliedLabels.length,
+                })}{' '}
+                · {appliedLabels.join(' · ')}
+              </p>
+            )}
+          </div>
+        )
       }
       hasAdvancedActiveFilters={hasExpandedFilters}
       advancedFilterCount={expandedFilterCount}

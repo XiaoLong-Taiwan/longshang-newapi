@@ -16,13 +16,19 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { Plus, Trash2 } from 'lucide-react'
+import { ChevronDown, Plus, Trash2 } from 'lucide-react'
 import { useState } from 'react'
 import { Trans, useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
 import { ConfirmDialog } from '@/components/confirm-dialog'
 import { Button } from '@/components/ui/button'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu'
 import { handleServerError } from '@/lib/handle-server-error'
 
 import { deleteInvalidRedemptions } from '../api'
@@ -52,6 +58,8 @@ export function RedemptionsPrimaryButtons() {
       } else {
         handleServerError(result, t(ERROR_MESSAGES.DELETE_INVALID_FAILED))
       }
+    } catch (error) {
+      handleServerError(error, t(ERROR_MESSAGES.DELETE_INVALID_FAILED))
     } finally {
       setIsDeleting(false)
     }
@@ -60,14 +68,21 @@ export function RedemptionsPrimaryButtons() {
   return (
     <>
       <div className='flex flex-wrap gap-2'>
-        <Button
-          size='sm'
-          variant='outline'
-          onClick={() => setShowDeleteInvalidConfirm(true)}
-        >
-          <Trash2 className='text-destructive h-4 w-4' />
-          {t('Delete Invalid')}
-        </Button>
+        <DropdownMenu>
+          <DropdownMenuTrigger render={<Button size='sm' variant='outline' />}>
+            {t('Manage')}
+            <ChevronDown aria-hidden='true' />
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align='end'>
+            <DropdownMenuItem
+              variant='destructive'
+              onClick={() => setShowDeleteInvalidConfirm(true)}
+            >
+              <Trash2 aria-hidden='true' />
+              {t('Delete Invalid')}
+            </DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
         <Button size='sm' onClick={() => setOpen('create')}>
           <Plus className='h-4 w-4' />
           {t('Create Code')}
@@ -89,6 +104,10 @@ export function RedemptionsPrimaryButtons() {
               i18nKey='This will delete all <strong>used</strong>, <strong>disabled</strong>, and <strong>expired</strong> redemption codes.'
               components={{ strong: <strong /> }}
             />
+            <br />
+            {t(
+              'This applies to all pages, regardless of filters. The count is unknown until deletion.'
+            )}
             <br />
             {t('This action cannot be undone.')}
           </>

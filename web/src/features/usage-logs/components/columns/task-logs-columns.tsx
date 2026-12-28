@@ -48,6 +48,8 @@ function TaskDetailsCell(props: {
 }) {
   const { t } = useTranslation()
   const [dialogOpen, setDialogOpen] = useState(false)
+  const { sensitiveVisible } = useUsageLogsContext()
+  if (!sensitiveVisible) return '••••'
 
   return (
     <>
@@ -124,6 +126,7 @@ export function useTaskLogsColumns(
               setUserInfoDialogOpen,
             } = useUsageLogsContext()
             const log = row.original
+            if (!sensitiveVisible) return '••••'
             const displayName = log.username || String(log.user_id || '?')
 
             return (

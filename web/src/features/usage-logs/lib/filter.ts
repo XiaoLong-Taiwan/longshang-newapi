@@ -21,6 +21,7 @@ For commercial licensing, please contact support@quantumnous.com
  */
 import { LOG_CATEGORY_LABELS } from '../constants'
 import type {
+  GetLogsParams,
   LogCategory,
   LogFilters,
   CommonLogFilters,
@@ -84,4 +85,21 @@ export function buildSearchParams(
  */
 export function getLogCategoryLabel(category: LogCategory): string {
   return LOG_CATEGORY_LABELS[category]
+}
+
+// Summaries list applied fields, never user-supplied values.
+export function getLogFilterLabels(
+  params: GetLogsParams,
+  t: (key: string) => string
+) {
+  const labels: string[] = []
+  if (params.type) labels.push(t('Type'))
+  if (params.model_name) labels.push(t('Model'))
+  if (params.token_name) labels.push(t('Token Name'))
+  if (params.group) labels.push(t('Group'))
+  if (params.username) labels.push(t('Username'))
+  if (params.channel) labels.push(t('Channel ID'))
+  if (params.request_id) labels.push(t('Request ID'))
+  if (params.upstream_request_id) labels.push(t('Upstream Request ID'))
+  return labels
 }

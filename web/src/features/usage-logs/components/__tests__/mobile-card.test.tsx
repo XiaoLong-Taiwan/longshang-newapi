@@ -22,14 +22,22 @@ import {
   useReactTable,
   type VisibilityState,
 } from '@tanstack/react-table'
-import { render, screen, within, waitFor } from '@testing-library/react'
+import { act, render, screen, within, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { expect, it, vi } from 'vitest'
+import { afterEach, expect, it, vi } from 'vitest'
+
+import { useAuthStore } from '@/stores/auth-store'
+import { useUsagePrivacy } from '@/stores/usage-privacy-store'
 
 import { usageLogSchema, type UsageLog } from '../../data/schema'
 import { useCommonLogsColumns } from '../columns/common-logs-columns'
 import { UsageLogsMobileList } from '../usage-logs-mobile-card'
 import { UsageLogsProvider, useUsageLogsContext } from '../usage-logs-provider'
+
+afterEach(() => {
+  useUsagePrivacy.setState(useUsagePrivacy.getInitialState(), true)
+  useAuthStore.setState(useAuthStore.getInitialState(), true)
+})
 
 const longName = 'enterprise-production-failover-2026-without-any-short-alias'
 const log = usageLogSchema.parse({
@@ -63,6 +71,7 @@ function Fixture(props: {
 }) {
   const columns = useCommonLogsColumns(props.admin ?? true, false)
   const context = useUsageLogsContext()
+  // eslint-disable-next-line react/incompatible-library -- React Table fixtures use the public hook.
   const table = useReactTable({
     data: props.logs ?? [log],
     columns,
@@ -197,6 +206,10 @@ it('hides sensitive names and disables full-text inspection when privacy is enab
   renderLogs()
   await user.click(screen.getByRole('button', { name: 'Hide sensitive data' }))
   expect(screen.queryByText('production-admin')).not.toBeInTheDocument()
+  expect(screen.queryByText('1,200')).toBeNull()
+  expect(screen.queryByText('800')).toBeNull()
+  expect(screen.queryByText(/Cache/)).toBeNull()
+  expect(screen.queryByTitle('Click to view full details')).toBeNull()
   expect(
     screen.queryByRole('button', { name: /Channel:/ })
   ).not.toBeInTheDocument()
@@ -353,4 +366,22 @@ it('labels a no-output upstream failure apart from other errors', () => {
   })
   expect(screen.getAllByText('Error')).toHaveLength(1)
   expect(screen.getAllByText('No-output failure')).toHaveLength(1)
+})
+
+it('keeps the flow privacy setting across remounts and resets on identity change and logout', () => {
+  const auth = useAuthStore.getState().auth
+  const user = { id: 1, role: 10, username: 'one' }
+  auth.setUser(user)
+  useUsagePrivacy.getState().setSensitiveVisible(false)
+  const first = renderLogs()
+  expect(screen.queryByText('production-admin')).toBeNull()
+  first.unmount()
+  renderLogs()
+  expect(screen.queryByText('production-admin')).toBeNull()
+  act(() => auth.setUser({ ...user, id: 2 }))
+  expect(screen.getByText('production-admin')).toBeVisible()
+  act(() => useUsagePrivacy.getState().setSensitiveVisible(false))
+  expect(screen.queryByText('production-admin')).toBeNull()
+  act(() => auth.reset())
+  expect(useUsagePrivacy.getState().sensitiveVisible).toBe(true)
 })

@@ -52,6 +52,7 @@ import { formatBillingCurrencyFromUSD } from '@/lib/currency'
 import { formatLogQuota, formatTimestampToDate } from '@/lib/format'
 import { cn } from '@/lib/utils'
 import { useSystemConfigStore } from '@/stores/system-config-store'
+import { useUsagePrivacy } from '@/stores/usage-privacy-store'
 
 import { LOG_TYPE_ALL_VALUE } from '../../constants'
 import type { UsageLog } from '../../data/schema'
@@ -355,6 +356,7 @@ export function useCommonLogsColumns(
   showBillingSource = false
 ): ColumnDef<UsageLog>[] {
   const { t } = useTranslation()
+  const visible = useUsagePrivacy((state) => state.sensitiveVisible)
   const currency = useSystemConfigStore((state) => state.config.currency)
   return useMemo(() => {
     const columns: ColumnDef<UsageLog>[] = [
@@ -408,6 +410,7 @@ export function useCommonLogsColumns(
             if (!isDisplayableLogType(log.type)) return null
 
             const other = parseLogOther(log.other)
+            if (!sensitiveVisible) return '••••'
             const affinity = other?.admin_info?.channel_affinity
             const rawUseChannel = other?.admin_info?.use_channel ?? []
             const useChannel = Array.isArray(rawUseChannel)
@@ -566,6 +569,7 @@ export function useCommonLogsColumns(
             const log = row.original
 
             if (!log.username) return null
+            if (!sensitiveVisible) return '••••'
 
             return (
               <button
@@ -625,6 +629,7 @@ export function useCommonLogsColumns(
 
         const tokenName = logTokenName(log, t)
         if (!tokenName) return null
+        if (!sensitiveVisible) return '••••'
 
         const other = parseLogOther(log.other)
         const displayName = sensitiveVisible ? tokenName : '••••'
@@ -695,7 +700,7 @@ export function useCommonLogsColumns(
                 actualModel={modelInfo.actualModel}
                 responseModel={modelInfo.responseModel}
               />
-              {requestPlugins?.length ? (
+              {visible && requestPlugins?.length ? (
                 <RequestPluginLogMarker items={requestPlugins} />
               ) : null}
             </div>
@@ -713,7 +718,7 @@ export function useCommonLogsColumns(
           const useTime = row.getValue('use_time') as number
           const other = parseLogOther(log.other)
           const tokensPerSecond =
-            useTime > 0 && log.completion_tokens > 0
+            visible && useTime > 0 && log.completion_tokens > 0
               ? log.completion_tokens / useTime
               : null
 
@@ -738,6 +743,7 @@ export function useCommonLogsColumns(
 
           const other = parseLogOther(log.other)
 
+          if (!visible) return '••••'
           const promptTokens = log.prompt_tokens || 0
           const completionTokens = log.completion_tokens || 0
           if (promptTokens === 0 && completionTokens === 0) {
@@ -783,6 +789,7 @@ export function useCommonLogsColumns(
           const log = row.original
           if (!isDisplayableLogType(log.type)) return null
 
+          if (!visible) return '••••'
           const quota = row.getValue('quota') as number
           const other = parseLogOther(log.other)
           return (
@@ -808,7 +815,7 @@ export function useCommonLogsColumns(
           return (
             <TimingMetricsCell
               useTimeSec={useTime}
-              completionTokens={log.completion_tokens}
+              completionTokens={visible ? log.completion_tokens : 0}
               frtMs={other?.frt}
               isStream={log.is_stream}
             />
@@ -826,10 +833,12 @@ export function useCommonLogsColumns(
           const other = parseLogOther(log.other)
 
           const pricingData = usePricingData(
-            log.type === 2 &&
+            visible &&
+              log.type === 2 &&
               other?.is_task === true &&
               other.billing_mode === 'tiered_expr'
           )
+          if (!visible) return '••••'
           const usageSchema = pluginUsageSchema(
             pricingData.models.find(
               (model) => model.model_name === log.model_name
@@ -907,5 +916,5 @@ export function useCommonLogsColumns(
     return columns
     // Log formatters read currency settings from the store.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [t, isAdmin, isRoot, showBillingSource, currency])
+  }, [t, isAdmin, isRoot, showBillingSource, currency, visible])
 }

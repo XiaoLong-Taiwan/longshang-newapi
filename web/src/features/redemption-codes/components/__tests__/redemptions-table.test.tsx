@@ -24,8 +24,9 @@ import {
   createRouter,
   RouterProvider,
 } from '@tanstack/react-router'
-import { render, screen, waitFor } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { toast } from 'sonner'
 import { expect, it, onTestFinished, vi } from 'vitest'
 
 import { TooltipProvider } from '@/components/ui/tooltip'
@@ -34,6 +35,7 @@ import { formatTimestampToDate } from '@/lib/format'
 
 import { REDEMPTION_STATUS } from '../../constants'
 import type { Redemption } from '../../types'
+import { RedemptionsPrimaryButtons } from '../redemptions-primary-buttons'
 import { RedemptionsProvider } from '../redemptions-provider'
 import { RedemptionsTable } from '../redemptions-table'
 
@@ -83,6 +85,7 @@ async function renderMobileCodes(items: Redemption[], failFirst = false) {
     component: () => (
       <TooltipProvider>
         <RedemptionsProvider>
+          <RedemptionsPrimaryButtons />
           <RedemptionsTable />
         </RedemptionsProvider>
       </TooltipProvider>
@@ -108,6 +111,34 @@ async function renderMobileCodes(items: Redemption[], failFirst = false) {
   )
   return get
 }
+
+it('keeps global cleanup behind management and uses only the server count', async () => {
+  const user = userEvent.setup()
+  const remove = vi
+    .spyOn(api, 'delete')
+    .mockResolvedValue({ data: { success: true, data: 87 } })
+  const success = vi.spyOn(toast, 'success')
+  await renderMobileCodes([used])
+  const manage = await screen.findByRole('button', { name: 'Manage' })
+  expect(screen.queryByText('Delete Invalid')).toBeNull()
+  for (const action of ['Cancel', 'Delete Invalid']) {
+    await user.click(manage)
+    await user.click(
+      await screen.findByRole('menuitem', { name: 'Delete Invalid' })
+    )
+    const prompt = await screen.findByRole('alertdialog')
+    expect(prompt).toHaveTextContent(
+      'This applies to all pages, regardless of filters. The count is unknown until deletion.'
+    )
+    expect(remove).not.toHaveBeenCalled()
+    await user.click(within(prompt).getByRole('button', { name: action }))
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
+  }
+  expect(remove).toHaveBeenCalledExactlyOnceWith('/api/redemption/invalid')
+  expect(success).toHaveBeenCalledWith(
+    'Successfully deleted 87 invalid redemption codes'
+  )
+})
 
 it('retries failed redemption searches and distinguishes no matches from no codes', async () => {
   const get = await renderMobileCodes([], true)

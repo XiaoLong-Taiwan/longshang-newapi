@@ -23,7 +23,14 @@ import {
   createRouter,
   RouterProvider,
 } from '@tanstack/react-router'
-import { act, cleanup, render, screen, waitFor } from '@testing-library/react'
+import {
+  act,
+  cleanup,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import {
   afterAll,
@@ -282,6 +289,7 @@ describe('overview setup guide', () => {
         name: new RegExp(name),
       })
       expect(task).toHaveClass('rounded-md')
+      expect(within(task).getByText(name)).not.toHaveClass('truncate')
       expect(task.previousElementSibling).toHaveClass('rounded-md')
       expect(task.closest('ol')).toHaveClass('rounded-md')
     }

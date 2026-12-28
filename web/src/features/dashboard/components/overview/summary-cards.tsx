@@ -291,9 +291,9 @@ export function SummaryCards() {
           </StaggerContainer>
         </div>
 
-        <div className='bg-muted/40 flex flex-col justify-between gap-3 border-t p-3 sm:gap-4 sm:p-5 xl:border-t-0 xl:border-l'>
+        <div className='bg-muted/40 @container/credit flex min-w-0 flex-col justify-between gap-3 border-t p-3 sm:gap-4 sm:p-5 xl:border-t-0 xl:border-l'>
           <div className='flex flex-col gap-2 sm:gap-3'>
-            <div className='flex items-center justify-between'>
+            <div className='flex flex-wrap items-center justify-between gap-2'>
               <span className='text-muted-foreground text-xs font-medium'>
                 {t('Credit remaining')}
               </span>
@@ -308,17 +308,17 @@ export function SummaryCards() {
               </span>
             </div>
 
-            <div className='font-mono text-xl font-semibold tracking-tight sm:text-2xl'>
+            <div className='overflow-x-auto font-mono text-xl font-semibold tracking-tight whitespace-nowrap tabular-nums @sm/credit:text-2xl'>
               {formatQuota(remainQuota)}
             </div>
 
-            <div className='grid grid-cols-2 gap-2'>
+            <div className='grid grid-cols-1 gap-2 @sm/credit:grid-cols-2'>
               <div className='bg-background/60 rounded-lg px-2.5 py-2'>
                 <div className='text-muted-foreground flex items-center gap-1 text-[11px] leading-none font-medium'>
                   <Flame className='size-3 shrink-0' aria-hidden='true' />
-                  <span className='truncate'>{t('Last 24h usage')}</span>
+                  <span className='wrap-anywhere'>{t('Last 24h usage')}</span>
                 </div>
-                <div className='text-foreground mt-1.5 truncate text-xs font-semibold tabular-nums'>
+                <div className='text-foreground mt-1.5 overflow-x-auto text-sm font-semibold whitespace-nowrap tabular-nums'>
                   {formatQuota(recentUsage)}
                 </div>
               </div>
@@ -335,11 +335,11 @@ export function SummaryCards() {
                       aria-hidden='true'
                     />
                   )}
-                  <span className='truncate'>{t('Runway')}</span>
+                  <span className='wrap-anywhere'>{t('Runway')}</span>
                 </div>
                 <div
                   className={cn(
-                    'mt-1.5 truncate text-xs font-semibold tabular-nums',
+                    'mt-1.5 text-sm font-semibold wrap-anywhere tabular-nums',
                     healthLevel === 'critical' && 'text-destructive',
                     healthLevel === 'caution' && 'text-warning'
                   )}
@@ -348,6 +348,13 @@ export function SummaryCards() {
                 </div>
               </div>
             </div>
+            {runwayDays !== null && (
+              <p className='text-muted-foreground text-xs wrap-anywhere'>
+                {t(
+                  'Estimated from the remaining balance and the last 24 hours of usage.'
+                )}
+              </p>
+            )}
           </div>
 
           {walletVisible && (

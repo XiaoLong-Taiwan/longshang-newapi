@@ -192,7 +192,7 @@ function StartStepItem(props: {
   const StatusIcon = props.step.completed ? Check : Circle
 
   return (
-    <li className='relative flex items-center gap-3 pb-2.5 last:pb-0'>
+    <li className='@container/step relative flex items-center gap-2 pb-2.5 last:pb-0 sm:gap-3'>
       {!props.isLast && (
         <span
           className='bg-border absolute top-1/2 left-4 h-full w-px'
@@ -213,10 +213,10 @@ function StartStepItem(props: {
 
       <Link
         to={props.step.to}
-        className='bg-background/70 hover:bg-muted/50 focus-visible:ring-ring flex min-w-0 flex-1 items-center justify-between gap-3 rounded-md border px-3 py-2.5 text-left shadow-xs transition-colors outline-none focus-visible:ring-2'
+        className='bg-background/70 hover:bg-muted/50 focus-visible:ring-ring flex min-w-0 flex-1 flex-col items-start justify-between gap-2 rounded-md border px-2 py-2.5 text-left shadow-xs transition-colors outline-none focus-visible:ring-2 @sm/step:flex-row @sm/step:items-center @sm/step:px-3'
       >
         <span className='flex min-w-0 items-start gap-2.5'>
-          <span className='bg-muted mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-md'>
+          <span className='bg-muted mt-0.5 hidden size-7 shrink-0 items-center justify-center rounded-md @sm/step:flex'>
             <Icon className='size-3.5' aria-hidden='true' />
           </span>
           <span className='flex min-w-0 flex-col gap-0.5'>
@@ -224,15 +224,15 @@ function StartStepItem(props: {
               <span className='text-muted-foreground font-mono text-xs tabular-nums'>
                 {props.index + 1}.
               </span>
-              <span className='truncate'>{props.step.title}</span>
+              <span className='min-w-0 wrap-anywhere'>{props.step.title}</span>
             </span>
-            <span className='text-muted-foreground line-clamp-1 text-xs'>
+            <span className='text-muted-foreground text-xs wrap-anywhere'>
               {props.step.description}
             </span>
           </span>
         </span>
         <ArrowRight
-          className='text-muted-foreground size-4 shrink-0'
+          className='text-muted-foreground size-4 shrink-0 self-end @sm/step:self-center'
           aria-hidden='true'
         />
       </Link>

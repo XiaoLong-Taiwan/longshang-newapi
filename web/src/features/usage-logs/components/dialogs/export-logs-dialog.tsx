@@ -35,6 +35,7 @@ import {
   getLogCsvRow,
   toCsvLine,
 } from '../../lib/export'
+import { getLogFilterLabels } from '../../lib/filter'
 import { buildApiParams, getDefaultTimeRange } from '../../lib/utils'
 import { CompactDateTimeRangePicker } from '../compact-date-time-range-picker'
 import { useLogsViewScope } from '../usage-logs-provider'
@@ -54,12 +55,21 @@ export function ExportLogsDialog() {
   const { canManageScope, isAdminView } = useLogsViewScope()
   const { status } = useStatus()
   const [open, setOpen] = useState(false)
+  const [rangeCheckedAt, setRangeCheckedAt] = useState(0)
   const [range, setRange] = useState<{ start?: Date; end?: Date }>({})
   const [exportedCount, setExportedCount] = useState<number | null>(null)
   const abortRef = useRef<AbortController | null>(null)
 
   if (!canManageScope && status?.log_export_enabled === false) return null
 
+  const params = buildApiParams({
+    page: 1,
+    pageSize: 1,
+    searchParams,
+    isAdmin: isAdminView,
+  })
+  const filterLabels = getLogFilterLabels(params, t)
+  const csvHeader = getLogCsvHeader(isAdminView, t)
   const maxDays = status?.log_max_range_days || DEFAULT_MAX_RANGE_DAYS
   const startMs = range.start?.getTime()
   const endMs = range.end?.getTime()
@@ -67,7 +77,7 @@ export function ExportLogsDialog() {
   if (startMs !== undefined && endMs !== undefined) {
     if (endMs < startMs) {
       rangeError = t('End time must be after start time')
-    } else if (Math.min(endMs, Date.now()) - startMs > maxDays * DAY_MS) {
+    } else if (Math.min(endMs, rangeCheckedAt) - startMs > maxDays * DAY_MS) {
       rangeError = t('The time range cannot exceed {{days}} days', {
         days: maxDays,
       })
@@ -80,6 +90,7 @@ export function ExportLogsDialog() {
   const handleOpenChange = (nextOpen: boolean) => {
     if (nextOpen) {
       const defaults = getDefaultTimeRange()
+      setRangeCheckedAt(Date.now())
       setRange({
         start: searchParams.startTime
           ? new Date(searchParams.startTime)
@@ -98,17 +109,12 @@ export function ExportLogsDialog() {
     if (!range.start || !range.end) return
     const controller = new AbortController()
     abortRef.current = controller
-    const lines = [toCsvLine(getLogCsvHeader(isAdminView, t))]
+    const lines = [toCsvLine(csvHeader)]
     setExportedCount(0)
     try {
       const count = await exportLogs(
         {
-          ...buildApiParams({
-            page: 1,
-            pageSize: 1,
-            searchParams,
-            isAdmin: isAdminView,
-          }),
+          ...params,
           p: undefined,
           page_size: undefined,
           start_timestamp: Math.floor(range.start.getTime() / 1000),
@@ -177,8 +183,34 @@ export function ExportLogsDialog() {
         <CompactDateTimeRangePicker
           start={range.start}
           end={range.end}
-          onChange={setRange}
+          onChange={(range) => {
+            if (!exporting) {
+              setRangeCheckedAt(Date.now())
+              setRange(range)
+            }
+          }}
         />
+        <dl className='bg-muted/40 space-y-2 rounded-md border p-3 text-xs wrap-anywhere'>
+          <div>
+            <dt className='font-medium'>{t('Scope')}</dt>
+            <dd>{isAdminView ? t('All users') : t('Only Mine')}</dd>
+          </div>
+          <div>
+            <dt className='font-medium'>{t('Timezone')}</dt>
+            <dd>{Intl.DateTimeFormat().resolvedOptions().timeZone}</dd>
+          </div>
+          <div>
+            <dt className='font-medium'>{t('Filters')}</dt>
+            <dd>{filterLabels.join(' · ') || t('None')}</dd>
+          </div>
+          <div>
+            <dt className='font-medium'>{t('Fields')}</dt>
+            <dd>{csvHeader.join(' · ')}</dd>
+          </div>
+        </dl>
+        <p className='text-sm font-medium'>
+          {t('Screen masking does not apply to the CSV file.')}
+        </p>
         {rangeError && (
           <p role='alert' className='text-destructive text-sm'>
             {rangeError}

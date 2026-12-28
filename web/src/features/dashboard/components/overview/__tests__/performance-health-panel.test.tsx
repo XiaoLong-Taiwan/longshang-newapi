@@ -23,7 +23,14 @@ import {
   createRouter,
   RouterProvider,
 } from '@tanstack/react-router'
-import { cleanup, render, screen, within } from '@testing-library/react'
+import {
+  act,
+  cleanup,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { createInstance } from 'i18next'
 import { I18nextProvider } from 'react-i18next'
@@ -244,4 +251,29 @@ it('retries a failed lookup and respects a hidden logs module', async () => {
     'missing'
   )
   expect(screen.getByText('No matching models')).toBeVisible()
+})
+
+it('labels only a failed refresh of this account and time range as stale', async () => {
+  const user = userEvent.setup()
+  vi.spyOn(api, 'get')
+    .mockResolvedValueOnce(healthResponse(1700500000))
+    .mockRejectedValueOnce(new Error('503'))
+    .mockResolvedValueOnce(healthResponse(1700500001))
+    .mockRejectedValue(new Error('503'))
+  await renderHealth()
+  expect(await screen.findByText('popular')).toBeVisible()
+  await user.click(screen.getByRole('button', { name: 'Refresh' }))
+  expect(await screen.findByText(/Last updated/)).toBeVisible()
+  expect(screen.getByText('popular')).toBeVisible()
+  await user.click(screen.getByRole('button', { name: 'Retry' }))
+  await waitFor(() => expect(screen.queryByText(/Last updated/)).toBeNull())
+  expect(screen.getByText('popular')).toBeVisible()
+  act(() =>
+    useAuthStore
+      .getState()
+      .auth.setUser({ id: 2, role: 10, username: 'new-admin' })
+  )
+  expect(await screen.findByRole('button', { name: 'Retry' })).toBeEnabled()
+  expect(screen.queryByText('popular')).toBeNull()
+  expect(screen.queryByText(/Last updated/)).toBeNull()
 })

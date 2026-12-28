@@ -16,17 +16,18 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { ExternalLink, Copy, Music } from 'lucide-react'
-import { useState, useRef, useEffect } from 'react'
+import { Check, ExternalLink, Copy, Music } from 'lucide-react'
+import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { toast } from 'sonner'
 
 import { Dialog } from '@/components/dialog'
 import { StatusBadge } from '@/components/status-badge'
 import { Button } from '@/components/ui/button'
 import { IconBadge } from '@/components/ui/icon-badge'
+import { Input } from '@/components/ui/input'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { Spinner } from '@/components/ui/spinner'
+import { useCopyToClipboard } from '@/hooks/use-copy-to-clipboard'
 
 import type { AudioClip } from '../../types'
 
@@ -49,12 +50,9 @@ function formatDuration(seconds?: number): string {
 function AudioClipCard({ clip }: { clip: AudioClip }) {
   const { t } = useTranslation()
   const [hasError, setHasError] = useState(false)
-  const audioRef = useRef<HTMLAudioElement>(null)
-
-  useEffect(() => {
-    // eslint-disable-next-line react-hooks/set-state-in-effect
-    setHasError(false)
-  }, [clip.audio_url])
+  const [copying, setCopying] = useState(false)
+  const [copyFailed, setCopyFailed] = useState(false)
+  const { copiedText, copyToClipboard } = useCopyToClipboard({ notify: false })
 
   const title = clip.title || t('Untitled')
   const tags = clip.tags || clip.metadata?.tags || ''
@@ -63,6 +61,7 @@ function AudioClipCard({ clip }: { clip: AudioClip }) {
   const audioUrl = clip.audio_url
 
   if (!audioUrl) return null
+  const copied = !copying && copiedText === audioUrl
 
   return (
     <div className='bg-card flex gap-4 rounded-lg border p-4'>
@@ -102,7 +101,9 @@ function AudioClipCard({ clip }: { clip: AudioClip }) {
               variant='outline'
               size='sm'
               className='h-7 gap-1 text-xs'
-              onClick={() => window.open(audioUrl, '_blank')}
+              onClick={() =>
+                window.open(audioUrl, '_blank', 'noopener,noreferrer')
+              }
             >
               <ExternalLink className='h-3 w-3' />
               {t('Open in new tab')}
@@ -111,18 +112,42 @@ function AudioClipCard({ clip }: { clip: AudioClip }) {
               variant='outline'
               size='sm'
               className='h-7 gap-1 text-xs'
-              onClick={() => {
-                navigator.clipboard.writeText(audioUrl)
-                toast.success(t('Copied'))
+              disabled={copying}
+              aria-busy={copying}
+              onClick={async () => {
+                setCopying(true)
+                try {
+                  setCopyFailed(!(await copyToClipboard(audioUrl)))
+                } finally {
+                  setCopying(false)
+                }
               }}
             >
-              <Copy className='h-3 w-3' />
-              {t('Copy Link')}
+              {copied ? (
+                <Check aria-hidden='true' />
+              ) : (
+                <Copy aria-hidden='true' />
+              )}
+              <span aria-live='polite'>
+                {copied ? t('Copied') : t('Copy Link')}
+              </span>
             </Button>
+            {copyFailed && (
+              <div className='w-full space-y-1'>
+                <p role='alert' className='text-destructive text-xs'>
+                  {t('Copy failed. Select the text and copy it manually.')}
+                </p>
+                <Input
+                  readOnly
+                  value={audioUrl}
+                  aria-label={t('Copy Link')}
+                  onFocus={(event) => event.currentTarget.select()}
+                />
+              </div>
+            )}
           </div>
         ) : (
           <audio
-            ref={audioRef}
             src={audioUrl}
             controls
             preload='none'
@@ -143,7 +168,10 @@ export function AudioPreviewDialog(props: AudioPreviewDialogProps) {
     <ScrollArea className='max-h-[60vh]'>
       <div className='space-y-3 pr-2'>
         {clips.map((clip, idx) => (
-          <AudioClipCard key={clip.clip_id || clip.id || idx} clip={clip} />
+          <AudioClipCard
+            key={`${clip.clip_id || clip.id || idx}:${clip.audio_url}`}
+            clip={clip}
+          />
         ))}
       </div>
     </ScrollArea>
