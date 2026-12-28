@@ -89,7 +89,7 @@ For commercial licensing, please contact support@quantumnous.com
 /* ── Density scale ────────────────────────────────────────────────────── */
 /* `sm` = compact UI; `lg` = comfortable; `xl` = extra readable. Default keeps Tailwind defaults. */
 [data-theme-scale='sm'] {
-  --text-xs: 0.7rem;
+  --text-xs: 0.75rem;
   --text-sm: 0.78rem;
   --text-base: 0.88rem;
   --text-lg: 1rem;

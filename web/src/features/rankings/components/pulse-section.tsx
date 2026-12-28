@@ -91,7 +91,7 @@ function PulseCard(props: {
           {props.icon}
           {props.title}
         </h3>
-        <p className='text-muted-foreground/80 mt-0.5 text-xs'>
+        <p className='text-muted-foreground mt-0.5 text-xs'>
           {props.description}
         </p>
       </header>
@@ -102,7 +102,7 @@ function PulseCard(props: {
 
 function PulseEmpty(props: { label: string }) {
   return (
-    <div className='text-muted-foreground/80 px-4 py-6 text-center text-xs'>
+    <div className='text-muted-foreground px-4 py-6 text-center text-xs'>
       {props.label}
     </div>
   )

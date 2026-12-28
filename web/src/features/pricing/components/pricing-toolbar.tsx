@@ -169,7 +169,7 @@ export function PricingToolbar(props: PricingToolbarProps) {
             </span>
             {props.totalCount != null &&
               props.filteredCount !== props.totalCount && (
-                <span className='text-muted-foreground/60 text-xs'>
+                <span className='text-muted-foreground text-xs'>
                   / {formatNumber(props.totalCount)}
                 </span>
               )}

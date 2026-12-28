@@ -73,7 +73,7 @@ export function RedemptionsMobileList(props: RedemptionsMobileListProps) {
                 <div className='text-sm font-semibold wrap-anywhere'>
                   {redemption.name}
                 </div>
-                <div className='text-muted-foreground text-[11px]'>
+                <div className='text-muted-foreground text-xs'>
                   {t('Redemption Code')}
                 </div>
               </div>

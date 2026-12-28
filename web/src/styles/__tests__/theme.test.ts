@@ -63,7 +63,91 @@ function luminance(hex: string): number {
   return channels[0] * 0.2126 + channels[1] * 0.7152 + channels[2] * 0.0722
 }
 
+function contrast(fg: string, bg: string) {
+  const a = luminance(fg)
+  const b = luminance(bg)
+  return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05)
+}
+
+function tintedSurface(fg: string, bg: string, alpha: number) {
+  const channels = [1, 3, 5].map((offset) => {
+    const ink = Number.parseInt(fg.slice(offset, offset + 2), 16)
+    const surface = Number.parseInt(bg.slice(offset, offset + 2), 16)
+    return Math.round(ink * alpha + surface * (1 - alpha))
+      .toString(16)
+      .padStart(2, '0')
+  })
+  return `#${channels.join('')}`
+}
+
 describe('shared theme appearance', () => {
+  it.each(palettes)(
+    'keeps status text, tinted badges, fields and charts distinguishable in the %s %s palette',
+    (selector, preset) => {
+      const colors = palette(selector, preset)
+      for (const surface of [
+        '--background',
+        '--card',
+        '--muted',
+        '--secondary',
+        '--popover',
+        '--sidebar',
+        '--accent',
+      ]) {
+        const bg = colors.get(surface) ?? ''
+        for (const ink of [
+          '--primary',
+          '--destructive',
+          '--success',
+          '--warning',
+          '--info',
+          '--neutral',
+        ]) {
+          const fg = colors.get(ink) ?? ''
+          expect(
+            contrast(fg, bg),
+            `${ink} on ${surface}`
+          ).toBeGreaterThanOrEqual(4.5)
+          expect(
+            contrast(fg, tintedSurface(fg, bg, 0.1)),
+            `${ink} badge on ${surface}`
+          ).toBeGreaterThanOrEqual(4.5)
+        }
+        expect(
+          contrast(colors.get('--muted-foreground') ?? '', bg),
+          `muted text on ${surface}`
+        ).toBeGreaterThanOrEqual(4.5)
+        for (const graphic of [
+          '--input',
+          '--ring',
+          '--chart-1',
+          '--chart-2',
+          '--chart-3',
+          '--chart-4',
+          '--chart-5',
+        ]) {
+          expect(
+            contrast(colors.get(graphic) ?? '', bg),
+            `${graphic} on ${surface}`
+          ).toBeGreaterThanOrEqual(3)
+        }
+        if (['--background', '--card', '--popover'].includes(surface)) {
+          const danger = colors.get('--destructive') ?? ''
+          expect(
+            contrast(danger, tintedSurface(danger, bg, 0.2)),
+            `destructive action on ${surface}`
+          ).toBeGreaterThanOrEqual(4.5)
+          expect(
+            contrast(
+              colors.get('--primary-foreground') ?? '',
+              tintedSurface(colors.get('--primary') ?? '', bg, 0.8)
+            ),
+            `primary action on ${surface}`
+          ).toBeGreaterThanOrEqual(4.5)
+        }
+      }
+    }
+  )
   it('uses the system font stack with explicit Chinese fallbacks by default', () => {
     expect(palette(':root').get('--font-ui-sans')).toBe('var(--font-system)')
     const fonts = new Map<string, string>()
