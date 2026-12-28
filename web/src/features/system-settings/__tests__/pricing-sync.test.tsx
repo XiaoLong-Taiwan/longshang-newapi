@@ -281,7 +281,7 @@ describe('pricing synchronization', () => {
     const original = window.matchMedia
     vi.spyOn(window, 'matchMedia').mockImplementation((query) => ({
       ...original(query),
-      matches: query === '(max-width: 640px)',
+      matches: query === '(width < 40rem)',
     }))
     render(<TableFixture prices={prices} />)
     const user = userEvent.setup()
@@ -972,7 +972,7 @@ it('allows matching prices to be selected and adjusted in the mobile list', asyn
   const original = window.matchMedia
   vi.spyOn(window, 'matchMedia').mockImplementation((query) => ({
     ...original(query),
-    matches: query === '(max-width: 640px)',
+    matches: query === '(width < 40rem)',
   }))
   const { user, patch } = await renderAdjustmentSync({
     same: {
@@ -1251,15 +1251,13 @@ it('disables both batch shortcuts when the configured exchange rate becomes inva
     })
   )
   await act(async () =>
-    useSystemConfigStore
-      .getState()
-      .setConfig({
-        currency: {
-          ...DEFAULT_CURRENCY_CONFIG,
-          quotaDisplayType: 'CNY',
-          usdExchangeRate: 0,
-        },
-      })
+    useSystemConfigStore.getState().setConfig({
+      currency: {
+        ...DEFAULT_CURRENCY_CONFIG,
+        quotaDisplayType: 'CNY',
+        usdExchangeRate: 0,
+      },
+    })
   )
   expect(
     screen.getByRole('button', { name: /Multiply by exchange rate/ })

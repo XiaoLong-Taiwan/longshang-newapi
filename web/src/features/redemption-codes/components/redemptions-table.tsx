@@ -28,8 +28,10 @@ import {
   useDataTable,
 } from '@/components/data-table'
 import { ErrorState } from '@/components/error-state'
+import { Button } from '@/components/ui/button'
 import { useMediaQuery } from '@/hooks'
 import { useTableUrlState } from '@/hooks/use-table-url-state'
+import { COMPACT_CONTROLS_QUERY } from '@/lib/breakpoints'
 import {
   createServerError,
   getServerErrorMessage,
@@ -61,7 +63,7 @@ export function RedemptionsTable() {
   const { t } = useTranslation()
   const columns = useRedemptionsColumns()
   const { refreshTrigger } = useRedemptions()
-  const isMobile = useMediaQuery('(max-width: 640px)')
+  const isMobile = useMediaQuery(COMPACT_CONTROLS_QUERY)
 
   const {
     globalFilter,
@@ -85,7 +87,15 @@ export function RedemptionsTable() {
   const statusFilterValue = statusFilter[0] ?? ''
 
   const hasFilters = Boolean(globalFilter?.trim() || statusFilterValue)
-  const { data, isLoading, isFetching, isError, error, refetch } = useQuery({
+  const {
+    data,
+    dataUpdatedAt,
+    isLoading,
+    isFetching,
+    isError,
+    error,
+    refetch,
+  } = useQuery({
     meta: { errorToast: false, errorRedirect: false },
     queryKey: [
       'redemptions',
@@ -125,7 +135,6 @@ export function RedemptionsTable() {
         total: result.data?.total || 0,
       }
     },
-    placeholderData: (previousData) => previousData,
   })
 
   const redemptions = data?.items || []
@@ -159,7 +168,7 @@ export function RedemptionsTable() {
     [t]
   )
 
-  if (isError) {
+  if (isError && !data) {
     const title = t(ERROR_MESSAGES.LOAD_FAILED)
     const reason = getServerErrorMessage(error, '')
     return (
@@ -186,11 +195,30 @@ export function RedemptionsTable() {
       columns={columns}
       isLoading={isLoading}
       isFetching={isFetching}
+      refreshError={
+        isError && data
+          ? { updatedAt: dataUpdatedAt, retry: () => void refetch() }
+          : undefined
+      }
+      emptyAction={
+        hasFilters ? (
+          <Button
+            variant='outline'
+            onClick={() => {
+              table.resetColumnFilters()
+              table.setGlobalFilter('')
+            }}
+          >
+            {t('Clear filters')}
+          </Button>
+        ) : undefined
+      }
       emptyTitle={emptyTitle}
       emptyDescription={emptyDescription}
       skeletonKeyPrefix='redemptions-skeleton'
       applyHeaderSize
       toolbarProps={{
+        collapsibleOnMobile: 'collapsed',
         hideViewOptions: isMobile,
         searchPlaceholder: t('Filter by name or ID...'),
         searchDebounceMs: 500,

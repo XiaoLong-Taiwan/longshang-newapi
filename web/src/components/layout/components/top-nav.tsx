@@ -35,13 +35,14 @@ import type { TopNavLink } from '../types'
 
 type TopNavProps = {
   links: TopNavLink[]
+  landmark?: boolean
   onSelectLink?: (
     event: React.MouseEvent<HTMLAnchorElement>,
     link: TopNavLink
   ) => void
 }
 
-export function TopNav({ links, onSelectLink }: TopNavProps) {
+export function TopNav({ links, onSelectLink, landmark }: TopNavProps) {
   const { t } = useTranslation()
   const pathname = useRouterState({
     select: (state) => state.location.pathname,
@@ -129,6 +130,7 @@ export function TopNav({ links, onSelectLink }: TopNavProps) {
   return (
     <div
       ref={container}
+      role={landmark ? 'navigation' : undefined}
       className='relative hidden min-w-0 flex-1 items-center justify-end gap-1 lg:flex'
     >
       <div

@@ -21,6 +21,13 @@ import type {
   Row,
   Table as TanstackTable,
 } from '@tanstack/react-table'
+import * as React from 'react'
+import { useTranslation } from 'react-i18next'
+
+import { PageFooterPortal } from '@/components/layout/components/page-footer'
+import { Button } from '@/components/ui/button'
+import { useMediaQuery } from '@/hooks'
+import { toIntlLocale } from '@/i18n/languages'
 /*
 Copyright (C) 2023-2026 QuantumNous
 
@@ -39,10 +46,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import * as React from 'react'
-
-import { PageFooterPortal } from '@/components/layout/components/page-footer'
-import { useMediaQuery } from '@/hooks'
+import { COMPACT_CONTROLS_QUERY } from '@/lib/breakpoints'
 import { cn } from '@/lib/utils'
 
 import {
@@ -91,6 +95,7 @@ export type DataTablePageProps<TData> = {
    * Refetch / background loading — dims the table without removing rows.
    */
   isFetching?: boolean
+  refreshError?: { updatedAt: number; retry: () => void }
 
   /**
    * Empty-state title (used for both desktop {@link TableEmpty} and mobile fallback).
@@ -315,7 +320,8 @@ export type DataTablePageProps<TData> = {
  * `toolbar` / `mobile` / `renderRow` slots instead of the `*Props` variants.
  */
 export function DataTablePage<TData>(props: DataTablePageProps<TData>) {
-  const isMobile = useMediaQuery('(max-width: 640px)')
+  const { t, i18n } = useTranslation()
+  const isMobile = useMediaQuery(COMPACT_CONTROLS_QUERY)
   const showMobile = isMobile && !props.hideMobile
 
   const [internalViewMode, setInternalViewMode] = useDataTableViewMode({
@@ -351,6 +357,28 @@ export function DataTablePage<TData>(props: DataTablePageProps<TData>) {
         )}
       >
         {toolbarNode}
+        {props.refreshError && (
+          <div
+            role='alert'
+            className='flex flex-wrap items-center gap-2 text-sm'
+          >
+            {t('Refresh failed. Showing the last successful snapshot.')}
+            <span>
+              {t('Last updated')}{' '}
+              {new Date(props.refreshError.updatedAt).toLocaleString(
+                toIntlLocale(i18n.resolvedLanguage || i18n.language)
+              )}
+            </span>
+            <Button
+              variant='outline'
+              size='sm'
+              disabled={props.isFetching}
+              onClick={props.refreshError.retry}
+            >
+              {t('Retry')}
+            </Button>
+          </div>
+        )}
         {mobileNode}
         {desktopNode}
         {props.afterTable}
@@ -391,7 +419,7 @@ function renderToolbar<TData>(
 function renderPagination<TData>(
   props: DataTablePageProps<TData>
 ): React.ReactNode {
-  if (props.showPagination === false) {
+  if (props.showPagination === false || props.table.getRowCount() === 0) {
     return null
   }
 

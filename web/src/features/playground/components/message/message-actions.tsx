@@ -106,6 +106,8 @@ export function MessageActions({
   const handleDelete = guardAction(() => onDelete?.(message))
 
   const visibilityClass = getMessageActionsVisibilityClass(alwaysVisible)
+  const shortcuts = alwaysVisible ? 'md:flex' : 'md:[@media(hover:hover)]:flex'
+  const menu = alwaysVisible ? 'md:hidden' : 'md:[@media(hover:hover)]:hidden'
   const actions: MessageActionItem[] = []
 
   if (hasContent) {
@@ -163,7 +165,7 @@ export function MessageActions({
     <>
       <TooltipProvider delay={300}>
         <div
-          className={`hidden items-center gap-0.5 transition-opacity md:[@media(hover:hover)]:flex ${visibilityClass} ${className}`}
+          className={`hidden items-center gap-0.5 transition-opacity ${shortcuts} ${visibilityClass} ${className}`}
         >
           {actions.map((action) => (
             <MessageActionButton
@@ -179,7 +181,7 @@ export function MessageActions({
         </div>
       </TooltipProvider>
 
-      <div className={`md:[@media(hover:hover)]:hidden ${className}`}>
+      <div className={`${menu} ${className}`}>
         <DropdownMenu modal={false}>
           <DropdownMenuTrigger
             render={

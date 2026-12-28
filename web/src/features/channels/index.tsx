@@ -30,6 +30,7 @@ import {
 } from '@/components/ui/tooltip'
 import { useMediaQuery } from '@/hooks'
 import { useCompactContainer } from '@/hooks/use-compact-container'
+import { COMPACT_CONTROLS_QUERY } from '@/lib/breakpoints'
 import { ROLE } from '@/lib/roles'
 import { requireServerSuccess } from '@/lib/server-error-message'
 import { useAuthStore } from '@/stores/auth-store'
@@ -42,7 +43,7 @@ import { ChannelsTable } from './components/channels-table'
 
 export function Channels() {
   const { t } = useTranslation()
-  const isMobile = useMediaQuery('(max-width: 640px)')
+  const isMobile = useMediaQuery(COMPACT_CONTROLS_QUERY)
   const { ref, compact } = useCompactContainer(1060)
   const compactHeader = isMobile || compact
   const isRoot = useAuthStore(

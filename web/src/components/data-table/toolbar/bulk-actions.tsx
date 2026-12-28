@@ -18,7 +18,7 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import type { Table } from '@tanstack/react-table'
 import { X } from 'lucide-react'
-import { useState, useEffect, useLayoutEffect, useRef } from 'react'
+import { useLayoutEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Badge } from '@/components/ui/badge'
@@ -50,7 +50,6 @@ type DataTableBulkActionsProps<TData> = {
  */
 export function DataTableBulkActions<TData>({
   table,
-  entityName,
   placement = 'floating',
   children,
 }: DataTableBulkActionsProps<TData>): React.ReactNode | null {
@@ -58,8 +57,18 @@ export function DataTableBulkActions<TData>({
   const selectedRows = table.getFilteredSelectedRowModel().rows
   const selectedCount = selectedRows.length
   const toolbarRef = useRef<HTMLDivElement>(null)
+  const [reserve, setReserve] = useState(0)
+  const visible = selectedCount > 0
+  useLayoutEffect(() => {
+    const element = toolbarRef.current
+    if (!visible || !element || placement !== 'floating') return
+    const observer = new ResizeObserver(() =>
+      setReserve(element.offsetHeight + 16)
+    )
+    observer.observe(element)
+    return () => observer.disconnect()
+  }, [visible, placement])
   const buttonsRef = useRef<HTMLButtonElement[]>([])
-  const [announcement, setAnnouncement] = useState('')
 
   useLayoutEffect(() => {
     buttonsRef.current = toolbarRef.current
@@ -67,27 +76,12 @@ export function DataTableBulkActions<TData>({
       : []
   })
 
-  // Announce selection changes to screen readers
-  useEffect(() => {
-    if (selectedCount > 0) {
-      const message = t(
-        '{{count}} records selected. Bulk actions are available.',
-        { count: selectedCount }
-      )
-      // eslint-disable-next-line react-hooks/set-state-in-effect
-      setAnnouncement(message)
-
-      // Clear announcement after a delay
-      const timer = setTimeout(() => setAnnouncement(''), 3000)
-      return () => clearTimeout(timer)
-    }
-  }, [selectedCount, entityName, t])
-
   const handleClearSelection = () => {
     table.resetRowSelection()
   }
 
   const handleKeyDown = (event: React.KeyboardEvent) => {
+    if (event.defaultPrevented || event.nativeEvent.isComposing) return
     const buttons = buttonsRef.current
     if (buttons.length === 0) return
 
@@ -155,16 +149,13 @@ export function DataTableBulkActions<TData>({
 
   return (
     <>
-      {/* Live region for screen reader announcements */}
-      <div
-        aria-live='polite'
-        aria-atomic='true'
-        className='sr-only'
-        role='status'
-      >
-        {announcement}
-      </div>
-
+      {placement === 'floating' && (
+        <div
+          aria-hidden
+          className='shrink-0'
+          style={{ height: `calc(${reserve}px + env(safe-area-inset-bottom))` }}
+        />
+      )}
       <div
         ref={toolbarRef}
         role='toolbar'
@@ -176,7 +167,7 @@ export function DataTableBulkActions<TData>({
         onKeyDown={handleKeyDown}
         className={cn(
           placement === 'floating'
-            ? 'fixed bottom-6 left-1/2 z-50 w-max max-w-[calc(100vw-2rem)] -translate-x-1/2 rounded-xl transition-all delay-100 duration-300 ease-out hover:scale-105'
+            ? 'fixed bottom-[max(0.75rem,env(safe-area-inset-bottom))] left-1/2 z-50 w-max max-h-[min(45dvh,20rem)] overflow-auto max-w-[calc(100vw-1rem)] -translate-x-1/2 rounded-xl transition-all delay-100 duration-300 ease-out motion-safe:sm:hover:scale-105'
             : 'shrink-0 rounded-xl',
           'focus-visible:ring-ring/50 focus-visible:ring-2 focus-visible:outline-none'
         )}
@@ -196,7 +187,7 @@ export function DataTableBulkActions<TData>({
                   variant='outline'
                   size='icon'
                   onClick={handleClearSelection}
-                  className='size-6'
+                  className='size-11 sm:size-9'
                   aria-label={t('Clear selection')}
                   title={t('Clear selection (Escape)')}
                 />
@@ -222,16 +213,13 @@ export function DataTableBulkActions<TData>({
           >
             <Badge
               variant='default'
-              className='min-w-8 rounded-lg'
-              aria-label={t('{{count}} selected', { count: selectedCount })}
+              className='min-w-8 rounded-lg whitespace-normal'
+              role='status'
+              aria-live='polite'
+              aria-atomic='true'
             >
-              {selectedCount}
-            </Badge>{' '}
-            <span className='hidden sm:inline'>
-              {entityName}
-              {selectedCount > 1 && /^[a-z]+$/i.test(entityName) ? 's' : ''}
-            </span>{' '}
-            {t('selected')}
+              {t('{{count}} selected', { count: selectedCount })}
+            </Badge>
           </div>
 
           <Separator

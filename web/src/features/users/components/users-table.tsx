@@ -29,8 +29,10 @@ import {
   useDataTable,
 } from '@/components/data-table'
 import { ErrorState } from '@/components/error-state'
+import { Button } from '@/components/ui/button'
 import { useMediaQuery } from '@/hooks'
 import { useTableUrlState } from '@/hooks/use-table-url-state'
+import { COMPACT_CONTROLS_QUERY } from '@/lib/breakpoints'
 import {
   createServerError,
   getServerErrorMessage,
@@ -68,7 +70,7 @@ export function UsersTable() {
   const { t } = useTranslation()
   const columns = useUsersColumns()
   const { refreshTrigger } = useUsers()
-  const isMobile = useMediaQuery('(max-width: 640px)')
+  const isMobile = useMediaQuery(COMPACT_CONTROLS_QUERY)
   const [sorting, setSorting] = useState<SortingState>([])
 
   const {
@@ -132,7 +134,15 @@ export function UsersTable() {
   }
 
   const hasFilters = Boolean(globalFilter?.trim()) || columnFilters.length > 0
-  const { data, isLoading, isFetching, isError, error, refetch } = useQuery({
+  const {
+    data,
+    dataUpdatedAt,
+    isLoading,
+    isFetching,
+    isError,
+    error,
+    refetch,
+  } = useQuery({
     meta: { errorToast: false, errorRedirect: false },
     queryKey: [
       'users',
@@ -174,7 +184,6 @@ export function UsersTable() {
         total: result.data?.total || 0,
       }
     },
-    placeholderData: (previousData) => previousData,
   })
 
   const users = data?.items || []
@@ -212,7 +221,7 @@ export function UsersTable() {
     ensurePageInRange,
   })
 
-  if (isError) {
+  if (isError && !data) {
     const title = t('Failed to load users')
     const reason = getServerErrorMessage(error, '')
     return (
@@ -230,6 +239,24 @@ export function UsersTable() {
       columns={columns}
       isLoading={isLoading}
       isFetching={isFetching}
+      refreshError={
+        isError && data
+          ? { updatedAt: dataUpdatedAt, retry: () => void refetch() }
+          : undefined
+      }
+      emptyAction={
+        hasFilters ? (
+          <Button
+            variant='outline'
+            onClick={() => {
+              table.resetColumnFilters()
+              table.setGlobalFilter('')
+            }}
+          >
+            {t('Clear filters')}
+          </Button>
+        ) : undefined
+      }
       emptyTitle={hasFilters ? t('No matching results') : t('No Users Found')}
       emptyDescription={
         hasFilters
@@ -239,6 +266,7 @@ export function UsersTable() {
       skeletonKeyPrefix='users-skeleton'
       applyHeaderSize
       toolbarProps={{
+        collapsibleOnMobile: 'collapsed',
         searchPlaceholder: t('Filter by username, name or email...'),
         searchDebounceMs: 500,
         filters: [

@@ -377,10 +377,15 @@ export function useDataTable<TData>(options: UseDataTableOptions<TData>) {
       Boolean(options.sorting) ||
       Boolean(options.onSortingChange))
 
+  // eslint-disable-next-line react/incompatible-library -- TanStack Table updates its stable instance in place.
   const table = useReactTable({
     data,
     columns,
     rowCount: totalCount,
+    initialState: {
+      columnVisibility: initialColumnVisibility,
+      columnSizing: initialColumnSizing,
+    },
     pageCount: resolvedPageCount,
     state: {
       sorting,
@@ -428,6 +433,33 @@ export function useDataTable<TData>(options: UseDataTableOptions<TData>) {
       : undefined,
   })
 
+  // A batch action always refers to the page and filters in front of the user.
+  const selectionScope = JSON.stringify([
+    pagination.pageIndex,
+    pagination.pageSize,
+    options.globalFilter,
+    options.columnFilters,
+    sorting,
+  ])
+  const previousScope = React.useRef(selectionScope)
+  React.useLayoutEffect(() => {
+    if (previousScope.current === selectionScope) return
+    previousScope.current = selectionScope
+    if (
+      manualPagination &&
+      options.enableRowSelection &&
+      !options.rowSelection &&
+      Object.keys(table.getState().rowSelection).length > 0
+    ) {
+      table.resetRowSelection(true)
+    }
+  }, [
+    manualPagination,
+    options.enableRowSelection,
+    options.rowSelection,
+    selectionScope,
+    table,
+  ])
   const actualPageCount = table.getPageCount()
   React.useEffect(() => {
     ensurePageInRange?.(actualPageCount)

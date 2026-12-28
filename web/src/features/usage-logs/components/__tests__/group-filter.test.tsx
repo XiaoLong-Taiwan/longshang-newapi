@@ -99,7 +99,7 @@ async function renderFilter(
       <RouterProvider router={router} />
     </QueryClientProvider>
   )
-  if (window.matchMedia('(max-width: 640px)').matches) {
+  if (window.matchMedia('(width < 40rem)').matches) {
     await userEvent.click(
       await screen.findByRole('button', { name: /^Filter/ })
     )
@@ -245,7 +245,7 @@ it('lets mobile users select a long group name inside the filter drawer and subm
   const originalMatchMedia = window.matchMedia
   vi.spyOn(window, 'matchMedia').mockImplementation((query) => ({
     ...originalMatchMedia(query),
-    matches: query === '(max-width: 640px)',
+    matches: query === '(width < 40rem)',
   }))
   const longGroup = 'enterprise-team-with-a-long-group-name'
   const router = await renderFilter('/usage-logs/common', {

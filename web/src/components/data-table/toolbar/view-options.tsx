@@ -26,6 +26,8 @@ import {
   DropdownMenu,
   DropdownMenuCheckboxItem,
   DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
   DropdownMenuGroup,
   DropdownMenuLabel,
   DropdownMenuTrigger,
@@ -61,20 +63,23 @@ export function DataTableViewOptions<TData>({
             variant='outline'
             size={iconOnly ? 'icon' : 'default'}
             className='shrink-0'
-            aria-label={t('View')}
+            aria-label={t('Show columns')}
           />
         }
       >
-        {iconOnly ? <Columns3 aria-hidden /> : t('View')}
+        {iconOnly ? <Columns3 aria-hidden /> : t('Show columns')}
       </DropdownMenuTrigger>
-      <DropdownMenuContent align='end' className='w-[150px]'>
+      <DropdownMenuContent
+        align='end'
+        className='w-max max-w-[min(24rem,calc(100vw-2rem))] min-w-44'
+      >
         <DropdownMenuGroup>
           <DropdownMenuLabel>{t('Toggle columns')}</DropdownMenuLabel>
           {hideableColumns.map((column) => {
             return (
               <DropdownMenuCheckboxItem
                 key={column.id}
-                className='capitalize'
+                className='wrap-anywhere whitespace-normal'
                 checked={column.getIsVisible()}
                 onCheckedChange={(value) => column.toggleVisibility(!!value)}
               >
@@ -85,6 +90,15 @@ export function DataTableViewOptions<TData>({
             )
           })}
         </DropdownMenuGroup>
+        <DropdownMenuSeparator />
+        <DropdownMenuItem
+          onClick={() => {
+            table.resetColumnVisibility()
+            table.resetColumnSizing()
+          }}
+        >
+          {t('Reset to default')}
+        </DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>
   )

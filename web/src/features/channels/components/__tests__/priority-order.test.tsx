@@ -210,7 +210,7 @@ async function mountPage(view: 'table' | 'card', mobile: boolean) {
     const original = window.matchMedia
     vi.spyOn(window, 'matchMedia').mockImplementation((query) => ({
       ...original(query),
-      matches: query === '(max-width: 640px)',
+      matches: query === '(width < 40rem)',
     }))
   }
   localStorage.setItem('channels:view-mode', view)
@@ -575,7 +575,7 @@ test('mobile view controls stay available with the filter panel collapsed', asyn
   expect(screen.getByRole('button', { name: 'More actions' })).toBeVisible()
   await user.click(screen.getByRole('button', { name: 'Table view' }))
   expect(await screen.findByRole('table')).toBeVisible()
-  await user.click(screen.getByRole('button', { name: 'View' }))
+  await user.click(screen.getByRole('button', { name: 'Show columns' }))
   expect(
     await screen.findByRole('menuitemcheckbox', { name: 'Weight' })
   ).toBeVisible()

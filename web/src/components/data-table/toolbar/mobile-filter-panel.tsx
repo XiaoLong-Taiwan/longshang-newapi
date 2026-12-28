@@ -37,6 +37,7 @@ type DataTableMobileFilterPanelProps = {
   defaultCollapsed?: boolean
   activeFilterCount?: number
   collapsedActions?: ReactNode
+  primarySearch?: ReactNode
   className?: string
 }
 
@@ -120,6 +121,7 @@ export function DataTableMobileFilterPanel(
         props.className
       )}
     >
+      {props.primarySearch}
       {!props.defaultCollapsed && content}
       <div
         className={cn(

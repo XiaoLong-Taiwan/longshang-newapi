@@ -40,8 +40,8 @@ it('enlarges the close button only on mobile and dismisses the announcement popo
 
   const close = await screen.findByRole('button', { name: 'Close' })
   expect(screen.getByRole('dialog')).toHaveClass(
-    'max-md:max-h-(--available-height)',
-    'max-md:overflow-y-auto'
+    'max-h-[min(var(--available-height),calc(100dvh-5rem-env(safe-area-inset-bottom)))]',
+    'overflow-y-auto'
   )
   expect(close).toHaveClass(
     'max-md:min-h-[44px]',

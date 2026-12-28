@@ -309,6 +309,15 @@ it('preserves public filters through model navigation while omitting unknown tex
     expect(router.history.location.href).not.toContain('search=')
   )
   expect(router.history.location.href).not.toContain('private-string')
+  await waitFor(() =>
+    expect(router.state.location.href).not.toContain('search=')
+  )
+  expect(screen.getByRole('searchbox', { name: 'Search models' })).toHaveValue(
+    'sk-private-string'
+  )
+  expect(JSON.stringify(router.history.location.state)).not.toContain(
+    'sk-private-string'
+  )
 })
 
 it('keeps comparison prices in a shared group, with a matching 24 hour metric and unavailable notice', async () => {

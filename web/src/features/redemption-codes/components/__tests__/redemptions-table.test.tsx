@@ -160,7 +160,9 @@ it('shows redemption details on demand and keeps real codes masked on mobile', a
   const user = userEvent.setup()
   await renderMobileCodes([used, unused])
   await screen.findByText(used.name)
-  expect(screen.queryByRole('button', { name: 'View' })).not.toBeInTheDocument()
+  expect(
+    screen.queryByRole('button', { name: 'Show columns' })
+  ).not.toBeInTheDocument()
   expect(screen.queryByText('User 53')).not.toBeInTheDocument()
   const [first, second] = screen.getAllByRole('button', { name: 'Details' })
   await user.click(first)

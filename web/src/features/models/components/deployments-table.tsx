@@ -37,6 +37,7 @@ import {
 import { Button } from '@/components/ui/button'
 import { useMediaQuery } from '@/hooks'
 import { useTableUrlState } from '@/hooks/use-table-url-state'
+import { COMPACT_CONTROLS_QUERY } from '@/lib/breakpoints'
 import { handleServerError } from '@/lib/handle-server-error'
 import { requireServerSuccess } from '@/lib/server-error-message'
 
@@ -56,7 +57,7 @@ const route = getRouteApi('/_authenticated/models/$section')
 export function DeploymentsTable() {
   const { t } = useTranslation()
   const queryClient = useQueryClient()
-  const isMobile = useMediaQuery('(max-width: 640px)')
+  const isMobile = useMediaQuery(COMPACT_CONTROLS_QUERY)
 
   const navigate = route.useNavigate()
   // URL state (use dedicated keys so it won't collide with metadata table)
@@ -225,13 +226,14 @@ export function DeploymentsTable() {
     }))
   }, [t])
 
-  if (isError)
+  if (isError) {
     return (
       <ErrorState
         title={t('Failed to load deployments')}
         onRetry={() => void refetch()}
       />
     )
+  }
   const filtered = Boolean(keyword.trim() || activeStatus)
 
   return (

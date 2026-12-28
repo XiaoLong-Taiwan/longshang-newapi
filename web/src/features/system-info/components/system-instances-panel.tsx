@@ -330,8 +330,9 @@ function SystemInstancesList(props: SystemInstancesTableProps) {
   if (props.sync) {
     const topics = registeredSyncTopics(props.sync)
     for (const node of props.sync.nodes) {
-      if (nodeSyncState(node, topics) === 'failed')
+      if (nodeSyncState(node, topics) === 'failed') {
         failedNodes.add(node.node_name)
+      }
     }
   }
   return (

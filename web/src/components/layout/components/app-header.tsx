@@ -121,7 +121,7 @@ export function AppHeader({
         <div className='ms-2 flex items-center'>{leftContent}</div>
       ) : null}
 
-      {showTopNav && !rightContent && <TopNav links={links} />}
+      {showTopNav && !rightContent && <TopNav links={links} landmark />}
       {rightContent ?? (
         <div className='ms-auto flex shrink-0 items-center gap-1 sm:gap-2'>
           {showSearch && (

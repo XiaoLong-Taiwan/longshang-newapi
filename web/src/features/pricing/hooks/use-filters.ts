@@ -43,7 +43,11 @@ function normalizeViewMode(value: unknown): ViewMode {
 export function useFilters(models: PricingModel[], modelOrder?: ModelOrder) {
   const navigate = useNavigate({ from: '/pricing/' })
   const filterState = useSearch({ from: '/pricing/' })
-  const key = useLocation({ select: (location) => location.state.key })
+  // A replacement gets a new router key. Carry only the input identity so
+  // private drafts stay local even when clearing a previous public search.
+  const key = useLocation({
+    select: ({ state }) => state.catalogInputKey ?? state.key,
+  })
   const [pending, setPending] = useState<{ value: string; key?: string }>()
   const [composing, setComposing] = useState(false)
   const draft = pending && pending.key === key ? pending.value : undefined
@@ -60,10 +64,11 @@ export function useFilters(models: PricingModel[], modelOrder?: ModelOrder) {
         to: '/pricing',
         replace,
         resetScroll: false,
+        state: replace ? { catalogInputKey: key } : undefined,
         search: (prev) => ({ ...prev, ...updates }),
       })
     },
-    [navigate]
+    [navigate, key]
   )
 
   useEffect(() => {

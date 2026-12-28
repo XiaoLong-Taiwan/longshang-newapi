@@ -25,6 +25,7 @@ import { useTranslation } from 'react-i18next'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { useMediaQuery } from '@/hooks'
+import { COMPACT_CONTROLS_QUERY } from '@/lib/breakpoints'
 import { cn } from '@/lib/utils'
 
 import { useTableSearch } from '../hooks/use-table-search'
@@ -161,7 +162,7 @@ export type DataTableToolbarProps<TData> = {
 export function DataTableToolbar<TData>(props: DataTableToolbarProps<TData>) {
   const { t } = useTranslation()
   const [expanded, setExpanded] = useState(false)
-  const isMobile = useMediaQuery('(max-width: 640px)')
+  const isMobile = useMediaQuery(COMPACT_CONTROLS_QUERY)
   const compactActions = isMobile && props.collapsibleOnMobile === 'collapsed'
 
   const filters = props.filters ?? []
@@ -191,7 +192,10 @@ export function DataTableToolbar<TData>(props: DataTableToolbarProps<TData>) {
     columnFilters.filter(({ id }) => id !== props.searchKey).length +
     Number(Boolean(props.searchKey ? globalFilter : searchValue)) +
     Number(Boolean(props.searchKey && searchValue)) +
-    Number(Boolean(props.hasAdditionalFilters))
+    Number(Boolean(props.hasAdditionalFilters)) +
+    Number(
+      Boolean(props.hasExpandedActiveFilters && !props.hasAdditionalFilters)
+    )
   const isFiltered = activeFilterCount > 0
 
   const searchInput = (
@@ -292,8 +296,16 @@ export function DataTableToolbar<TData>(props: DataTableToolbarProps<TData>) {
   const hasLeftActions = props.leftActions != null
 
   if (isMobile && props.collapsibleOnMobile) {
+    const primarySearch =
+      compactActions &&
+      props.customSearch === undefined &&
+      !props.leftActions &&
+      !props.preActions
+    const filterSearch =
+      props.customSearch === undefined ? searchInput : props.customSearch
     return (
       <DataTableMobileFilterPanel
+        primarySearch={primarySearch ? searchInput : undefined}
         compact
         defaultCollapsed={compactActions}
         activeFilterCount={activeFilterCount}
@@ -310,7 +322,7 @@ export function DataTableToolbar<TData>(props: DataTableToolbarProps<TData>) {
         }
       >
         <div className='flex min-w-0 flex-wrap items-center gap-2'>
-          {props.customSearch !== undefined ? props.customSearch : searchInput}
+          {!primarySearch && filterSearch}
           {props.additionalSearch}
           {filterChips}
           {expanded && hasExpandable && props.expandable}

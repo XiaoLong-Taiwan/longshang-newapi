@@ -49,6 +49,7 @@ import {
 import { useMediaQuery } from '@/hooks'
 import { useTableUrlState } from '@/hooks/use-table-url-state'
 import { hasPermission } from '@/lib/admin-permissions'
+import { COMPACT_CONTROLS_QUERY } from '@/lib/breakpoints'
 import { requireServerSuccess } from '@/lib/server-error-message'
 import { cn } from '@/lib/utils'
 import { useAuthStore } from '@/stores/auth-store'
@@ -114,7 +115,7 @@ export function ChannelsTable() {
     setSensitiveVisible,
     priorityActionContainer,
   } = useChannels()
-  const isMobile = useMediaQuery('(max-width: 640px)')
+  const isMobile = useMediaQuery(COMPACT_CONTROLS_QUERY)
 
   const idSort = sorting[0]?.id === 'id'
 
@@ -234,80 +235,80 @@ export function ChannelsTable() {
 
   // Fetch channels data
   // eslint-disable-next-line @tanstack/query/exhaustive-deps
-  const { data, isLoading, isFetching, isError, refetch } = useQuery({
-    meta: { errorToast: false, errorRedirect: false },
-    queryKey: channelsQueryKeys.list({
-      keyword: globalFilter,
-      model: modelFilter,
-      group:
-        groupFilter.length > 0 && !groupFilter.includes('all')
-          ? groupFilter[0]
-          : undefined,
-      status:
-        statusFilter.length > 0 && !statusFilter.includes('all')
-          ? statusFilter[0]
-          : undefined,
-      type:
-        typeFilter.length > 0 && !typeFilter.includes('all')
-          ? Number(typeFilter[0])
-          : undefined,
-      tag_mode: enableTagMode,
-      id_sort: idSort,
-      ...sortParams,
-      p: pagination.pageIndex + 1,
-      page_size: pagination.pageSize,
-    }),
-    queryFn: async () => {
-      if (shouldSearch) {
-        return requireServerSuccess(
-          await searchChannels({
-            keyword: globalFilter,
-            model: modelFilter,
-            group:
-              groupFilter.length > 0 && !groupFilter.includes('all')
-                ? groupFilter[0]
-                : undefined,
-            status:
-              statusFilter.length > 0 && !statusFilter.includes('all')
-                ? statusFilter[0]
-                : undefined,
-            type:
-              typeFilter.length > 0 && !typeFilter.includes('all')
-                ? Number(typeFilter[0])
-                : undefined,
-            tag_mode: enableTagMode,
-            id_sort: idSort,
-            ...sortParams,
-            p: pagination.pageIndex + 1,
-            page_size: pagination.pageSize,
-          })
-        )
-      } else {
-        return requireServerSuccess(
-          await getChannels({
-            group:
-              groupFilter.length > 0 && !groupFilter.includes('all')
-                ? groupFilter[0]
-                : undefined,
-            status:
-              statusFilter.length > 0 && !statusFilter.includes('all')
-                ? statusFilter[0]
-                : undefined,
-            type:
-              typeFilter.length > 0 && !typeFilter.includes('all')
-                ? Number(typeFilter[0])
-                : undefined,
-            tag_mode: enableTagMode,
-            id_sort: idSort,
-            ...sortParams,
-            p: pagination.pageIndex + 1,
-            page_size: pagination.pageSize,
-          })
-        )
-      }
-    },
-    placeholderData: (previousData) => previousData,
-  })
+  const { data, dataUpdatedAt, isLoading, isFetching, isError, refetch } =
+    useQuery({
+      meta: { errorToast: false, errorRedirect: false },
+      queryKey: channelsQueryKeys.list({
+        keyword: globalFilter,
+        model: modelFilter,
+        group:
+          groupFilter.length > 0 && !groupFilter.includes('all')
+            ? groupFilter[0]
+            : undefined,
+        status:
+          statusFilter.length > 0 && !statusFilter.includes('all')
+            ? statusFilter[0]
+            : undefined,
+        type:
+          typeFilter.length > 0 && !typeFilter.includes('all')
+            ? Number(typeFilter[0])
+            : undefined,
+        tag_mode: enableTagMode,
+        id_sort: idSort,
+        ...sortParams,
+        p: pagination.pageIndex + 1,
+        page_size: pagination.pageSize,
+      }),
+      queryFn: async () => {
+        if (shouldSearch) {
+          return requireServerSuccess(
+            await searchChannels({
+              keyword: globalFilter,
+              model: modelFilter,
+              group:
+                groupFilter.length > 0 && !groupFilter.includes('all')
+                  ? groupFilter[0]
+                  : undefined,
+              status:
+                statusFilter.length > 0 && !statusFilter.includes('all')
+                  ? statusFilter[0]
+                  : undefined,
+              type:
+                typeFilter.length > 0 && !typeFilter.includes('all')
+                  ? Number(typeFilter[0])
+                  : undefined,
+              tag_mode: enableTagMode,
+              id_sort: idSort,
+              ...sortParams,
+              p: pagination.pageIndex + 1,
+              page_size: pagination.pageSize,
+            })
+          )
+        } else {
+          return requireServerSuccess(
+            await getChannels({
+              group:
+                groupFilter.length > 0 && !groupFilter.includes('all')
+                  ? groupFilter[0]
+                  : undefined,
+              status:
+                statusFilter.length > 0 && !statusFilter.includes('all')
+                  ? statusFilter[0]
+                  : undefined,
+              type:
+                typeFilter.length > 0 && !typeFilter.includes('all')
+                  ? Number(typeFilter[0])
+                  : undefined,
+              tag_mode: enableTagMode,
+              id_sort: idSort,
+              ...sortParams,
+              p: pagination.pageIndex + 1,
+              page_size: pagination.pageSize,
+            })
+          )
+        }
+      },
+    })
 
   // Apply tag aggregation if tag mode is enabled
   const channels = useMemo(() => {
@@ -505,7 +506,7 @@ export function ChannelsTable() {
     })),
   ]
 
-  if (isError) {
+  if (isError && !data) {
     return <ErrorState onRetry={() => void refetch()} />
   }
 
@@ -541,7 +542,30 @@ export function ChannelsTable() {
           columns={columns}
           isLoading={isLoading}
           isFetching={isFetching}
-          emptyTitle={t('No Channels Found')}
+          refreshError={
+            isError && data
+              ? { updatedAt: dataUpdatedAt, retry: () => void refetch() }
+              : undefined
+          }
+          emptyTitle={
+            shouldSearch || columnFilters.length
+              ? t('No matching results')
+              : t('No Channels Found')
+          }
+          emptyAction={
+            shouldSearch || columnFilters.length ? (
+              <Button
+                variant='outline'
+                onClick={() => {
+                  table.resetColumnFilters()
+                  table.setGlobalFilter('')
+                  resetModelFilterInput()
+                }}
+              >
+                {t('Clear filters')}
+              </Button>
+            ) : undefined
+          }
           emptyDescription={t(
             'No channels available. Create your first channel to get started.'
           )}

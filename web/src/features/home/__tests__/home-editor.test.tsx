@@ -129,7 +129,7 @@ it('previews edits in a visitor layout and applies a reversible draft without pu
     await waitFor(() =>
       expect(
         screen
-          .getByRole('heading', { name: 'Three steps to get started' })
+          .getByRole('heading', { name: 'Getting started' })
           .closest('section')
       ).toHaveClass('@container/steps')
     )

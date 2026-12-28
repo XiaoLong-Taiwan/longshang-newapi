@@ -90,11 +90,12 @@ export function FAQSection({ enabled, data }: FAQSectionProps) {
   const savedFAQs = useMemo<FAQ[]>(() => {
     try {
       const parsed: unknown = JSON.parse(data || '[]')
-      if (Array.isArray(parsed))
+      if (Array.isArray(parsed)) {
         return parsed.map((item, index) => ({
           ...item,
           id: item.id || index + 1,
         }))
+      }
     } catch {
       return []
     }

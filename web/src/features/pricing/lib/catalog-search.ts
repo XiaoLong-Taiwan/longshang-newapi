@@ -24,6 +24,7 @@ import { parseTags } from './filters'
 declare module '@tanstack/react-router' {
   interface HistoryState {
     fromModelCatalogLink?: boolean
+    catalogInputKey?: string
   }
 }
 const optionalFilter = z.string().trim().max(256).optional().catch(undefined)
@@ -57,8 +58,9 @@ export function publicCatalogSearch(value: string, models: PricingModel[]) {
     text.length > 128 ||
     !/^[-\p{L}\p{N}._ :/+]+$/u.test(text) ||
     /^(sk-|bearer |eyJ|pk-|gh[pousr]_|AIza)/i.test(text)
-  )
-    {return undefined}
+  ) {
+    return undefined
+  }
   const needle = text.toLowerCase()
   const matches = models.some((m) =>
     [

@@ -96,6 +96,7 @@ function Page() {
 
 function CatalogPrice(props: { model: PricingModel }) {
   const columns = usePricingColumns({ tokenUnit: 'M' })
+  // eslint-disable-next-line react/incompatible-library -- TanStack Table updates its stable instance in place.
   const table = useReactTable({
     data: [props.model],
     columns,
@@ -351,7 +352,7 @@ it('keeps prices and channel explanations readable in the mobile card and detail
   const originalMatchMedia = window.matchMedia
   vi.spyOn(window, 'matchMedia').mockImplementation((query) => ({
     ...originalMatchMedia(query),
-    matches: query === '(max-width: 640px)',
+    matches: query === '(width < 40rem)',
   }))
   await renderList([metadata], {
     pricing: [
@@ -512,7 +513,7 @@ it('opens a long translated reason by touch in the mobile card without requiring
   const originalMatchMedia = window.matchMedia
   vi.spyOn(window, 'matchMedia').mockImplementation((query) => ({
     ...originalMatchMedia(query),
-    matches: query === '(max-width: 640px)',
+    matches: query === '(width < 40rem)',
   }))
   await renderList([metadata])
   await act(async () => {

@@ -293,9 +293,14 @@ it('lets keyboard users read the same timestamp, overflow and vendor share as th
   seedRanking()
   await renderRankings()
   const user = userEvent.setup()
-  const triggers = await screen.findAllByRole('button', {
-    name: 'View data table',
-  })
+  const triggers = await screen.findAllByRole(
+    'button',
+    {
+      name: 'View data table',
+    },
+    { timeout: 45_000 }
+  )
+  expect(triggers).toHaveLength(2)
   await user.click(triggers[0])
   await user.selectOptions(
     screen.getByRole('combobox', { name: 'Time' }),

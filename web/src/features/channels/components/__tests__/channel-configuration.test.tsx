@@ -1052,7 +1052,9 @@ test('error summary locates multiple invalid fields without disclosing entered v
       target: { value: label === 'Name' ? 'corrected' : '' },
     })
     await waitFor(() =>
-      expect(within(summary).queryByRole('button', { name: label })).toBeNull()
+      expect(
+        within(summary).queryByRole('button', { name: label })
+      ).not.toBeInTheDocument()
     )
   }
   expect(screen.getByLabelText('API Key *')).toHaveValue('not-in-summary')

@@ -38,6 +38,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { useMediaQuery } from '@/hooks/use-media-query'
 import { useTableUrlState } from '@/hooks/use-table-url-state'
+import { COMPACT_CONTROLS_QUERY } from '@/lib/breakpoints'
 import { createServerError } from '@/lib/server-error-message'
 import { cn } from '@/lib/utils'
 import { useAuthStore } from '@/stores/auth-store'
@@ -140,7 +141,7 @@ function AccountKeysTable({ userId }: { userId?: number }) {
   const { refreshTrigger } = useApiKeys()
   const [searchByKey, setSearchByKey] = useState(false)
   const [confirmClear, setConfirmClear] = useState(false)
-  const isMobile = useMediaQuery('(max-width: 640px)')
+  const isMobile = useMediaQuery(COMPACT_CONTROLS_QUERY)
   const [now, setNow] = useState(() => Date.now())
   const columns = useApiKeysColumns(now)
   const search = route.useSearch()
@@ -202,50 +203,51 @@ function AccountKeysTable({ userId }: { userId?: number }) {
     : t('No API keys available. Create your first API key to get started.')
 
   // eslint-disable-next-line @tanstack/query/exhaustive-deps
-  const { data, isLoading, isFetching, isError, refetch } = useQuery({
-    queryKey: [
-      'keys',
-      userId,
-      pagination.pageIndex + 1,
-      pagination.pageSize,
-      globalFilter,
-      statusFilter,
-      tokenFilter.value ? [instanceId, tokenFilter.revision] : null,
-      refreshTrigger,
-    ],
-    queryFn: async () => {
-      const result = shouldSearch
-        ? await searchApiKeys({
-            keyword: globalFilter,
-            token: tokenFilter.value,
-            status: statusFilter,
-            p: pagination.pageIndex + 1,
-            size: pagination.pageSize,
-          })
-        : await getApiKeys({
-            p: pagination.pageIndex + 1,
-            size: pagination.pageSize,
-          })
+  const { data, dataUpdatedAt, isLoading, isFetching, isError, refetch } =
+    useQuery({
+      queryKey: [
+        'keys',
+        userId,
+        pagination.pageIndex + 1,
+        pagination.pageSize,
+        globalFilter,
+        statusFilter,
+        tokenFilter.value ? [instanceId, tokenFilter.revision] : null,
+        refreshTrigger,
+      ],
+      queryFn: async () => {
+        const result = shouldSearch
+          ? await searchApiKeys({
+              keyword: globalFilter,
+              token: tokenFilter.value,
+              status: statusFilter,
+              p: pagination.pageIndex + 1,
+              size: pagination.pageSize,
+            })
+          : await getApiKeys({
+              p: pagination.pageIndex + 1,
+              size: pagination.pageSize,
+            })
 
-      if (!result.success) {
-        throw createServerError(
-          result,
-          t(
-            shouldSearch
-              ? ERROR_MESSAGES.SEARCH_FAILED
-              : ERROR_MESSAGES.LOAD_FAILED
+        if (!result.success) {
+          throw createServerError(
+            result,
+            t(
+              shouldSearch
+                ? ERROR_MESSAGES.SEARCH_FAILED
+                : ERROR_MESSAGES.LOAD_FAILED
+            )
           )
-        )
-      }
+        }
 
-      return {
-        items: result.data?.items || [],
-        total: result.data?.total || 0,
-      }
-    },
-    gcTime: tokenFilter.value ? 0 : undefined,
-    meta: { errorToast: false, errorRedirect: false },
-  })
+        return {
+          items: result.data?.items || [],
+          total: result.data?.total || 0,
+        }
+      },
+      gcTime: tokenFilter.value ? 0 : undefined,
+      meta: { errorToast: false, errorRedirect: false },
+    })
 
   useEffect(() => {
     // Update relative times periodically, but change availability at the
@@ -330,7 +332,7 @@ function AccountKeysTable({ userId }: { userId?: number }) {
     }
   }, [columnVisibility, table])
 
-  if (isError) {
+  if (isError && !data) {
     return (
       <ErrorState
         title={t(
@@ -365,11 +367,33 @@ function AccountKeysTable({ userId }: { userId?: number }) {
       columns={columns}
       isLoading={isLoading}
       isFetching={isFetching}
-      emptyTitle={t('No API Keys Found')}
+      refreshError={
+        isError && data
+          ? { updatedAt: dataUpdatedAt, retry: () => void refetch() }
+          : undefined
+      }
+      emptyTitle={
+        shouldSearch ? t('No matching results') : t('No API Keys Found')
+      }
+      emptyAction={
+        shouldSearch ? (
+          <Button
+            variant='outline'
+            onClick={() => {
+              table.resetColumnFilters()
+              table.setGlobalFilter('')
+              resetTokenSearch()
+            }}
+          >
+            {t('Clear filters')}
+          </Button>
+        ) : undefined
+      }
       emptyDescription={emptyDescription}
       skeletonKeyPrefix='api-keys-skeleton'
       applyHeaderSize
       toolbarProps={{
+        collapsibleOnMobile: 'collapsed',
         className: 'bg-card rounded-xl border border-border/70 p-3 sm:p-4',
         searchPlaceholder: t('Filter by name...'),
         searchDebounceMs: 500,
@@ -456,7 +480,9 @@ function AccountKeysTable({ userId }: { userId?: number }) {
           table={table}
           enableRowSelection
           isLoading={isLoading}
-          emptyTitle={t('No API Keys Found')}
+          emptyTitle={
+            shouldSearch ? t('No matching results') : t('No API Keys Found')
+          }
           emptyDescription={emptyDescription}
           className='min-w-0 space-y-3 divide-y-0 overflow-visible rounded-none border-0'
           getRowClassName={(row) =>

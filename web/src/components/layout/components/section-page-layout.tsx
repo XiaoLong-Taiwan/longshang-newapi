@@ -106,7 +106,7 @@ export function SectionPageLayout(props: SectionPageLayoutProps) {
             <div
               className={
                 props.stackActionsOnMobile
-                  ? 'min-w-0 grow basis-full sm:basis-auto'
+                  ? 'min-w-0 grow basis-auto max-sm:basis-full'
                   : 'min-w-0 grow basis-auto'
               }
             >

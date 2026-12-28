@@ -93,9 +93,9 @@ export function WebChatLink({
   if (!link) {
     let description = t('Invalid chat link. Please contact the administrator.')
     if (!preset) description = t('No available Web chat links')
-    else if (missingKey)
+    else if (missingKey) {
       description = t('No enabled API keys found. Create or enable one first.')
-    else if (failed) description = t('Failed to load API keys')
+    } else if (failed) description = t('Failed to load API keys')
     return (
       <div className='mx-auto flex h-full max-w-xl flex-col justify-center overflow-auto p-4'>
         <ErrorState
@@ -133,7 +133,7 @@ export function WebChatLink({
       key={preset?.id}
       className='h-full w-full border-0'
       allow='camera; microphone'
-      sandbox='allow-forms allow-scripts allow-same-origin allow-downloads allow-popups allow-popups-to-escape-sandbox'
+      sandbox='allow-forms allow-scripts allow-downloads allow-popups allow-popups-to-escape-sandbox'
       referrerPolicy='no-referrer'
       title={t('Chat preset · {{name}}', { name: preset?.name })}
     />

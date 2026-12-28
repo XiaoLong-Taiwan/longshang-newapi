@@ -60,13 +60,15 @@ it('moves between pages in compact mode and disables the boundary actions', asyn
   await user.click(screen.getByRole('button', { name: 'Go to previous page' }))
   expect(screen.getByText('1 / 2')).toBeVisible()
 })
-it('shows a valid empty page with navigation disabled', () => {
-  render(<Fixture empty compact />)
-  expect(screen.getByText('1 / 1')).toBeVisible()
-  expect(
-    screen.getByRole('button', { name: 'Go to previous page' })
-  ).toBeDisabled()
-  expect(screen.getByRole('button', { name: 'Go to next page' })).toBeDisabled()
+it('hides navigation for empty results and only offers page size for a single page', async () => {
+  const user = userEvent.setup()
+  const { rerender } = render(<Fixture empty compact />)
+  expect(screen.queryByRole('navigation')).toBeNull()
+  rerender(<Fixture />)
+  await user.click(screen.getByRole('combobox'))
+  await user.click(await screen.findByRole('option', { name: '10' }))
+  expect(screen.getByRole('combobox')).toBeVisible()
+  expect(screen.queryByRole('button', { name: 'Go to next page' })).toBeNull()
 })
 it('keeps page controls visible when the result count is smaller than the selected page size', () => {
   render(<Fixture />)

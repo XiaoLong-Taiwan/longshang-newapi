@@ -58,6 +58,7 @@ export function DataTablePagination<TData>({
   const navRef = useRef<HTMLElement>(null)
   const [narrow, setNarrow] = useState(false)
   const isCompact = compact || narrow
+  const hasRows = table.getRowCount() > 0
   useEffect(() => {
     const nav = navRef.current
     if (compact || !nav || typeof ResizeObserver === 'undefined') return
@@ -66,7 +67,8 @@ export function DataTablePagination<TData>({
     })
     observer.observe(nav)
     return () => observer.disconnect()
-  }, [compact])
+  }, [compact, hasRows])
+  if (!hasRows) return null
 
   const pagination = table.getState().pagination
   const currentPage = pagination.pageIndex + 1
@@ -128,77 +130,87 @@ export function DataTablePagination<TData>({
           </SelectContent>
         </Select>
       </div>
-      <div className='flex max-w-full flex-wrap items-center justify-center gap-1.5'>
-        {!isCompact && (
+      {totalPages > 1 && (
+        <div className='flex max-w-full flex-wrap items-center justify-center gap-1.5'>
+          {!isCompact && (
+            <Button
+              variant='outline'
+              className={pageButtonClass}
+              onClick={() => table.setPageIndex(0)}
+              disabled={!table.getCanPreviousPage()}
+              aria-label={t('Go to first page')}
+            >
+              <DoubleArrowLeftIcon />
+            </Button>
+          )}
           <Button
             variant='outline'
             className={pageButtonClass}
-            onClick={() => table.setPageIndex(0)}
+            onClick={() => table.previousPage()}
             disabled={!table.getCanPreviousPage()}
-            aria-label={t('Go to first page')}
+            aria-label={t('Go to previous page')}
           >
-            <DoubleArrowLeftIcon />
+            <ChevronLeftIcon />
           </Button>
-        )}
-        <Button
-          variant='outline'
-          className={pageButtonClass}
-          onClick={() => table.previousPage()}
-          disabled={!table.getCanPreviousPage()}
-          aria-label={t('Go to previous page')}
-        >
-          <ChevronLeftIcon />
-        </Button>
-        {isCompact ? (
-          <span className='tabular-nums' aria-live='polite' aria-current='page'>
-            {currentPage} / {Math.max(1, totalPages)}
-          </span>
-        ) : (
-          pageItems.map(({ page, key }) =>
-            typeof page === 'number' ? (
-              <Button
-                key={key}
-                variant={currentPage === page ? 'default' : 'outline'}
-                className={cn(
-                  'h-8 min-w-8 px-2 tabular-nums',
-                  currentPage === page
-                    ? 'font-semibold'
-                    : 'text-muted-foreground hover:text-foreground'
-                )}
-                aria-current={currentPage === page ? 'page' : undefined}
-                aria-label={t('Go to page {{page}}', { page })}
-                onClick={() => table.setPageIndex(page - 1)}
-              >
-                {page}
-              </Button>
-            ) : (
-              <span key={key} aria-hidden className='text-muted-foreground/60'>
-                …
-              </span>
+          {isCompact ? (
+            <span
+              className='tabular-nums'
+              aria-live='polite'
+              aria-current='page'
+            >
+              {currentPage} / {Math.max(1, totalPages)}
+            </span>
+          ) : (
+            pageItems.map(({ page, key }) =>
+              typeof page === 'number' ? (
+                <Button
+                  key={key}
+                  variant={currentPage === page ? 'default' : 'outline'}
+                  className={cn(
+                    'h-8 min-w-8 px-2 tabular-nums',
+                    currentPage === page
+                      ? 'font-semibold'
+                      : 'text-muted-foreground hover:text-foreground'
+                  )}
+                  aria-current={currentPage === page ? 'page' : undefined}
+                  aria-label={t('Go to page {{page}}', { page })}
+                  onClick={() => table.setPageIndex(page - 1)}
+                >
+                  {page}
+                </Button>
+              ) : (
+                <span
+                  key={key}
+                  aria-hidden
+                  className='text-muted-foreground/60'
+                >
+                  …
+                </span>
+              )
             )
-          )
-        )}
-        <Button
-          variant='outline'
-          className={pageButtonClass}
-          onClick={() => table.nextPage()}
-          disabled={!table.getCanNextPage()}
-          aria-label={t('Go to next page')}
-        >
-          <ChevronRightIcon />
-        </Button>
-        {!isCompact && (
+          )}
           <Button
             variant='outline'
             className={pageButtonClass}
-            onClick={() => table.setPageIndex(totalPages - 1)}
+            onClick={() => table.nextPage()}
             disabled={!table.getCanNextPage()}
-            aria-label={t('Go to last page')}
+            aria-label={t('Go to next page')}
           >
-            <DoubleArrowRightIcon />
+            <ChevronRightIcon />
           </Button>
-        )}
-      </div>
+          {!isCompact && (
+            <Button
+              variant='outline'
+              className={pageButtonClass}
+              onClick={() => table.setPageIndex(totalPages - 1)}
+              disabled={!table.getCanNextPage()}
+              aria-label={t('Go to last page')}
+            >
+              <DoubleArrowRightIcon />
+            </Button>
+          )}
+        </div>
+      )}
       {totalPages > 4 && (
         <Input
           key={currentPage}

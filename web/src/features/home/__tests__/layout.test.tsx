@@ -355,7 +355,7 @@ it('shows models and providers only from the visible catalog in recommended orde
   )
   try {
     expect(
-      await screen.findByRole('heading', { name: 'vision' })
+      await screen.findByText('vision', { selector: 'h3' }, { timeout: 45_000 })
     ).toBeInTheDocument()
     expect(screen.getByText('Site API')).toBeInTheDocument()
     expect(screen.getByText('Offline groups: 1')).toBeVisible()

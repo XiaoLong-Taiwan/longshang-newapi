@@ -8,6 +8,7 @@ const columns = [{ accessorKey: 'name', header: 'Log entry' }]
 const data = [{ name: 'Request completed' }]
 
 function Fixture(props: { fixedHeight: boolean }) {
+  // eslint-disable-next-line react/incompatible-library -- TanStack Table updates its stable instance in place.
   const table = useReactTable({
     data,
     columns,
@@ -37,7 +38,7 @@ it.each([true, false])(
     const original = window.matchMedia
     vi.spyOn(window, 'matchMedia').mockImplementation((query) => ({
       ...original(query),
-      matches: query === '(max-width: 640px)',
+      matches: query === '(width < 40rem)',
     }))
 
     render(<Fixture fixedHeight={fixedHeight} />)
@@ -50,7 +51,9 @@ it.each([true, false])(
       expect(list).not.toHaveClass('overflow-y-auto')
       expect(list?.parentElement).not.toHaveClass('h-full')
     }
-    expect(list?.parentElement).toContainElement(screen.getByText('Log filters'))
+    expect(list?.parentElement).toContainElement(
+      screen.getByText('Log filters')
+    )
   }
 )
 

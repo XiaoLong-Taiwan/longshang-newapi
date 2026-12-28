@@ -105,7 +105,7 @@ function setMobileViewport(mobile: boolean) {
   const original = window.matchMedia
   vi.spyOn(window, 'matchMedia').mockImplementation((query) => ({
     ...original(query),
-    matches: mobile && query === '(max-width: 640px)',
+    matches: mobile && query === '(width < 40rem)',
   }))
 }
 

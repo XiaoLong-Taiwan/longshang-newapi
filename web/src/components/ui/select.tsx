@@ -24,6 +24,7 @@ import * as React from 'react'
 
 import { usePortalContainer } from '@/components/ui/portal-container'
 import { useMediaQuery } from '@/hooks'
+import { COMPACT_CONTROLS_QUERY } from '@/lib/breakpoints'
 import { cn } from '@/lib/utils'
 
 const Select = SelectPrimitive.Root
@@ -90,7 +91,7 @@ function SelectContent({
     SelectPrimitive.Positioner.Props,
     'align' | 'alignOffset' | 'side' | 'sideOffset' | 'alignItemWithTrigger'
   >) {
-  const isMobile = useMediaQuery('(max-width: 640px)')
+  const isMobile = useMediaQuery(COMPACT_CONTROLS_QUERY)
   const container = usePortalContainer()
 
   const content = (

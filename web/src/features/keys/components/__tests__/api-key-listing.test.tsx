@@ -775,7 +775,7 @@ it('keeps a long key name and quota details inside the mobile card', async () =>
   const matchMedia = window.matchMedia.bind(window)
   vi.spyOn(window, 'matchMedia').mockImplementation((query) => ({
     ...matchMedia(query),
-    matches: query === '(max-width: 640px)' || matchMedia(query).matches,
+    matches: query === '(width < 40rem)' || matchMedia(query).matches,
   }))
   const name = 'production-client-'.repeat(20)
   await renderKeysPage(1, { name })
@@ -947,7 +947,7 @@ it('lets mobile users select, copy and clear keys without offering desktop colum
   }))
   const user = userEvent.setup()
   const { post } = await renderKeysPage()
-  expect(screen.queryByLabelText('View')).not.toBeInTheDocument()
+  expect(screen.queryByLabelText('Show columns')).not.toBeInTheDocument()
   await user.click(screen.getByRole('checkbox', { name: 'Select all' }))
   expect(screen.getByRole('checkbox', { name: 'Select row 1' })).toBeChecked()
   expect(screen.getByLabelText('Delete selected API keys')).toBeEnabled()

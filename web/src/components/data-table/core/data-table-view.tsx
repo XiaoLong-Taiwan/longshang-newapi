@@ -62,7 +62,7 @@ export function DataTableView<TData>(props: DataTableViewProps<TData>) {
   return (
     <div
       className={cn(
-        'overflow-hidden rounded-md border border-border/80 shadow-[var(--surface-shadow)]',
+        '@container/viewport overflow-hidden rounded-md border border-border/80 shadow-[var(--surface-shadow)]',
         props.containerClassName
       )}
       {...props.containerProps}
@@ -293,7 +293,9 @@ function renderEmptyState<TData>(
     return (
       <TableRow>
         <TableCell colSpan={colSpan} className={props.emptyCellClassName}>
-          {props.emptyContent}
+          <div className='sticky start-0 w-[min(100%,100cqi)] whitespace-normal'>
+            {props.emptyContent}
+          </div>
         </TableCell>
       </TableRow>
     )

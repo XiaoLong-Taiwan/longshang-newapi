@@ -40,6 +40,7 @@ import {
 import type { PricingCurrency } from '@/features/model-pricing/currency'
 import { useDebounce } from '@/hooks/use-debounce'
 import { useMediaQuery } from '@/hooks/use-media-query'
+import { COMPACT_CONTROLS_QUERY } from '@/lib/breakpoints'
 
 import type { DifferencesMap, PricingSyncModels } from '../types'
 import type {
@@ -77,7 +78,7 @@ type UpstreamRatioSyncTableProps = {
 }
 export function UpstreamRatioSyncTable(props: UpstreamRatioSyncTableProps) {
   const { t } = useTranslation()
-  const isMobile = useMediaQuery('(max-width: 640px)')
+  const isMobile = useMediaQuery(COMPACT_CONTROLS_QUERY)
   const [pagination, setPagination] = useState({ pageIndex: 0, pageSize: 10 })
   const [search, setSearch] = useState('')
   const [showUnchanged, setShowUnchanged] = useState(false)
