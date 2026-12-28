@@ -50,8 +50,9 @@ export function TopNav({ links, onSelectLink, landmark }: TopNavProps) {
   const active = links.findIndex(
     (link) =>
       link.isActive ||
-      pathname === link.href ||
-      (link.href !== '/' && pathname.startsWith(`${link.href}/`))
+      (!link.external &&
+        (pathname === link.href ||
+          (link.href !== '/' && pathname.startsWith(`${link.href}/`))))
   )
   const container = useRef<HTMLDivElement>(null)
   const labels = useRef<HTMLDivElement>(null)
@@ -112,7 +113,7 @@ export function TopNav({ links, onSelectLink, landmark }: TopNavProps) {
     }
     return link.external ? (
       <a
-        key={link.href}
+        key={`${link.title}-${link.href}`}
         href={link.href}
         target='_blank'
         rel='noopener noreferrer'
@@ -122,7 +123,12 @@ export function TopNav({ links, onSelectLink, landmark }: TopNavProps) {
         {content}
       </a>
     ) : (
-      <Link key={link.href} to={link.href} disabled={link.disabled} {...attrs}>
+      <Link
+        key={`${link.title}-${link.href}`}
+        to={link.href}
+        disabled={link.disabled}
+        {...attrs}
+      >
         {content}
       </Link>
     )
@@ -142,7 +148,10 @@ export function TopNav({ links, onSelectLink, landmark }: TopNavProps) {
           className='flex w-max text-sm font-medium whitespace-nowrap'
         >
           {links.map((link) => (
-            <span className='inline-flex items-center px-3' key={link.href}>
+            <span
+              className='inline-flex items-center px-3'
+              key={`${link.title}-${link.href}`}
+            >
               {link.title}
               {link.requiresAuth && <LockKeyhole className='ms-1 size-3.5' />}
             </span>
@@ -169,7 +178,7 @@ export function TopNav({ links, onSelectLink, landmark }: TopNavProps) {
               shown.includes(index) ? null : (
                 <DropdownMenuItem
                   disabled={link.disabled}
-                  key={link.href}
+                  key={`${link.title}-${link.href}`}
                   render={linkElement(link, index, true)}
                 />
               )

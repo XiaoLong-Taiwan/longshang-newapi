@@ -103,7 +103,7 @@ export function PublicHeader(props: PublicHeaderProps) {
   const user = auth.user
   const isAuthenticated = !!user
   const displaySiteName = customSiteName || systemName
-  const links = navLinks ?? dynamicLinks
+  const links: TopNavLink[] = navLinks ?? dynamicLinks
 
   let logoContent: ReactNode = (
     <HeaderLogo
@@ -334,8 +334,11 @@ export function PublicHeader(props: PublicHeaderProps) {
           >
             {(props.mobileLinks ?? links).map((link) => {
               const isActive =
-                pathname === link.href ||
-                (link.href !== '/' && pathname.startsWith(`${link.href}/`))
+                link.isActive ||
+                (!link.external &&
+                  (pathname === link.href ||
+                    (link.href !== '/' &&
+                      pathname.startsWith(`${link.href}/`))))
               const linkClassName = cn(
                 'flex min-h-12 items-center rounded-lg px-4 py-3 text-sm font-medium transition-colors hover:bg-accent',
                 isActive
@@ -346,7 +349,7 @@ export function PublicHeader(props: PublicHeaderProps) {
               if (link.external) {
                 return (
                   <a
-                    key={link.href}
+                    key={`${link.title}-${link.href}`}
                     href={link.href}
                     target='_blank'
                     rel='noopener noreferrer'
@@ -361,7 +364,7 @@ export function PublicHeader(props: PublicHeaderProps) {
               }
               return (
                 <Link
-                  key={link.href}
+                  key={`${link.title}-${link.href}`}
                   to={link.href}
                   disabled={link.disabled}
                   aria-current={isActive ? 'page' : undefined}

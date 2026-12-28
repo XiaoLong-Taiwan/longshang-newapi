@@ -217,3 +217,36 @@ it('provides mobile notifications without adding a second desktop trigger', asyn
   const bell = await screen.findByRole('button', { name: 'Notifications' })
   expect(bell.closest('.hidden.lg\\:flex')).toBeNull()
 })
+
+it('highlights only the internal page when documentation opens the same URL in another tab', async () => {
+  const user = userEvent.setup()
+  await renderHeader(
+    <PublicHeader
+      siteName='Test Site'
+      navLinks={[
+        { title: 'Docs', href: '/', external: true },
+        { title: 'Home', href: '/' },
+      ]}
+    />
+  )
+  const docs = await screen.findByRole('link', { name: 'Docs' })
+  expect(docs).toHaveAttribute('target', '_blank')
+  expect(docs).not.toHaveAttribute('aria-current')
+  expect(screen.getByRole('link', { name: 'Home' })).toHaveAttribute(
+    'aria-current',
+    'page'
+  )
+  await user.click(
+    screen.getByRole('button', { name: 'Toggle navigation menu' })
+  )
+  const drawer = within(
+    await screen.findByRole('dialog', { name: 'Test Site' })
+  )
+  expect(drawer.getByRole('link', { name: 'Home' })).toHaveAttribute(
+    'aria-current',
+    'page'
+  )
+  expect(drawer.getByRole('link', { name: 'Docs' })).not.toHaveAttribute(
+    'aria-current'
+  )
+})

@@ -259,7 +259,7 @@ export function HeaderNavigationSection({
                 {buildTopNavLinks(previewStatus, index !== 0, t).map((link) => (
                   <span
                     className='bg-muted inline-flex items-center gap-1 rounded-md px-2 py-1'
-                    key={link.href}
+                    key={`${link.title}-${link.href}`}
                   >
                     {link.title}
                     {link.requiresAuth && (
