@@ -16,10 +16,8 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { useSearch } from '@tanstack/react-router'
-import { useMemo, useCallback, useState } from 'react'
-
-import { useDebounce } from '@/hooks/use-debounce'
+import { useSearch, useNavigate, useLocation } from '@tanstack/react-router'
+import { useMemo, useCallback, useState, useEffect } from 'react'
 
 import {
   FILTER_ALL,
@@ -30,21 +28,9 @@ import {
   VIEW_MODES,
   type ViewMode,
 } from '../constants'
+import { publicCatalogSearch, type CatalogSearch } from '../lib/catalog-search'
 import { filterAndSortModels, extractAllTags } from '../lib/filters'
 import type { ModelOrder, PricingModel, TokenUnit } from '../types'
-
-type FilterState = {
-  search?: string
-  sort?: string
-  vendor?: string
-  group?: string
-  quotaType?: string
-  endpointType?: string
-  tag?: string
-  tokenUnit?: TokenUnit
-  view?: ViewMode
-  rechargePrice?: boolean
-}
 
 function normalizeViewMode(value: unknown): ViewMode {
   if (value === VIEW_MODES.TABLE) {
@@ -54,22 +40,46 @@ function normalizeViewMode(value: unknown): ViewMode {
 }
 
 export function useFilters(models: PricingModel[], modelOrder?: ModelOrder) {
-  const search = useSearch({ from: '/pricing/' })
-  const [filterState, setFilterState] = useState<FilterState>(() => ({
-    search: search.search,
-    sort: search.sort,
-    vendor: search.vendor,
-    group: search.group,
-    quotaType: search.quotaType,
-    endpointType: search.endpointType,
-    tag: search.tag,
-    tokenUnit: search.tokenUnit,
-    view: search.view,
-    rechargePrice: search.rechargePrice,
-  }))
+  const navigate = useNavigate()
+  const filterState = useSearch({ from: '/pricing/' })
+  const key = useLocation({ select: (location) => location.state.key })
+  const [pending, setPending] = useState<{ value: string; key?: string }>()
+  const [composing, setComposing] = useState(false)
+  const draft = pending && pending.key === key ? pending.value : undefined
+  const searchInput = draft ?? filterState.search ?? ''
+  const debouncedSearchInput = searchInput.trim()
+  const setSearchInput = useCallback(
+    (value: string) => setPending({ key, value }),
+    [key]
+  )
 
-  const searchInput = filterState.search || ''
-  const debouncedSearchInput = useDebounce(searchInput, 200)
+  const updateFilters = useCallback(
+    (updates: Partial<CatalogSearch>, replace = false) => {
+      void navigate({
+        to: '/pricing',
+        replace,
+        resetScroll: false,
+        search: (prev) => ({ ...prev, ...updates }),
+      })
+    },
+    [navigate]
+  )
+
+  useEffect(() => {
+    if (composing || draft === undefined || filterState.details) return
+    const search = publicCatalogSearch(draft, models)
+    if (search === filterState.search) return
+    const timer = window.setTimeout(() => updateFilters({ search }, true), 250)
+    return () => window.clearTimeout(timer)
+  }, [
+    composing,
+    draft,
+    models,
+    filterState.search,
+    filterState.details,
+    updateFilters,
+  ])
+
   const sortBy = filterState.sort || SORT_OPTIONS.RECOMMENDED
   const vendorFilter = filterState.vendor || FILTER_ALL
   const groupFilter = filterState.group || FILTER_ALL
@@ -81,22 +91,6 @@ export function useFilters(models: PricingModel[], modelOrder?: ModelOrder) {
   const viewMode = normalizeViewMode(filterState.view)
   const showRechargePrice = filterState.rechargePrice === true
 
-  const updateFilters = useCallback((updates: Record<string, unknown>) => {
-    setFilterState((prev) => {
-      const next: Record<string, unknown> = { ...prev, ...updates }
-      for (const key of Object.keys(next)) {
-        if (next[key] === undefined || next[key] === null) {
-          delete next[key]
-        }
-      }
-      return next as FilterState
-    })
-  }, [])
-
-  const setSearchInput = useCallback(
-    (v: string) => updateFilters({ search: v || undefined }),
-    [updateFilters]
-  )
   const setSortBy = useCallback(
     (v: string) =>
       updateFilters({ sort: v === SORT_OPTIONS.RECOMMENDED ? undefined : v }),
@@ -202,11 +196,13 @@ export function useFilters(models: PricingModel[], modelOrder?: ModelOrder) {
   }, [updateFilters])
 
   const clearSearch = useCallback(() => {
-    updateFilters({ search: undefined })
+    setPending(undefined)
+    updateFilters({ search: undefined }, true)
   }, [updateFilters])
 
   return {
     searchInput,
+    setComposing,
     sortBy,
     vendorFilter,
     groupFilter,

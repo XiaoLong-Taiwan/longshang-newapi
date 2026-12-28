@@ -27,12 +27,13 @@ import { VCHART_OPTION } from '@/lib/vchart'
 import { formatShare, formatTokens } from '../lib/format'
 import type { RankingPeriod, VendorRanking, VendorShareSeries } from '../types'
 import { VendorLink } from './entity-links'
+import { HistoryExplorer } from './history-explorer'
 
 const PERIOD_DESCRIPTIONS: Record<RankingPeriod, string> = {
   today: 'Token share by model author across the last 24 hours',
   week: 'Token share by model author over the last 7 days',
-  month: 'Token share by model author across the past month',
-  year: 'Token share by model author across the past year',
+  month: 'Token share by model author over the last 30 days',
+  year: 'Token share by model author over the last 365 days',
 }
 
 /** Stable colour palette for vendors, used in both the share chart and the
@@ -144,7 +145,7 @@ export function MarketShareSection(props: MarketShareSectionProps) {
         {
           orient: 'bottom',
           label: {
-            style: { fill: chartTextColor, fontSize: 10 },
+            style: { fill: chartTextColor, fontSize: 12 },
             autoHide: true,
             autoLimit: true,
           },
@@ -157,7 +158,7 @@ export function MarketShareSection(props: MarketShareSectionProps) {
           label: {
             formatMethod: (val: number | string) =>
               `${Math.round(Number(val) * 100)}%`,
-            style: { fill: chartTextColor, fontSize: 10 },
+            style: { fill: chartTextColor, fontSize: 12 },
           },
           grid: {
             visible: true,
@@ -225,23 +226,28 @@ export function MarketShareSection(props: MarketShareSectionProps) {
       </header>
 
       <div className='px-5 pb-5'>
-        <div className='h-60 sm:h-72'>
-          {themeReady && spec ? (
-            <VChart
-              key={`vendor-share-${resolvedTheme}-${props.period}`}
-              spec={{
-                ...spec,
-                theme: resolvedTheme === 'dark' ? 'dark' : 'light',
-                background: 'transparent',
-              }}
-              option={VCHART_OPTION}
-            />
-          ) : (
-            <div className='text-muted-foreground/80 flex h-full items-center justify-center text-xs'>
-              {t('No history data available')}
+        <HistoryExplorer key={props.period} points={orderedPoints}>
+          {(points) => (
+            <div className='h-60 sm:h-72'>
+              {themeReady && spec ? (
+                <VChart
+                  key={`vendor-share-${resolvedTheme}-${props.period}`}
+                  spec={{
+                    ...spec,
+                    data: [{ id: 'vendor-share', values: points }],
+                    theme: resolvedTheme === 'dark' ? 'dark' : 'light',
+                    background: 'transparent',
+                  }}
+                  option={VCHART_OPTION}
+                />
+              ) : (
+                <div className='text-muted-foreground/80 flex h-full items-center justify-center text-xs'>
+                  {t('No history data available')}
+                </div>
+              )}
             </div>
           )}
-        </div>
+        </HistoryExplorer>
       </div>
 
       {/* Vendor list block ----------------------------------------------- */}
@@ -291,7 +297,7 @@ function VendorList(props: {
           />
           <VendorLink
             vendor={vendor.vendor}
-            className='text-foreground min-w-0 flex-1 truncate text-sm font-medium'
+            className='text-foreground min-w-0 flex-1 text-sm font-medium wrap-anywhere'
           >
             {vendor.vendor}
           </VendorLink>
@@ -299,7 +305,7 @@ function VendorList(props: {
             <div className='text-foreground font-mono text-sm font-semibold tabular-nums'>
               {formatTokens(vendor.total_tokens)}
             </div>
-            <div className='text-muted-foreground/80 font-mono text-[11px] tabular-nums'>
+            <div className='text-muted-foreground/80 font-mono text-xs tabular-nums'>
               {formatShare(vendor.share)}
             </div>
           </div>

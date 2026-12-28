@@ -428,6 +428,13 @@ describe('pricing controls', () => {
     const { rerender } = render(<PricingToolbar {...props} />)
     await user.click(screen.getByRole('button', { name: 'Filter' }))
     const dialog = await screen.findByRole('dialog', { name: 'Filter' })
+    expect(within(dialog).getByLabelText('Token unit')).toBeInTheDocument()
+    expect(
+      within(dialog).getByLabelText('Price display mode')
+    ).toBeInTheDocument()
+    expect(
+      within(dialog).getByRole('button', { name: 'Table view' })
+    ).toBeEnabled()
     expect(dialog).toHaveAttribute('data-side', 'left')
     expect(within(dialog).getByRole('button', { name: 'Reset' })).toBeDisabled()
     await user.click(within(dialog).getByRole('button', { name: /premium/ }))

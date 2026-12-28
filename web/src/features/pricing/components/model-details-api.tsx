@@ -35,7 +35,14 @@ import {
   StaticDataTable,
   staticDataTableClassNames as tableStyles,
 } from '@/components/data-table'
+import {
+  Accordion,
+  AccordionContent,
+  AccordionItem,
+  AccordionTrigger,
+} from '@/components/ui/accordion'
 import { Badge } from '@/components/ui/badge'
+import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { useStatus } from '@/hooks/use-status'
 import { getApiServerUrl } from '@/lib/status-query'
@@ -108,11 +115,12 @@ function buildChatSample(lang: Lang, ctx: SampleContext): string {
 
   if (lang === 'python') {
     return [
+      'import os',
       'from openai import OpenAI',
       '',
       'client = OpenAI(',
       `    base_url="${ctx.baseUrl}/v1",`,
-      `    api_key="<YOUR_API_KEY>",`,
+      `    api_key=os.environ["NEW_API_KEY"],`,
       ')',
       '',
       isResponses
@@ -175,11 +183,12 @@ function buildAnthropicSample(lang: Lang, ctx: SampleContext): string {
   }
   if (lang === 'python') {
     return [
+      'import os',
       'import anthropic',
       '',
       'client = anthropic.Anthropic(',
       `    base_url="${ctx.baseUrl}",`,
-      `    api_key="<YOUR_API_KEY>",`,
+      `    api_key=os.environ["NEW_API_KEY"],`,
       ')',
       '',
       `message = client.messages.create(`,
@@ -250,11 +259,12 @@ function buildGeminiSample(lang: Lang, ctx: SampleContext): string {
   }
   if (lang === 'python') {
     return [
+      'import os',
       'import requests',
       '',
       'response = requests.post(',
       `    "${url}",`,
-      '    headers={"x-goog-api-key": "<YOUR_API_KEY>"},',
+      '    headers={"x-goog-api-key": os.environ["NEW_API_KEY"]},',
       `    json=${body},`,
       ')',
       'response.raise_for_status()',
@@ -291,9 +301,10 @@ function buildEmbeddingSample(lang: Lang, ctx: SampleContext): string {
   }
   if (lang === 'python') {
     return [
+      'import os',
       'from openai import OpenAI',
       '',
-      `client = OpenAI(base_url="${ctx.baseUrl}/v1", api_key="<YOUR_API_KEY>")`,
+      `client = OpenAI(base_url="${ctx.baseUrl}/v1", api_key=os.environ["NEW_API_KEY"])`,
       '',
       'response = client.embeddings.create(',
       `    model="${ctx.modelName}",`,
@@ -357,9 +368,10 @@ function buildImageSample(lang: Lang, ctx: SampleContext): string {
   }
   if (lang === 'python') {
     return [
+      'import os',
       'from openai import OpenAI',
       '',
-      `client = OpenAI(base_url="${ctx.baseUrl}/v1", api_key="<YOUR_API_KEY>")`,
+      `client = OpenAI(base_url="${ctx.baseUrl}/v1", api_key=os.environ["NEW_API_KEY"])`,
       '',
       'response = client.images.generate(',
       `    model="${ctx.modelName}",`,
@@ -475,17 +487,41 @@ export function CodeSamplesSection(props: {
   })
 
   return (
-    <section>
+    <section className='@container/sample min-w-0'>
       {props.showTitle !== false && (
         <SectionTitle icon={ScrollText}>{t('Code samples')}</SectionTitle>
       )}
 
       <div className='flex flex-wrap items-center gap-2'>
+        <NativeSelect
+          aria-label={t('API protocol')}
+          value={activeEndpoint.type}
+          onChange={(e) => setEndpointType(e.currentTarget.value)}
+          className='min-w-0 flex-1 basis-28 @xl/sample:hidden [&_select]:min-h-11'
+        >
+          {endpoints.map((ep) => (
+            <NativeSelectOption key={ep.type} value={ep.type}>
+              {ep.type}
+            </NativeSelectOption>
+          ))}
+        </NativeSelect>
+        <NativeSelect
+          aria-label={t('Code language')}
+          value={lang}
+          onChange={(e) => setLang(e.currentTarget.value as Lang)}
+          className='min-w-0 flex-1 basis-28 @xl/sample:hidden [&_select]:min-h-11'
+        >
+          {(Object.keys(LANG_LABELS) as Lang[]).map((value) => (
+            <NativeSelectOption key={value} value={value}>
+              {LANG_LABELS[value]}
+            </NativeSelectOption>
+          ))}
+        </NativeSelect>
         {endpoints.length > 1 && (
           <Tabs
             value={activeEndpoint.type}
             onValueChange={setEndpointType}
-            className='max-w-full min-w-0 overflow-x-auto'
+            className='hidden max-w-full min-w-0 overflow-x-auto @xl/sample:flex'
           >
             <TabsList className='bg-muted/40 h-8 w-max rounded-md p-0.5'>
               {endpoints.map((ep) => (
@@ -504,7 +540,7 @@ export function CodeSamplesSection(props: {
         <Tabs
           value={lang}
           onValueChange={(v) => setLang(v as Lang)}
-          className='ml-auto max-w-full min-w-0 overflow-x-auto'
+          className='ml-auto hidden max-w-full min-w-0 overflow-x-auto @xl/sample:flex'
         >
           <TabsList className='bg-muted/40 h-8 w-max rounded-md p-0.5'>
             {(Object.keys(LANG_LABELS) as Lang[]).map((l) => (
@@ -527,17 +563,7 @@ export function CodeSamplesSection(props: {
       </div>
 
       <p className='text-muted-foreground mt-2 text-xs'>
-        {lang === 'python' ? (
-          <>
-            {t('Replace')}{' '}
-            <code className='bg-muted rounded px-1 py-0.5 font-mono text-[11px]'>
-              {'<YOUR_API_KEY>'}
-            </code>{' '}
-            {t('with the API key from your token settings.')}
-          </>
-        ) : (
-          t('Set the NEW_API_KEY environment variable to your API key.')
-        )}
+        {t('Set the NEW_API_KEY environment variable to your API key.')}
       </p>
     </section>
   )
@@ -557,10 +583,31 @@ function SupportedParametersSection(props: { model: PricingModel }) {
   if (params.length === 0) return null
 
   return (
-    <section>
+    <section className='@container/params min-w-0'>
       <SectionTitle icon={Sigma}>{t('Supported parameters')}</SectionTitle>
+      <Accordion className='@2xl/params:hidden'>
+        {params.map((param) => (
+          <AccordionItem key={param.name} value={param.name}>
+            <AccordionTrigger className='min-h-11 min-w-0 items-center gap-2'>
+              <code className='min-w-0 font-mono wrap-anywhere'>
+                {param.name}
+              </code>
+              <Badge variant='secondary'>{param.type}</Badge>
+            </AccordionTrigger>
+            <AccordionContent className='space-y-2 wrap-anywhere'>
+              <div className='flex flex-wrap items-center gap-2'>
+                <Badge variant='outline'>
+                  {param.required ? t('required') : t('Optional')}
+                </Badge>
+                {t('Default / range')} <ParamRangeCell param={param} />
+              </div>
+              <p>{t(param.descriptionKey)}</p>
+            </AccordionContent>
+          </AccordionItem>
+        ))}
+      </Accordion>
       <StaticDataTable
-        className={tableStyles.sectionContainer}
+        className={`${tableStyles.sectionContainer} hidden @2xl/params:block`}
         headerRowClassName={tableStyles.mutedHeaderRow}
         data={params}
         getRowKey={(param) => param.name}

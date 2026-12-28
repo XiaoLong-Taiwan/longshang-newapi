@@ -28,6 +28,8 @@ import type { ModelOrder, PricingModel } from '../types'
 vi.mock('@tanstack/react-router', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@tanstack/react-router')>()),
   useSearch: vi.fn(() => ({})),
+  useNavigate: vi.fn(() => vi.fn()),
+  useLocation: vi.fn(() => 'catalog'),
 }))
 
 afterEach(() => {

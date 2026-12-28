@@ -39,6 +39,7 @@ export interface ModelCardGridProps {
   showRechargePrice?: boolean
   selectedGroup?: string
   compact?: boolean
+  renderActions?: (model: PricingModel) => React.ReactNode
 }
 
 export const ModelCardGrid = memo(function ModelCardGrid(
@@ -100,7 +101,7 @@ export const ModelCardGrid = memo(function ModelCardGrid(
       <div
         className={
           props.compact
-            ? 'grid grid-cols-1 gap-3'
+            ? 'grid grid-cols-1 gap-3 @5xl/model-list:grid-cols-3'
             : 'grid grid-cols-1 gap-3 sm:gap-4 md:grid-cols-2 xl:grid-cols-3'
         }
       >
@@ -109,6 +110,7 @@ export const ModelCardGrid = memo(function ModelCardGrid(
             key={model.id ?? model.model_name}
             model={model}
             compact={props.compact}
+            actions={props.renderActions?.(model)}
             tokenUnit={tokenUnit}
             priceRate={props.priceRate}
             usdExchangeRate={props.usdExchangeRate}

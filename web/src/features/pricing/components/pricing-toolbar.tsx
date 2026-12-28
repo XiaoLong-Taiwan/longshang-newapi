@@ -103,21 +103,58 @@ export function PricingToolbar(props: PricingToolbarProps) {
     },
   ]
 
+  const displayControls = (
+    <>
+      <ToggleGroup
+        value={[props.showRechargePrice ? 'recharge' : 'standard']}
+        onValueChange={(values) => {
+          if (values.length > 0) {
+            props.onRechargePriceChange(values[0] === 'recharge')
+          }
+        }}
+        variant='outline'
+        size='sm'
+        aria-label={t('Price display mode')}
+      >
+        <ToggleGroupItem value='standard'>{t('Standard')}</ToggleGroupItem>
+        <ToggleGroupItem value='recharge'>{t('Recharge')}</ToggleGroupItem>
+      </ToggleGroup>
+      <ToggleGroup
+        value={[props.tokenUnit]}
+        onValueChange={(values) => {
+          if (values[0] === 'M' || values[0] === 'K') {
+            props.onTokenUnitChange(values[0])
+          }
+        }}
+        variant='outline'
+        size='sm'
+        aria-label={t('Token unit')}
+      >
+        <ToggleGroupItem value='M'>/1M</ToggleGroupItem>
+        <ToggleGroupItem value='K'>/1K</ToggleGroupItem>
+      </ToggleGroup>
+
+      <DataTableViewModeToggle
+        value={props.viewMode}
+        onChange={props.onViewModeChange}
+      />
+    </>
+  )
   return (
-    <div className='bg-card rounded-xl border p-3'>
-      <div className='bg-card border-border/70 flex flex-wrap items-center justify-between gap-3 rounded-xl border p-3 sm:p-4'>
+    <>
+      <div className='flex flex-wrap items-center justify-between gap-2 max-lg:px-3 md:rounded-lg md:border md:p-3'>
         <div className='flex items-center gap-2'>
           <Button
             type='button'
             variant='outline'
             size='sm'
             onClick={() => setMobileFiltersOpen(true)}
-            className='gap-1.5 xl:hidden'
+            className='min-h-11 gap-1.5 xl:hidden'
           >
             <Filter className='size-4' />
             {t('Filter')}
             {props.activeFilterCount > 0 && (
-              <Badge className='ml-0.5 size-5 justify-center p-0 text-[10px]'>
+              <Badge className='ml-0.5 size-5 justify-center p-0 text-xs'>
                 {props.activeFilterCount}
               </Badge>
             )}
@@ -127,7 +164,9 @@ export function PricingToolbar(props: PricingToolbarProps) {
             <span className='text-foreground font-semibold tabular-nums'>
               {formatNumber(props.filteredCount)}
             </span>
-            <span>{props.filteredCount === 1 ? t('model') : t('models')}</span>
+            <span className='max-sm:sr-only'>
+              {props.filteredCount === 1 ? t('model') : t('models')}
+            </span>
             {props.totalCount != null &&
               props.filteredCount !== props.totalCount && (
                 <span className='text-muted-foreground/60 text-xs'>
@@ -138,35 +177,9 @@ export function PricingToolbar(props: PricingToolbarProps) {
         </div>
 
         <div className='flex min-w-0 flex-wrap items-center gap-2'>
-          <ToggleGroup
-            value={[props.showRechargePrice ? 'recharge' : 'standard']}
-            onValueChange={(values) => {
-              if (values.length > 0) {
-                props.onRechargePriceChange(values[0] === 'recharge')
-              }
-            }}
-            variant='outline'
-            size='sm'
-            aria-label={t('Price display mode')}
-          >
-            <ToggleGroupItem value='standard'>{t('Standard')}</ToggleGroupItem>
-            <ToggleGroupItem value='recharge'>{t('Recharge')}</ToggleGroupItem>
-          </ToggleGroup>
-          <ToggleGroup
-            value={[props.tokenUnit]}
-            onValueChange={(values) => {
-              if (values[0] === 'M' || values[0] === 'K') {
-                props.onTokenUnitChange(values[0])
-              }
-            }}
-            variant='outline'
-            size='sm'
-            aria-label={t('Token unit')}
-          >
-            <ToggleGroupItem value='M'>/1M</ToggleGroupItem>
-            <ToggleGroupItem value='K'>/1K</ToggleGroupItem>
-          </ToggleGroup>
-
+          <div className='hidden flex-wrap items-center gap-2 md:flex'>
+            {displayControls}
+          </div>
           <DropdownMenu modal={false}>
             <DropdownMenuTrigger
               render={
@@ -174,7 +187,7 @@ export function PricingToolbar(props: PricingToolbarProps) {
                   type='button'
                   variant='outline'
                   size='sm'
-                  className='h-8 gap-1.5 px-3 text-xs'
+                  className='h-auto min-h-11 max-w-full gap-1.5 px-2 text-xs whitespace-normal md:min-h-8'
                 />
               }
             >
@@ -206,11 +219,6 @@ export function PricingToolbar(props: PricingToolbarProps) {
               ))}
             </DropdownMenuContent>
           </DropdownMenu>
-
-          <DataTableViewModeToggle
-            value={props.viewMode}
-            onChange={props.onViewModeChange}
-          />
         </div>
       </div>
 
@@ -226,6 +234,9 @@ export function PricingToolbar(props: PricingToolbarProps) {
             </SheetDescription>
           </SheetHeader>
           <div className={sideDrawerFormClassName('gap-0')}>
+            <div className='mb-4 flex flex-wrap items-center gap-3 border-b pb-4 md:hidden'>
+              {displayControls}
+            </div>
             <PricingSidebar
               quotaTypeFilter={props.quotaTypeFilter}
               endpointTypeFilter={props.endpointTypeFilter}
@@ -249,6 +260,6 @@ export function PricingToolbar(props: PricingToolbarProps) {
           </div>
         </SheetContent>
       </Sheet>
-    </div>
+    </>
   )
 }

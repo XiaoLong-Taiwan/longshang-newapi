@@ -46,12 +46,14 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
-async function renderRankings() {
+async function renderRankings(
+  pricing: boolean | { enabled: boolean; requireAuth: boolean } = true
+) {
   vi.spyOn(window, 'scrollTo').mockImplementation(() => {})
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false, gcTime: 0 } },
   })
-  client.setQueryData(STATUS_QUERY_KEY, {})
+  client.setQueryData(STATUS_QUERY_KEY, { HeaderNavModules: { pricing } })
   client.setQueryData(['notice'], { success: true, data: '' })
   useSystemConfigStore.setState({ loading: false })
   const root = createRootRoute()
@@ -101,7 +103,7 @@ it('keeps ranking panels aligned with the public header and wraps period control
   expect(screen.getByRole('tablist', { name: 'Period' })).toHaveClass(
     'flex-wrap'
   )
-  expect(screen.getByRole('tab', { name: 'Week' })).toHaveAttribute(
+  expect(screen.getByRole('tab', { name: 'Last 7 days' })).toHaveAttribute(
     'aria-selected',
     'true'
   )
@@ -167,4 +169,145 @@ it('counts history outside the leaderboard and refreshes a stale weekly snapshot
     await screen.findByRole('heading', { name: 'Top Models' })
   ).toBeVisible()
   await waitFor(() => expect(stale).not.toBeInTheDocument())
+})
+function seedRanking() {
+  const model = `text-${'preview-'.repeat(6)}2026-09-12`
+  const snapshot = {
+    models: [
+      {
+        model_name: model,
+        vendor: 'Studio',
+        total_tokens: 20,
+        rank: 1,
+        growth_pct: 0,
+      },
+    ],
+    vendors: [],
+    top_movers: [],
+    top_droppers: [],
+    models_history: {
+      points: [
+        {
+          ts: '2026-01-01T00:00:00Z',
+          label: 'Jan 1',
+          model,
+          vendor: 'Studio',
+          tokens: 9,
+        },
+        {
+          ts: '2026-01-01T00:00:00Z',
+          label: 'Jan 1',
+          model: 'Others',
+          vendor: 'Various',
+          tokens: 3,
+        },
+        {
+          ts: '2026-01-02T00:00:00Z',
+          label: 'Jan 2',
+          model,
+          vendor: 'Studio',
+          tokens: 11,
+        },
+      ],
+      models: [
+        { name: model, vendor: 'Studio', total: 20 },
+        { name: 'Others', vendor: 'Various', total: 3 },
+      ],
+      buckets: 2,
+    },
+    vendor_share_history: {
+      points: [
+        {
+          ts: '2026-01-01T00:00:00Z',
+          label: 'Jan 1',
+          vendor: 'Studio',
+          tokens: 9,
+          share: 0.75,
+        },
+      ],
+      vendors: [{ name: 'Studio', total: 9, share: 0.75 }],
+      buckets: 1,
+    },
+  }
+  vi.spyOn(api, 'get').mockResolvedValue({
+    data: { success: true, data: snapshot },
+  })
+  return model
+}
+
+it('switches rolling periods with the keyboard and points to the current results panel', async () => {
+  seedRanking()
+  await renderRankings()
+  const user = userEvent.setup()
+  const week = await screen.findByRole('tab', { name: 'Last 7 days' })
+  week.focus()
+  for (const [key, name] of [
+    ['ArrowRight', 'Last 30 days'],
+    ['End', 'Last 365 days'],
+    ['Home', 'Last 24 hours'],
+  ]) {
+    await user.keyboard(`{${key}}`)
+    const tab = await screen.findByRole('tab', { name, selected: true })
+    expect(tab).toHaveFocus()
+    expect(tab.getAttribute('aria-controls')).toBe(
+      screen.getByRole('tabpanel', { name }).id
+    )
+  }
+})
+
+it('shows the full version and copy action while omitting disabled catalog links', async () => {
+  const model = seedRanking()
+  await renderRankings(false)
+  expect(await screen.findByText(model, { selector: 'span' })).toHaveClass(
+    'wrap-anywhere'
+  )
+  expect(screen.queryByRole('link', { name: model })).not.toBeInTheDocument()
+  expect(screen.queryByRole('link', { name: 'Studio' })).not.toBeInTheDocument()
+  expect(
+    screen.getByRole('button', { name: `Copy model name ${model}` })
+  ).toBeVisible()
+  expect(
+    screen
+      .getByRole('heading', { name: 'LLM Leaderboard' })
+      .closest('[data-slot="leaderboard"]')
+  ).toHaveClass('order-first')
+})
+
+it('previews sign-in requirements on links to a protected catalog', async () => {
+  const model = seedRanking()
+  await renderRankings({ enabled: true, requireAuth: true })
+  expect(await screen.findByText(model, { selector: 'a' })).toHaveAttribute(
+    'href',
+    `/pricing/${model}`
+  )
+  expect(screen.getByText('Studio', { selector: 'a' })).toHaveAttribute(
+    'href',
+    '/pricing?vendor=Studio'
+  )
+  expect(screen.getByText(model, { selector: 'a' })).toHaveAccessibleName(
+    `${model} Sign in required`
+  )
+})
+
+it('lets keyboard users read the same timestamp, overflow and vendor share as the charts', async () => {
+  seedRanking()
+  await renderRankings()
+  const user = userEvent.setup()
+  const triggers = await screen.findAllByRole('button', {
+    name: 'View data table',
+  })
+  await user.click(triggers[0])
+  await user.selectOptions(
+    screen.getByRole('combobox', { name: 'Time' }),
+    '2026-01-01T00:00:00Z'
+  )
+  expect(screen.getByRole('cell', { name: '9' })).toBeVisible()
+  expect(screen.getByRole('cell', { name: '3' })).toBeVisible()
+  await user.selectOptions(
+    screen.getByRole('combobox', { name: 'Model' }),
+    'Others'
+  )
+  expect(screen.queryByRole('cell', { name: '9' })).not.toBeInTheDocument()
+  await user.click(triggers[1])
+  expect(screen.getByRole('cell', { name: '75%' })).toBeVisible()
 })

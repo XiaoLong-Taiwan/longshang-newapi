@@ -34,9 +34,12 @@ it('distinguishes commands, options and JSON values in both themes while switchi
         showToolbar
         model={{
           model_name: 'text-model',
-          supported_endpoint_types: ['openai'],
+          supported_endpoint_types: ['openai', 'anthropic'],
         }}
-        endpointMap={{ openai: { path: '/v1/chat/completions' } }}
+        endpointMap={{
+          openai: { path: '/v1/chat/completions' },
+          anthropic: { path: '/v1/messages' },
+        }}
       />
     </QueryClientProvider>
   )
@@ -77,6 +80,20 @@ it('distinguishes commands, options and JSON values in both themes while switchi
       )
       expect(copy).toHaveBeenLastCalledWith(lines.join('\n'))
     }
+    await user.selectOptions(
+      screen.getByRole('combobox', { name: 'API protocol' }),
+      'anthropic'
+    )
+    await user.selectOptions(
+      screen.getByRole('combobox', { name: 'Code language' }),
+      'python'
+    )
+    const code = await screen.findByRole('textbox', { name: 'python' })
+    await waitFor(() =>
+      expect(code).toHaveTextContent(/os.environ.*NEW_API_KEY/)
+    )
+    expect(code).toHaveTextContent('import anthropic')
+    expect(code).not.toHaveTextContent('<YOUR_API_KEY>')
   } finally {
     view.unmount()
     client.clear()

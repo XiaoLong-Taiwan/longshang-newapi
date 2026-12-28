@@ -26,6 +26,7 @@ import {
 } from '@/components/data-table'
 import { GroupBadge } from '@/components/group-badge'
 import { StatusBadge } from '@/components/status-badge'
+import { Button } from '@/components/ui/button'
 import { getLobeIcon } from '@/lib/lobe-icon'
 
 import { parseTags } from '../lib/filters'
@@ -38,7 +39,10 @@ import { ModelPriceCell, type ModelPriceCellOptions } from './model-price-cell'
 // Pricing Table Columns
 // ----------------------------------------------------------------------------
 
-export type PricingColumnsOptions = ModelPriceCellOptions
+export type PricingColumnsOptions = ModelPriceCellOptions & {
+  onModelClick?: (name: string) => void
+  renderActions?: (model: PricingModel) => React.ReactNode
+}
 
 export function usePricingColumns(
   options: PricingColumnsOptions = {}
@@ -61,9 +65,25 @@ export function usePricingColumns(
         return (
           <div className='flex max-w-full min-w-0 items-center gap-2'>
             {modelIcon}
-            <span className='truncate font-mono text-sm font-medium'>
-              {model.model_name}
-            </span>
+            <div className='flex min-w-0 flex-col items-start gap-1'>
+              {options.onModelClick ? (
+                <Button
+                  variant='link'
+                  className='h-auto min-h-11 min-w-0 justify-start px-0 text-left font-mono wrap-anywhere whitespace-normal'
+                  onClick={(event) => {
+                    event.stopPropagation()
+                    options.onModelClick?.(model.model_name)
+                  }}
+                >
+                  {model.model_name}
+                </Button>
+              ) : (
+                <span className='truncate font-mono text-sm font-medium'>
+                  {model.model_name}
+                </span>
+              )}
+              {options.renderActions?.(model)}
+            </div>
           </div>
         )
       },

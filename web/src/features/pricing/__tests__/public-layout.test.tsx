@@ -24,7 +24,7 @@ import {
   createRouter,
   RouterProvider,
 } from '@tanstack/react-router'
-import { fireEvent, render, screen } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
@@ -77,11 +77,12 @@ async function renderPricing(path: string) {
     history: createMemoryHistory({ initialEntries: [path] }),
   })
   await router.load()
-  return render(
+  const view = render(
     <QueryClientProvider client={client}>
       <RouterProvider router={router} />
     </QueryClientProvider>
   )
+  return { ...view, router }
 }
 
 it('keeps the catalog aligned below the public header while loading and after search becomes available', async () => {
@@ -184,6 +185,8 @@ it('wraps long model names inside the public page without displacing the copy ac
     'lg:pt-24'
   )
   expect(title).toHaveClass('min-w-0', 'wrap-anywhere')
+  expect(screen.getByRole('button', { name: 'Performance' })).toBeVisible()
+  expect(screen.queryByText('TPS')).toBeNull()
   expect(screen.getByRole('button', { name: 'Copy model name' })).toBeVisible()
 })
 
@@ -196,4 +199,166 @@ it('keeps the return action in the public frame when the model is missing', asyn
     'pt-20',
     'lg:pt-24'
   )
+})
+function seedPerformanceModel() {
+  client.setQueryData(['pricing'], {
+    success: true,
+    data: [
+      {
+        id: 1,
+        model_name: 'sample',
+        quota_type: 0,
+        model_ratio: 1,
+        completion_ratio: 3,
+        enable_groups: ['default'],
+      },
+    ],
+  })
+}
+
+it('keeps the selected model and performance tab on a slow request, local retry and an empty result', async () => {
+  seedPerformanceModel()
+  let fail!: () => void
+  vi.spyOn(api, 'get')
+    .mockReturnValueOnce(
+      new Promise((_, reject) => {
+        fail = () => reject({ response: { status: 500 } })
+      })
+    )
+    .mockResolvedValue({ data: { success: true, data: { groups: [] } } })
+  await renderPricing('/pricing/sample')
+  fireEvent.click(await screen.findByRole('tab', { name: 'Performance' }))
+  expect(screen.getByLabelText('Loading performance metrics')).toHaveAttribute(
+    'aria-busy',
+    'true'
+  )
+  fail()
+  fireEvent.click(await screen.findByRole('button', { name: 'Retry' }))
+  expect(onInternalServerError).not.toHaveBeenCalled()
+  expect(
+    await screen.findByText(
+      'Performance data is not yet available for this model.'
+    )
+  ).toBeVisible()
+  expect(
+    screen.getByRole('tab', { name: 'Performance', selected: true })
+  ).toBeVisible()
+})
+
+it.each([
+  [90, 80, 70, 100],
+  [99, 100, 50, 0],
+])(
+  'counts measured hours with failures instead of incidents for %s and preserves zero',
+  async (...rates) => {
+    seedPerformanceModel()
+    const series = rates.map((success_rate, index) => ({
+      ts: 1767225600 + index * 3600,
+      success_rate,
+    }))
+    client.setQueryData(['perf-metrics', 'sample'], {
+      success: true,
+      data: {
+        summary: { success_rate: 0, avg_tps: 0 },
+        groups: [{ group: 'default', success_rate: 0, series }],
+        series,
+      },
+    })
+    await renderPricing('/pricing/sample')
+    expect(await screen.findByText('0.00%')).toBeVisible()
+    expect(screen.getByText('0 t/s')).toBeVisible()
+    expect(screen.getByText('No performance data available')).toBeVisible()
+    fireEvent.click(screen.getByRole('tab', { name: 'Performance' }))
+    expect(
+      await screen.findByText('Hourly samples below 100% success: 3')
+    ).toBeVisible()
+    expect(screen.queryByText(/incident/i)).toBeNull()
+  }
+)
+
+it('preserves public filters through model navigation while omitting unknown text and interim IME input', async () => {
+  seedPerformanceModel()
+  vi.spyOn(api, 'get').mockResolvedValue({
+    data: { success: true, data: { models: [], groups: [] } },
+  })
+  const { router } = await renderPricing('/pricing?view=table&tokenUnit=K')
+  const input = await screen.findByRole('searchbox', { name: 'Search models' })
+  fireEvent.compositionStart(input)
+  fireEvent.change(input, { target: { value: 'sam' } })
+  expect(router.history.location.href).not.toContain('sam')
+  fireEvent.compositionEnd(input)
+  await waitFor(() =>
+    expect(router.history.location.href).toContain('search=sam')
+  )
+  const name = screen.getByRole('button', { name: 'sample' })
+  name.focus()
+  await userEvent.setup().keyboard('{Enter}')
+  await waitFor(() =>
+    expect(router.history.location.href).toContain('/pricing/sample')
+  )
+  fireEvent.click(await screen.findByRole('tab', { name: 'Performance' }))
+  await waitFor(() =>
+    expect(router.history.location.href).toContain('tab=performance')
+  )
+  router.history.back()
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  expect(input).toHaveValue('sam')
+  expect(router.history.location.href).toContain('tokenUnit=K')
+  fireEvent.change(input, { target: { value: 'sk-private-string' } })
+  await waitFor(() =>
+    expect(router.history.location.href).not.toContain('search=')
+  )
+  expect(router.history.location.href).not.toContain('private-string')
+})
+
+it('keeps comparison prices in a shared group, with a matching 24 hour metric and unavailable notice', async () => {
+  client.setQueryData(['pricing'], {
+    success: true,
+    data: ['text', 'image', 'vector', 'chat'].map((model_name, id) => ({
+      model_name,
+      id,
+      model_ratio: 1,
+      completion_ratio: 1,
+      quota_type: id === 1 ? 1 : 0,
+      model_price: 0.1,
+      enable_groups: ['default'],
+      supported_endpoint_types: [id === 1 ? 'image-generation' : 'openai'],
+    })),
+    usable_group: { default: { desc: 'Default', ratio: 1 } },
+    group_ratio: { default: 1 },
+  })
+  vi.spyOn(api, 'get').mockResolvedValue({
+    data: {
+      success: true,
+      data: {
+        models: [],
+        groups: [
+          {
+            group: 'default',
+            avg_tps: 14,
+            success_rate: 99,
+            avg_latency_ms: 100,
+          },
+        ],
+        series: [],
+      },
+    },
+  })
+  await renderPricing('/pricing')
+  fireEvent.click(
+    await screen.findByRole('button', { name: 'Add to comparison text' })
+  )
+  fireEvent.click(
+    screen.getByRole('button', { name: 'Add to comparison image' })
+  )
+  fireEvent.click(screen.getByRole('button', { name: 'Compare models' }))
+  expect(await screen.findByRole('combobox', { name: 'Group' })).toHaveValue(
+    'default'
+  )
+  expect(
+    await screen.findByText(
+      'Pricing units differ. Compare each model using its own billing rules.'
+    )
+  ).toBeVisible()
+  expect((await screen.findAllByText('99.00%')).length).toBeGreaterThan(0)
 })

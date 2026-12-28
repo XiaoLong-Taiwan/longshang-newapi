@@ -17,7 +17,13 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { useQuery } from '@tanstack/react-query'
-import { useNavigate, useParams, useSearch } from '@tanstack/react-router'
+import {
+  useNavigate,
+  useParams,
+  useSearch,
+  useRouter,
+  useLocation,
+} from '@tanstack/react-router'
 import {
   ArrowLeft,
   CalendarClock,
@@ -30,7 +36,7 @@ import {
   Sparkles,
   Timer,
 } from 'lucide-react'
-import { useMemo } from 'react'
+import { useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { CopyButton } from '@/components/copy-button'
@@ -56,6 +62,7 @@ import {
   formatUptimePct,
   getSuccessRateTextClass,
 } from '@/features/performance-metrics/lib/format'
+import type { PerformanceSummary } from '@/features/performance-metrics/types'
 import { PluginIcon } from '@/features/task-plugins/components/plugin-icon'
 import { getLobeIcon } from '@/lib/lobe-icon'
 import { requireServerSuccess } from '@/lib/server-error-message'
@@ -245,7 +252,7 @@ function OverviewMetric(props: {
         </div>
         <div
           className={cn(
-            'text-foreground truncate font-mono text-sm font-semibold tabular-nums',
+            'text-foreground wrap-anywhere font-mono text-sm font-semibold tabular-nums',
             props.valueClassName
           )}
         >
@@ -256,36 +263,72 @@ function OverviewMetric(props: {
   )
 }
 
-function OverviewSummaryGrid(props: { model: PricingModel }) {
+function OverviewSummaryGrid(props: {
+  summary?: PerformanceSummary | null
+  pending: boolean
+  failed: boolean
+  onPerformance: () => void
+}) {
   const { t } = useTranslation()
-  const metricsQuery = useQuery({
-    queryKey: ['perf-metrics', props.model.model_name],
-    queryFn: async () =>
-      requireServerSuccess(await getPerfMetrics(props.model.model_name, 24)),
-    staleTime: 60 * 1000,
-  })
-
-  const summary = metricsQuery.data?.data.summary
-  const successRate = summary?.success_rate ?? Number.NaN
-  const avgTps = summary?.avg_tps ?? 0
-  const avgLatency = summary?.avg_latency_ms ?? 0
+  const successRate = props.summary?.success_rate ?? Number.NaN
+  const avgTps = props.summary?.avg_tps ?? Number.NaN
+  const avgTpsText = avgTps === 0 ? '0 t/s' : formatThroughput(avgTps)
+  const avgLatency = props.summary?.avg_latency_ms ?? Number.NaN
+  const avgLatencyText = avgLatency === 0 ? '0ms' : formatLatency(avgLatency)
+  if (props.pending)
+    {return (
+      <Skeleton
+        className='h-11 w-full'
+        aria-label={t('Loading performance metrics')}
+      />
+    )}
+  if (![successRate, avgTps, avgLatency].some(Number.isFinite)) {
+    return (
+      <div className='text-muted-foreground bg-muted/20 flex items-center justify-between gap-1 rounded-lg border px-2 text-xs'>
+        <span>
+          {props.failed
+            ? t('Failed to load performance metrics')
+            : t('No performance data available')}
+        </span>
+        <Button
+          variant='link'
+          className='min-h-11 text-xs'
+          onClick={props.onPerformance}
+        >
+          {t('Performance')}
+        </Button>
+      </div>
+    )
+  }
 
   return (
     <div className='bg-muted/20 grid overflow-hidden rounded-lg border sm:grid-cols-3 sm:divide-x'>
       <OverviewMetric
         icon={Timer}
         label='TPS'
-        value={formatThroughput(avgTps)}
+        value={
+          Number.isFinite(avgTps)
+            ? avgTpsText
+            : t('No performance data available')
+        }
       />
       <OverviewMetric
         icon={Timer}
         label={t('Average latency')}
-        value={formatLatency(avgLatency)}
+        value={
+          Number.isFinite(avgLatency)
+            ? avgLatencyText
+            : t('No performance data available')
+        }
       />
       <OverviewMetric
         icon={HeartPulse}
         label={t('Success rate')}
-        value={formatUptimePct(successRate)}
+        value={
+          Number.isFinite(successRate)
+            ? formatUptimePct(successRate)
+            : t('No performance data available')
+        }
         valueClassName={getSuccessRateTextClass(successRate)}
       />
     </div>
@@ -1480,6 +1523,8 @@ const TAB_META: Record<
 }
 
 export interface ModelDetailsContentProps {
+  tab?: TabValue
+  onTabChange?: (value: TabValue) => void
   model: PricingModel
   groupRatio: Record<string, number>
   usableGroup: Record<string, { desc: string; ratio: number }>
@@ -1494,6 +1539,17 @@ export interface ModelDetailsContentProps {
 export function ModelDetailsContent(props: ModelDetailsContentProps) {
   const { t } = useTranslation()
   const showRechargePrice = props.showRechargePrice ?? false
+  const [localTab, setLocalTab] = useState<TabValue>('overview')
+  const tab = props.tab ?? localTab
+  const setTab = props.onTabChange ?? setLocalTab
+  const metricsQuery = useQuery({
+    queryKey: ['perf-metrics', props.model.model_name],
+    queryFn: async () =>
+      requireServerSuccess(await getPerfMetrics(props.model.model_name, 24)),
+    staleTime: 60 * 1000,
+    meta: { errorToast: false, errorRedirect: false },
+    enabled: tab !== 'api',
+  })
   // The group pricing tabs list a model-level base price beside the plugin
   // prices.
   const baseModel = useMemo(() => withBasePricing(props.model), [props.model])
@@ -1515,7 +1571,11 @@ export function ModelDetailsContent(props: ModelDetailsContentProps) {
     <div className='@container/details min-w-0 space-y-6'>
       <ModelHeader model={props.model} />
 
-      <Tabs defaultValue='overview' className='gap-4'>
+      <Tabs
+        value={tab}
+        onValueChange={(v) => setTab(v as TabValue)}
+        className='gap-4'
+      >
         <TabsList className='bg-muted/60 sticky top-[var(--model-tabs-top,5.5rem)] z-10 grid w-full grid-cols-3 gap-1 rounded-lg p-1.5 backdrop-blur group-data-horizontal/tabs:h-auto'>
           {TAB_VALUES.map((value) => {
             const Icon = TAB_META[value].icon
@@ -1533,7 +1593,12 @@ export function ModelDetailsContent(props: ModelDetailsContentProps) {
         </TabsList>
 
         <TabsContent value='overview' className='space-y-6 outline-none'>
-          <OverviewSummaryGrid model={props.model} />
+          <OverviewSummaryGrid
+            summary={metricsQuery.data?.data.summary}
+            pending={metricsQuery.isPending}
+            failed={metricsQuery.isError}
+            onPerformance={() => setTab('performance')}
+          />
 
           <section className='bg-card border-border/70 space-y-6 rounded-xl border p-4 shadow-[var(--surface-shadow)] sm:p-6'>
             <SectionTitle>{t('Pricing')}</SectionTitle>
@@ -1574,7 +1639,7 @@ export function ModelDetailsContent(props: ModelDetailsContentProps) {
         </TabsContent>
 
         <TabsContent value='performance' className='outline-none'>
-          <ModelDetailsPerformance model={props.model} />
+          <ModelDetailsPerformance metricsQuery={metricsQuery} />
         </TabsContent>
 
         <TabsContent value='api' className='outline-none'>
@@ -1648,8 +1713,13 @@ export function ModelDetails() {
     return models.find((m) => m.model_name === modelId) || null
   }, [models, modelId])
 
+  const router = useRouter()
+  const hasOrigin = useLocation({
+    select: (location) => Boolean(location.state.fromModelCatalogLink),
+  })
   const handleBack = () => {
-    navigate({ to: '/pricing', search })
+    if (hasOrigin && router.history.canGoBack()) return router.history.back()
+    void navigate({ to: '/pricing', search: { ...search, tab: undefined } })
   }
 
   let content
@@ -1710,10 +1780,21 @@ export function ModelDetails() {
           className='text-muted-foreground hover:text-foreground mb-4 h-auto gap-1 px-0 py-1 text-xs max-lg:mx-3'
         >
           <ArrowLeft className='size-3.5' />
-          {t('Back')}
+          {hasOrigin ? t('Back') : t('Back to Models')}
         </Button>
 
         <ModelDetailsContent
+          tab={search.tab ?? 'overview'}
+          onTabChange={(tab) =>
+            void navigate({
+              to: '/pricing/$modelId',
+              params: { modelId },
+              replace: true,
+              resetScroll: false,
+              state: (prev) => prev,
+              search: { ...search, tab: tab === 'overview' ? undefined : tab },
+            })
+          }
           model={model}
           groupRatio={groupRatio || {}}
           usableGroup={usableGroup || {}}

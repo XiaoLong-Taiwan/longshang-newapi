@@ -16,7 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { useQuery } from '@tanstack/react-query'
+import type { UseQueryResult } from '@tanstack/react-query'
 import { AlertTriangle, HeartPulse, Timer } from 'lucide-react'
 import { useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -25,8 +25,10 @@ import {
   StaticDataTable,
   staticDataTableClassNames as tableStyles,
 } from '@/components/data-table'
+import { ErrorState } from '@/components/error-state'
 import { GroupBadge } from '@/components/group-badge'
-import { getPerfMetrics } from '@/features/performance-metrics/api'
+import { Button } from '@/components/ui/button'
+import { Skeleton } from '@/components/ui/skeleton'
 import {
   formatLatency,
   formatThroughput,
@@ -34,14 +36,13 @@ import {
   getSuccessRateTextClass,
 } from '@/features/performance-metrics/lib/format'
 import type {
-  PerformanceGroup,
+  PerformanceMetricsData,
   PerformanceSeriesPoint,
 } from '@/features/performance-metrics/types'
-import { requireServerSuccess } from '@/lib/server-error-message'
+import { toIntlLocale } from '@/i18n/languages'
 import { cn } from '@/lib/utils'
 
 import type { UptimeDayPoint } from '../lib/mock-stats'
-import type { PricingModel } from '../types'
 import { LatencyTrendChart, UptimeTrendChart } from './model-details-charts'
 import { UptimeSparkline } from './model-details-uptime-sparkline'
 
@@ -55,7 +56,7 @@ function StatCard(props: {
   const Icon = props.icon
   return (
     <div className='bg-background flex flex-col gap-1 rounded-lg border p-3'>
-      <span className='text-muted-foreground inline-flex items-center gap-1.5 text-[10px] font-medium tracking-wider uppercase'>
+      <span className='text-muted-foreground inline-flex items-center gap-1.5 text-xs font-medium tracking-wider uppercase'>
         <Icon className='size-3' />
         {props.label}
       </span>
@@ -68,9 +69,7 @@ function StatCard(props: {
         {props.value}
       </span>
       {props.hint && (
-        <span className='text-muted-foreground/70 text-[11px]'>
-          {props.hint}
-        </span>
+        <span className='text-muted-foreground/70 text-xs'>{props.hint}</span>
       )}
     </div>
   )
@@ -100,35 +99,23 @@ function toLatencySeries(series: PerformanceSeriesPoint[]) {
     }))
 }
 
-function toUptimeSeries(series: PerformanceSeriesPoint[]): UptimeDayPoint[] {
-  return series.map((point) => ({
-    date: new Date(point.ts * 1000).toISOString(),
-    uptime_pct: toUptimePct(point.success_rate),
-    incidents: point.success_rate < 100 ? 1 : 0,
-    outage_minutes: 0,
-  }))
-}
-
-function toGroupUptimeSeries(group: PerformanceGroup): UptimeDayPoint[] {
-  return group.series.map((point) => {
-    const successRate = toUptimePct(point.success_rate)
-    return {
+type SuccessSample = Pick<UptimeDayPoint, 'date' | 'uptime_pct'>
+function toUptimeSeries(series: PerformanceSeriesPoint[]): SuccessSample[] {
+  return series
+    .filter((point) => Number.isFinite(point.success_rate))
+    .map((point) => ({
       date: new Date(point.ts * 1000).toISOString(),
-      uptime_pct: successRate,
-      incidents: successRate < 100 ? 1 : 0,
-      outage_minutes: 0,
-    }
-  })
+      uptime_pct: toUptimePct(point.success_rate),
+    }))
 }
 
-export function ModelDetailsPerformance(props: { model: PricingModel }) {
-  const { t } = useTranslation()
-  const metricsQuery = useQuery({
-    queryKey: ['perf-metrics', props.model.model_name],
-    queryFn: async () =>
-      requireServerSuccess(await getPerfMetrics(props.model.model_name, 24)),
-    staleTime: 60 * 1000,
-  })
+export function ModelDetailsPerformance({
+  metricsQuery,
+}: {
+  metricsQuery: UseQueryResult<PerformanceMetricsData>
+}) {
+  const { t, i18n } = useTranslation()
+  const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
   const groups = useMemo(
     () => metricsQuery.data?.data.groups ?? [],
     [metricsQuery.data]
@@ -151,51 +138,113 @@ export function ModelDetailsPerformance(props: { model: PricingModel }) {
   )
   const latencySeries = useMemo(() => toLatencySeries(series), [series])
   const uptimeSeries = useMemo(() => toUptimeSeries(series), [series])
-  const uptimeByGroup = useMemo<Record<string, UptimeDayPoint[]>>(() => {
-    const map: Record<string, UptimeDayPoint[]> = {}
+  const uptimeByGroup = useMemo<Record<string, SuccessSample[]>>(() => {
+    const map: Record<string, SuccessSample[]> = {}
     for (const group of groups) {
-      map[group.group] = toGroupUptimeSeries(group)
+      map[group.group] = toUptimeSeries(group.series ?? [])
     }
     return map
   }, [groups])
 
-  if (metricsQuery.isLoading || performances.length === 0) {
+  if (metricsQuery.isPending) {
     return (
-      <div className='text-muted-foreground rounded-lg border p-6 text-center text-sm'>
-        {t('Performance data is not yet available for this model.')}
+      <div
+        aria-busy='true'
+        role='status'
+        aria-label={t('Loading performance metrics')}
+        className='space-y-3'
+      >
+        <Skeleton className='h-20' />
+        <Skeleton className='h-40' />
       </div>
     )
   }
-
-  const avgTps = summary?.avg_tps ?? 0
-  const avgLatency = summary?.avg_latency_ms ?? 0
+  const refresh = () => void metricsQuery.refetch()
+  if (!metricsQuery.data) {
+    return (
+      <ErrorState
+        title={t('Failed to load performance metrics')}
+        onRetry={refresh}
+      />
+    )
+  }
+  const controls = (
+    <div className='flex flex-wrap items-center justify-end gap-2'>
+      {metricsQuery.isError && (
+        <p role='alert' className='text-warning me-auto text-sm'>
+          {t('Refresh failed. Showing the last successful snapshot.')}
+        </p>
+      )}
+      <span className='text-muted-foreground text-xs'>
+        {t('Last updated')}{' '}
+        {new Date(metricsQuery.dataUpdatedAt).toLocaleString(locale)}
+      </span>
+      <Button
+        variant='outline'
+        size='sm'
+        onClick={refresh}
+        disabled={metricsQuery.isFetching}
+        aria-busy={metricsQuery.isFetching}
+      >
+        {metricsQuery.isError ? t('Retry') : t('Refresh')}
+      </Button>
+    </div>
+  )
+  if (!performances.length && !series.length && !summary) {
+    return (
+      <div className='space-y-2'>
+        {controls}
+        <p className='text-muted-foreground rounded-lg border p-6 text-center text-sm'>
+          {t('Performance data is not yet available for this model.')}
+        </p>
+      </div>
+    )
+  }
+  const avgTps = summary?.avg_tps ?? Number.NaN
+  const avgTpsText = avgTps === 0 ? '0 t/s' : formatThroughput(avgTps)
+  const avgLatency = summary?.avg_latency_ms ?? Number.NaN
+  const avgLatencyText = avgLatency === 0 ? '0ms' : formatLatency(avgLatency)
   const successRate = summary?.success_rate ?? Number.NaN
-  const incidentCount = uptimeSeries.reduce((s, p) => s + p.incidents, 0)
+  const samples = series.filter((point) => Number.isFinite(point.success_rate))
+  const belowTarget = samples.filter((point) => point.success_rate < 100).length
 
   return (
     <div className='flex flex-col gap-4'>
+      {controls}
       <div className='grid grid-cols-1 gap-2 sm:grid-cols-3'>
         <StatCard
           icon={Timer}
           label='TPS'
-          value={formatThroughput(avgTps)}
+          value={
+            Number.isFinite(avgTps)
+              ? avgTpsText
+              : t('No performance data available')
+          }
           hint={t('Sustained tokens per second')}
         />
         <StatCard
           icon={Timer}
           label={t('Average latency')}
-          value={formatLatency(avgLatency)}
+          value={
+            Number.isFinite(avgLatency)
+              ? avgLatencyText
+              : t('No performance data available')
+          }
         />
         <StatCard
           icon={HeartPulse}
           label={t('Success rate')}
-          value={formatUptimePct(successRate)}
+          value={
+            Number.isFinite(successRate)
+              ? formatUptimePct(successRate)
+              : t('No performance data available')
+          }
           hint={
-            incidentCount > 0
-              ? t('{{count}} incidents in the last 24 hours', {
-                  count: incidentCount,
+            samples.length
+              ? t('Hourly samples below 100% success: {{count}}', {
+                  count: belowTarget,
                 })
-              : t('No incidents in the last 24 hours')
+              : t('No performance data available')
           }
           valueClassName={getSuccessRateTextClass(successRate)}
         />
@@ -276,12 +325,10 @@ export function ModelDetailsPerformance(props: { model: PricingModel }) {
             'Success rate excludes business rejections and includes the current partial hour.'
           )}
           accent={
-            incidentCount > 0 ? (
+            belowTarget > 0 ? (
               <span className='inline-flex items-center gap-1 text-amber-600 dark:text-amber-400'>
                 <AlertTriangle className='size-3.5' />
-                {t('{{count}} incidents', {
-                  count: incidentCount,
-                })}
+                {t('Below 100%')} · {belowTarget} / {samples.length}
               </span>
             ) : null
           }

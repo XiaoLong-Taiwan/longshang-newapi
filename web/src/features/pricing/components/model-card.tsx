@@ -55,6 +55,7 @@ export interface ModelCardProps {
   selectedGroup?: string
   perf?: ModelPerfBadgeData
   compact?: boolean
+  actions?: React.ReactNode
 }
 
 export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
@@ -79,7 +80,7 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
           t(CAPABILITY_LABEL_KEYS[key] ?? key)
         )
       : []
-  const highlights = capabilities.length ? capabilities : endpoints
+  const highlights = [...new Set([...endpoints, ...capabilities])]
   const modelIcon = modelIconKey ? getLobeIcon(modelIconKey, 28) : null
   const initial = props.model.model_name?.charAt(0).toUpperCase() || '?'
   const isUnconfiguredTaskUsage = isUnconfiguredTaskUsageModel(model)
@@ -299,7 +300,7 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
       className={cn(
         'hover:ring-foreground/20 @container/model-card h-full min-w-0 gap-4 py-5 transition-colors',
         props.compact &&
-          'grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 p-4 has-data-[slot=card-footer]:pb-4 @4xl/model-list:grid-cols-[minmax(0,1fr)_minmax(0,2fr)_auto]'
+          'gap-3 p-4 has-data-[slot=card-footer]:pb-4 @xl/model-list:@max-5xl/model-list:grid @xl/model-list:@max-5xl/model-list:grid-cols-[minmax(0,1fr)_minmax(0,1.3fr)_auto] @xl/model-list:@max-5xl/model-list:items-center'
       )}
     >
       <CardHeader
@@ -337,12 +338,8 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
         <CopyButton
           value={props.model.model_name}
           tooltip={t('Copy model name')}
-          aria-label={
-            props.compact
-              ? `${t('Copy model name')} ${props.model.model_name}`
-              : undefined
-          }
-          className={props.compact ? 'size-9' : 'size-7'}
+          aria-label={`${t('Copy model name')} ${props.model.model_name}`}
+          className='size-11'
           iconClassName='size-3.5'
         />
       </CardHeader>
@@ -350,7 +347,7 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
         className={cn(
           'flex flex-1 flex-col gap-4 px-5',
           props.compact &&
-            'col-span-full min-w-0 gap-3 px-0 @4xl/model-list:col-span-1 @4xl/model-list:grid @4xl/model-list:grid-cols-[minmax(0,1fr)_minmax(0,2.2fr)] @4xl/model-list:items-center'
+            'col-span-full min-w-0 gap-3 px-0 @xl/model-list:@max-5xl/model-list:col-span-1'
         )}
       >
         {props.compact ? (
@@ -394,7 +391,7 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
           className={cn(
             'bg-muted/40 flex min-w-0 flex-col rounded-md',
             props.compact
-              ? 'my-auto gap-1.5 px-2 pt-2 pb-3 wrap-anywhere @4xl/model-list:col-start-2'
+              ? 'mt-auto gap-1.5 px-2 pt-2 pb-3 wrap-anywhere'
               : 'mt-auto gap-3 p-3'
           )}
         >
@@ -467,7 +464,7 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
         className={cn(
           'border-border/60 mt-auto flex-col items-stretch gap-4 bg-transparent px-5 py-4',
           props.compact &&
-            'col-start-2 row-start-1 my-auto border-0 p-0 @4xl/model-list:col-start-3'
+            'flex-row flex-wrap gap-2 border-0 p-0 [&_button]:flex-1 @xl/model-list:@max-5xl/model-list:my-auto @xl/model-list:@max-5xl/model-list:max-w-28'
         )}
       >
         {!props.compact && <ModelPerfBadge perf={props.perf} />}
@@ -480,20 +477,21 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
               : undefined
           }
           className={cn(
-            'w-full rounded-md',
-            props.compact && 'text-primary h-9 min-w-9 px-2'
+            'w-full min-h-11 min-w-11 rounded-md',
+            props.compact && 'text-primary px-2'
           )}
           onClick={() => props.onClick(props.model.model_name || '')}
         >
           <span
             className={
-              props.compact ? 'sr-only @sm/model-card:not-sr-only' : undefined
+              props.compact ? 'wrap-anywhere whitespace-normal' : undefined
             }
           >
             {t('Details')}
           </span>
           <ChevronRight aria-hidden className='size-3.5' />
         </Button>
+        {props.actions}
       </CardFooter>
     </Card>
   )

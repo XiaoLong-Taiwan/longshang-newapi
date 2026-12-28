@@ -26,13 +26,14 @@ import { VCHART_OPTION } from '@/lib/vchart'
 
 import { formatTokens } from '../lib/format'
 import type { ModelHistorySeries, ModelRanking, RankingPeriod } from '../types'
+import { HistoryExplorer } from './history-explorer'
 import { ModelLeaderboard } from './model-leaderboard'
 
 const PERIOD_DESCRIPTIONS: Record<RankingPeriod, string> = {
   today: 'Hourly token usage by model across the last 24 hours',
   week: 'Daily token usage by model over the last 7 days',
-  month: 'Daily token usage by model across the past month',
-  year: 'Weekly token usage by model across the past year',
+  month: 'Daily token usage by model over the last 30 days',
+  year: 'Weekly token usage by model over the last 365 days',
 }
 
 const TOOLTIP_MAX_ROWS = 10
@@ -91,7 +92,7 @@ export function ModelsSection(props: ModelsSectionProps) {
         {
           orient: 'bottom',
           label: {
-            style: { fill: chartTextColor, fontSize: 10 },
+            style: { fill: chartTextColor, fontSize: 12 },
             autoHide: true,
             autoLimit: true,
           },
@@ -101,7 +102,7 @@ export function ModelsSection(props: ModelsSectionProps) {
           orient: 'left',
           label: {
             formatMethod: (val: number | string) => formatTokens(Number(val)),
-            style: { fill: chartTextColor, fontSize: 10 },
+            style: { fill: chartTextColor, fontSize: 12 },
           },
           grid: {
             visible: true,
@@ -164,7 +165,7 @@ export function ModelsSection(props: ModelsSectionProps) {
   }, [chartGridColor, chartTextColor, orderedPoints, t])
 
   return (
-    <section className='bg-card overflow-hidden rounded-lg border'>
+    <section className='bg-card flex flex-col overflow-hidden rounded-lg border'>
       {/* Chart block ----------------------------------------------------- */}
       <header className='flex items-start justify-between gap-4 px-5 py-4'>
         <div className='min-w-0 flex-1'>
@@ -180,40 +181,48 @@ export function ModelsSection(props: ModelsSectionProps) {
           <div className='text-foreground font-mono text-2xl font-semibold tabular-nums'>
             {formatTokens(totalTokens)}
           </div>
-          <div className='text-muted-foreground/80 text-[10px] font-medium tracking-widest uppercase'>
+          <div className='text-muted-foreground/80 text-xs font-medium tracking-widest uppercase'>
             {t('tokens')}
           </div>
         </div>
       </header>
 
       <div className='px-5 pb-5'>
-        <div className='h-60 sm:h-72'>
-          {themeReady && spec ? (
-            <VChart
-              key={`models-history-${resolvedTheme}-${props.period}`}
-              spec={{
-                ...spec,
-                theme: resolvedTheme === 'dark' ? 'dark' : 'light',
-                background: 'transparent',
-              }}
-              option={VCHART_OPTION}
-            />
-          ) : (
-            <div className='text-muted-foreground/80 flex h-full items-center justify-center text-xs'>
-              {t('No history data available')}
+        <HistoryExplorer key={props.period} points={orderedPoints}>
+          {(points) => (
+            <div className='h-60 sm:h-72'>
+              {themeReady && spec ? (
+                <VChart
+                  key={`models-history-${resolvedTheme}-${props.period}`}
+                  spec={{
+                    ...spec,
+                    data: [{ id: 'models-history', values: points }],
+                    theme: resolvedTheme === 'dark' ? 'dark' : 'light',
+                    background: 'transparent',
+                  }}
+                  option={VCHART_OPTION}
+                />
+              ) : (
+                <div className='text-muted-foreground/80 flex h-full items-center justify-center text-xs'>
+                  {t('No history data available')}
+                </div>
+              )}
             </div>
           )}
-        </div>
+        </HistoryExplorer>
       </div>
 
       {/* Leaderboard block ----------------------------------------------- */}
-      <div className='border-t'>
+      <div
+        data-slot='leaderboard'
+        className='order-first border-b md:order-last md:border-t md:border-b-0'
+      >
         <header className='px-5 pt-4 pb-2'>
           <h3 className='text-foreground inline-flex items-center gap-2 text-sm font-semibold'>
             <Trophy className='size-3.5 text-amber-500' />
             {t('LLM Leaderboard')}
           </h3>
-          <p className='text-muted-foreground/80 mt-0.5 text-xs'>
+          <p className='text-muted-foreground mt-0.5 hidden text-xs sm:block'>
             {t('Compare the most popular models on the platform')}
           </p>
         </header>

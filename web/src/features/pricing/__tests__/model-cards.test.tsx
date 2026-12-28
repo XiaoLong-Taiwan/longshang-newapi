@@ -259,7 +259,9 @@ describe('model cards', () => {
       <ModelCard model={pricingModel({ model_name: name })} onClick={onClick} />
     )
     expect(screen.getByRole('heading', { name })).toHaveAttribute('title', name)
-    await user.click(screen.getByRole('button', { name: 'Copy model name' }))
+    await user.click(
+      screen.getByRole('button', { name: `Copy model name ${name}` })
+    )
     expect(await navigator.clipboard.readText()).toBe(name)
     expect(onClick).not.toHaveBeenCalled()
     expect(screen.getByRole('button', { name: 'Details' })).toHaveClass(

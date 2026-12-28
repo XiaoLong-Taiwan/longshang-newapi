@@ -16,67 +16,86 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import { useQuery } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
+import { LockKeyhole } from 'lucide-react'
+import { createContext, useContext, type ReactNode } from 'react'
+import { useTranslation } from 'react-i18next'
 
+import { getModuleAccessFromStatus } from '@/lib/nav-modules'
+import { statusQueryOptions } from '@/lib/status-query'
 import { cn } from '@/lib/utils'
+import { useAuthStore } from '@/stores/auth-store'
 
-type EntityLinkBaseProps = {
-  className?: string
-  children?: React.ReactNode
+const PricingAccess = createContext<'disabled' | 'protected' | 'enabled'>(
+  'disabled'
+)
+
+export function PricingLinkProvider(props: { children: ReactNode }) {
+  const { data, isError } = useQuery(statusQueryOptions)
+  const user = useAuthStore((s) => s.auth.user)
+  const access = getModuleAccessFromStatus(data ?? null, 'pricing')
+  let value: 'disabled' | 'protected' | 'enabled' = 'disabled'
+  if (data && !isError && access.enabled) {
+    value = access.requireAuth && !user ? 'protected' : 'enabled'
+  }
+  return <PricingAccess value={value}>{props.children}</PricingAccess>
 }
 
-type ModelLinkProps = EntityLinkBaseProps & {
-  /** model_name as it appears in the pricing API. Used as the route param. */
-  modelName: string
+type EntityProps = { className?: string; children?: ReactNode }
+
+function SignInHint() {
+  const { t } = useTranslation()
+  return (
+    <span
+      title={t('Sign in required')}
+      className='ms-1 inline-flex align-middle'
+    >
+      <LockKeyhole aria-hidden className='size-3.5' />
+      <span className='sr-only'> {t('Sign in required')}</span>
+    </span>
+  )
 }
 
-/**
- * Link wrapping a model name. Navigates to the existing model details
- * page (`/pricing/{modelName}`). Renders the model name itself by
- * default; pass `children` to wrap arbitrary content.
- *
- * A subtle persistent underline acts as the link affordance (so
- * clickability is obvious in lists with dozens of entries) and brightens
- * on hover.
- */
-export function ModelLink(props: ModelLinkProps) {
+export function ModelLink(props: EntityProps & { modelName: string }) {
+  const access = useContext(PricingAccess)
+  const label = props.children ?? props.modelName
+  if (access === 'disabled') {
+    return <span className={props.className}>{label}</span>
+  }
   return (
     <Link
       to='/pricing/$modelId'
       params={{ modelId: props.modelName }}
+      state={{ fromModelCatalogLink: true }}
       className={cn(
-        'decoration-foreground/30 hover:decoration-foreground underline decoration-1 underline-offset-4 transition-colors',
+        'inline-block min-h-7 decoration-foreground/30 hover:decoration-foreground underline decoration-1 underline-offset-4 transition-colors pointer-coarse:min-h-10',
         props.className
       )}
     >
-      {props.children ?? props.modelName}
+      {label}
+      {access === 'protected' && <SignInHint />}
     </Link>
   )
 }
 
-type VendorLinkProps = EntityLinkBaseProps & {
-  /** Display name of the vendor (e.g. "Google", "OpenAI"). */
-  vendor: string
-}
-
-/**
- * Link wrapping a vendor name. Navigates to the pricing page filtered by
- * that vendor (`/pricing?vendor={vendor}`). Renders the vendor name
- * itself by default. Uses the same subtle persistent underline as
- * {@link ModelLink}, scaled for the smaller secondary text it usually
- * wraps.
- */
-export function VendorLink(props: VendorLinkProps) {
+export function VendorLink(props: EntityProps & { vendor: string }) {
+  const access = useContext(PricingAccess)
+  const label = props.children ?? props.vendor
+  if (access === 'disabled') {
+    return <span className={props.className}>{label}</span>
+  }
   return (
     <Link
       to='/pricing'
       search={{ vendor: props.vendor }}
       className={cn(
-        'hover:text-foreground underline decoration-current/40 decoration-1 underline-offset-2 transition-colors hover:decoration-current',
+        'inline-block min-h-7 hover:text-foreground underline decoration-current/40 decoration-1 underline-offset-2 transition-colors hover:decoration-current pointer-coarse:min-h-10',
         props.className
       )}
     >
-      {props.children ?? props.vendor}
+      {label}
+      {access === 'protected' && <SignInHint />}
     </Link>
   )
 }

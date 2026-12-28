@@ -18,6 +18,7 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { useTranslation } from 'react-i18next'
 
+import { CopyButton } from '@/components/copy-button'
 import { getLobeIcon } from '@/lib/lobe-icon'
 
 import { formatTokens } from '../lib/format'
@@ -82,7 +83,7 @@ function ModelList(props: {
           <span className='text-muted-foreground/80 w-6 shrink-0 text-right font-mono text-xs tabular-nums'>
             {row.rank}.
           </span>
-          <span className='shrink-0'>
+          <span className='hidden shrink-0 sm:block'>
             {getLobeIcon(row.vendor_icon, compact ? 20 : 22)}
           </span>
           <div className='min-w-0 flex-1'>
@@ -90,24 +91,18 @@ function ModelList(props: {
               modelName={row.model_name}
               className={
                 compact
-                  ? 'text-foreground block truncate font-mono text-xs font-medium'
-                  : 'text-foreground block truncate font-mono text-sm font-medium'
+                  ? 'text-foreground block font-mono text-xs font-medium wrap-anywhere'
+                  : 'text-foreground block font-mono text-sm font-medium wrap-anywhere'
               }
             >
               {row.model_name}
             </ModelLink>
-            <p
-              className={
-                compact
-                  ? 'text-muted-foreground/80 truncate text-[11px] italic'
-                  : 'text-muted-foreground/80 truncate text-xs italic'
-              }
-            >
+            <p className='text-muted-foreground text-xs wrap-anywhere italic'>
               {t('by')}{' '}
               <VendorLink vendor={row.vendor}>{row.vendor}</VendorLink>
             </p>
           </div>
-          <div className='shrink-0 text-right'>
+          <div className='flex max-w-[36%] shrink-0 flex-col items-end text-right wrap-anywhere'>
             <div
               className={
                 compact
@@ -125,9 +120,11 @@ function ModelList(props: {
                 </>
               )}
             </div>
-            <GrowthText
-              value={row.growth_pct}
-              className={compact ? 'text-[10px]' : 'text-[11px]'}
+            <GrowthText value={row.growth_pct} className='text-xs' />
+            <CopyButton
+              value={row.model_name}
+              aria-label={`${t('Copy model name')} ${row.model_name}`}
+              className='size-8 pointer-coarse:size-11'
             />
           </div>
         </li>

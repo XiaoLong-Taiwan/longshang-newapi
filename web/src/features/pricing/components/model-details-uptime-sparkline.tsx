@@ -38,7 +38,7 @@ import { aggregateUptime, type UptimeDayPoint } from '../lib/mock-stats'
 // Uptime sparkline
 // ---------------------------------------------------------------------------
 //
-// Compact 30-day uptime visualisation: a row of small coloured bars where:
+// Compact uptime visualisation: a row of small coloured bars where:
 //   - Bar colour reflects per-day uptime (green / amber / red)
 //   - Bar height reflects severity (the worse the day, the shorter the bar)
 //   - Hovering a bar reveals the exact date and uptime
@@ -49,7 +49,7 @@ import { aggregateUptime, type UptimeDayPoint } from '../lib/mock-stats'
 type SparklineSize = 'sm' | 'md'
 
 type UptimeSparklineProps = {
-  series: UptimeDayPoint[]
+  series: Pick<UptimeDayPoint, 'date' | 'uptime_pct'>[]
   overallSuccessRate?: number
   size?: SparklineSize
   showOverall?: boolean
@@ -66,6 +66,7 @@ function heightFor(uptime: number): string {
 }
 
 export function UptimeSparkline(props: UptimeSparklineProps) {
+  const { t } = useTranslation()
   const size = props.size ?? 'md'
   const showOverall = props.showOverall ?? true
 
@@ -90,7 +91,7 @@ export function UptimeSparkline(props: UptimeSparklineProps) {
       <div
         className={cn('flex items-end', containerHeight, gap)}
         role='img'
-        aria-label={`30 day uptime ${overall.toFixed(2)}%`}
+        aria-label={`${t('Success rate')} ${formatUptimePct(overall)}`}
       >
         {props.series.map((day) => (
           <Tooltip key={day.date}>

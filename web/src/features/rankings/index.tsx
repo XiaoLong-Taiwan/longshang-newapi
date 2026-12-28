@@ -29,6 +29,7 @@ import { toIntlLocale } from '@/i18n/languages'
 import { getServerErrorMessage } from '@/lib/server-error-message'
 
 import {
+  PricingLinkProvider,
   MarketShareSection,
   ModelsSection,
   PulseSection,
@@ -129,10 +130,10 @@ export function Rankings() {
           aria-hidden='true'
           className='public-page-glow pointer-events-none absolute inset-x-0 top-0 h-[520px]'
         />
-        <PageTransition className='public-page-frame relative space-y-8 pt-20 pb-10 sm:pb-12 lg:pt-24'>
-          <RankingsHero period={period} onPeriodChange={handlePeriodChange} />
-
-          {content}
+        <PageTransition className='public-page-frame relative pt-20 pb-10 sm:pb-12 lg:pt-24'>
+          <RankingsHero period={period} onPeriodChange={handlePeriodChange}>
+            <PricingLinkProvider>{content}</PricingLinkProvider>
+          </RankingsHero>
         </PageTransition>
       </main>
     </PublicLayout>

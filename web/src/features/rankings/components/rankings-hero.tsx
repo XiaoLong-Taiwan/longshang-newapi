@@ -18,18 +18,19 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { useTranslation } from 'react-i18next'
 
-import { cn } from '@/lib/utils'
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 
 import type { RankingPeriod } from '../types'
 
 const PERIODS: { id: RankingPeriod; labelKey: string }[] = [
   { id: 'today', labelKey: 'Last 24 hours' },
-  { id: 'week', labelKey: 'Week' },
-  { id: 'month', labelKey: 'Month' },
-  { id: 'year', labelKey: 'Year' },
+  { id: 'week', labelKey: 'Last 7 days' },
+  { id: 'month', labelKey: 'Last 30 days' },
+  { id: 'year', labelKey: 'Last 365 days' },
 ]
 
 type RankingsHeroProps = {
+  children: React.ReactNode
   period: RankingPeriod
   onPeriodChange: (period: RankingPeriod) => void
 }
@@ -42,52 +43,49 @@ export function RankingsHero(props: RankingsHeroProps) {
   const { t } = useTranslation()
 
   return (
-    <section className='space-y-5 wrap-anywhere max-lg:px-3'>
-      <div className='space-y-2'>
-        <h1 className='text-[clamp(1.75rem,4vw,2.5rem)] leading-[1.15] font-bold tracking-tight'>
-          {t('Rankings')}
-        </h1>
-        <p className='text-muted-foreground/80 max-w-2xl text-sm'>
-          {t(
-            'Discover the most-used models and rising vendors on the platform, updated from live usage data.'
-          )}
-        </p>
-      </div>
+    <Tabs
+      value={props.period}
+      onValueChange={(value) => props.onPeriodChange(value as RankingPeriod)}
+      className='min-w-0 gap-4 sm:gap-6'
+    >
+      <section className='space-y-3 wrap-anywhere max-lg:px-3 sm:space-y-5'>
+        <div className='space-y-2'>
+          <h1 className='text-[clamp(1.75rem,4vw,2.5rem)] leading-[1.15] font-bold tracking-tight'>
+            {t('Rankings')}
+          </h1>
+          <p className='text-muted-foreground/80 max-w-2xl text-sm'>
+            {t(
+              'Discover the most-used models and rising vendors on the platform, updated from live usage data.'
+            )}
+          </p>
+        </div>
 
-      {/* Underline tabs for period — clean and unobtrusive. */}
-      <div
-        role='tablist'
-        aria-label={t('Period')}
-        className='border-border/60 flex flex-wrap items-center border-b'
-      >
-        {PERIODS.map((p) => {
-          const isActive = props.period === p.id
-          return (
-            <button
+        <TabsList
+          variant='line'
+          activateOnFocus
+          aria-label={t('Period')}
+          className='w-full flex-wrap justify-start border-b px-0 group-data-horizontal/tabs:h-auto'
+        >
+          {PERIODS.map((p) => (
+            <TabsTrigger
               key={p.id}
-              role='tab'
-              type='button'
-              aria-selected={isActive}
-              onClick={() => props.onPeriodChange(p.id)}
-              className={cn(
-                'focus-visible:ring-ring/40 relative -mb-px rounded-sm px-3 py-2 text-sm font-medium transition-colors focus-visible:ring-2 focus-visible:outline-none',
-                isActive
-                  ? 'text-foreground'
-                  : 'text-muted-foreground hover:text-foreground'
-              )}
+              value={p.id}
+              className='h-auto min-h-10 flex-none px-2 text-sm whitespace-normal sm:px-3'
             >
               {t(p.labelKey)}
-              <span
-                aria-hidden
-                className={cn(
-                  'bg-foreground absolute inset-x-3 -bottom-px h-[2px] rounded-full transition-opacity',
-                  isActive ? 'opacity-100' : 'opacity-0'
-                )}
-              />
-            </button>
-          )
-        })}
-      </div>
-    </section>
+            </TabsTrigger>
+          ))}
+        </TabsList>
+      </section>
+      {PERIODS.map(({ id }) => (
+        <TabsContent
+          key={id}
+          value={id}
+          className='min-w-0 space-y-4 sm:space-y-8'
+        >
+          {props.period === id && props.children}
+        </TabsContent>
+      ))}
+    </Tabs>
   )
 }

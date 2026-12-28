@@ -1,3 +1,4 @@
+import { useNavigate, useSearch, useRouter } from '@tanstack/react-router'
 /*
 Copyright (C) 2023-2026 QuantumNous
 
@@ -23,6 +24,7 @@ import { EmptyState as EmptyCatalog } from '@/components/empty-state'
 import { ErrorState } from '@/components/error-state'
 import { PublicLayout } from '@/components/layout'
 import { PageTransition } from '@/components/page-transition'
+import { Button } from '@/components/ui/button'
 
 import {
   LoadingSkeleton,
@@ -34,15 +36,20 @@ import {
   ModelCardGrid,
   ModelDetailsDrawer,
 } from './components'
+import { ModelComparison } from './components/model-comparison'
 import { EXCLUDED_GROUPS, VIEW_MODES } from './constants'
 import { useFilters } from './hooks/use-filters'
 import { usePricingData } from './hooks/use-pricing-data'
+import type { CatalogSearch } from './lib/catalog-search'
+import type { PricingModel } from './types'
 
 export function Pricing() {
   const { t } = useTranslation()
-  const [selectedModelName, setSelectedModelName] = useState<string | null>(
-    null
-  )
+  const navigate = useNavigate()
+  const router = useRouter()
+  const { details: selectedModelName, ...catalog } = useSearch({
+    from: '/pricing/',
+  })
 
   const {
     models,
@@ -61,6 +68,7 @@ export function Pricing() {
 
   const {
     searchInput,
+    setComposing,
     sortBy,
     vendorFilter,
     groupFilter,
@@ -89,9 +97,21 @@ export function Pricing() {
     clearSearch,
   } = useFilters(models || [], modelOrder)
 
-  const handleModelClick = useCallback((modelName: string) => {
-    setSelectedModelName(modelName)
-  }, [])
+  const handleModelClick = (modelId: string, tab?: CatalogSearch['tab']) => {
+    const search = { ...catalog, tab: tab === 'overview' ? undefined : tab }
+    void navigate({
+      to: '/pricing',
+      replace: tab !== undefined,
+      resetScroll: false,
+      search: { ...search, details: modelId },
+      mask: {
+        to: '/pricing/$modelId',
+        params: { modelId },
+        search,
+        unmaskOnReload: true,
+      },
+    })
+  }
 
   const selectedModel = useMemo(
     () =>
@@ -116,6 +136,37 @@ export function Pricing() {
     clearSearch()
   }, [clearFilters, clearSearch])
 
+  const [comparison, setComparison] = useState<string[]>([])
+  const compared = models.filter((model) =>
+    comparison.includes(model.model_name)
+  )
+  const renderActions = (model: PricingModel) => {
+    const name = model.model_name
+    const selected = comparison.includes(name)
+    const label = selected
+      ? t('Remove from comparison')
+      : t('Add to comparison')
+    return (
+      <Button
+        variant={selected ? 'secondary' : 'outline'}
+        size='sm'
+        aria-pressed={selected}
+        aria-label={`${label} ${name}`}
+        disabled={!selected && compared.length >= 3}
+        className='h-auto min-h-11 whitespace-normal'
+        onClick={(event) => {
+          event.stopPropagation()
+          const current = compared.map((entry) => entry.model_name)
+          setComparison(
+            selected ? current.filter((id) => id !== name) : [...current, name]
+          )
+        }}
+      >
+        {label}
+      </Button>
+    )
+  }
+
   const renderPricingContent = () => {
     if (models.length === 0) {
       return <EmptyCatalog title={t('No models available')} />
@@ -136,6 +187,7 @@ export function Pricing() {
         <ModelCardGrid
           key={paginationKey}
           models={filteredModels}
+          renderActions={renderActions}
           onModelClick={handleModelClick}
           priceRate={priceRate}
           usdExchangeRate={usdExchangeRate}
@@ -149,6 +201,7 @@ export function Pricing() {
     return (
       <PricingTable
         models={filteredModels}
+        renderActions={renderActions}
         priceRate={priceRate}
         usdExchangeRate={usdExchangeRate}
         tokenUnit={tokenUnit}
@@ -184,7 +237,11 @@ export function Pricing() {
           className='public-page-glow pointer-events-none absolute inset-x-0 top-0 h-[520px]'
         />
         <PageTransition className='public-page-frame relative pt-20 pb-8 sm:pb-10 lg:pt-24'>
-          <header className='mx-auto mb-6 max-w-3xl text-center wrap-anywhere max-lg:px-3 sm:mb-8'>
+          <header
+            onCompositionStart={() => setComposing(true)}
+            onCompositionEnd={() => setComposing(false)}
+            className='mx-auto mb-3 max-w-3xl text-center wrap-anywhere max-lg:px-3 sm:mb-8'
+          >
             <h1 className='text-[clamp(2rem,4vw,3rem)] leading-[1.15] font-bold tracking-tight'>
               {t('Model Square')}
             </h1>
@@ -193,7 +250,7 @@ export function Pricing() {
                 count: models?.length || 0,
               })}
             </p>
-            <p className='text-muted-foreground mx-auto mt-2 max-w-2xl text-xs leading-relaxed sm:text-sm'>
+            <p className='text-muted-foreground mx-auto mt-2 hidden max-w-2xl text-xs leading-relaxed sm:text-sm md:block'>
               {t(
                 'Discover curated AI models, compare pricing and capabilities, and choose the right model for every scenario.'
               )}
@@ -205,7 +262,7 @@ export function Pricing() {
               placeholder={t(
                 'Search model name, provider, endpoint, or tag...'
               )}
-              className='mx-auto mt-4 max-w-2xl sm:mt-6'
+              className='mx-auto mt-3 max-w-2xl sm:mt-4'
             />
           </header>
 
@@ -263,6 +320,18 @@ export function Pricing() {
                 onClearFilters={clearFilters}
               />
 
+              <ModelComparison
+                models={compared}
+                groups={availableGroups}
+                options={{
+                  tokenUnit,
+                  priceRate,
+                  usdExchangeRate,
+                  showRechargePrice,
+                  selectedGroup: groupFilter,
+                }}
+                clear={() => setComparison([])}
+              />
               {renderPricingContent()}
             </main>
           </div>
@@ -271,8 +340,23 @@ export function Pricing() {
             <ModelDetailsDrawer
               open={Boolean(selectedModel)}
               onOpenChange={(open) => {
-                if (!open) setSelectedModelName(null)
+                if (open) return
+                if (
+                  router.history.canGoBack() &&
+                  router.state.location.maskedLocation
+                )
+                  {return router.history.back()}
+                void navigate({
+                  to: '/pricing',
+                  search: { ...catalog, tab: undefined },
+                  replace: true,
+                  resetScroll: false,
+                })
               }}
+              tab={catalog.tab ?? 'overview'}
+              onTabChange={(tab) =>
+                handleModelClick(selectedModel.model_name, tab)
+              }
               model={selectedModel}
               groupRatio={groupRatio || {}}
               usableGroup={usableGroup || {}}
