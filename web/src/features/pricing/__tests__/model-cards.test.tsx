@@ -779,6 +779,31 @@ describe('model cards', () => {
     expect(screen.getByRole('heading', { name: 'model-1' })).toBeVisible()
   })
 
+  it('normalizes the page after catalog shrinkage before Previous is clicked', async () => {
+    const models = Array.from({ length: 7 }, (_, index) =>
+      pricingModel({ id: index + 1, model_name: `model-${index + 1}` })
+    )
+    const grid = (count: number) => (
+      <QueryClientProvider client={queryClient}>
+        <ModelCardGrid
+          compact
+          models={models.slice(0, count)}
+          onModelClick={vi.fn()}
+        />
+      </QueryClientProvider>
+    )
+    const user = userEvent.setup()
+    const { rerender } = render(grid(7))
+    await user.click(screen.getByText('Next page'))
+    await user.click(screen.getByText('Next page'))
+    expect(screen.getByText('Page 3 of 3')).toBeVisible()
+    rerender(grid(4))
+    expect(screen.getByText('Page 2 of 2')).toBeVisible()
+    await user.click(screen.getByText('Previous page'))
+    expect(screen.getByText('Page 1 of 2')).toBeVisible()
+    expect(screen.getByText('model-1')).toBeVisible()
+  })
+
   it('switches the card grid to three columns at the xl breakpoint instead of 2xl', () => {
     queryClient.setQueryData(['perf-metrics-summary', 24, ['example-model']], {
       success: true,

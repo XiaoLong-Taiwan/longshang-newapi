@@ -16,7 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { type QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import {
   createMemoryHistory,
   createRootRoute,
@@ -24,10 +24,12 @@ import {
   createRouter,
   RouterProvider,
 } from '@tanstack/react-router'
-import { render, screen } from '@testing-library/react'
+import { fireEvent, render, screen } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
 import { api } from '@/lib/api'
+import { createAppQueryClient } from '@/lib/query-client'
 import { STATUS_QUERY_KEY } from '@/lib/status-query'
 import { useSystemConfigStore } from '@/stores/system-config-store'
 
@@ -38,10 +40,13 @@ import { ModelDetails } from '../components/model-details'
 vi.mock('@visactor/react-vchart', () => ({ VChart: () => null }))
 
 let client: QueryClient
+const onInternalServerError = vi.fn()
 
 beforeEach(() => {
   vi.spyOn(window, 'scrollTo').mockImplementation(() => {})
-  client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  onInternalServerError.mockClear()
+  client = createAppQueryClient(onInternalServerError)
+  client.setDefaultOptions({ queries: { retry: false } })
   client.setQueryData(STATUS_QUERY_KEY, {})
   client.setQueryData(['notice'], { success: true, data: '' })
   useSystemConfigStore.setState({ loading: false })
@@ -97,6 +102,58 @@ it('keeps the catalog aligned below the public header while loading and after se
   expect(frame).toHaveClass('pt-20', 'lg:pt-24')
   expect(frame).toContainElement(screen.getByRole('main'))
   expect(search.closest('header')).toHaveClass('max-lg:px-3')
+  expect(screen.getByText('No models available')).toBeVisible()
+})
+
+it.each(['/pricing', '/pricing/specific-model'])(
+  'offers a retry on %s when the catalog fails before deciding whether a model exists',
+  async (path) => {
+    const user = userEvent.setup()
+    const get = vi.spyOn(api, 'get')
+    if (path === '/pricing') {
+      get.mockRejectedValueOnce({ response: { status: 500 } })
+    } else {
+      get.mockResolvedValueOnce({
+        data: { success: false, message: 'unavailable' },
+      })
+    }
+    get.mockResolvedValue({ data: { success: true, data: [] } })
+    await renderPricing(path)
+    const retry = await screen.findByRole('button', { name: 'Retry' })
+    expect(onInternalServerError).not.toHaveBeenCalled()
+    expect(screen.getByRole('alert')).toHaveTextContent('Failed to load models')
+    expect(retry.closest('main')).toHaveClass('public-page-frame')
+    expect(screen.queryByText(/currently has 0 models enabled/)).toBeNull()
+    expect(screen.queryByText('Model not found')).toBeNull()
+    await user.click(retry)
+    const message =
+      path === '/pricing' ? 'No models available' : 'Model not found'
+    expect(await screen.findByText(message)).toBeVisible()
+  }
+)
+
+it('resets card pagination when a new search still has multiple pages', async () => {
+  const models = Array.from({ length: 22 }, (_, index) => ({
+    id: index + 1,
+    model_name: index === 21 ? 'different' : `target-${index + 1}`,
+    quota_type: 0,
+    model_ratio: 1,
+    completion_ratio: 3,
+    enable_groups: ['default'],
+  }))
+  client.setQueryData(['pricing'], { success: true, data: models })
+  vi.spyOn(api, 'get').mockResolvedValue({
+    data: { success: true, data: { models: [] } },
+  })
+  await renderPricing('/pricing')
+  fireEvent.click(await screen.findByText('Next page'))
+  expect(screen.getByText('Page 2 of 2')).toBeVisible()
+  fireEvent.change(screen.getByRole('searchbox', { name: 'Search models' }), {
+    target: { value: 'target' },
+  })
+  expect(
+    await screen.findByText('Page 1 of 2', {}, { timeout: 15_000 })
+  ).toBeVisible()
 })
 
 it('wraps long model names inside the public page without displacing the copy action', async () => {

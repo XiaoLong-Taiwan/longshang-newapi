@@ -25,7 +25,7 @@ import { useAuthStore } from '@/stores/auth-store'
 
 import { getPricing } from '../api'
 
-export function usePricingData(enabled = true) {
+export function usePricingData(enabled = true, { inlineErrors = false } = {}) {
   const { status } = useStatus()
   const user = useAuthStore((state) => state.auth.user)
 
@@ -34,6 +34,9 @@ export function usePricingData(enabled = true) {
     // catalog for public visitors, even after signing out on this page.
     queryKey: user ? ['pricing', user.id, user.group] : ['pricing'],
     queryFn: async () => requireServerSuccess(await getPricing()),
+    meta: inlineErrors
+      ? { errorToast: false, errorRedirect: false }
+      : undefined,
     staleTime: 5 * 60 * 1000,
     enabled,
   })

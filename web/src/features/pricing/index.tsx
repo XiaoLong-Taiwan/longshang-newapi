@@ -19,6 +19,8 @@ For commercial licensing, please contact support@quantumnous.com
 import { useCallback, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
+import { EmptyState as EmptyCatalog } from '@/components/empty-state'
+import { ErrorState } from '@/components/error-state'
 import { PublicLayout } from '@/components/layout'
 import { PageTransition } from '@/components/page-transition'
 
@@ -51,9 +53,11 @@ export function Pricing() {
     autoGroups,
     modelOrder,
     isLoading,
+    hasCatalog,
+    refetch,
     priceRate,
     usdExchangeRate,
-  } = usePricingData()
+  } = usePricingData(true, { inlineErrors: true })
 
   const {
     searchInput,
@@ -77,6 +81,7 @@ export function Pricing() {
     setViewMode,
     setShowRechargePrice,
     filteredModels,
+    paginationKey,
     hasActiveFilters,
     activeFilterCount,
     availableTags,
@@ -112,6 +117,10 @@ export function Pricing() {
   }, [clearFilters, clearSearch])
 
   const renderPricingContent = () => {
+    if (models.length === 0) {
+      return <EmptyCatalog title={t('No models available')} />
+    }
+
     if (filteredModels.length === 0) {
       return (
         <EmptyState
@@ -125,6 +134,7 @@ export function Pricing() {
     if (viewMode === VIEW_MODES.CARD) {
       return (
         <ModelCardGrid
+          key={paginationKey}
           models={filteredModels}
           onModelClick={handleModelClick}
           priceRate={priceRate}
@@ -149,11 +159,18 @@ export function Pricing() {
     )
   }
 
-  if (isLoading) {
+  if (isLoading || !hasCatalog) {
     return (
       <PublicLayout showMainContainer={false}>
         <main className='public-page-frame pt-20 pb-8 sm:pb-10 lg:pt-24'>
-          <LoadingSkeleton viewMode={viewMode} />
+          {isLoading ? (
+            <LoadingSkeleton viewMode={viewMode} />
+          ) : (
+            <ErrorState
+              title={t('Failed to load models')}
+              onRetry={() => void refetch()}
+            />
+          )}
         </main>
       </PublicLayout>
     )

@@ -50,6 +50,7 @@ export const ModelCardGrid = memo(function ModelCardGrid(
   const tokenUnit = props.tokenUnit ?? DEFAULT_TOKEN_UNIT
   const totalPages = Math.max(1, Math.ceil(props.models.length / pageSize))
   const currentPage = Math.min(page, totalPages)
+  if (page !== currentPage) setPage(currentPage)
 
   const pagedModels = useMemo(() => {
     const start = (currentPage - 1) * pageSize
