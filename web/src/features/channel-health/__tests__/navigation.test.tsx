@@ -96,7 +96,7 @@ it('keeps the console header and active navigation on group status for signed-in
   const main = screen.getByRole('main')
   expect(main.closest('.public-page-frame')).toBeNull()
   const title = within(main).getByRole('heading', {
-    level: 2,
+    level: 1,
     name: 'Group status',
   })
   expect(title).toHaveClass('text-lg', 'sm:text-xl')

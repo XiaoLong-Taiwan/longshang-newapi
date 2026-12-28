@@ -1,3 +1,4 @@
+import { ChevronLeft, ChevronRight, X } from 'lucide-react'
 /*
 Copyright (C) 2023-2026 QuantumNous
 
@@ -16,9 +17,10 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { type PointerEvent, useState } from 'react'
+import { type PointerEvent, useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
+import { Button } from '@/components/ui/button'
 import {
   Tooltip,
   TooltipContent,
@@ -37,6 +39,30 @@ export function HistoryStrip(props: MonitorProps) {
   const { monitor, asOf, clock, locale, labels } = props
   const { t } = useTranslation()
   const [active, setActive] = useState<number | null>(null)
+  const [touch, setTouch] = useState(false)
+  const container = useRef<HTMLDivElement>(null)
+  const slider = useRef<HTMLInputElement>(null)
+  const select = (value: number | null) => {
+    setActive(value)
+    if ((active === null) !== (value === null)) props.onInspect(value !== null)
+  }
+  const inspecting = active !== null
+  const { onInspect } = props
+  useEffect(() => {
+    if (!inspecting) return
+    function dismiss(event: Event) {
+      if (
+        event.target instanceof Node &&
+        container.current?.contains(event.target)
+      ) {
+        return
+      }
+      setActive(null)
+      onInspect(false)
+    }
+    document.addEventListener('pointerdown', dismiss, true)
+    return () => document.removeEventListener('pointerdown', dismiss, true)
+  }, [inspecting, onInspect])
   const history = monitor.history
   const last = history.length - 1
   const index = Math.min(active ?? last, last)
@@ -45,7 +71,7 @@ export function HistoryStrip(props: MonitorProps) {
   const step = 86400 / history.length
   const end = asOf - (last - index) * step
   const range = clock.formatRange((end - step) * 1000, end * 1000)
-  const detail = formatUptimePct(bucket.availability ?? Number.NaN)
+  const detail = formatUptimePct(bucket.availability ?? Number.NaN, locale)
   const status = segmentStatus(bucket)
   const label = labels[status]
   const summary = bucket.availability === null ? label : `${label} · ${detail}`
@@ -86,11 +112,57 @@ export function HistoryStrip(props: MonitorProps) {
     const rect = event.currentTarget.getBoundingClientRect()
     if (!rect.width) return
     const part = (event.clientX - rect.left) / rect.width
-    setActive(Math.max(0, Math.min(last, Math.floor(part * history.length))))
+    setTouch(event.pointerType === 'touch' || event.pointerType === 'pen')
+    select(Math.max(0, Math.min(last, Math.floor(part * history.length))))
   }
 
+  const details = (
+    <>
+      {' '}
+      <span className='font-semibold'>{range}</span>
+      <span className='flex items-center gap-1.5'>
+        <span
+          aria-hidden
+          className={cn(
+            'size-2.5 shrink-0 rounded-[3px]',
+            segmentColors[status]
+          )}
+        />
+        {summary}
+      </span>
+      {timings.map(([name, value]) => (
+        <span
+          key={name}
+          className='flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5'
+        >
+          <span className='text-muted-foreground'>{name}</span>
+          <strong className='whitespace-nowrap'>{value}</strong>
+        </span>
+      ))}
+      {colorBasis && (
+        <span className='text-muted-foreground'>{colorBasis}</span>
+      )}
+      {noTiming && <span className='text-muted-foreground'>{noTiming}</span>}
+      {bucket.availability !== null && bucket.availability < 100 && (
+        <span>{t('Availability takes priority over latency.')}</span>
+      )}
+    </>
+  )
   return (
-    <div className='min-w-0 space-y-1'>
+    <div
+      ref={container}
+      className='min-w-0 space-y-1'
+      onBlur={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget)) select(null)
+      }}
+      onKeyDown={(event) => {
+        if (event.key === 'Escape') {
+          event.stopPropagation()
+          slider.current?.focus({ preventScroll: true })
+          select(null)
+        }
+      }}
+    >
       <div className='focus-within:ring-ring/70 relative flex h-9 items-center gap-0.5 rounded-md focus-within:ring-2 focus-within:ring-offset-2 @3xl/monitors:gap-1'>
         {history.map((item, i) => (
           <span
@@ -105,14 +177,14 @@ export function HistoryStrip(props: MonitorProps) {
           />
         ))}
         <Tooltip
-          open={active !== null}
+          open={active !== null && !touch}
           trackCursorAxis='x'
           onOpenChange={(open, { reason }) => {
             if (
               !open &&
               (reason === 'escape-key' || reason === 'outside-press')
             ) {
-              setActive(null)
+              select(null)
             }
           }}
         >
@@ -121,8 +193,9 @@ export function HistoryStrip(props: MonitorProps) {
             delay={0}
             render={
               <input
+                ref={slider}
                 type='range'
-                className='absolute inset-0 m-0 h-full w-full cursor-crosshair opacity-0'
+                className='absolute inset-0 m-0 h-full w-full cursor-crosshair touch-pan-y opacity-0'
                 min={0}
                 max={last}
                 value={index}
@@ -134,15 +207,16 @@ export function HistoryStrip(props: MonitorProps) {
                 onPointerDown={inspectPointer}
                 onPointerMove={inspectPointer}
                 onPointerLeave={(event) => {
-                  if (event.pointerType !== 'touch') setActive(null)
+                  if (
+                    event.pointerType === 'mouse' &&
+                    document.activeElement !== event.currentTarget
+                  ) {
+                    select(null)
+                  }
                 }}
-                onChange={(event) =>
-                  setActive(event.currentTarget.valueAsNumber)
-                }
-                onFocus={() => setActive((current) => current ?? last)}
-                onBlur={() => setActive(null)}
-                onKeyDown={(event) => {
-                  if (event.key === 'Escape') event.currentTarget.blur()
+                onChange={(event) => select(event.currentTarget.valueAsNumber)}
+                onFocus={() => {
+                  if (active === null) select(last)
                 }}
               />
             }
@@ -152,39 +226,67 @@ export function HistoryStrip(props: MonitorProps) {
             sideOffset={8}
             className='bg-popover text-popover-foreground ring-foreground/10 [&>[data-side]]:bg-popover max-w-[min(18rem,90vw)] flex-col items-stretch gap-1.5 py-2.5 wrap-anywhere tabular-nums shadow-md ring-1'
           >
-            <span className='font-semibold'>{range}</span>
-            <span className='flex items-center gap-1.5'>
-              <span
-                aria-hidden
-                className={cn(
-                  'size-2.5 shrink-0 rounded-[3px]',
-                  segmentColors[status]
-                )}
-              />
-              {summary}
-            </span>
-            {timings.map(([name, value]) => (
-              <span
-                key={name}
-                className='flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5'
-              >
-                <span className='text-muted-foreground'>{name}</span>
-                <strong className='whitespace-nowrap'>{value}</strong>
-              </span>
-            ))}
-            {colorBasis && (
-              <span className='text-muted-foreground'>{colorBasis}</span>
-            )}
-            {noTiming && (
-              <span className='text-muted-foreground'>{noTiming}</span>
-            )}
+            {details}
           </TooltipContent>
         </Tooltip>
       </div>
-      <div className='text-muted-foreground flex flex-wrap items-center justify-between gap-x-2 text-xs tabular-nums'>
-        <span>{active === null ? t('24 hours ago') : range}</span>
-        <span>{active === null ? t('Current') : detail}</span>
-      </div>
+      {active !== null && touch ? (
+        <div
+          role='region'
+          aria-label={t('View details')}
+          className='bg-popover text-popover-foreground flex flex-col gap-1.5 rounded-md border p-3 text-sm wrap-anywhere tabular-nums'
+        >
+          <div aria-live='polite' className='flex flex-col gap-1.5'>
+            {details}
+          </div>
+          <div className='flex justify-between gap-2'>
+            <Button
+              type='button'
+              variant='outline'
+              size='icon'
+              className='size-11'
+              aria-label={t('Previous')}
+              disabled={index <= 0}
+              onClick={() => select(index - 1)}
+            >
+              <ChevronLeft />
+            </Button>
+            <span className='self-center'>
+              {formatNumber(index + 1, locale)} /{' '}
+              {formatNumber(history.length, locale)}
+            </span>
+            <Button
+              type='button'
+              variant='outline'
+              size='icon'
+              className='size-11'
+              aria-label={t('Next')}
+              disabled={index >= last}
+              onClick={() => select(index + 1)}
+            >
+              <ChevronRight />
+            </Button>
+            <Button
+              type='button'
+              variant='ghost'
+              size='icon'
+              className='size-11'
+              aria-label={t('Close')}
+              onClick={() => {
+                slider.current?.focus({ preventScroll: true })
+                select(null)
+              }}
+            >
+              <X />
+            </Button>
+          </div>
+        </div>
+      ) : (
+        <div className='text-muted-foreground flex flex-wrap items-center justify-between gap-x-2 text-xs tabular-nums'>
+          <span>{active === null ? t('24 hours ago') : range}</span>
+          <span>{active === null ? t('Current') : detail}</span>
+        </div>
+      )}
     </div>
   )
 }

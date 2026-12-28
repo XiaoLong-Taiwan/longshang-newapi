@@ -24,7 +24,7 @@ import {
   RefreshCw,
   Search,
 } from 'lucide-react'
-import { useMemo, useState } from 'react'
+import { useCallback, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { EmptyState } from '@/components/empty-state'
@@ -39,15 +39,14 @@ import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { IconBadge, type IconBadgeTone } from '@/components/ui/icon-badge'
 import { Input } from '@/components/ui/input'
+import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select'
 import { Skeleton } from '@/components/ui/skeleton'
 import { toIntlLocale } from '@/i18n/languages'
-import { api } from '@/lib/api'
 import { formatNumber } from '@/lib/format'
-import { canRetryQuery } from '@/lib/query-client'
-import { requireServerSuccess } from '@/lib/server-error-message'
 import { cn } from '@/lib/utils'
 import { useAuthStore } from '@/stores/auth-store'
 
+import { groupHealthQueryOptions, type Report } from './api'
 import {
   fastMs,
   regularMs,
@@ -58,24 +57,18 @@ import {
   slowMs,
   verySlowMs,
 } from './latency'
-import { type GroupMonitor, MonitorRow } from './monitor'
+import { MonitorRow } from './monitor'
 
-type Report = {
-  as_of: number
-  interval_minutes?: number
-  groups: GroupMonitor[]
-}
-
-async function getGroupHealth() {
-  const result = await api.get<{
-    success: boolean
-    message?: string
-    data: Report
-  }>('/api/group-health')
-  return requireServerSuccess(result.data).data
-}
-
-function MonitorList({ report }: { report: Report }) {
+function MonitorList({ report: live }: { report: Report }) {
+  const [snapshot, setSnapshot] = useState<Report | null>(null)
+  const report = snapshot ?? live
+  const onInspect = useCallback(
+    (inspect: boolean) =>
+      setSnapshot((current) => (inspect ? (current ?? live) : null)),
+    [live]
+  )
+  const [filter, setFilter] = useState('all')
+  const [sortSlow, setSortSlow] = useState(false)
   const { t, i18n } = useTranslation()
   const [search, setSearch] = useState('')
   const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
@@ -102,31 +95,65 @@ function MonitorList({ report }: { report: Report }) {
     )
   }
   const query = search.trim().toLowerCase()
-  const filtered = rows.filter(
-    (row) =>
-      row.name.toLowerCase().includes(query) ||
-      row.model.toLowerCase().includes(query)
-  )
-  const online = rows.filter((row) => row.status === 'up').length
-  const failed = rows.some((row) => row.status === 'down')
+  const slowGroup = (row: Report['groups'][number]) =>
+    row.status === 'up' && responseStatus(row.latency_ms) !== 'up'
+  const issue = (row: Report['groups'][number]) =>
+    row.status === 'down' || row.status === 'stale' || slowGroup(row)
+  const filtered = rows.filter((row) => {
+    if (
+      !row.name.toLowerCase().includes(query) &&
+      !row.model.toLowerCase().includes(query)
+    ) {
+      return false
+    }
+    if (filter === 'issues') return issue(row)
+    if (filter === 'slow') return slowGroup(row)
+    return filter === 'all' || row.status === filter
+  })
+  if (sortSlow) {
+    filtered.sort(
+      (a, b) =>
+        (b.status === 'up' ? b.latency_ms : -1) -
+        (a.status === 'up' ? a.latency_ms : -1)
+    )
+  }
+  const reset = () => {
+    setFilter('all')
+    setSortSlow(false)
+    setSearch('')
+    setSnapshot(null)
+  }
+  const count = (status: string) =>
+    rows.filter((row) => row.status === status).length
+  const paused = count('paused')
+  const online = count('up')
+  const failed = count('down')
+  const stale = count('stale')
+  const delayed = rows.filter(slowGroup).length
+  const pending = count('pending')
   let summary = t('Waiting for fresh checks')
   let tone: IconBadgeTone = 'info'
   if (failed) {
     summary = t('Some groups are offline')
     tone = 'destructive'
-  } else if (
-    rows.some(
-      (row) => row.status === 'up' && responseStatus(row.latency_ms) !== 'up'
-    )
-  ) {
+  } else if (delayed) {
     summary = t('Some groups are responding slowly')
     tone = 'warning'
-  } else if (online === rows.length) {
-    summary = t('All systems operational')
-    tone = 'success'
-  } else if (rows.every((row) => row.status === 'paused')) {
+  } else if (stale) {
+    summary = [t('No recent checks'), formatNumber(stale, locale)].join(' · ')
+    tone = 'warning'
+  } else if (rows.length === paused) {
     summary = t('Monitoring paused')
     tone = 'neutral'
+  } else if (online === rows.length - paused) {
+    summary = paused
+      ? [
+          t('Online'),
+          t('Monitoring paused'),
+          formatNumber(paused, locale),
+        ].join(' · ')
+      : t('All systems operational')
+    tone = 'success'
   }
   const labels = segmentLabels(t)
   const [fast, regular, slow, verySlow] = [
@@ -163,7 +190,7 @@ function MonitorList({ report }: { report: Report }) {
       className='@container/monitors w-full min-w-0 gap-0 py-0'
       data-card-hover='false'
     >
-      <div className='bg-muted/20 flex flex-wrap items-center justify-between gap-4 border-b px-4 py-4 @xl/monitors:px-6'>
+      <div className='bg-muted/20 flex flex-wrap items-center justify-between gap-2 border-b px-4 py-2 sm:gap-4 sm:py-4 @xl/monitors:px-6'>
         <div className='flex min-w-0 items-center gap-3'>
           <IconBadge size='lg' tone={tone}>
             {failed ? <CircleAlert /> : <Activity />}
@@ -193,11 +220,69 @@ function MonitorList({ report }: { report: Report }) {
           />
         </div>
       </div>
+      <div className='flex flex-wrap items-center gap-2 border-b px-4 py-2 @xl/monitors:px-6'>
+        <NativeSelect
+          className='max-w-full min-w-0 flex-1 sm:flex-none'
+          aria-label={t('Status')}
+          value={filter}
+          onChange={(event) => setFilter(event.currentTarget.value)}
+        >
+          <NativeSelectOption value='all'>
+            {t('All')} · {formatNumber(rows.length, locale)}
+          </NativeSelectOption>
+          {[
+            ['issues', t('Needs attention'), failed + stale + delayed],
+            ['down', labels.down, failed],
+            ['slow', labels.slow, delayed],
+            ['stale', t('No recent checks'), stale],
+            ['paused', t('Monitoring paused'), paused],
+            ['pending', t('Awaiting first check'), pending],
+          ].map(([value, label, n]) => (
+            <NativeSelectOption value={value} key={value}>
+              {label} · {formatNumber(Number(n), locale)}
+            </NativeSelectOption>
+          ))}
+        </NativeSelect>
+        <Button
+          size='sm'
+          variant={sortSlow ? 'secondary' : 'outline'}
+          aria-pressed={sortSlow}
+          onClick={() => setSortSlow(!sortSlow)}
+        >
+          {t('Latency')} ↓
+        </Button>
+        {(sortSlow || query || filter !== 'all') && (
+          <Button variant='ghost' size='sm' onClick={reset}>
+            {t('Reset')}
+          </Button>
+        )}
+        <small className='text-muted-foreground text-xs'>
+          {t('Monitoring {{count}} groups', { count: rows.length - paused })}
+        </small>
+        {(query || filter !== 'all') && (
+          <span role='status' className='text-sm'>
+            {t('{{total}} matching groups · {{issues}} need attention', {
+              total: formatNumber(filtered.length, locale),
+              issues: formatNumber(filtered.filter(issue).length, locale),
+            })}
+          </span>
+        )}
+        {snapshot && live !== snapshot && (
+          <Button size='sm' variant='outline' onClick={() => setSnapshot(null)}>
+            {t('New data available')}
+          </Button>
+        )}
+      </div>
       {filtered.length ? (
         <ul className='divide-y'>
-          {filtered.map((monitor, index) => (
+          {filtered.map((monitor) => (
             <MonitorRow
-              key={JSON.stringify([monitor.name, monitor.model, index])}
+              key={JSON.stringify([
+                monitor.name,
+                monitor.model,
+                rows.indexOf(monitor),
+              ])}
+              onInspect={onInspect}
               monitor={monitor}
               asOf={report.as_of}
               clock={clock}
@@ -211,7 +296,7 @@ function MonitorList({ report }: { report: Report }) {
           title={t('No matching groups')}
           icon={Search}
           action={
-            <Button variant='outline' onClick={() => setSearch('')}>
+            <Button variant='outline' onClick={reset}>
               {t('Clear search')}
             </Button>
           }
@@ -238,7 +323,7 @@ function MonitorList({ report }: { report: Report }) {
             ))}
           </div>
         ))}
-        <span>{t('Each segment represents 30 minutes.')}</span>
+        <span>{t('Availability takes priority over latency.')}</span>
       </div>
     </Card>
   )
@@ -265,14 +350,7 @@ export function ChannelHealth() {
 
 function GroupHealthReport({ publicPage }: { publicPage?: boolean }) {
   const { t, i18n } = useTranslation()
-  const health = useQuery({
-    queryKey: ['group-health'],
-    queryFn: getGroupHealth,
-    refetchInterval: 60_000,
-    staleTime: 15_000,
-    retry: (failureCount, error) => failureCount < 1 && canRetryQuery(error),
-    meta: { errorToast: false, errorRedirect: false },
-  })
+  const health = useQuery(groupHealthQueryOptions)
   const report = health.data
   const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
   return (
@@ -295,19 +373,29 @@ function GroupHealthReport({ publicPage }: { publicPage?: boolean }) {
           </Button>
         </SectionPageLayout.Actions>
         <SectionPageLayout.Content>
-          <div className='flex min-w-0 flex-col gap-4 pt-3'>
+          <div className='flex min-w-0 flex-col gap-2 pt-2 sm:gap-4 sm:pt-3'>
             <div className='text-muted-foreground flex flex-wrap items-baseline justify-between gap-x-6 gap-y-2'>
-              <p className='min-w-0 flex-[1_1_32rem] text-sm leading-relaxed wrap-anywhere'>
-                {t(
-                  'Every {{minutes}} min, groups with no traffic during that interval send a check through an available channel. Each request counts once per group, including retries. Image models use real traffic only. Periods without data are excluded.',
-                  {
-                    minutes: formatNumber(
-                      report?.interval_minutes ?? 5,
-                      locale
-                    ),
-                  }
-                )}
-              </p>
+              <details className='min-w-0 text-sm'>
+                <summary className='cursor-pointer'>
+                  {t('How monitoring works')}
+                </summary>
+                <p>
+                  {t('Availability takes priority over latency.')}{' '}
+                  {t('Each segment represents 30 minutes.')}{' '}
+                  {t('Availability (last 24h)')}
+                </p>
+                <p className='min-w-0 flex-[1_1_32rem] text-sm leading-relaxed wrap-anywhere'>
+                  {t(
+                    'Every {{minutes}} min, groups with no traffic during that interval send a check through an available channel. Each request counts once per group, including retries. Image models use real traffic only. Periods without data are excluded.',
+                    {
+                      minutes: formatNumber(
+                        report?.interval_minutes ?? 5,
+                        locale
+                      ),
+                    }
+                  )}
+                </p>
+              </details>
               {report && (
                 <span className='text-xs tabular-nums'>
                   {t('Last updated')}{' '}

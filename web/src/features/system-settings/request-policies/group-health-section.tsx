@@ -23,9 +23,14 @@ import { useTranslation } from 'react-i18next'
 
 import { ErrorState } from '@/components/error-state'
 import { LoadingState } from '@/components/loading-state'
+import { Button } from '@/components/ui/button'
 import { Form } from '@/components/ui/form'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { useIsSidebarModuleVisible } from '@/hooks/use-sidebar-config'
+import { ROLE } from '@/lib/roles'
+import { useAuthStore } from '@/stores/auth-store'
 
+import { FormNavigationGuard } from '../components/form-navigation-guard'
 import { SettingsForm } from '../components/settings-form-layout'
 import { SettingsPageFormActions } from '../components/settings-page-context'
 import { SettingsSection } from '../components/settings-section'
@@ -40,6 +45,11 @@ export function GroupHealthSection(props: {
   defaultValues: GroupHealthSettings
 }) {
   const { t } = useTranslation()
+  const isAdmin = useAuthStore(
+    (state) => (state.auth.user?.role ?? 0) >= ROLE.ADMIN
+  )
+  const channels = useIsSidebarModuleVisible('/channels')
+  const models = useIsSidebarModuleVisible('/models')
   const [activeTab, setActiveTab] = useState('list')
   const targets = useQuery({
     queryKey: ['group-health-targets'],
@@ -97,6 +107,7 @@ export function GroupHealthSection(props: {
 
   return (
     <SettingsSection title={t('Group status')}>
+      <FormNavigationGuard when={form.formState.isDirty} />
       <Form {...form}>
         <SettingsForm noValidate onSubmit={submit}>
           <SettingsPageFormActions
@@ -116,8 +127,26 @@ export function GroupHealthSection(props: {
                 aria-label={t('Group status')}
                 className='w-max min-w-full [&>[data-slot=tabs-trigger]]:flex-auto'
               >
-                <TabsTrigger value='list'>{t('List')}</TabsTrigger>
-                <TabsTrigger value='settings'>{t('Settings')}</TabsTrigger>
+                <TabsTrigger value='list'>
+                  {t('List')}
+                  {dirtyFields.monitors && (
+                    <span aria-hidden title={t('Unsaved changes')}>
+                      {' '}
+                      •
+                    </span>
+                  )}
+                </TabsTrigger>
+                <TabsTrigger value='settings'>
+                  {t('Settings')}
+                  {groupHealthScheduleFields.some(
+                    ({ name }) => dirtyFields[name]
+                  ) && (
+                    <span aria-hidden title={t('Unsaved changes')}>
+                      {' '}
+                      •
+                    </span>
+                  )}
+                </TabsTrigger>
               </TabsList>
             </div>
             <TabsContent
@@ -130,6 +159,61 @@ export function GroupHealthSection(props: {
                   'Only the alias and idle check model are public. Each group routes checks to its available channels. Idle checks may incur upstream charges and do not affect Auto Ban.'
                 )}
               </p>
+              {targets.isError && (
+                <p role='alert'>
+                  {t('Refresh failed. Showing the last successful snapshot.')}
+                </p>
+              )}
+              {!Object.values(targets.data).some((list) => list.length > 0) && (
+                <p className='text-sm'>
+                  {t(
+                    'Enable a channel with a group and a model, then refresh.'
+                  )}
+                </p>
+              )}
+              <div className='flex flex-wrap gap-2'>
+                <Button
+                  type='button'
+                  variant='outline'
+                  size='sm'
+                  disabled={targets.isFetching}
+                  onClick={() => void targets.refetch()}
+                >
+                  {t('Refresh')}
+                </Button>
+                {isAdmin && channels && (
+                  <Button
+                    size='sm'
+                    variant='link'
+                    nativeButton={false}
+                    render={
+                      <a
+                        href='/channels'
+                        target='_blank'
+                        rel='noopener noreferrer'
+                      />
+                    }
+                  >
+                    {t('Channels')}
+                  </Button>
+                )}
+                {isAdmin && models && (
+                  <Button
+                    size='sm'
+                    variant='link'
+                    nativeButton={false}
+                    render={
+                      <a
+                        href='/models'
+                        target='_blank'
+                        rel='noopener noreferrer'
+                      />
+                    }
+                  >
+                    {t('Models')}
+                  </Button>
+                )}
+              </div>
               <GroupHealthList routes={targets.data} />
             </TabsContent>
             <TabsContent keepMounted value='settings' className='mt-6 min-w-0'>

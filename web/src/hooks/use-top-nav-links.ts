@@ -16,7 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { useMemo } from 'react'
+import type { TFunction } from 'i18next'
 import { useTranslation } from 'react-i18next'
 
 import { useStatus } from '@/hooks/use-status'
@@ -48,18 +48,16 @@ export function useTopNavLinks(): TopNavLink[] {
   const { status } = useStatus()
   const { auth } = useAuthStore()
 
-  // Parse HeaderNavModules
-  const modules = useMemo(() => {
-    return parseHeaderNavModulesFromStatus(
-      status as Record<string, unknown> | null
-    )
-  }, [status])
+  return buildTopNavLinks(status, !!auth?.user, t)
+}
 
-  // Documentation link (may be external)
+export function buildTopNavLinks(
+  status: Record<string, unknown> | null,
+  isAuthed: boolean,
+  t: TFunction
+) {
+  const modules = parseHeaderNavModulesFromStatus(status)
   const docsLink = getDocsLink(status)
-
-  const isAuthed = !!auth?.user
-
   const links: TopNavLink[] = []
 
   // Home

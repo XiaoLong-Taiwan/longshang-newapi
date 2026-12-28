@@ -1,3 +1,16 @@
+import { useFormContext, useWatch } from 'react-hook-form'
+import { useTranslation } from 'react-i18next'
+import { z } from 'zod'
+
+import {
+  FormControl,
+  FormField,
+  FormItem,
+  FormLabel,
+  FormMessage,
+} from '@/components/ui/form'
+import { Input } from '@/components/ui/input'
+import { toIntlLocale } from '@/i18n/languages'
 /*
 Copyright (C) 2023-2026 QuantumNous
 
@@ -16,18 +29,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { useFormContext } from 'react-hook-form'
-import { useTranslation } from 'react-i18next'
-import { z } from 'zod'
-
-import {
-  FormControl,
-  FormField,
-  FormItem,
-  FormLabel,
-  FormMessage,
-} from '@/components/ui/form'
-import { Input } from '@/components/ui/input'
+import { formatNumber } from '@/lib/format'
 
 import { SettingsCard } from '../components/settings-card'
 import { SettingsFormGrid } from '../components/settings-form-layout'
@@ -39,8 +41,16 @@ type ScheduleValues = Record<
 >
 
 export function GroupHealthSchedule() {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
+  const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
   const form = useFormContext<ScheduleValues>()
+  const values = useWatch({ control: form.control })
+  const valid = groupHealthScheduleFields.every(({ name, min, max }) => {
+    const raw = values[name] ?? ''
+    return /^\d+$/.test(raw) && Number(raw) >= min && Number(raw) <= max
+  })
+  const retries = Number(values.GroupHealthRetryCount)
+  const wait = retries * Number(values.GroupHealthRetryIntervalSeconds)
   const labels = {
     GroupHealthIntervalMinutes: t('Monitoring interval (minutes)'),
     GroupHealthRetryCount: t('Retries on failure'),
@@ -90,6 +100,17 @@ export function GroupHealthSchedule() {
           />
         ))}
       </SettingsFormGrid>
+      {valid && (
+        <p className='text-muted-foreground mt-3 text-sm' aria-live='polite'>
+          {t(
+            'Up to {{attempts}} attempts, {{wait}} s total wait, excluding request time. Traffic replaces the idle check.',
+            {
+              attempts: formatNumber(1 + retries, locale),
+              wait: formatNumber(wait, locale),
+            }
+          )}
+        </p>
+      )}
     </SettingsCard>
   )
 }

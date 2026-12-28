@@ -1,3 +1,4 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 /*
 Copyright (C) 2023-2026 QuantumNous
 
@@ -16,7 +17,12 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import {
+  createRouter,
+  createMemoryHistory,
+  createRootRoute,
+  RouterContextProvider,
+} from '@tanstack/react-router'
 import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { useState } from 'react'
@@ -32,6 +38,12 @@ const standard = { group: 'standard', name: 'Standard', model: 'alpha' }
 const premium = { group: 'premium', name: 'Premium', model: 'beta' }
 
 function Fixture() {
+  const [router] = useState(() =>
+    createRouter({
+      routeTree: createRootRoute(),
+      history: createMemoryHistory({ initialEntries: ['/'] }),
+    })
+  )
   const [actions, setActions] = useState<HTMLDivElement | null>(null)
   const [client] = useState(() => {
     const query = new QueryClient({
@@ -45,15 +57,17 @@ function Fixture() {
   })
   return (
     <QueryClientProvider client={client}>
-      <SettingsPageProvider actionsContainer={actions}>
-        <div ref={setActions} />
-        <GroupHealthSection
-          defaultValues={{
-            ...defaultRequestPolicySettings,
-            GroupHealthMonitors: [standard, premium],
-          }}
-        />
-      </SettingsPageProvider>
+      <RouterContextProvider router={router}>
+        <SettingsPageProvider actionsContainer={actions}>
+          <div ref={setActions} />
+          <GroupHealthSection
+            defaultValues={{
+              ...defaultRequestPolicySettings,
+              GroupHealthMonitors: [standard, premium],
+            }}
+          />
+        </SettingsPageProvider>
+      </RouterContextProvider>
     </QueryClientProvider>
   )
 }
@@ -142,4 +156,25 @@ it('disables boundary moves and reorder controls while saving, and preserves the
     screen.getAllByRole('textbox', { name: 'Public alias' })[0]
   ).toHaveValue('Standard')
   expect(save).toBeDisabled()
+})
+
+it('moves directly, restores a deletion and preserves other draft fields', async () => {
+  const user = userEvent.setup()
+  render(<Fixture />)
+  await user.selectOptions(
+    screen.getByRole('combobox', { name: 'Position of premium' }),
+    '1'
+  )
+  expect(
+    screen.getAllByRole('textbox', { name: 'Public alias' })[0]
+  ).toHaveValue('Premium')
+  await user.click(screen.getAllByRole('button', { name: 'Remove' })[0])
+  await user.type(
+    screen.getByRole('textbox', { name: 'Public alias' }),
+    ' updated'
+  )
+  await user.click(screen.getByRole('button', { name: 'Undo' }))
+  expect(
+    screen.getAllByRole('textbox', { name: 'Public alias' })[1]
+  ).toHaveValue('Standard updated')
 })

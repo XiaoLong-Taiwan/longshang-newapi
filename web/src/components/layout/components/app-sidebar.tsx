@@ -1,3 +1,4 @@
+import { Globe } from 'lucide-react'
 /*
 Copyright (C) 2023-2026 QuantumNous
 
@@ -17,10 +18,12 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react'
+import { useTranslation } from 'react-i18next'
 
 import { Sidebar, SidebarContent, SidebarRail } from '@/components/ui/sidebar'
 import { useLayout } from '@/context/layout-provider'
 import { useSidebarView } from '@/hooks/use-sidebar-view'
+import { useTopNavLinks } from '@/hooks/use-top-nav-links'
 import { MOTION_TRANSITION, MOTION_VARIANTS } from '@/lib/motion'
 
 import { NavGroup } from './nav-group'
@@ -47,6 +50,10 @@ export function AppSidebar() {
   const { collapsible, variant } = useLayout()
   const { key, view, navGroups } = useSidebarView()
   const shouldReduce = useReducedMotion()
+  const { t } = useTranslation()
+  const siteLinks = useTopNavLinks().filter(
+    (link) => !link.disabled && link.href !== '/dashboard'
+  )
 
   return (
     <Sidebar collapsible={collapsible} variant={variant}>
@@ -69,6 +76,19 @@ export function AppSidebar() {
             ))}
           </motion.div>
         </AnimatePresence>
+        {siteLinks.length > 0 && (
+          <div className='mt-auto border-t lg:hidden'>
+            <NavGroup
+              title={t('Header navigation')}
+              items={siteLinks.map((link) => ({
+                title: link.title,
+                url: link.href,
+                external: link.external,
+                icon: Globe,
+              }))}
+            />
+          </div>
+        )}
       </SidebarContent>
 
       <SidebarRail />

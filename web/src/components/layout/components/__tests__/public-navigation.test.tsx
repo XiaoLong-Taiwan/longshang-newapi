@@ -199,3 +199,19 @@ it('offers group status in the console header for regular users', async () => {
     await screen.findByRole('link', { name: 'Group status' })
   ).toHaveAttribute('href', '/channel-health')
 })
+
+it('keeps a confirmation before leaving for a restricted module and supports cancel', async () => {
+  const user = userEvent.setup()
+  const router = await renderHeader(publicHeader)
+  await user.click(await screen.findByRole('link', { name: 'Console' }))
+  const dialog = await screen.findByRole('dialog', { name: 'Sign in required' })
+  expect(within(dialog).queryByText(/seconds/)).not.toBeInTheDocument()
+  await user.click(within(dialog).getByRole('button', { name: 'Cancel' }))
+  expect(router.state.location.pathname).toBe('/')
+  expect(screen.queryByRole('link', { name: 'Docs' })).not.toBeInTheDocument()
+})
+it('provides mobile notifications without adding a second desktop trigger', async () => {
+  await renderHeader(<PublicHeader />)
+  const bell = await screen.findByRole('button', { name: 'Notifications' })
+  expect(bell.closest('.hidden.lg\\:flex')).toBeNull()
+})

@@ -1,3 +1,5 @@
+import { Plus, Trash2 } from 'lucide-react'
+import { Reorder } from 'motion/react'
 /*
 Copyright (C) 2023-2026 QuantumNous
 
@@ -16,8 +18,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { Plus, Trash2 } from 'lucide-react'
-import { Reorder } from 'motion/react'
+import { useState } from 'react'
 import { useFieldArray, useFormContext, useWatch } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
 
@@ -35,16 +36,27 @@ import {
   FormMessage,
 } from '@/components/ui/form'
 import { Input } from '@/components/ui/input'
+import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select'
+import { toIntlLocale } from '@/i18n/languages'
+import { formatNumber } from '@/lib/format'
 
 import type { GroupHealthMonitor } from './defaults'
 
 export function GroupHealthList(props: { routes: Record<string, string[]> }) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
+  const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
+  const [removed, setRemoved] = useState<{
+    index: number
+    row: GroupHealthMonitor
+    revision: number
+  } | null>(null)
   const form = useFormContext<{ monitors: GroupHealthMonitor[] }>()
   const rows = useFieldArray({ control: form.control, name: 'monitors' })
   const monitors = useWatch({ control: form.control, name: 'monitors' })
   const saving = form.formState.isSubmitting
-  const groups = Object.keys(props.routes).sort()
+  const groups = Object.keys(props.routes)
+    .filter((group) => props.routes[group].length > 0)
+    .sort()
   const selected = new Set(monitors.map((item) => item.group))
   const ids = rows.fields.map((row) => row.id)
 
@@ -55,6 +67,43 @@ export function GroupHealthList(props: { routes: Record<string, string[]> }) {
 
   return (
     <div className='flex min-w-0 flex-col gap-4'>
+      {form.formState.isDirty && (
+        <p role='status' className='text-sm wrap-anywhere'>
+          <strong>
+            {t('Unsaved changes')} · {t('Preview')}
+          </strong>{' '}
+          {monitors
+            .map((row, i) =>
+              [formatNumber(i + 1, locale), row.name.trim() || '—'].join('. ')
+            )
+            .join(' → ')}
+        </p>
+      )}
+      {removed &&
+        form.formState.isDirty &&
+        removed.revision === form.formState.submitCount &&
+        !selected.has(removed.row.group) && (
+          <div className='bg-muted flex flex-wrap items-center gap-2 rounded-md px-3 py-2 text-sm'>
+            <span className='min-w-0 wrap-anywhere'>
+              {removed.row.name || removed.row.group}
+            </span>
+            <Button
+              type='button'
+              disabled={saving}
+              variant='outline'
+              size='sm'
+              onClick={() => {
+                rows.insert(
+                  Math.min(removed.index, monitors.length),
+                  removed.row
+                )
+                setRemoved(null)
+              }}
+            >
+              {t('Undo')}
+            </Button>
+          </div>
+        )}
       <Reorder.Group
         as='ol'
         axis='y'
@@ -166,17 +215,50 @@ export function GroupHealthList(props: { routes: Record<string, string[]> }) {
                             emptyText={t('No models found')}
                           />
                         </FormControl>
+                        {group &&
+                          !models.includes(field.value) &&
+                          field.value && (
+                            <span
+                              className='text-warning text-sm wrap-anywhere'
+                              role='status'
+                            >
+                              {field.value} · {t('Unavailable')}
+                            </span>
+                          )}
                         <FormMessage />
                       </FormItem>
                     )}
                   />
                   <div className='flex flex-wrap items-center justify-end gap-1 @lg/monitors:mt-6'>
+                    <NativeSelect
+                      aria-label={t('Position of {{name}}', {
+                        name: order.group,
+                      })}
+                      value={index + 1}
+                      onChange={(e) =>
+                        rows.move(index, Number(e.currentTarget.value) - 1)
+                      }
+                      disabled={saving || ids.length === 1}
+                    >
+                      {ids.map((id, i) => (
+                        <NativeSelectOption key={id} value={i + 1}>
+                          {formatNumber(i + 1, locale)}
+                        </NativeSelectOption>
+                      ))}
+                    </NativeSelect>
                     <GroupMoveButtons {...order} />
                     <Button
                       type='button'
                       variant='ghost'
                       disabled={saving}
-                      onClick={() => rows.remove(index)}
+                      onClick={() => {
+                        setRemoved({
+                          index,
+                          row: { ...monitors[index] },
+                          revision: form.formState.submitCount,
+                        })
+                        rows.remove(index)
+                      }}
                     >
                       <Trash2 data-icon='inline-start' />
                       {t('Remove')}

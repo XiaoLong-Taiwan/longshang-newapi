@@ -16,12 +16,15 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import { useState } from 'react'
+
 import { CommandMenu } from '@/components/command-menu'
 import { AnimatedOutlet } from '@/components/page-transition'
 import { SkipToMain } from '@/components/skip-to-main'
 import { SidebarInset, SidebarProvider } from '@/components/ui/sidebar'
 import { LayoutProvider } from '@/context/layout-provider'
 import { SearchProvider } from '@/context/search-provider'
+import { useMediaQuery } from '@/hooks/use-media-query'
 import { getCookie } from '@/lib/cookies'
 import { cn } from '@/lib/utils'
 import { useAuthStore } from '@/stores/auth-store'
@@ -34,7 +37,17 @@ type AuthenticatedLayoutProps = {
 }
 
 export function AuthenticatedLayout(props: AuthenticatedLayoutProps) {
-  const defaultOpen = getCookie('sidebar_state') !== 'false'
+  const wide = useMediaQuery('(min-width: 64rem)')
+  const smallScreen = useMediaQuery('(max-width: 72rem), (max-height: 42rem)')
+  const desktopApp =
+    typeof window !== 'undefined' &&
+    Boolean(
+      (window as Window & { electron?: { isElectron?: boolean } }).electron
+        ?.isElectron
+    )
+  const [preference, setPreference] = useState(() =>
+    desktopApp && smallScreen ? undefined : getCookie('sidebar_state')
+  )
   const signedIn = useAuthStore((s) => !!s.auth.user)
   // Unmount pages on sign-out, otherwise their queries refetch and toast "Session expired!" / "invalid access token"
   if (!signedIn) return null
@@ -42,7 +55,15 @@ export function AuthenticatedLayout(props: AuthenticatedLayoutProps) {
   return (
     <LayoutProvider>
       <SearchProvider>
-        <SidebarProvider defaultOpen={defaultOpen} className='flex-col'>
+        <SidebarProvider
+          open={
+            preference == null
+              ? wide && !(desktopApp && smallScreen)
+              : preference !== 'false'
+          }
+          onOpenChange={(value) => setPreference(String(value))}
+          className='flex-col'
+        >
           <SkipToMain />
           <AppHeader />
           <div className='flex min-h-0 w-full flex-1'>

@@ -1,3 +1,4 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 /*
 Copyright (C) 2023-2026 QuantumNous
 
@@ -16,7 +17,12 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import {
+  createRouter,
+  createMemoryHistory,
+  createRootRoute,
+  RouterContextProvider,
+} from '@tanstack/react-router'
 import {
   cleanup,
   fireEvent,
@@ -35,6 +41,10 @@ import { ChannelHealthSection } from '../channel-health-section'
 import { defaultRequestPolicySettings } from '../defaults'
 import { getPolicySectionContent } from '../section-registry'
 
+const router = createRouter({
+  routeTree: createRootRoute(),
+  history: createMemoryHistory({ initialEntries: ['/'] }),
+})
 let client: QueryClient
 
 beforeEach(() => {
@@ -123,14 +133,16 @@ it('validates the idle check schedule, saves zero retries and resets to the save
   try {
     render(
       <QueryClientProvider client={client}>
-        <SettingsPageProvider actionsContainer={actions}>
-          {getPolicySectionContent('group-health', {
-            ...defaultRequestPolicySettings,
-            GroupHealthIntervalMinutes: 12,
-            GroupHealthRetryCount: 2,
-            GroupHealthRetryIntervalSeconds: 3,
-          })}
-        </SettingsPageProvider>
+        <RouterContextProvider router={router}>
+          <SettingsPageProvider actionsContainer={actions}>
+            {getPolicySectionContent('group-health', {
+              ...defaultRequestPolicySettings,
+              GroupHealthIntervalMinutes: 12,
+              GroupHealthRetryCount: 2,
+              GroupHealthRetryIntervalSeconds: 3,
+            })}
+          </SettingsPageProvider>
+        </RouterContextProvider>
       </QueryClientProvider>
     )
     const listTab = await screen.findByRole('tab', {
@@ -141,6 +153,7 @@ it('validates the idle check schedule, saves zero retries and resets to the save
     expect(screen.queryByRole('spinbutton')).not.toBeInTheDocument()
     await user.click(settingsTab)
     expect(settingsTab).toHaveAttribute('aria-selected', 'true')
+    expect(screen.getByText(/Up to 3 attempts, 6 s total wait/)).toBeVisible()
     expect(
       screen.queryByRole('button', { name: 'Add group' })
     ).not.toBeInTheDocument()
@@ -205,12 +218,14 @@ it('publishes one alias and idle model per group and clears the model when switc
   try {
     render(
       <QueryClientProvider client={client}>
-        <SettingsPageProvider actionsContainer={actions}>
-          {getPolicySectionContent(
-            'group-health',
-            defaultRequestPolicySettings
-          )}
-        </SettingsPageProvider>
+        <RouterContextProvider router={router}>
+          <SettingsPageProvider actionsContainer={actions}>
+            {getPolicySectionContent(
+              'group-health',
+              defaultRequestPolicySettings
+            )}
+          </SettingsPageProvider>
+        </RouterContextProvider>
       </QueryClientProvider>
     )
     await user.click(await screen.findByRole('button', { name: 'Add group' }))

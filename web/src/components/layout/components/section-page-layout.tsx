@@ -106,13 +106,13 @@ export function SectionPageLayout(props: SectionPageLayoutProps) {
             <div
               className={
                 props.stackActionsOnMobile
-                  ? 'min-w-0 flex-1 max-sm:basis-full'
-                  : 'min-w-0 flex-1'
+                  ? 'min-w-0 grow basis-full sm:basis-auto'
+                  : 'min-w-0 grow basis-auto'
               }
             >
-              <h2 className='truncate text-lg font-semibold tracking-tight sm:text-xl'>
+              <h1 className='text-lg font-semibold tracking-tight wrap-anywhere sm:text-xl'>
                 {title}
-              </h2>
+              </h1>
             </div>
             {actions != null && (
               <div className='flex max-w-full shrink-0 flex-wrap items-center justify-end gap-2 sm:gap-x-4'>

@@ -17,7 +17,8 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { Link, useNavigate, useRouterState } from '@tanstack/react-router'
-import { useCallback, useEffect, useState, type ReactNode } from 'react'
+import { LockKeyhole } from 'lucide-react'
+import { useCallback, useRef, useEffect, useState, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Dialog } from '@/components/dialog'
@@ -41,11 +42,9 @@ import { useTopNavLinks } from '@/hooks/use-top-nav-links'
 import { cn } from '@/lib/utils'
 import { useAuthStore } from '@/stores/auth-store'
 
-import { defaultTopNavLinks } from '../config/top-nav.config'
 import type { TopNavLink } from '../types'
 import { HeaderLogo } from './header-logo'
-
-const AUTH_PROMPT_SECONDS = 5
+import { TopNav } from './top-nav'
 
 type AuthPromptTarget = {
   title: string
@@ -71,7 +70,7 @@ export interface PublicHeaderProps {
 
 export function PublicHeader(props: PublicHeaderProps) {
   const {
-    navLinks = defaultTopNavLinks,
+    navLinks,
     showThemeSwitch = true,
     showLanguageSwitcher = true,
     logo: customLogo,
@@ -87,8 +86,8 @@ export function PublicHeader(props: PublicHeaderProps) {
   const [mobileOpen, setMobileOpen] = useState(false)
   const [authPromptTarget, setAuthPromptTarget] =
     useState<AuthPromptTarget | null>(null)
-  const [authPromptSecondsLeft, setAuthPromptSecondsLeft] =
-    useState(AUTH_PROMPT_SECONDS)
+  const headerRef = useRef<HTMLElement>(null)
+  const homeRef = useRef<HTMLAnchorElement>(null)
   const { auth } = useAuthStore()
   const {
     systemName,
@@ -104,7 +103,7 @@ export function PublicHeader(props: PublicHeaderProps) {
   const user = auth.user
   const isAuthenticated = !!user
   const displaySiteName = customSiteName || systemName
-  const links = dynamicLinks.length > 0 ? dynamicLinks : navLinks
+  const links = navLinks ?? dynamicLinks
 
   let logoContent: ReactNode = (
     <HeaderLogo
@@ -137,31 +136,42 @@ export function PublicHeader(props: PublicHeaderProps) {
   }, [])
 
   useEffect(() => {
-    if (!authPromptTarget) return
-
-    const intervalId = window.setInterval(() => {
-      setAuthPromptSecondsLeft((seconds) => Math.max(seconds - 1, 0))
-    }, 1000)
-
-    const timeoutId = window.setTimeout(() => {
-      const redirect = authPromptTarget.href
-      setAuthPromptTarget(null)
-      navigate({ to: '/sign-in', search: { redirect } })
-    }, AUTH_PROMPT_SECONDS * 1000)
-
+    const header = headerRef.current
+    if (!header) return
+    const observer = new ResizeObserver(() => {
+      document.documentElement.style.setProperty(
+        '--public-header-height',
+        `${header.offsetHeight}px`
+      )
+    })
+    observer.observe(header)
     return () => {
-      window.clearInterval(intervalId)
-      window.clearTimeout(timeoutId)
+      observer.disconnect()
+      document.documentElement.style.removeProperty('--public-header-height')
     }
-  }, [authPromptTarget, navigate])
-
-  const closeAuthPrompt = useCallback(() => {
-    setAuthPromptTarget(null)
-    setAuthPromptSecondsLeft(AUTH_PROMPT_SECONDS)
   }, [])
+  useEffect(() => {
+    if (!mobileOpen) return
+    const media = window.matchMedia('(min-width: 64rem)')
+    const close = () => {
+      if (!media.matches) return
+      setMobileOpen(false)
+      requestAnimationFrame(() =>
+        homeRef.current?.focus({ preventScroll: true })
+      )
+    }
+    media.addEventListener('change', close)
+    return () => media.removeEventListener('change', close)
+  }, [mobileOpen])
+  const closeAuthPrompt = useCallback(() => setAuthPromptTarget(null), [])
 
   const navigateToSignIn = useCallback(() => {
-    const redirect = authPromptTarget?.href || '/'
+    const destination = authPromptTarget?.href ?? '/'
+    const redirect = ['/dashboard', '/pricing', '/rankings'].includes(
+      destination
+    )
+      ? destination
+      : '/'
     setAuthPromptTarget(null)
     navigate({ to: '/sign-in', search: { redirect } })
   }, [authPromptTarget?.href, navigate])
@@ -182,7 +192,6 @@ export function PublicHeader(props: PublicHeaderProps) {
         if (closeMobile) {
           setMobileOpen(false)
         }
-        setAuthPromptSecondsLeft(AUTH_PROMPT_SECONDS)
         setAuthPromptTarget({
           title: t(link.title),
           href: link.href,
@@ -199,7 +208,10 @@ export function PublicHeader(props: PublicHeaderProps) {
 
   return (
     <>
-      <header className='pointer-events-none fixed inset-x-0 top-0 z-50'>
+      <header
+        ref={headerRef}
+        className='pointer-events-none fixed inset-x-0 top-0 z-50'
+      >
         <div
           className={cn(
             'public-page-frame pointer-events-auto lg:pt-3',
@@ -213,8 +225,9 @@ export function PublicHeader(props: PublicHeaderProps) {
             )}
           >
             {/* Logo */}
-            <div className='@container/system-brand flex min-w-0 flex-1 items-center gap-1 lg:min-w-36'>
+            <div className='@container/system-brand flex min-w-0 flex-1 items-center gap-1 lg:w-[clamp(9rem,16vw,19rem)] lg:flex-none'>
               <Link
+                ref={homeRef}
                 to={homeUrl}
                 aria-label={displaySiteName || t('Go to home')}
                 title={displaySiteName}
@@ -234,74 +247,28 @@ export function PublicHeader(props: PublicHeaderProps) {
               <SystemUpdateAction presentation='version' />
             </div>
 
-            {/* Desktop nav */}
-            <div className='hidden min-w-0 items-center gap-0.5 lg:flex'>
-              {links.map((link) => {
-                const isActive =
-                  pathname === link.href ||
-                  (link.href !== '/' && pathname.startsWith(`${link.href}/`))
-                if (link.external) {
-                  return (
-                    <a
-                      key={`${link.title}:${link.href}`}
-                      href={link.href}
-                      title={t(link.title)}
-                      target='_blank'
-                      rel='noopener noreferrer'
-                      aria-disabled={link.disabled}
-                      tabIndex={link.disabled ? -1 : undefined}
-                      onClick={(event) => handleNavLinkClick(event, link)}
-                      className={cn(
-                        'text-muted-foreground hover:text-foreground min-w-0 truncate rounded-lg px-3 py-1.5 text-sm font-medium transition-colors duration-200',
-                        link.disabled && 'pointer-events-none opacity-50'
-                      )}
-                    >
-                      {t(link.title)}
-                    </a>
-                  )
-                }
-                return (
-                  <Link
-                    key={`${link.title}:${link.href}`}
-                    to={link.href}
-                    title={t(link.title)}
-                    disabled={link.disabled}
-                    aria-current={isActive ? 'page' : undefined}
-                    onClick={(event) => handleNavLinkClick(event, link)}
-                    className={cn(
-                      'inline-flex min-h-10 min-w-0 items-center truncate rounded-lg px-3 py-2 text-sm font-medium transition-colors duration-200',
-                      isActive
-                        ? 'bg-accent text-accent-foreground'
-                        : 'text-muted-foreground hover:text-foreground',
-                      link.disabled && 'pointer-events-none opacity-50'
-                    )}
-                  >
-                    {t(link.title)}
-                  </Link>
-                )
-              })}
-
-              {(showLanguageSwitcher ||
-                showThemeSwitch ||
-                showNotifications) && (
-                <div className='bg-border/40 mx-2 h-4 w-px' />
-              )}
-
+            {props.showNavigation !== false &&
+              (props.navContent ?? (
+                <TopNav links={links} onSelectLink={handleNavLinkClick} />
+              ))}
+            <div className='hidden shrink-0 items-center gap-1 lg:flex'>
               {showLanguageSwitcher && <LanguageSwitcher />}
               {showThemeSwitch && <ThemeSwitch />}
-              {showNotifications && (
-                <NotificationPopover
-                  open={notifications.popoverOpen}
-                  onOpenChange={notifications.setPopoverOpen}
-                  unreadCount={notifications.unreadCount}
-                  activeTab={notifications.activeTab}
-                  onTabChange={notifications.setActiveTab}
-                  notice={notifications.notice}
-                  announcements={notifications.announcements}
-                  loading={notifications.loading}
-                />
-              )}
+            </div>
+            {showNotifications && (
+              <NotificationPopover
+                open={notifications.popoverOpen}
+                onOpenChange={notifications.setPopoverOpen}
+                unreadCount={notifications.unreadCount}
+                activeTab={notifications.activeTab}
+                onTabChange={notifications.setActiveTab}
+                notice={notifications.notice}
+                announcements={notifications.announcements}
+                loading={notifications.loading}
+              />
+            )}
 
+            <div className='hidden shrink-0 items-center gap-1 lg:flex'>
               {showAuthButtons && (
                 <>
                   <div className='bg-border/40 mx-1 h-4 w-px' />
@@ -365,7 +332,7 @@ export function PublicHeader(props: PublicHeaderProps) {
             className='flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto p-4'
             aria-label={t('Toggle navigation menu')}
           >
-            {links.map((link) => {
+            {(props.mobileLinks ?? links).map((link) => {
               const isActive =
                 pathname === link.href ||
                 (link.href !== '/' && pathname.startsWith(`${link.href}/`))
@@ -402,6 +369,12 @@ export function PublicHeader(props: PublicHeaderProps) {
                   className={linkClassName}
                 >
                   {t(link.title)}
+                  {link.requiresAuth && (
+                    <LockKeyhole
+                      className='ms-1 size-4'
+                      aria-label={t('Sign in required')}
+                    />
+                  )}
                 </Link>
               )
             })}
@@ -411,19 +384,21 @@ export function PublicHeader(props: PublicHeaderProps) {
               {showLanguageSwitcher && <LanguageSwitcher />}
               {showThemeSwitch && <ThemeSwitch />}
             </div>
-            {showAuthButtons && (
-              <Button
-                className='min-h-11 w-full'
-                render={
-                  <Link
-                    to={isAuthenticated ? '/dashboard' : '/sign-in'}
-                    onClick={() => setMobileOpen(false)}
-                  />
-                }
-              >
-                {isAuthenticated ? t('Go to Dashboard') : t('Sign in')}
-              </Button>
-            )}
+            {showAuthButtons &&
+              (!isAuthenticated ||
+                links.some((link) => link.href === '/dashboard')) && (
+                <Button
+                  className='min-h-11 w-full'
+                  render={
+                    <Link
+                      to={isAuthenticated ? '/dashboard' : '/sign-in'}
+                      onClick={() => setMobileOpen(false)}
+                    />
+                  }
+                >
+                  {isAuthenticated ? t('Go to Dashboard') : t('Sign in')}
+                </Button>
+              )}
           </div>
         </SheetContent>
       </Sheet>
@@ -450,11 +425,7 @@ export function PublicHeader(props: PublicHeaderProps) {
           </>
         }
       >
-        <div className='bg-muted/40 text-muted-foreground rounded-lg px-3 py-2 text-sm'>
-          {t('Redirecting to sign in in {{seconds}} seconds.', {
-            seconds: authPromptSecondsLeft,
-          })}
-        </div>
+        {null}
       </Dialog>
     </>
   )

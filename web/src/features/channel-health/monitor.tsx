@@ -86,6 +86,7 @@ function CheckStatus({
 export type MonitorProps = {
   monitor: GroupMonitor
   asOf: number
+  onInspect: (inspecting: boolean) => void
   clock: Intl.DateTimeFormat
   locale: string | undefined
   labels: SegmentLabels
@@ -95,7 +96,7 @@ export function MonitorRow(props: MonitorProps) {
   const { t } = useTranslation()
   const { monitor } = props
   return (
-    <li className='grid min-w-0 grid-cols-1 items-center gap-3 px-4 py-5 @xl/monitors:px-6 @3xl/monitors:grid-cols-[minmax(0,1fr)_minmax(0,1.45fr)] @3xl/monitors:gap-8'>
+    <li className='grid min-w-0 grid-cols-1 items-center gap-2 px-4 py-3 sm:gap-3 sm:py-5 @xl/monitors:px-6 @3xl/monitors:grid-cols-[minmax(0,1fr)_minmax(0,1.45fr)] @3xl/monitors:gap-8'>
       <div className='flex min-w-0 flex-col gap-2'>
         <div className='flex flex-wrap items-center gap-x-3 gap-y-1'>
           <h3 className='min-w-0 text-base font-semibold wrap-anywhere'>
@@ -145,7 +146,7 @@ export function MonitorRow(props: MonitorProps) {
             {t('Availability (last 24h)')}
           </span>
           <span className='font-mono text-sm font-semibold tabular-nums'>
-            {formatUptimePct(monitor.availability ?? Number.NaN)}
+            {formatUptimePct(monitor.availability ?? Number.NaN, props.locale)}
           </span>
         </div>
         <HistoryStrip {...props} />

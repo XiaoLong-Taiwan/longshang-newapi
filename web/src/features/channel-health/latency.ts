@@ -54,10 +54,11 @@ export const segmentColors = {
   up: 'bg-success',
   slow: 'bg-warning',
   verySlow: 'bg-orange-600',
-  partial: 'bg-chart-4',
-  down: 'bg-destructive',
+  partial: 'bg-chart-4 border-b-4 border-foreground/75',
+  down: 'bg-destructive border-y-4 border-foreground/75',
   untimed: 'bg-muted-foreground',
-  missing: 'bg-muted-foreground/20',
+  missing:
+    'bg-muted-foreground/20 border border-dashed border-muted-foreground',
 }
 
 export function segmentLabels(t: TFunction) {

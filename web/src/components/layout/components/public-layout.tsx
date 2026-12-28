@@ -16,6 +16,8 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import { SkipToMain } from '@/components/skip-to-main'
+
 import type { TopNavLink } from '../types'
 import { PublicHeader, type PublicHeaderProps } from './public-header'
 
@@ -35,6 +37,7 @@ type PublicLayoutProps = {
 export function PublicLayout(props: PublicLayoutProps) {
   return (
     <div className='bg-background text-foreground relative min-h-svh overflow-x-clip'>
+      <SkipToMain />
       <PublicHeader
         navContent={props.navContent}
         navLinks={props.navLinks}
@@ -47,11 +50,17 @@ export function PublicLayout(props: PublicLayoutProps) {
       />
 
       {props.showMainContainer !== false ? (
-        <main className='container px-4 py-6 pt-28 sm:pt-32 md:px-4'>
+        <main
+          id='content'
+          tabIndex={-1}
+          className='public-page-frame scroll-mt-24 px-4 py-6 pt-28 sm:pt-32'
+        >
           {props.children}
         </main>
       ) : (
-        props.children
+        <div id='content' tabIndex={-1} className='scroll-mt-24'>
+          {props.children}
+        </div>
       )}
     </div>
   )

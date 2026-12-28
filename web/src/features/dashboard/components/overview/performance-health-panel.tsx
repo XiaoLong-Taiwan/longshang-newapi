@@ -100,7 +100,7 @@ export function PerformanceHealthPanel({
     queryKey: ['dashboard-perf-metrics-summary', user?.id, hours],
     queryFn: async () =>
       requireServerSuccess(await getDashboardPerfMetricsSummary(hours)).data,
-    enabled: isAdmin && Boolean(userId),
+    enabled: isAdmin && Boolean(user?.id),
     meta: { errorToast: false, errorRedirect: false },
     staleTime: 60_000,
     retry: false,

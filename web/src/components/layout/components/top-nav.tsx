@@ -17,8 +17,9 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { Link, useRouterState } from '@tanstack/react-router'
-import { Menu } from 'lucide-react'
-import { useMemo } from 'react'
+import { Ellipsis, LockKeyhole } from 'lucide-react'
+import { useLayoutEffect, useRef, useState } from 'react'
+import { useTranslation } from 'react-i18next'
 
 import { Button } from '@/components/ui/button'
 import {
@@ -29,118 +30,151 @@ import {
 } from '@/components/ui/dropdown-menu'
 import { cn } from '@/lib/utils'
 
+import { visibleLinks } from '../lib/nav-width'
 import type { TopNavLink } from '../types'
 
-type TopNavProps = React.HTMLAttributes<HTMLElement> & {
+type TopNavProps = {
   links: TopNavLink[]
+  onSelectLink?: (
+    event: React.MouseEvent<HTMLAnchorElement>,
+    link: TopNavLink
+  ) => void
 }
 
-/**
- * 顶部导航栏组件
- * 在大屏幕显示水平导航，在小屏幕显示下拉菜单
- */
-export function TopNav({ className, links, ...props }: TopNavProps) {
+export function TopNav({ links, onSelectLink }: TopNavProps) {
+  const { t } = useTranslation()
   const pathname = useRouterState({
     select: (state) => state.location.pathname,
   })
-  // 规范化链接，确保所有可选属性都有默认值
-  const normalizedLinks = useMemo(
-    () =>
-      links.map((link) => ({
-        disabled: false,
-        external: false,
-        ...link,
-        isActive:
-          link.isActive ||
-          pathname === link.href ||
-          (link.href !== '/' && pathname.startsWith(`${link.href}/`)),
-      })),
-    [links, pathname]
+  const active = links.findIndex(
+    (link) =>
+      link.isActive ||
+      pathname === link.href ||
+      (link.href !== '/' && pathname.startsWith(`${link.href}/`))
   )
-
+  const container = useRef<HTMLDivElement>(null)
+  const labels = useRef<HTMLDivElement>(null)
+  const [sizes, setSizes] = useState<{ widths: number[]; space: number }>({
+    widths: [],
+    space: 0,
+  })
+  const labelKey = JSON.stringify(
+    links.map((link) => [link.title, link.requiresAuth])
+  )
+  useLayoutEffect(() => {
+    const parent = container.current
+    const measure = labels.current
+    if (!parent || !measure) return
+    const update = () =>
+      setSizes({
+        space: parent.clientWidth,
+        widths: Array.from(
+          measure.children,
+          (el) => Math.ceil(el.getBoundingClientRect().width) + 4
+        ),
+      })
+    update()
+    const observer = new ResizeObserver(update)
+    observer.observe(parent)
+    observer.observe(measure)
+    return () => observer.disconnect()
+  }, [labelKey])
+  const shown =
+    sizes.widths.length === links.length
+      ? visibleLinks(sizes.widths, sizes.space, active, 44)
+      : links.map((_, index) => index)
+  const linkElement = (link: TopNavLink, index: number, menu: boolean) => {
+    const content = (
+      <>
+        {link.title}
+        {link.requiresAuth && (
+          <LockKeyhole className='ms-1 size-3.5 shrink-0' aria-hidden />
+        )}
+      </>
+    )
+    const attrs = {
+      'aria-current': index === active ? ('page' as const) : undefined,
+      'aria-disabled': link.disabled,
+      title: link.requiresAuth ? t('Sign in required') : undefined,
+      onClick: (e: React.MouseEvent<HTMLAnchorElement>) =>
+        onSelectLink?.(e, link),
+      className: cn(
+        'inline-flex items-center rounded-lg text-sm font-medium hover:bg-accent hover:text-accent-foreground',
+        menu
+          ? 'w-full py-2 wrap-anywhere'
+          : 'shrink-0 whitespace-nowrap px-3 min-h-10',
+        index === active
+          ? 'bg-accent text-accent-foreground'
+          : 'text-muted-foreground',
+        link.disabled && 'pointer-events-none opacity-50'
+      ),
+    }
+    return link.external ? (
+      <a
+        key={link.href}
+        href={link.href}
+        target='_blank'
+        rel='noopener noreferrer'
+        tabIndex={link.disabled ? -1 : undefined}
+        {...attrs}
+      >
+        {content}
+      </a>
+    ) : (
+      <Link key={link.href} to={link.href} disabled={link.disabled} {...attrs}>
+        {content}
+      </Link>
+    )
+  }
   return (
-    <>
-      {/* 移动端下拉菜单 */}
-      <div className='lg:hidden'>
+    <div
+      ref={container}
+      className='relative hidden min-w-0 flex-1 items-center justify-end gap-1 lg:flex'
+    >
+      <div
+        className='pointer-events-none invisible absolute inset-0 overflow-hidden'
+        aria-hidden
+      >
+        <div
+          ref={labels}
+          className='flex w-max text-sm font-medium whitespace-nowrap'
+        >
+          {links.map((link) => (
+            <span className='inline-flex items-center px-3' key={link.href}>
+              {link.title}
+              {link.requiresAuth && <LockKeyhole className='ms-1 size-3.5' />}
+            </span>
+          ))}
+        </div>
+      </div>
+      {shown.map((index) => linkElement(links[index], index, false))}
+      {shown.length < links.length && (
         <DropdownMenu modal={false}>
           <DropdownMenuTrigger
             render={
-              <Button size='icon' variant='outline' className='size-10' />
+              <Button
+                variant='ghost'
+                size='icon'
+                aria-label={t('More')}
+                className='size-10 shrink-0'
+              />
             }
           >
-            <Menu />
+            <Ellipsis />
           </DropdownMenuTrigger>
-          <DropdownMenuContent side='bottom' align='start'>
-            {normalizedLinks.map(
-              ({ title, href, isActive, disabled, external }) => (
+          <DropdownMenuContent align='end' className='max-w-[min(24rem,90vw)]'>
+            {links.map((link, index) =>
+              shown.includes(index) ? null : (
                 <DropdownMenuItem
-                  key={`${title}-${href}`}
-                  render={
-                    external ? (
-                      <a
-                        href={href}
-                        target='_blank'
-                        rel='noopener noreferrer'
-                        className={!isActive ? 'text-muted-foreground' : ''}
-                      >
-                        {title}
-                      </a>
-                    ) : (
-                      <Link
-                        to={href}
-                        className={!isActive ? 'text-muted-foreground' : ''}
-                        disabled={disabled}
-                      >
-                        {title}
-                      </Link>
-                    )
-                  }
+                  disabled={link.disabled}
+                  key={link.href}
+                  render={linkElement(link, index, true)}
                 />
               )
             )}
           </DropdownMenuContent>
         </DropdownMenu>
-      </div>
-
-      {/* 桌面端水平导航 */}
-      <nav
-        className={cn('hidden items-center gap-1 lg:flex xl:gap-2', className)}
-        {...props}
-      >
-        {normalizedLinks.map(({ title, href, isActive, disabled, external }) =>
-          external ? (
-            <a
-              key={`${title}-${href}`}
-              href={href}
-              target='_blank'
-              rel='noopener noreferrer'
-              className={cn(
-                'hover:bg-accent hover:text-accent-foreground rounded-lg px-3 py-2 text-sm font-medium transition-colors',
-                isActive
-                  ? 'bg-accent text-accent-foreground'
-                  : 'text-muted-foreground'
-              )}
-            >
-              {title}
-            </a>
-          ) : (
-            <Link
-              key={`${title}-${href}`}
-              to={href}
-              aria-current={isActive ? 'page' : undefined}
-              disabled={disabled}
-              className={cn(
-                'hover:bg-accent hover:text-accent-foreground rounded-lg px-3 py-2 text-sm font-medium transition-colors',
-                isActive
-                  ? 'bg-accent text-accent-foreground'
-                  : 'text-muted-foreground'
-              )}
-            >
-              {title}
-            </Link>
-          )
-        )}
-      </nav>
-    </>
+      )}
+    </div>
   )
 }

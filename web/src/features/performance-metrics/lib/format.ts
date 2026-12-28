@@ -28,9 +28,13 @@ export function formatLatency(ms: number): string {
   return `${Math.round(ms)}ms`
 }
 
-export function formatUptimePct(pct: number): string {
+export function formatUptimePct(pct: number, locale?: string): string {
   if (!Number.isFinite(pct)) return '—'
-  return `${pct.toFixed(2)}%`
+  return new Intl.NumberFormat(locale, {
+    style: 'percent',
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  }).format(pct / 100)
 }
 
 export type SuccessRateLevel =
