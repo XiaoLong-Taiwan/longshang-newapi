@@ -63,7 +63,7 @@ type DataTableFacetedFilterProps<TData, TValue> = {
   translateOptionLabels?: boolean
 }
 
-function DataTableFacetedFilterInner<TData, TValue>(
+export function DataTableFacetedFilter<TData, TValue>(
   props: DataTableFacetedFilterProps<TData, TValue>
 ) {
   const { t } = useTranslation()
@@ -171,10 +171,6 @@ function DataTableFacetedFilterInner<TData, TValue>(
     </Popover>
   )
 }
-
-export const DataTableFacetedFilter = React.memo(
-  DataTableFacetedFilterInner
-) as typeof DataTableFacetedFilterInner
 
 type FacetedFilterOptionItemProps = {
   option: FacetedFilterOption

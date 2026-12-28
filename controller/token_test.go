@@ -36,6 +36,7 @@ type tokenAPIResponse struct {
 }
 
 type tokenPageResponse struct {
+	Total int                 `json:"total"`
 	Items []tokenResponseItem `json:"items"`
 }
 
@@ -494,6 +495,119 @@ func TestSearchTokensMasksKeyInResponse(t *testing.T) {
 	}
 }
 
+func TestTokenListFiltersBeforePagination(t *testing.T) {
+	for _, dialect := range []string{"sqlite", "mysql", "postgres"} {
+		t.Run(dialect, func(t *testing.T) {
+			previousDB, previousLog := model.DB, model.LOG_DB
+			previousMain, previousLogType := common.MainDatabaseType(), common.LogDatabaseType()
+			master, redis := common.IsMasterNode, common.RedisEnabled
+			t.Setenv("LOG_SQL_DSN", "")
+			common.IsMasterNode = false
+			t.Cleanup(func() {
+				model.DB = previousDB
+				common.SetDatabaseTypes(previousMain, previousLogType)
+				require.NoError(t, model.InitLogDB())
+				model.LOG_DB = previousLog
+				common.SetDatabaseTypes(previousMain, previousLogType)
+				common.IsMasterNode, common.RedisEnabled = master, redis
+			})
+			var db *gorm.DB
+			if dialect == "sqlite" {
+				db = setupTokenControllerTestDB(t)
+			} else {
+				env := "TEST_" + strings.ToUpper(dialect) + "_DSN"
+				dsn := os.Getenv(env)
+				if dsn == "" {
+					t.Skip(env + " is not configured")
+				}
+				var managed *bool
+				db, managed = openTokenControllerExternalDB(t, dialect, dsn)
+				*managed = true
+				require.NoError(t, db.AutoMigrate(&model.Token{}))
+			}
+			require.NoError(t, model.InitLogDB())
+			disabled := seedToken(t, db, 1, "disabled", "test-disabled-000001")
+			expired := seedToken(t, db, 1, "expired", "test-expired-000002")
+			empty := seedToken(t, db, 1, "empty", "test-empty-000003")
+			unlimited := seedToken(t, db, 1, "unlimited", "test-unlimited-000004")
+			seedToken(t, db, 1, "latest", "test-latest-000005")
+			seedToken(t, db, 2, "other", "test-other-000006")
+			require.NoError(t, db.Model(disabled).Updates(map[string]any{"status": common.TokenStatusDisabled, "expired_time": 1}).Error)
+			require.NoError(t, db.Model(expired).Updates(map[string]any{"expired_time": 1, "unlimited_quota": false, "remain_quota": 0}).Error)
+			require.NoError(t, db.Model(empty).Updates(map[string]any{"unlimited_quota": false, "remain_quota": 0}).Error)
+			require.NoError(t, db.Model(unlimited).Update("remain_quota", 0).Error)
+
+			for _, tc := range []struct {
+				path, token, name string
+				total, status     int
+			}{
+				{"/?p=1&size=1", "", "latest", 5, common.TokenStatusEnabled},
+				{"/?p=4&size=1", "", "expired", 5, common.TokenStatusExpired},
+				{"/search?status=1&p=2&size=1", "", "unlimited", 2, common.TokenStatusEnabled},
+				{"/search?status=2&size=1", "", "disabled", 1, common.TokenStatusDisabled},
+				{"/search?status=3&size=1", "", "expired", 1, common.TokenStatusExpired},
+				{"/search?status=4&size=1", "", "empty", 1, common.TokenStatusExhausted},
+				{"/search?status=2&keyword=latest", "", "", 0, 0},
+				{"/search?status=3&keyword=expired", "sk-" + expired.Key, "expired", 1, common.TokenStatusExpired},
+				{"/search?status=1", "test-other-000006", "", 0, 0},
+			} {
+				method := http.MethodGet
+				var body any
+				if tc.token != "" {
+					method = http.MethodPost
+					body = gin.H{"token": tc.token}
+				}
+				ctx, recorder := newAuthenticatedContext(t, method, "/api/token"+tc.path, body, 1)
+				if strings.HasPrefix(tc.path, "/search") {
+					SearchTokens(ctx)
+				} else {
+					GetAllTokens(ctx)
+				}
+				result := decodeAPIResponse(t, recorder)
+				require.True(t, result.Success, tc.path)
+				var page tokenPageResponse
+				require.NoError(t, common.Unmarshal(result.Data, &page))
+				assert.Equal(t, tc.total, page.Total, tc.path)
+				assert.NotContains(t, recorder.Body.String(), expired.Key)
+				if tc.total == 0 {
+					assert.Empty(t, page.Items, tc.path)
+					continue
+				}
+				require.Len(t, page.Items, 1, tc.path)
+				assert.Equal(t, tc.name, page.Items[0].Name, tc.path)
+				assert.Equal(t, tc.status, page.Items[0].Status, tc.path)
+			}
+			var stored model.Token
+			require.NoError(t, db.First(&stored, expired.Id).Error)
+			assert.Equal(t, common.TokenStatusEnabled, stored.Status)
+			for _, id := range []int{expired.Id, empty.Id, disabled.Id} {
+				ctx, recorder := newAuthenticatedContext(t, http.MethodPut, "/api/token/?status_only=true",
+					gin.H{"id": id, "status": common.TokenStatusEnabled}, 1)
+				UpdateToken(ctx)
+				assert.False(t, decodeAPIResponse(t, recorder).Success)
+			}
+		})
+	}
+}
+
+func TestTokenSearchRejectsInvalidFilters(t *testing.T) {
+	setupTokenControllerTestDB(t)
+	for _, tc := range []struct {
+		method, path string
+		body         any
+	}{
+		{http.MethodGet, "?status=other", nil},
+		{http.MethodGet, "?status=5", nil},
+		{http.MethodPost, "", nil},
+		{http.MethodPost, "", gin.H{"token": ""}},
+		{http.MethodPost, "?token=conflict", gin.H{"token": "test-value"}},
+	} {
+		ctx, recorder := newAuthenticatedContext(t, tc.method, "/api/token/search"+tc.path, tc.body, 1)
+		SearchTokens(ctx)
+		assert.False(t, decodeAPIResponse(t, recorder).Success)
+	}
+}
+
 func TestGetTokenMasksKeyInResponse(t *testing.T) {
 	db := setupTokenControllerTestDB(t)
 	token := seedToken(t, db, 1, "detail-token", "qrst1234uvwx5678")
@@ -791,6 +905,7 @@ func verifyAPITokenAudit(t *testing.T) {
 	tokenRoutes.GET("/", GetAllTokens)
 	tokenRoutes.GET("/:id", GetToken)
 	tokenRoutes.GET("/search", SearchTokens)
+	tokenRoutes.POST("/search", SearchTokens)
 	router.GET("/api/audit/self", middleware.UserAuth(), GetAuditLogs)
 
 	for index, tc := range []struct {
@@ -980,9 +1095,12 @@ func verifyAPITokenAudit(t *testing.T) {
 	t.Run("reads and unauthenticated writes add no operation audit", func(t *testing.T) {
 		for _, tc := range []struct{ method, path, credential string }{
 			{"GET", "/api/token/", jwt}, {"GET", "/api/token/search?keyword=private-search", jwt},
-			{"GET", "/api/token/999999", jwt}, {"POST", "/api/token/", ""},
+			{"POST", "/api/token/search", ""}, {"GET", "/api/token/999999", jwt}, {"POST", "/api/token/", ""},
 		} {
 			response := auditRequest(router, tc.method, tc.path, tc.credential)
+			if tc.credential == "" {
+				assert.Equal(t, http.StatusUnauthorized, response.Code)
+			}
 			var count int64
 			require.NoError(t, model.LOG_DB.Model(&model.AuditLog{}).Where("request_id = ?", response.Header().Get(common.RequestIdKey)).Count(&count).Error)
 			assert.Zero(t, count)

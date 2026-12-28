@@ -165,11 +165,12 @@ export function MobileCardList<TData>(props: MobileCardListProps<TData>) {
   }
 
   return (
-    <div className={cn('divide-y overflow-hidden rounded-lg border', className)}>
+    <div
+      className={cn('divide-y overflow-hidden rounded-lg border', className)}
+    >
       {enableRowSelection && (
         <label className='flex items-center gap-2 px-3 py-2 text-xs'>
           <Checkbox
-            aria-label={t('Select all')}
             checked={table.getIsAllPageRowsSelected()}
             indeterminate={table.getIsSomePageRowsSelected()}
             onCheckedChange={(value) =>

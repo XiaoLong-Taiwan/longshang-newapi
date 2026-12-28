@@ -18,24 +18,27 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { useQuery } from '@tanstack/react-query'
 import { getRouteApi } from '@tanstack/react-router'
-import { flexRender, type Table as TanstackTable } from '@tanstack/react-table'
-import { useEffect, useState } from 'react'
+import { flexRender, type Row } from '@tanstack/react-table'
+import { useEffect, useId, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import {
   DISABLED_ROW_DESKTOP,
   DISABLED_ROW_MOBILE,
   DataTablePage,
-  useDebouncedColumnFilter,
+  MobileCardList,
   useDataTable,
+  useTableSearch,
 } from '@/components/data-table'
-import { EmptyState } from '@/components/empty-state'
+import { ErrorState } from '@/components/error-state'
 import { StatusBadge } from '@/components/status-badge'
+import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
-import { Skeleton } from '@/components/ui/skeleton'
+import { useMediaQuery } from '@/hooks/use-media-query'
 import { useTableUrlState } from '@/hooks/use-table-url-state'
 import { createServerError } from '@/lib/server-error-message'
 import { cn } from '@/lib/utils'
+import { useAuthStore } from '@/stores/auth-store'
 
 import { getApiKeys, searchApiKeys } from '../api'
 import {
@@ -59,143 +62,68 @@ import { DataTableRowActions } from './data-table-row-actions'
 
 const route = getRouteApi('/_authenticated/keys/')
 const API_KEYS_COLUMN_VISIBILITY_STORAGE_KEY = 'api-keys:column-visibility'
-const API_KEYS_MOBILE_SKELETON_IDS = Array.from(
-  { length: 5 },
-  (_, index) => `api-key-mobile-skeleton-${index + 1}`
-)
 
 function isDisabledApiKeyRow(apiKey: ApiKey) {
   return apiKey.status !== API_KEY_STATUS.ENABLED
 }
 
-function ApiKeysMobileSkeleton() {
-  return (
-    <div className='min-w-0 space-y-3'>
-      {API_KEYS_MOBILE_SKELETON_IDS.map((id) => (
-        <div
-          key={id}
-          className='border-border/60 bg-card space-y-3 rounded-xl border p-4 shadow-[var(--surface-shadow)] sm:p-5'
-        >
-          <div className='flex items-center justify-between'>
-            <Skeleton className='h-4 w-32' />
-            <Skeleton className='h-5 w-16 rounded-md' />
-          </div>
-          <div className='flex items-center justify-between gap-3'>
-            <Skeleton className='h-7 w-44' />
-            <Skeleton className='h-8 w-16' />
-          </div>
-          <Skeleton className='h-3 w-28' />
-        </div>
-      ))}
-    </div>
-  )
-}
-
-function ApiKeysMobileList({
-  table,
-  isLoading,
-  now,
-}: {
-  table: TanstackTable<ApiKey>
-  isLoading: boolean
-  now: number
-}) {
+function ApiKeyMobileContent({ row, now }: { row: Row<ApiKey>; now: number }) {
   const { t } = useTranslation()
-  const rows = table.getRowModel().rows
-
-  if (isLoading) return <ApiKeysMobileSkeleton />
-
-  if (!rows.length) {
-    return (
-      <EmptyState
-        bordered
-        title={t('No API Keys Found')}
-        description={t(
-          'No API keys available. Create your first API key to get started.'
-        )}
-      />
-    )
-  }
+  const apiKey = row.original
+  const statusConfig = API_KEY_STATUSES[apiKey.status]
+  const groupCell = row.getAllCells().find((cell) => cell.column.id === 'group')
+  const expiryCell = row
+    .getAllCells()
+    .find((cell) => cell.column.id === 'expired_time')
 
   return (
-    <div className='min-w-0 space-y-3'>
-      {rows.map((row) => {
-        const apiKey = row.original
-        const statusConfig = API_KEY_STATUSES[apiKey.status]
-        const groupCell = row
-          .getAllCells()
-          .find((cell) => cell.column.id === 'group')
-        const expiryCell = row
-          .getAllCells()
-          .find((cell) => cell.column.id === 'expired_time')
+    <div className='min-w-0 space-y-3 text-xs leading-4'>
+      <div className='flex min-w-0 items-start justify-between gap-3'>
+        <div className='min-w-0 text-sm leading-6 font-semibold break-words'>
+          {apiKey.name}
+        </div>
+        {statusConfig && (
+          <StatusBadge
+            label={t(statusConfig.label)}
+            variant={statusConfig.variant}
+            copyable={false}
+            className='shrink-0 px-0 text-xs font-normal'
+          />
+        )}
+      </div>
+      <div className='flex min-w-0 items-center justify-between gap-2'>
+        <div className='min-w-0 flex-1 [&_button:first-child]:max-w-full [&_button:first-child]:truncate [&_button:first-child]:px-0'>
+          <ApiKeyCell apiKey={apiKey} />
+        </div>
+        <DataTableRowActions row={row} />
+      </div>
 
-        return (
-          <div
-            key={row.id}
-            className={cn(
-              'border-border/60 bg-card min-w-0 space-y-3 rounded-xl border p-4 shadow-[var(--surface-shadow)] sm:p-5 text-xs leading-4',
-              isDisabledApiKeyRow(apiKey) && DISABLED_ROW_MOBILE
+      <div className='min-w-0 space-y-3 py-1'>
+        <div className='min-w-0'>
+          {groupCell &&
+            flexRender(groupCell.column.columnDef.cell, groupCell.getContext())}
+        </div>
+        <ApiKeyQuotaCell apiKey={apiKey} now={now} variant='card' />
+      </div>
+
+      <div className='flex flex-wrap items-center gap-x-5 gap-y-1'>
+        <ModelLimitsCell apiKey={apiKey} detailsTrigger='click' />
+        <IpRestrictionsCell apiKey={apiKey} detailsTrigger='click' />
+      </div>
+
+      <div className='border-border/70 grid grid-cols-1 items-start gap-3 border-t pt-3 min-[400px]:grid-cols-3'>
+        <div className='min-w-0 min-[400px]:col-span-2'>
+          <ApiKeyActivityCell apiKey={apiKey} now={now} layout='columns' />
+        </div>
+        <div className='min-w-0 space-y-1 [&_[data-slot=status-badge]]:text-xs [&_[data-slot=status-badge]]:font-normal'>
+          <div className='text-muted-foreground'>{t('Expires')}</div>
+          {expiryCell &&
+            flexRender(
+              expiryCell.column.columnDef.cell,
+              expiryCell.getContext()
             )}
-          >
-            <div className='flex items-start justify-between gap-3'>
-              <div className='min-w-0'>
-                <div className='text-sm leading-6 font-semibold break-words'>
-                  {apiKey.name}
-                </div>
-              </div>
-              {statusConfig && (
-                <StatusBadge
-                  label={t(statusConfig.label)}
-                  variant={statusConfig.variant}
-                  copyable={false}
-                  className='shrink-0 px-0 text-xs font-normal'
-                />
-              )}
-            </div>
-
-            <div className='flex min-w-0 items-center justify-between gap-2'>
-              <div className='min-w-0 flex-1 [&_button:first-child]:max-w-full [&_button:first-child]:truncate [&_button:first-child]:px-0'>
-                <ApiKeyCell apiKey={apiKey} />
-              </div>
-              <DataTableRowActions row={row} />
-            </div>
-
-            <div className='min-w-0 space-y-3 py-1'>
-              <div className='min-w-0'>
-                {groupCell &&
-                  flexRender(
-                    groupCell.column.columnDef.cell,
-                    groupCell.getContext()
-                  )}
-              </div>
-              <ApiKeyQuotaCell apiKey={apiKey} now={now} variant='card' />
-            </div>
-
-            <div className='flex flex-wrap items-center gap-x-5 gap-y-1'>
-              <ModelLimitsCell apiKey={apiKey} detailsTrigger='click' />
-              <IpRestrictionsCell apiKey={apiKey} detailsTrigger='click' />
-            </div>
-
-            <div className='border-border/70 grid grid-cols-1 items-start gap-3 border-t pt-3 min-[400px]:grid-cols-3'>
-              <div className='min-w-0 min-[400px]:col-span-2'>
-                <ApiKeyActivityCell
-                  apiKey={apiKey}
-                  now={now}
-                  layout='columns'
-                />
-              </div>
-              <div className='min-w-0 space-y-1 [&_[data-slot=status-badge]]:text-xs [&_[data-slot=status-badge]]:font-normal'>
-                <div className='text-muted-foreground'>{t('Expires')}</div>
-                {expiryCell &&
-                  flexRender(
-                    expiryCell.column.columnDef.cell,
-                    expiryCell.getContext()
-                  )}
-              </div>
-            </div>
-          </div>
-        )
-      })}
+        </div>
+      </div>
     </div>
   )
 }
@@ -203,16 +131,21 @@ function ApiKeysMobileList({
 export function ApiKeysTable() {
   const { t } = useTranslation()
   const { refreshTrigger } = useApiKeys()
+  const userId = useAuthStore((state) => state.auth.user?.id)
+  const isMobile = useMediaQuery('(max-width: 640px)')
   const [now, setNow] = useState(() => Date.now())
   const columns = useApiKeysColumns(now)
+  const search = route.useSearch()
+  const navigate = route.useNavigate()
 
   useEffect(() => {
-    const intervalId = window.setInterval(() => {
-      setNow(Date.now())
-    }, 30_000)
-
-    return () => window.clearInterval(intervalId)
-  }, [])
+    // Older bookmarks can still contain credentials. Replace the history
+    // entry before later pagination and filter changes can copy them.
+    if ('token' in search) {
+      const { token: _token, ...safeSearch } = search
+      void navigate({ search: safeSearch, replace: true })
+    }
+  }, [navigate, search])
 
   const {
     globalFilter,
@@ -223,43 +156,60 @@ export function ApiKeysTable() {
     onPaginationChange,
     ensurePageInRange,
   } = useTableUrlState({
-    search: route.useSearch(),
-    navigate: route.useNavigate(),
+    search,
+    navigate,
     pagination: { defaultPage: 1, defaultPageSize: 20 },
     globalFilter: { enabled: true, key: 'filter' },
-    columnFilters: [
-      { columnId: 'status', searchKey: 'status', type: 'array' },
-      { columnId: '_tokenSearch', searchKey: 'token', type: 'string' },
-    ],
+    columnFilters: [{ columnId: 'status', searchKey: 'status', type: 'array' }],
   })
 
-  const {
-    value: tokenFilter,
-    inputValue: tokenFilterInput,
-    setInputValue: setTokenFilterInput,
-  } = useDebouncedColumnFilter({
-    columnFilters,
-    columnId: '_tokenSearch',
-    onColumnFiltersChange,
-  })
-  const shouldSearch = Boolean(globalFilter?.trim() || tokenFilter.trim())
+  const statusFilter = search.status?.[0]
+  // A revision identifies each private search without putting the credential
+  // in the router, browser storage, or React Query's cache keys.
+  const instanceId = useId()
+  const [tokenFilter, setTokenFilter] = useState({ value: '', revision: 0 })
+  const tokenSearch = useTableSearch(
+    tokenFilter.value,
+    (value) => {
+      setTokenFilter((prev) => ({
+        value: value.trim(),
+        revision: prev.revision + 1,
+      }))
+      if (pagination.pageIndex > 0) {
+        onPaginationChange({ ...pagination, pageIndex: 0 })
+      }
+    },
+    500
+  )
+  const resetTokenSearch = () => {
+    tokenSearch.resetInput()
+    setTokenFilter((prev) => ({ value: '', revision: prev.revision + 1 }))
+  }
+  const shouldSearch = Boolean(
+    globalFilter?.trim() || tokenFilter.value || statusFilter
+  )
+  const emptyDescription = shouldSearch
+    ? t('Try adjusting your search')
+    : t('No API keys available. Create your first API key to get started.')
 
-  // Fetch data with React Query
   // eslint-disable-next-line @tanstack/query/exhaustive-deps
-  const { data, isLoading, isFetching } = useQuery({
+  const { data, isLoading, isFetching, isError, refetch } = useQuery({
     queryKey: [
       'keys',
+      userId,
       pagination.pageIndex + 1,
       pagination.pageSize,
       globalFilter,
-      tokenFilter,
+      statusFilter,
+      tokenFilter.value ? [instanceId, tokenFilter.revision] : null,
       refreshTrigger,
     ],
     queryFn: async () => {
       const result = shouldSearch
         ? await searchApiKeys({
             keyword: globalFilter,
-            token: tokenFilter,
+            token: tokenFilter.value,
+            status: statusFilter,
             p: pagination.pageIndex + 1,
             size: pagination.pageSize,
           })
@@ -284,27 +234,75 @@ export function ApiKeysTable() {
         total: result.data?.total || 0,
       }
     },
-    placeholderData: (previousData) => previousData,
+    gcTime: tokenFilter.value ? 0 : undefined,
+    meta: { errorToast: false, errorRedirect: false },
   })
 
-  const apiKeys = data?.items || []
+  useEffect(() => {
+    // Update relative times periodically, but change availability at the
+    // actual deadline. A filtered list needs new server totals at that point.
+    let nextExpiry = Infinity
+    for (const item of data?.items ?? []) {
+      const deadline = item.expired_time * 1000
+      if (item.status === API_KEY_STATUS.ENABLED && deadline > now) {
+        nextExpiry = Math.min(nextExpiry, deadline)
+      }
+    }
+    const timer = window.setTimeout(
+      () => {
+        const current = Date.now()
+        setNow(current)
+        if (current >= nextExpiry && statusFilter) void refetch()
+      },
+      Math.max(0, Math.min(now + 30_000, nextExpiry) - Date.now())
+    )
+    return () => window.clearTimeout(timer)
+  }, [data?.items, now, refetch, statusFilter])
+
+  const apiKeys = useMemo(
+    () =>
+      (data?.items ?? []).map((item) => {
+        if (item.status !== API_KEY_STATUS.ENABLED) return item
+        if (item.expired_time !== -1 && item.expired_time * 1000 <= now) {
+          return { ...item, status: API_KEY_STATUS.EXPIRED }
+        }
+        if (!item.unlimited_quota && item.remain_quota <= 0) {
+          return { ...item, status: API_KEY_STATUS.EXHAUSTED }
+        }
+        return item
+      }),
+    [data?.items, now]
+  )
 
   const { table } = useDataTable({
     data: apiKeys,
     columns,
     enableRowSelection: true,
+    getRowId: (key) => String(key.id),
     columnFilters,
     columnVisibilityStorageKey: API_KEYS_COLUMN_VISIBILITY_STORAGE_KEY,
     globalFilter,
     pagination,
-    globalFilterFn: () => true,
     onPaginationChange,
     onGlobalFilterChange,
     onColumnFiltersChange,
     manualPagination: true,
+    manualFiltering: true,
     totalCount: data?.total || 0,
     ensurePageInRange,
   })
+
+  useEffect(() => {
+    table.resetRowSelection()
+  }, [
+    table,
+    userId,
+    pagination.pageIndex,
+    pagination.pageSize,
+    globalFilter,
+    statusFilter,
+    tokenFilter.revision,
+  ])
 
   const columnVisibility = table.getState().columnVisibility
   useEffect(() => {
@@ -323,6 +321,33 @@ export function ApiKeysTable() {
     }
   }, [columnVisibility, table])
 
+  if (isError) {
+    return (
+      <ErrorState
+        title={t(
+          shouldSearch
+            ? ERROR_MESSAGES.SEARCH_FAILED
+            : ERROR_MESSAGES.LOAD_FAILED
+        )}
+        onRetry={() => void refetch()}
+        action={
+          shouldSearch && (
+            <Button
+              variant='outline'
+              onClick={() => {
+                table.resetColumnFilters()
+                table.setGlobalFilter('')
+                resetTokenSearch()
+              }}
+            >
+              {t('Clear filters')}
+            </Button>
+          )
+        }
+      />
+    )
+  }
+
   return (
     <DataTablePage
       className='gap-4 sm:gap-4'
@@ -332,21 +357,28 @@ export function ApiKeysTable() {
       isLoading={isLoading}
       isFetching={isFetching}
       emptyTitle={t('No API Keys Found')}
-      emptyDescription={t(
-        'No API keys available. Create your first API key to get started.'
-      )}
+      emptyDescription={emptyDescription}
       skeletonKeyPrefix='api-keys-skeleton'
       applyHeaderSize
       toolbarProps={{
         className: 'bg-card rounded-xl border border-border/70 p-3 sm:p-4',
         searchPlaceholder: t('Filter by name...'),
         searchDebounceMs: 500,
+        hideViewOptions: isMobile,
+        hasAdditionalFilters: Boolean(
+          tokenSearch.inputValue || tokenFilter.value
+        ),
+        onReset: resetTokenSearch,
         additionalSearch: (
           <Input
             placeholder={t('Filter by API key...')}
             aria-label={t('Filter by API key...')}
-            value={tokenFilterInput}
-            onChange={(e) => setTokenFilterInput(e.target.value)}
+            autoComplete='off'
+            spellCheck={false}
+            value={tokenSearch.inputValue}
+            onChange={tokenSearch.onChange}
+            onCompositionStart={tokenSearch.onCompositionStart}
+            onCompositionEnd={tokenSearch.onCompositionEnd}
             className='w-full sm:w-[200px] lg:w-[240px]'
           />
         ),
@@ -359,8 +391,26 @@ export function ApiKeysTable() {
           },
         ],
       }}
+      showMobileBulkActions
       mobile={
-        <ApiKeysMobileList table={table} isLoading={isLoading} now={now} />
+        <MobileCardList
+          table={table}
+          enableRowSelection
+          isLoading={isLoading}
+          emptyTitle={t('No API Keys Found')}
+          emptyDescription={emptyDescription}
+          className='min-w-0 space-y-3 divide-y-0 overflow-visible rounded-none border-0'
+          getRowClassName={(row) =>
+            cn(
+              'border-border/60 bg-card min-w-0 rounded-xl border p-4 shadow-[var(--surface-shadow)] sm:p-5',
+              row.getIsSelected() && 'ring-primary ring-1',
+              isDisabledApiKeyRow(row.original) && DISABLED_ROW_MOBILE
+            )
+          }
+          renderRowContent={(row) => (
+            <ApiKeyMobileContent row={row} now={now} />
+          )}
+        />
       }
       getRowClassName={(row) =>
         isDisabledApiKeyRow(row.original) ? DISABLED_ROW_DESKTOP : undefined

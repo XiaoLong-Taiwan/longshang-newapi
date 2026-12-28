@@ -460,6 +460,32 @@ func TestUserAuthAppliesAccessTokenRouteRules(t *testing.T) {
 	router.GET("/api/undeclared", UserAuth(), ok)
 	router.GET("/api/channel/", AdminAuth(), RequirePermission(authz.ChannelRead), ok)
 	router.GET("/api/pricing", TryUserAuth(), ok)
+	router.POST("/api/token/search", UserAuth(), ok)
+
+	t.Run("key search requires read scope and omits the search value from audit", func(t *testing.T) {
+		reader, _ := createMiddlewareScopedToken(t, admin.Id, 0, "api_key:read")
+		for _, tc := range []struct {
+			token  string
+			status int
+		}{
+			{reader, http.StatusOK}, {profile, http.StatusForbidden}, {expired, http.StatusUnauthorized},
+		} {
+			req := httptest.NewRequest(http.MethodPost, "/api/token/search", strings.NewReader(`{"token":"private-search-fixture"}`))
+			req.Header.Set("Content-Type", "application/json")
+			req.Header.Set("Authorization", "Bearer "+tc.token)
+			recorder := httptest.NewRecorder()
+			router.ServeHTTP(recorder, req)
+			assert.Equal(t, tc.status, recorder.Code)
+			var audit model.AuditLog
+			require.NoError(t, model.LOG_DB.Where("category = ?", model.AuditCategoryAccessToken).Order("id desc").First(&audit).Error)
+			assert.Equal(t, tc.status, audit.Status)
+			assert.Equal(t, model.AccessTokenFingerprint(tc.token), audit.TokenRef)
+			data, err := common.Marshal(audit)
+			require.NoError(t, err)
+			assert.NotContains(t, string(data), "private-search-fixture")
+			assert.NotContains(t, string(data), tc.token)
+		}
+	})
 
 	for _, test := range []struct {
 		name, path, token, code, reason string

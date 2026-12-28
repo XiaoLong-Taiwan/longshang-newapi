@@ -16,7 +16,6 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import type { Table } from '@tanstack/react-table'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
@@ -29,34 +28,31 @@ import { ERROR_MESSAGES } from '../constants'
 import type { ApiKey } from '../types'
 import { useApiKeys } from './api-keys-provider'
 
-type ApiKeysMultiDeleteDialogProps<TData> = {
-  open: boolean
-  onOpenChange: (open: boolean) => void
-  table: Table<TData>
+type ApiKeysMultiDeleteDialogProps = {
+  targets: Pick<ApiKey, 'id' | 'name'>[] | null
+  onClose: () => void
+  onDeleted: () => void
 }
 
-export function ApiKeysMultiDeleteDialog<TData>({
-  open,
-  onOpenChange,
-  table,
-}: ApiKeysMultiDeleteDialogProps<TData>) {
+export function ApiKeysMultiDeleteDialog(props: ApiKeysMultiDeleteDialogProps) {
   const { t } = useTranslation()
   const { triggerRefresh } = useApiKeys()
   const [isDeleting, setIsDeleting] = useState(false)
-  const selectedRows = table.getFilteredSelectedRowModel().rows
+  const targets = props.targets ?? []
 
   const handleConfirm = async () => {
+    if (isDeleting || !targets.length) return
     setIsDeleting(true)
     try {
-      const ids = selectedRows.map((row) => (row.original as ApiKey).id)
+      const ids = targets.map((target) => target.id)
       const result = await batchDeleteApiKeys(ids)
 
       if (result.success) {
-        const count = result.data || ids.length
+        const count = result.data ?? ids.length
         toast.success(t('Successfully deleted {{count}} API key(s)', { count }))
-        table.resetRowSelection()
+        props.onDeleted()
         triggerRefresh()
-        onOpenChange(false)
+        props.onClose()
       } else {
         handleServerError(result, t(ERROR_MESSAGES.BATCH_DELETE_FAILED))
       }
@@ -70,22 +66,36 @@ export function ApiKeysMultiDeleteDialog<TData>({
   return (
     <ConfirmDialog
       destructive
-      open={open}
-      onOpenChange={onOpenChange}
+      open={props.targets !== null}
+      onOpenChange={(open) => {
+        if (!open && !isDeleting) props.onClose()
+      }}
+      disabled={!targets.length}
       handleConfirm={handleConfirm}
       isLoading={isDeleting}
       className='max-w-md'
-      title={t('Delete {{count}} API key(s)?', { count: selectedRows.length })}
+      title={t('Delete {{count}} API key(s)?', { count: targets.length })}
       desc={
         <>
           {t('You are about to delete {{count}} API key(s).', {
-            count: selectedRows.length,
+            count: targets.length,
           })}{' '}
           <br />
           {t('This action cannot be undone.')}
         </>
       }
       confirmText={t('Delete')}
-    />
+    >
+      <ul className='max-h-[35dvh] space-y-1 overflow-y-auto text-sm'>
+        {targets.map(({ id, name }) => (
+          <li key={id} className='flex items-baseline gap-2'>
+            <span className='text-muted-foreground shrink-0 font-mono'>
+              #{id}
+            </span>
+            <span className='min-w-0 wrap-anywhere'>{name}</span>
+          </li>
+        ))}
+      </ul>
+    </ConfirmDialog>
   )
 }

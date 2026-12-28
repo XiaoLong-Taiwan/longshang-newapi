@@ -130,27 +130,38 @@ func setTokenAutoGroups(c *gin.Context, token *model.Token, groups []string) boo
 }
 
 func GetAllTokens(c *gin.Context) {
-	userId := c.GetInt("id")
-	pageInfo := common.GetPageQuery(c)
-	tokens, err := model.GetAllUserTokens(userId, pageInfo.GetStartIdx(), pageInfo.GetPageSize())
-	if err != nil {
-		common.ApiError(c, err)
-		return
-	}
-	total, _ := model.CountUserTokens(userId)
-	pageInfo.SetTotal(int(total))
-	pageInfo.SetItems(buildMaskedTokenResponses(tokens))
-	common.ApiSuccess(c, pageInfo)
+	listUserTokens(c, "", "")
 }
 
 func SearchTokens(c *gin.Context) {
-	userId := c.GetInt("id")
-	keyword := c.Query("keyword")
-	token := c.Query("token")
+	token := c.Query("token") // Older clients send the filter on GET.
+	if c.Request.Method == http.MethodPost {
+		var search struct {
+			Token string `json:"token"`
+		}
+		if c.ContentType() != gin.MIMEJSON || c.Request.URL.Query().Has("token") ||
+			common.DecodeJsonBody(http.MaxBytesReader(c.Writer, c.Request.Body, 4096), &search) != nil ||
+			strings.TrimSpace(search.Token) == "" {
+			common.ApiErrorT(c, "Invalid parameters")
+			return
+		}
+		token = search.Token
+	}
+	listUserTokens(c, c.Query("keyword"), token)
+}
 
+func listUserTokens(c *gin.Context, keyword, token string) {
+	status := 0
+	if raw := c.Query("status"); raw != "" {
+		value, err := strconv.Atoi(raw)
+		if err != nil || value < common.TokenStatusEnabled || value > common.TokenStatusExhausted {
+			common.ApiErrorT(c, "Invalid parameters")
+			return
+		}
+		status = value
+	}
 	pageInfo := common.GetPageQuery(c)
-
-	tokens, total, err := model.SearchUserTokens(userId, keyword, token, pageInfo.GetStartIdx(), pageInfo.GetPageSize())
+	tokens, total, err := model.SearchUserTokens(c.GetInt("id"), keyword, token, status, pageInfo.GetStartIdx(), pageInfo.GetPageSize())
 	if err != nil {
 		common.ApiError(c, err)
 		return
@@ -435,12 +446,12 @@ func UpdateToken(c *gin.Context) {
 	}
 	params["name"] = cleanToken.Name
 	previous := *cleanToken
-	if token.Status == common.TokenStatusEnabled {
-		if cleanToken.Status == common.TokenStatusExpired && cleanToken.ExpiredTime <= common.GetTimestamp() && cleanToken.ExpiredTime != -1 {
+	if statusOnly != "" && token.Status == common.TokenStatusEnabled {
+		if cleanToken.ExpiredTime <= common.GetTimestamp() && cleanToken.ExpiredTime != -1 {
 			common.ApiErrorT(c, "Token has expired and cannot be enabled. Please modify the expiration time or set it to never expire")
 			return
 		}
-		if cleanToken.Status == common.TokenStatusExhausted && cleanToken.RemainQuota <= 0 && !cleanToken.UnlimitedQuota {
+		if cleanToken.RemainQuota <= 0 && !cleanToken.UnlimitedQuota {
 			common.ApiErrorT(c, "Token quota is exhausted and cannot be enabled. Please modify the remaining quota or set it to unlimited")
 			return
 		}

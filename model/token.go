@@ -160,7 +160,7 @@ func validateLikePattern(input string) error {
 
 const searchHardLimit = 100
 
-func SearchUserTokens(userId int, keyword string, token string, offset int, limit int) (tokens []*Token, total int64, err error) {
+func SearchUserTokens(userId int, keyword, token string, status, offset, limit int) (tokens []*Token, total int64, err error) {
 	// model 层强制截断
 	if limit <= 0 || limit > searchHardLimit {
 		limit = searchHardLimit
@@ -188,6 +188,18 @@ func SearchUserTokens(userId int, keyword string, token string, offset int, limi
 	}
 
 	baseQuery := DB.Model(&Token{}).Where("user_id = ?", userId)
+
+	// The stored status may lag behind the expiry or quota. Filter before both
+	// count and pagination, keeping explicit administrative disables intact.
+	now := common.GetTimestamp()
+	if status != 0 {
+		baseQuery = baseQuery.Where(`CASE
+			WHEN status <> ? THEN status
+			WHEN expired_time <> -1 AND expired_time <= ? THEN ?
+			WHEN COALESCE(unlimited_quota, ?) = ? AND COALESCE(remain_quota, 0) <= 0 THEN ?
+			ELSE status END = ?`, common.TokenStatusEnabled, now, common.TokenStatusExpired,
+			false, false, common.TokenStatusExhausted, status)
+	}
 
 	// 非空才加 LIKE 条件，空则跳过（不过滤该字段）
 	if keyword != "" {
@@ -217,6 +229,18 @@ func SearchUserTokens(userId int, keyword string, token string, offset int, limi
 	if err != nil {
 		common.SysError(common.LogText("failed to search tokens: %s", err.Error()))
 		return nil, 0, common.NewMessage("Failed to search tokens")
+	}
+	// Report the same effective state without persisting a transition on a read.
+	for _, item := range tokens {
+		if item.Status != common.TokenStatusEnabled {
+			continue
+		}
+		switch {
+		case item.ExpiredTime != -1 && item.ExpiredTime <= now:
+			item.Status = common.TokenStatusExpired
+		case !item.UnlimitedQuota && item.RemainQuota <= 0:
+			item.Status = common.TokenStatusExhausted
+		}
 	}
 	return tokens, total, nil
 }

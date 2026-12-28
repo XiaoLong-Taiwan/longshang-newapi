@@ -16,7 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { type Table } from '@tanstack/react-table'
+import type { Table } from '@tanstack/react-table'
 import { Copy, Trash2, Loader2 } from 'lucide-react'
 import { useState, useCallback } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -31,20 +31,20 @@ import {
 } from '@/components/ui/tooltip'
 import { copyToClipboard } from '@/lib/copy-to-clipboard'
 
-import { type ApiKey } from '../types'
+import type { ApiKey } from '../types'
 import { ApiKeysMultiDeleteDialog } from './api-keys-multi-delete-dialog'
 import { useApiKeys } from './api-keys-provider'
 
-type DataTableBulkActionsProps<TData> = {
-  table: Table<TData>
+type DataTableBulkActionsProps = {
+  table: Table<ApiKey>
 }
 
-export function DataTableBulkActions<TData>({
-  table,
-}: DataTableBulkActionsProps<TData>) {
+export function DataTableBulkActions({ table }: DataTableBulkActionsProps) {
   const { t } = useTranslation()
   const { resolveRealKeysBatch } = useApiKeys()
-  const [showDeleteConfirm, setShowDeleteConfirm] = useState(false)
+  const [deleteTargets, setDeleteTargets] = useState<
+    Pick<ApiKey, 'id' | 'name'>[] | null
+  >(null)
   const [isCopying, setIsCopying] = useState(false)
   const selectedRows = table.getFilteredSelectedRowModel().rows
 
@@ -53,12 +53,12 @@ export function DataTableBulkActions<TData>({
 
     setIsCopying(true)
     try {
-      const ids = selectedRows.map((row) => (row.original as ApiKey).id)
+      const ids = selectedRows.map((row) => row.original.id)
       const keysMap = await resolveRealKeysBatch(ids)
 
       const lines: string[] = []
       for (const row of selectedRows) {
-        const apiKey = row.original as ApiKey
+        const apiKey = row.original
         const realKey = keysMap[apiKey.id]
         if (realKey) {
           lines.push(`${apiKey.name}\t${realKey}`)
@@ -82,7 +82,10 @@ export function DataTableBulkActions<TData>({
 
   return (
     <>
-      <BulkActionsToolbar table={table} entityName='API key'>
+      <BulkActionsToolbar
+        table={table}
+        entityName={selectedRows.length === 1 ? t('API key') : t('API keys')}
+      >
         <Tooltip>
           <TooltipTrigger
             render={
@@ -113,7 +116,14 @@ export function DataTableBulkActions<TData>({
               <Button
                 variant='destructive'
                 size='icon'
-                onClick={() => setShowDeleteConfirm(true)}
+                onClick={() =>
+                  setDeleteTargets(
+                    selectedRows.map(({ original: { id, name } }) => ({
+                      id,
+                      name,
+                    }))
+                  )
+                }
                 className='size-8'
                 aria-label={t('Delete selected API keys')}
               />
@@ -129,9 +139,9 @@ export function DataTableBulkActions<TData>({
       </BulkActionsToolbar>
 
       <ApiKeysMultiDeleteDialog
-        open={showDeleteConfirm}
-        onOpenChange={setShowDeleteConfirm}
-        table={table}
+        targets={deleteTargets}
+        onClose={() => setDeleteTargets(null)}
+        onDeleted={() => table.resetRowSelection()}
       />
     </>
   )

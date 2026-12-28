@@ -39,10 +39,12 @@ import {
 } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { createInstance } from 'i18next'
+import { useState } from 'react'
 import { I18nextProvider } from 'react-i18next'
 import { Toaster, toast } from 'sonner'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
+import { PageFooterProvider } from '@/components/layout/components/page-footer'
 import zh from '@/i18n/locales/zh.json'
 import { api } from '@/lib/api'
 import {
@@ -75,6 +77,7 @@ const i18n = createInstance()
 await i18n.init({
   lng: 'en',
   resources: { en: { translation: {} } },
+  nsSeparator: false,
   initAsync: false,
 })
 const clients: QueryClient[] = []
@@ -146,6 +149,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup()
   toast.dismiss()
+  vi.useRealTimers()
   localStorage.clear()
   clients.splice(0).forEach((client) => client.clear())
   useSystemConfigStore
@@ -297,9 +301,13 @@ it('keeps a long amount within its column while showing the full amount in detai
 })
 
 function KeysPage() {
+  const [footer, setFooter] = useState<HTMLDivElement | null>(null)
   return (
     <ApiKeysProvider>
-      <ApiKeysTable />
+      <PageFooterProvider container={footer}>
+        <ApiKeysTable />
+      </PageFooterProvider>
+      <div ref={setFooter} />
       <Toaster />
     </ApiKeysProvider>
   )
@@ -308,13 +316,24 @@ function KeysPage() {
 async function renderKeysPage(
   status = 1,
   overrides: Partial<ApiKey> = {},
-  systemStatus: Record<string, unknown> = {}
+  systemStatus: Record<string, unknown> = {},
+  list: { total?: number; failOnce?: boolean; initialEntry?: string } = {}
 ) {
+  let failOnce = list.failOnce
   let currentKey = { ...key, status, ...overrides }
   vi.mocked(api.get).mockImplementation(async (url) => {
     if (url.startsWith('/api/token/')) {
+      if (failOnce) {
+        failOnce = false
+        return { data: { success: false, message: 'Unavailable' } }
+      }
+      const items =
+        url.includes('p=2') || url.includes('status=2')
+          ? [{ ...currentKey, name: 'standby', id: 99, status: 2 }]
+          : [currentKey]
+      const total = url.includes('status=2') ? 1 : (list.total ?? 1)
       return {
-        data: { success: true, data: { items: [currentKey], total: 1 } },
+        data: { success: true, data: { items, total } },
       }
     }
     return { data: { success: true, data: { default: { ratio: 1 } } } }
@@ -341,7 +360,9 @@ async function renderKeysPage(
   })
   const router = createRouter({
     routeTree: root.addChildren([auth.addChildren([keysRoute])]),
-    history: createMemoryHistory({ initialEntries: ['/keys/'] }),
+    history: createMemoryHistory({
+      initialEntries: [list.initialEntry ?? '/keys/'],
+    }),
   })
   await router.load()
   render(
@@ -351,8 +372,12 @@ async function renderKeysPage(
       </QueryClientProvider>
     </I18nextProvider>
   )
-  await screen.findByText(currentKey.name)
-  return { post, put }
+  if (vi.isFakeTimers()) {
+    await act(() => vi.advanceTimersByTimeAsync(0))
+  } else if (!list.failOnce) {
+    await screen.findByText(currentKey.name, {}, { timeout: 5000 })
+  }
+  return { post, put, client, router }
 }
 
 it('combines creation and last use while keeping expiry, models and IP restrictions separate', async () => {
@@ -755,4 +780,173 @@ it('keeps a long key name and quota details inside the mobile card', async () =>
   expect(screen.getByText('Expires')).toBeInTheDocument()
   expect(screen.getByRole('progressbar')).toHaveAttribute('aria-valuenow', '40')
   expect(screen.getByRole('button', { name: 'Disable' })).toBeEnabled()
+})
+
+it('clears selection when moving between pages, including a return to the original page', async () => {
+  const user = userEvent.setup()
+  await renderKeysPage(1, {}, {}, { total: 21 })
+  await user.click(screen.getByLabelText('Select row'))
+  expect(screen.getByLabelText('Delete selected API keys')).toBeEnabled()
+  await user.click(screen.getByLabelText('Go to next page'))
+  await screen.findByText('standby', {}, { timeout: 5000 })
+  expect(screen.getByLabelText('Select row')).not.toBeChecked()
+  expect(
+    screen.queryByLabelText('Delete selected API keys')
+  ).not.toBeInTheDocument()
+  await user.click(screen.getByLabelText('Go to previous page'))
+  await screen.findByText('production', {}, { timeout: 5000 })
+  expect(screen.getByLabelText('Select row')).not.toBeChecked()
+})
+
+it('keeps the named deletion targets frozen if the list refreshes during confirmation', async () => {
+  const user = userEvent.setup()
+  const { client, post } = await renderKeysPage()
+  await user.click(screen.getByLabelText('Select row'))
+  await user.click(screen.getByLabelText('Delete selected API keys'))
+  const dialog = await screen.findByRole('alertdialog')
+  expect(dialog).toHaveTextContent('production')
+  expect(dialog).not.toHaveTextContent(key.key)
+  vi.mocked(api.get).mockResolvedValue({
+    data: {
+      success: true,
+      data: { items: [{ ...key, id: 99, name: 'standby' }], total: 1 },
+    },
+  })
+  await act(async () => {
+    await client.refetchQueries({ queryKey: ['keys'] })
+  })
+  await screen.findByText('standby', {}, { timeout: 5000 })
+  expect(dialog).not.toHaveTextContent('standby')
+  post.mockResolvedValue({ data: { success: true, data: 1 } })
+  await user.click(within(dialog).getByRole('button', { name: 'Delete' }))
+  expect(post).toHaveBeenCalledWith('/api/token/batch', { ids: [7] })
+})
+
+it('retrieves matching keys and total from all pages when filtering by status', async () => {
+  const user = userEvent.setup()
+  await renderKeysPage(1, {}, {}, { total: 21 })
+  await user.click(screen.getByLabelText('Select row'))
+  await user.click(screen.getByRole('button', { name: /^Status/ }))
+  await user.click(await screen.findByText('Disabled'))
+  await user.keyboard('{Escape}')
+  await screen.findByText('standby', {}, { timeout: 5000 })
+  expect(screen.getByText('Total: 1')).toBeVisible()
+  expect(screen.getByLabelText('Go to next page')).toBeDisabled()
+  expect(screen.queryByRole('toolbar')).not.toBeInTheDocument()
+})
+
+it('restores the visible name, status and results on browser navigation', async () => {
+  const { router } = await renderKeysPage()
+  const name = screen.getByPlaceholderText('Filter by name...')
+  const status = () => screen.getByRole('button', { name: /^Status/ })
+  await act(async () =>
+    router.navigate({
+      to: '/keys',
+      search: { filter: 'standby', status: ['2'] },
+    })
+  )
+  await screen.findByText('standby', {}, { timeout: 5000 })
+  expect(name).toHaveValue('standby')
+  expect(status()).toHaveTextContent('Disabled')
+  await act(async () => router.history.back())
+  await screen.findByText('production', {}, { timeout: 5000 })
+  expect(name).toHaveValue('')
+  expect(status()).not.toHaveTextContent('Disabled')
+  await act(async () => router.history.forward())
+  await screen.findByText('standby', {}, { timeout: 5000 })
+  expect(name).toHaveValue('standby')
+  expect(status()).toHaveTextContent('Disabled')
+})
+
+it('retries the failed list instead of inviting users to create their first key', async () => {
+  await renderKeysPage(1, {}, {}, { failOnce: true })
+  const retry = await screen.findByRole(
+    'button',
+    { name: 'Retry' },
+    { timeout: 5000 }
+  )
+  expect(screen.queryByText('No API Keys Found')).not.toBeInTheDocument()
+  await userEvent.click(retry)
+  expect(
+    await screen.findByText('production', {}, { timeout: 5000 })
+  ).toBeVisible()
+})
+
+it('keeps key searches out of URLs and query identities and clears both pending and submitted input on reset', async () => {
+  const user = userEvent.setup()
+  const { post, router, client } = await renderKeysPage(
+    1,
+    {},
+    {},
+    {
+      initialEntry: '/keys/?token=old-synthetic-test',
+    }
+  )
+  expect(router.state.location.searchStr).not.toContain('token=')
+  expect(post).not.toHaveBeenCalled()
+  post.mockResolvedValue({
+    data: { success: true, data: { items: [], total: 0 } },
+  })
+  const input = screen.getByLabelText('Filter by API key...')
+  await user.click(input)
+  await user.paste('synthetic-test')
+  await waitFor(
+    () =>
+      expect(post).toHaveBeenCalledWith('/api/token/search?p=1&size=20', {
+        token: 'synthetic-test',
+      }),
+    { timeout: 3000 }
+  )
+  expect(router.state.location.searchStr).not.toContain('synthetic-test')
+  expect(
+    JSON.stringify(
+      client
+        .getQueryCache()
+        .getAll()
+        .map((query) => query.queryKey)
+    )
+  ).not.toContain('synthetic-test')
+  expect(await screen.findByText('Try adjusting your search')).toBeVisible()
+  await user.paste('-pending')
+  await user.click(screen.getByLabelText('Reset'))
+  expect(input).toHaveValue('')
+  expect(
+    await screen.findByText('production', {}, { timeout: 5000 })
+  ).toBeVisible()
+  expect(router.state.location.searchStr).not.toContain('token=')
+})
+
+it('lets mobile users select, copy and clear keys without offering desktop column controls', async () => {
+  const original = window.matchMedia.bind(window)
+  vi.spyOn(window, 'matchMedia').mockImplementation((query) => ({
+    ...original(query),
+    matches: query.includes('max-width'),
+  }))
+  const user = userEvent.setup()
+  const { post } = await renderKeysPage()
+  expect(screen.queryByLabelText('View')).not.toBeInTheDocument()
+  await user.click(screen.getByRole('checkbox', { name: 'Select all' }))
+  expect(screen.getByRole('checkbox', { name: 'Select row 1' })).toBeChecked()
+  expect(screen.getByLabelText('Delete selected API keys')).toBeEnabled()
+  const copy = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue()
+  post.mockResolvedValue({
+    data: { success: true, data: { keys: { 7: 'test-only' } } },
+  })
+  await user.click(screen.getByLabelText('Copy selected keys'))
+  await waitFor(() =>
+    expect(copy).toHaveBeenCalledWith('production\tsk-test-only')
+  )
+  await user.click(screen.getByLabelText('Clear selection'))
+  expect(screen.queryByRole('toolbar')).not.toBeInTheDocument()
+})
+
+it('updates the displayed key status at the expiration deadline', async () => {
+  vi.useFakeTimers()
+  vi.setSystemTime(now)
+  await renderKeysPage(1, { expired_time: now / 1000 + 5 })
+  await act(() => vi.advanceTimersByTimeAsync(4999))
+  expect(screen.getByText('Enabled')).toBeVisible()
+  await act(() => vi.advanceTimersByTimeAsync(1))
+  expect(screen.getByText('Expired')).toBeVisible()
+  expect(screen.queryByText('Enabled')).not.toBeInTheDocument()
 })
