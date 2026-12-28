@@ -71,6 +71,8 @@ export function SystemUpdateDialog(props: SystemUpdateDialogProps) {
     } else {
       statusText = t('No newer version available.')
     }
+  } else if (snapshot?.error) {
+    statusText = ''
   } else if (snapshot?.lastCheckedAt) {
     statusText = t('No releases found.')
   }
@@ -94,7 +96,7 @@ export function SystemUpdateDialog(props: SystemUpdateDialogProps) {
             >
               {update.isIgnored
                 ? t('Restore notifications')
-                : t('Ignore this version')}
+                : t('Ignore this version only')}
             </Button>
           )}
           <Button
@@ -117,7 +119,7 @@ export function SystemUpdateDialog(props: SystemUpdateDialogProps) {
                 />
               }
             >
-              {t('Go to GitHub')}
+              {t('View release notes')}
             </Button>
           )}
         </>
@@ -134,11 +136,24 @@ export function SystemUpdateDialog(props: SystemUpdateDialogProps) {
           <dt className='text-muted-foreground'>{t('Latest version')}</dt>
           <dd className='flex flex-wrap items-center gap-2 font-medium break-all'>
             {release?.tag_name || t('Unknown')}
-            {isPrerelease && (
-              <Badge variant='warning'>{t('Pre-release')}</Badge>
+            {release && (
+              <Badge variant={isPrerelease ? 'warning' : 'outline'}>
+                {isPrerelease ? t('Pre-release') : t('Stable release')}
+              </Badge>
             )}
           </dd>
         </div>
+        {Boolean(snapshot?.lastAttemptAt) && (
+          <div>
+            <dt className='text-muted-foreground'>{t('Last check time')}</dt>
+            <dd>
+              {formatTimestampToDate(
+                snapshot?.lastAttemptAt ?? 0,
+                'milliseconds'
+              )}
+            </dd>
+          </div>
+        )}
         {release?.published_at && (
           <div>
             <dt className='text-muted-foreground'>{t('Published at')}</dt>

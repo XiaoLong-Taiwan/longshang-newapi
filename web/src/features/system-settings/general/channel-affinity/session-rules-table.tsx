@@ -87,7 +87,13 @@ export function SessionRulesTable(props: SessionRulesTableProps) {
 
   return (
     <StaticDataTable
-      className='focus-visible:outline-ring overflow-x-auto rounded-none border-0 focus-visible:-outline-offset-2'
+      compact={{
+        minWidth: 1120,
+        title: 'name',
+        summary: ['ttl', 'scope'],
+        actions: 'actions',
+      }}
+      className='focus-visible:outline-ring overflow-x-auto rounded-none border-0 focus-visible:-outline-offset-2 [&_li_.truncate]:wrap-anywhere [&_li_.truncate]:whitespace-normal'
       containerProps={{
         role: 'region',
         'aria-label': t('Session rules table'),
@@ -102,7 +108,8 @@ export function SessionRulesTable(props: SessionRulesTableProps) {
         {
           id: 'name',
           header: t('Name'),
-          className: 'w-[20%]',
+          className: 'bg-card sticky start-0 z-10 w-[20%]',
+          cellClassName: 'bg-card sticky start-0 z-10',
           cell: (rule) => (
             <div className='flex min-w-0 flex-col gap-1.5'>
               <TruncatedCell tabIndex={0}>{rule.name || '—'}</TruncatedCell>
@@ -290,7 +297,8 @@ export function SessionRulesTable(props: SessionRulesTableProps) {
         {
           id: 'actions',
           header: t('Actions'),
-          className: 'w-24 text-right',
+          className: 'bg-card sticky end-0 z-10 w-24 text-right',
+          cellClassName: 'bg-card sticky end-0 z-10',
           cell: (rule) => (
             <div
               role='group'

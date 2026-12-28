@@ -45,5 +45,5 @@ export function getMessageActionsVisibilityClass(
 ): string {
   return alwaysVisible
     ? 'opacity-100'
-    : 'opacity-0 group-hover:opacity-100 max-md:opacity-100'
+    : 'opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus-within:opacity-100 max-md:opacity-100'
 }

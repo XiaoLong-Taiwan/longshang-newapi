@@ -26,14 +26,7 @@ import {
   Trash2,
 } from 'lucide-react'
 import { Reorder } from 'motion/react'
-import {
-  useState,
-  useMemo,
-  useEffect,
-  useCallback,
-  memo,
-  type ReactNode,
-} from 'react'
+import { useState, useMemo, useCallback, memo, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { AutoGroupOrderItem } from '@/components/auto-group-order-item'
@@ -492,23 +485,25 @@ function GroupPricingTable({
     buildGroupPricingRows(groupRatio, userUsableGroups, topupGroupRatio)
   )
 
-  useEffect(() => {
-    const incomingSignature = sourceGroupPricingSignature(
-      groupRatio,
-      userUsableGroups,
-      topupGroupRatio
-    )
-    setRows((currentRows) => {
-      if (groupPricingSignature(currentRows) === incomingSignature) {
-        return currentRows
-      }
-      return buildGroupPricingRows(
+  // Keep incomplete decimal input while the parent echoes the same serialized values.
+  const incoming = useMemo(
+    () =>
+      sourceGroupPricingSignature(
         groupRatio,
         userUsableGroups,
         topupGroupRatio
+      ),
+    [groupRatio, userUsableGroups, topupGroupRatio]
+  )
+  const [source, setSource] = useState(incoming)
+  if (source !== incoming) {
+    setSource(incoming)
+    if (groupPricingSignature(rows) !== incoming) {
+      setRows(
+        buildGroupPricingRows(groupRatio, userUsableGroups, topupGroupRatio)
       )
-    })
-  }, [groupRatio, userUsableGroups, topupGroupRatio])
+    }
+  }
 
   const emitRows = useCallback(
     (nextRows: GroupPricingRow[]) => {
@@ -627,6 +622,12 @@ function GroupPricingTable({
           </InputGroup>
           <StaticDataTable
             tableClassName='min-w-[760px]'
+            compact={{
+              minWidth: 760,
+              title: 'group',
+              actions: 'actions',
+              summary: ['ratio', 'topup-ratio', 'selectable', 'description'],
+            }}
             tableProps={{ 'aria-label': t('Pricing groups') }}
             data={visibleRows}
             getRowKey={(row) => row._id}
@@ -1000,6 +1001,12 @@ function GroupOverrideRules({
                         <div className='border-t'>
                           <StaticDataTable
                             className='rounded-none border-0'
+                            compact={{
+                              minWidth: 460,
+                              title: 'target-group',
+                              actions: 'actions',
+                              summary: ['ratio'],
+                            }}
                             data={userGroupData.overrides}
                             getRowKey={(override) => override.targetGroup}
                             columns={[
@@ -1125,6 +1132,11 @@ function GroupOverrideRules({
       </Dialog>
 
       <GroupOverrideDialog
+        key={JSON.stringify([
+          overrideDialogOpen,
+          overrideUserGroup,
+          overrideEditData?.targetGroup,
+        ])}
         open={overrideDialogOpen}
         onOpenChange={setOverrideDialogOpen}
         onSave={handleOverrideSave}
@@ -1157,19 +1169,10 @@ function GroupOverrideDialog({
   baseRatioByName,
 }: GroupOverrideDialogProps) {
   const { t } = useTranslation()
-  const [targetGroup, setTargetGroup] = useState<string | null>(null)
-  const [ratio, setRatio] = useState('')
-
-  useEffect(() => {
-    if (!open) {
-      setTargetGroup(null)
-      setRatio('')
-      return
-    }
-
-    setTargetGroup(editData?.targetGroup ?? null)
-    setRatio(editData ? String(editData.ratio) : '')
-  }, [editData, open])
+  const [targetGroup, setTargetGroup] = useState<string | null>(
+    editData?.targetGroup ?? null
+  )
+  const [ratio, setRatio] = useState(editData ? String(editData.ratio) : '')
 
   const baseRatio = targetGroup ? baseRatioByName.get(targetGroup) : undefined
 

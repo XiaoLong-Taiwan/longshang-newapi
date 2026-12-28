@@ -34,6 +34,7 @@ export const PLUGIN_KIND_LABELS: Record<PluginKind, string> = {
 }
 
 export const taskPluginsSearchSchema = z.object({
+  tab: z.enum(['installed', 'marketplace']).optional().catch(undefined),
   kind: z.enum(PLUGIN_KINDS).optional().catch(undefined),
 })
 

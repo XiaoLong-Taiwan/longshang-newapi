@@ -50,18 +50,20 @@ type StaticDataTableBaseProps = {
   >
 }
 
-type CompactColumns = {
+type CompactColumns<TData> = {
   minWidth: number
   title: string
   selection?: string
   actions?: string
   /** Column identifiers to keep above the details disclosure. */
   summary?: string[]
+  /** Show critical rows first in the summary, preserving the original row indices. */
+  priority?: (row: TData) => number
 }
 
 type StaticDataTableDataProps<TData = unknown> = StaticDataTableBaseProps & {
   columns: StaticDataTableColumn<TData>[]
-  compact?: CompactColumns
+  compact?: CompactColumns<TData>
   data: TData[]
   getRowKey?: (row: TData, index: number) => React.Key
   getRowClassName?: (row: TData, index: number) => string | undefined
@@ -116,7 +118,7 @@ export function StaticDataTable<TData = unknown>(
 }
 
 function ResponsiveStaticTable<TData>(
-  props: StaticDataTableDataProps<TData> & { compact: CompactColumns }
+  props: StaticDataTableDataProps<TData> & { compact: CompactColumns<TData> }
 ) {
   const { compact: layout, columns, data, containerProps } = props
   const { t } = useTranslation()
@@ -148,6 +150,12 @@ function ResponsiveStaticTable<TData>(
       </Table>
     )
   } else {
+    const items = data.map((row, index) => ({
+      row,
+      index,
+      priority: layout.priority?.(row) ?? 0,
+    }))
+    if (layout.priority) items.sort((a, b) => b.priority - a.priority)
     content = (
       <>
         {select && (
@@ -157,7 +165,7 @@ function ResponsiveStaticTable<TData>(
           </div>
         )}
         <ul className='divide-y text-sm'>
-          {data.map((row, index) => (
+          {items.map(({ row, index }) => (
             <li
               key={props.getRowKey?.(row, index) ?? index}
               className={cn(

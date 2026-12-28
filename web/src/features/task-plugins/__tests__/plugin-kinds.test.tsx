@@ -29,6 +29,7 @@ import userEvent from '@testing-library/user-event'
 import { afterEach, expect, test, vi } from 'vitest'
 
 import { TaskPlugins } from '..'
+import * as pluginsApi from '../api'
 import { taskPluginsSearchSchema } from '../lib/plugin-kinds'
 import type {
   MarketplaceIndex,
@@ -93,18 +94,20 @@ afterEach(() => {
   cleanup()
   client.clear()
   vi.unstubAllGlobals()
+  vi.restoreAllMocks()
 })
 
 async function renderPluginsPage(
   initialEntry: string,
-  plugins: TaskPluginListItem[] = installedPlugins
+  plugins: TaskPluginListItem[] = installedPlugins,
+  useCache = true
 ) {
   client = new QueryClient({
     defaultOptions: {
       queries: { retry: false, staleTime: Number.POSITIVE_INFINITY },
     },
   })
-  client.setQueryData(['task-plugin-enabled'], true)
+  if (useCache) client.setQueryData(['task-plugin-enabled'], true)
   client.setQueryData(['task-plugins'], plugins)
   client.setQueryData(
     ['task-plugin-marketplace-sources'],
@@ -135,6 +138,44 @@ async function renderPluginsPage(
   return { router, user: userEvent.setup() }
 }
 
+test('retains the marketplace and category on direct entry and safely ignores unknown options', async () => {
+  const { user, router } = await renderPluginsPage(
+    '/task-plugins?tab=marketplace&kind=provider'
+  )
+  expect(await screen.findByText('Gateway')).toBeVisible()
+  await user.click(screen.getByRole('tab', { name: 'Installed' }))
+  expect(await screen.findByText('Relay')).toBeVisible()
+  expect(router.state.location.search).toEqual({ kind: 'provider' })
+  expect(
+    taskPluginsSearchSchema.parse({
+      kind: 'unexpected',
+      tab: 'oops',
+      extra: 'private',
+    })
+  ).toEqual({})
+})
+test('withholds an unknown master switch and retries without writing settings', async () => {
+  const option = vi
+    .spyOn(pluginsApi, 'getTaskPluginEnabledOption')
+    .mockRejectedValueOnce(new Error('offline'))
+    .mockResolvedValueOnce(true)
+  const update = vi.spyOn(pluginsApi, 'setTaskPluginEnabledOption')
+  const { user } = await renderPluginsPage(
+    '/task-plugins',
+    installedPlugins,
+    false
+  )
+  expect(await screen.findByText('Unable to load status')).toBeVisible()
+  expect(
+    screen.queryByRole('switch', { name: 'Task and channel plugins' })
+  ).toBeNull()
+  await user.click(screen.getByRole('button', { name: 'Retry' }))
+  expect(
+    await screen.findByRole('switch', { name: 'Task and channel plugins' })
+  ).toBeChecked()
+  expect(option).toHaveBeenCalledTimes(2)
+  expect(update).not.toHaveBeenCalled()
+})
 test('switching the kind shows only that kind and keeps it in the URL', async () => {
   const { router, user } = await renderPluginsPage('/task-plugins')
 
@@ -191,6 +232,9 @@ test('marketplace items are split by the same kinds', async () => {
   expect(screen.queryByText('Vidu')).toBeNull()
   expect(screen.queryByText('Gateway')).toBeNull()
   await waitFor(() =>
-    expect(router.state.location.search).toEqual({ kind: 'transform' })
+    expect(router.state.location.search).toEqual({
+      tab: 'marketplace',
+      kind: 'transform',
+    })
   )
 })

@@ -58,14 +58,17 @@ export function TaskPlugins() {
   const search = route.useSearch()
   const navigate = route.useNavigate()
   const [detail, setDetail] = useState<TaskPluginListItem | null>(null)
-  const [tab, setTab] = useState('installed')
+  const tab = search.tab ?? 'installed'
   const [uploadKey, setUploadKey] = useState<string | null>(null)
   const [uploadOpen, setUploadOpen] = useState(false)
   const [confirmDisable, setConfirmDisable] = useState(false)
   const enabledQuery = useQuery({
     queryKey: ['task-plugin-enabled'],
     queryFn: getTaskPluginEnabledOption,
+    meta: { errorToast: false },
   })
+  const knownStatus =
+    enabledQuery.isSuccess && typeof enabledQuery.data === 'boolean'
   const pluginsQuery = useQuery({
     queryKey: ['task-plugins'],
     queryFn: listTaskPlugins,
@@ -78,15 +81,19 @@ export function TaskPlugins() {
     },
     onError: (error) => handleServerError(error),
   })
+  const enabledLabel = enabledQuery.data ? t('Enabled') : t('Disabled')
   const setKind = (kind: PluginKind) =>
-    void navigate({ search: (prev) => ({ ...prev, kind }) })
+    void navigate({
+      search: (prev) => ({ tab: prev.tab, kind }),
+      resetScroll: false,
+    })
   const openUpload = (key?: string) => {
     setUploadKey(key ?? null)
     setUploadOpen(true)
   }
   return (
     <>
-      <SectionPageLayout fixedContent>
+      <SectionPageLayout fixedContent stackActionsOnMobile>
         <SectionPageLayout.Title>{t('Plugins')}</SectionPageLayout.Title>
         <SectionPageLayout.Actions>
           <NodeSyncIndicator
@@ -98,22 +105,55 @@ export function TaskPlugins() {
               ])
             )}
           />
-          <div className='flex items-center gap-2'>
-            <Switch
-              id='task-plugin-enabled-switch'
-              checked={enabledQuery.data ?? false}
-              disabled={enabledQuery.isLoading || enabledMutation.isPending}
-              onCheckedChange={(checked) => {
-                if (checked) enabledMutation.mutate(true)
-                else setConfirmDisable(true)
-              }}
-            />
-            <Label
-              htmlFor='task-plugin-enabled-switch'
-              className='hidden text-sm font-normal sm:inline'
-            >
-              {t('Enable plugins')}
-            </Label>
+          <div className='flex min-w-0 flex-wrap items-center gap-2'>
+            {knownStatus ? (
+              <>
+                <Label
+                  htmlFor='task-plugin-enabled-switch'
+                  className='text-sm font-normal'
+                >
+                  {t('Task and channel plugins')}
+                </Label>
+                <Switch
+                  id='task-plugin-enabled-switch'
+                  aria-describedby='task-plugin-state'
+                  checked={enabledQuery.data === true}
+                  disabled={enabledMutation.isPending}
+                  onCheckedChange={(checked) => {
+                    if (checked) enabledMutation.mutate(true)
+                    else setConfirmDisable(true)
+                  }}
+                />
+                <span
+                  className='text-muted-foreground text-xs'
+                  id='task-plugin-state'
+                  role='status'
+                >
+                  {enabledMutation.isPending ? t('Saving...') : enabledLabel}
+                </span>
+              </>
+            ) : (
+              <>
+                <span className='text-sm'>{t('Task and channel plugins')}</span>
+                {enabledQuery.isPending ? (
+                  <span role='status'>{t('Loading...')}</span>
+                ) : (
+                  <>
+                    <span role='alert' className='text-destructive text-xs'>
+                      {t('Unable to load status')}
+                    </span>
+                    <Button
+                      variant='outline'
+                      size='sm'
+                      disabled={enabledQuery.isFetching}
+                      onClick={() => void enabledQuery.refetch()}
+                    >
+                      {t('Retry')}
+                    </Button>
+                  </>
+                )}
+              </>
+            )}
             <Popover>
               <PopoverTrigger
                 render={
@@ -126,7 +166,10 @@ export function TaskPlugins() {
               >
                 <CircleHelp className='text-muted-foreground' />
               </PopoverTrigger>
-              <PopoverContent align='end' className='w-80'>
+              <PopoverContent
+                align='end'
+                className='w-80 max-w-[calc(100vw-2rem)]'
+              >
                 <div className='space-y-2 text-sm'>
                   <p className='font-medium'>{t('Enable plugins')}</p>
                   <p className='text-muted-foreground'>
@@ -156,7 +199,15 @@ export function TaskPlugins() {
         <SectionPageLayout.Content>
           <Tabs
             value={tab}
-            onValueChange={setTab}
+            onValueChange={(value) =>
+              void navigate({
+                search: (prev) => ({
+                  kind: prev.kind,
+                  tab: value === 'marketplace' ? 'marketplace' : undefined,
+                }),
+                resetScroll: false,
+              })
+            }
             className='flex h-full min-h-0 flex-col gap-4'
           >
             <div className='shrink-0 border-b'>
@@ -197,7 +248,8 @@ export function TaskPlugins() {
         initialKey={uploadKey ?? undefined}
       />
       <ConfirmDialog
-        open={confirmDisable}
+        open={confirmDisable && knownStatus}
+        isLoading={enabledMutation.isPending}
         onOpenChange={setConfirmDisable}
         title={t('Turn off plugin tasks and channels?')}
         desc={

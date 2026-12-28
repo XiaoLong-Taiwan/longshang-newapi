@@ -123,6 +123,7 @@ beforeEach(() => {
 afterEach(() => {
   useAuthStore.getState().auth.setUser(null)
   vi.restoreAllMocks()
+  vi.unstubAllGlobals()
 })
 
 function renderPanel() {
@@ -190,4 +191,32 @@ test('hovering a node lists each topic with its state and failures', async () =>
     'PluginsUpdate failedincho: missing export',
     'search_indexUpdate failedindex busy',
   ])
+})
+
+test('narrow instance summaries prioritize stale nodes without hiding details or the deletion target', async () => {
+  vi.stubGlobal(
+    'ResizeObserver',
+    class extends ResizeObserver {
+      constructor(callback: ResizeObserverCallback) {
+        super(callback)
+        this.observe = (target) => {
+          if (target.getAttribute('data-slot') === 'static-table-body') {
+            callback(
+              [{ target, contentRect: { width: 420 } } as ResizeObserverEntry],
+              this
+            )
+          }
+        }
+      }
+    }
+  )
+  renderPanel()
+  const [first] = await screen.findAllByRole('listitem')
+  expect(first).toHaveTextContent('node-d')
+  expect(first).toHaveTextContent('Last Seen')
+  expect(
+    within(first).getByRole('button', { name: 'Delete stale instance' })
+  ).toBeEnabled()
+  await userEvent.click(within(first).getByRole('button', { name: 'Details' }))
+  expect(within(first).getByText('Memory')).toBeVisible()
 })

@@ -94,6 +94,7 @@ export function buildModelRatioColumns({
     },
     {
       accessorKey: 'name',
+      meta: { label: t('Model name') },
       header: ({ column }) => (
         <DataTableColumnHeader column={column} title={t('Model name')} />
       ),

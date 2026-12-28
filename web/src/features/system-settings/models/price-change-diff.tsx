@@ -316,33 +316,9 @@ export function PriceChangesDialog(props: {
       isLoading={props.isLoading}
       handleConfirm={props.onConfirm}
     >
-      <ul className='max-h-[60dvh] divide-y overflow-y-auto rounded-lg border sm:hidden'>
-        {props.rows.map((row) => {
-          const kind = getPriceChangeKind(row)
-          return (
-            <li key={row.name} className='space-y-3 p-3'>
-              <div className='flex min-w-0 items-center gap-2'>
-                <span className='min-w-0 truncate font-medium'>{row.name}</span>
-                {kind && <PriceChangeBadge kind={kind} />}
-              </div>
-              <div className='space-y-1'>
-                <div className='text-muted-foreground text-xs'>
-                  {t('Current Price')}
-                </div>
-                <PriceValues snapshot={row.saved} />
-              </div>
-              <div className='space-y-1'>
-                <div className='text-muted-foreground text-xs'>
-                  {t('Price after saving')}
-                </div>
-                <PriceAfterSaving row={row} />
-              </div>
-            </li>
-          )
-        })}
-      </ul>
       <StaticDataTable
-        className='hidden max-h-[60dvh] overflow-y-auto sm:block'
+        className='max-h-[60dvh] overflow-y-auto'
+        compact={{ minWidth: 640, title: 'model', summary: ['saved', 'draft'] }}
         tableClassName='min-w-[640px]'
         data={props.rows}
         getRowKey={(row) => row.name}
@@ -356,7 +332,7 @@ export function PriceChangesDialog(props: {
               const kind = getPriceChangeKind(row)
               return (
                 <div className='flex min-w-0 flex-col items-start gap-1.5'>
-                  <span className='max-w-full truncate font-medium'>
+                  <span className='max-w-full font-medium wrap-anywhere whitespace-normal'>
                     {row.name}
                   </span>
                   {kind && <PriceChangeBadge kind={kind} />}

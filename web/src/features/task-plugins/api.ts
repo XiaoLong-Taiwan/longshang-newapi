@@ -194,10 +194,12 @@ export async function getTaskPluginEnabledOption() {
       '/api/option/'
     )
   const options = requireSuccess(response.data)
-  return (
-    options.find((option) => option.key === 'TaskPluginEnabled')?.value ===
-    'true'
-  )
+  const value = options.find(
+    (option) => option.key === 'TaskPluginEnabled'
+  )?.value
+  if (value === 'true') return true
+  if (value === 'false') return false
+  return null
 }
 
 export async function setTaskPluginEnabledOption(enabled: boolean) {

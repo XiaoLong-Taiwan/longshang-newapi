@@ -41,6 +41,7 @@ import { toast } from 'sonner'
 import {
   DataTableBulkActions,
   DataTableToolbar,
+  MobileCardList,
   DataTablePagination,
   DataTableRow,
   DataTableView,
@@ -57,6 +58,8 @@ import {
 import { usePricingData } from '@/features/pricing/hooks/use-pricing-data'
 import { splitPluginBillingExprKey } from '@/features/pricing/lib/plugin-pricing'
 import { useMediaQuery } from '@/hooks'
+import { useCompactContainer } from '@/hooks/use-compact-container'
+import { cn } from '@/lib/utils'
 
 import { safeJsonParse } from '../utils/json-parser'
 import type { PricingMode } from './model-pricing-core'
@@ -162,7 +165,10 @@ const ModelRatioVisualEditorComponent = forwardRef<
 ) {
   const { t } = useTranslation()
   const { models: pricingModels } = usePricingData()
-  const isMobile = useMediaQuery('(max-width: 767px)')
+  const narrowScreen = useMediaQuery('(max-width: 767px)')
+  const { ref: regionRef, compact: singlePane } = useCompactContainer(1400)
+  const { ref: listRef, compact: showCards } = useCompactContainer(852)
+  const isMobile = singlePane || narrowScreen
   const [sheetOpen, setSheetOpen] = useState(false)
   const [editorOpen, setEditorOpen] = useState(false)
   const [editData, setEditData] = useState<ModelRatioData | null>(null)
@@ -445,7 +451,9 @@ const ModelRatioVisualEditorComponent = forwardRef<
   }, [])
 
   // The panel does not report when it closes, so only an open one counts.
-  const editorShown = isMobile ? sheetOpen : editorOpen
+  // Keep the active editor mounted when sidebar or viewport changes the available width.
+  const editorShown = editorOpen
+  const stacked = isMobile && editorOpen && !sheetOpen
   useEffect(() => {
     onEditorDirtyChange?.(editorShown && panelDirty)
   }, [editorShown, panelDirty, onEditorDirtyChange])
@@ -787,9 +795,15 @@ const ModelRatioVisualEditorComponent = forwardRef<
       <div
         role='region'
         aria-label={t('Model prices')}
-        className='grid min-h-0 flex-1 grid-rows-[minmax(0,1fr)] gap-4 md:grid-cols-[minmax(300px,0.72fr)_minmax(520px,1.28fr)] xl:grid-cols-[minmax(320px,0.68fr)_minmax(640px,1.32fr)]'
+        ref={regionRef}
+        className={cn(
+          'grid min-h-0 min-w-0 flex-1 grid-cols-1 grid-rows-[minmax(0,1fr)] gap-4',
+          !isMobile && 'grid-cols-[minmax(852px,1.2fr)_minmax(520px,1fr)]',
+          stacked &&
+            'grid-rows-[minmax(20rem,1fr)_minmax(32rem,2fr)] overflow-y-auto'
+        )}
       >
-        <div className='flex min-h-0 min-w-0 flex-col gap-3'>
+        <div ref={listRef} className='flex min-h-0 min-w-0 flex-col gap-3'>
           <DataTableToolbar
             key={toolbarVersion}
             table={table}
@@ -848,7 +862,22 @@ const ModelRatioVisualEditorComponent = forwardRef<
             <div className='text-muted-foreground rounded-lg border border-dashed p-8 text-center'>
               {emptyStateText}
             </div>
-          ) : (
+          ) : null}
+          {hasRows && (narrowScreen || showCards) && (
+            <div className='min-h-0 flex-1 overflow-y-auto'>
+              <MobileCardList
+                table={table}
+                enableRowSelection
+                getRowClassName={(row) =>
+                  editData?.name === row.original.name
+                    ? 'bg-muted/45'
+                    : undefined
+                }
+                className='[&_.truncate]:wrap-anywhere [&_.truncate]:whitespace-normal'
+              />
+            </div>
+          )}
+          {hasRows && !narrowScreen && !showCards && (
             <DataTableView
               table={table}
               containerClassName='min-h-0 flex-1 rounded-md'
@@ -904,8 +933,10 @@ const ModelRatioVisualEditorComponent = forwardRef<
           {hasRows && <DataTablePagination table={table} />}
         </div>
 
-        <div className='hidden min-h-0 min-w-0 md:block'>
-          {editorOpen ? (
+        <div
+          className={cn('min-h-0 min-w-0', isMobile && !stacked && 'hidden')}
+        >
+          {editorOpen && !sheetOpen ? (
             <ModelPricingEditorPanel
               ref={editorPanelRef}
               editData={editData}
@@ -955,11 +986,14 @@ const ModelRatioVisualEditorComponent = forwardRef<
         </Button>
       </DataTableBulkActions>
 
-      {isMobile && (
+      {sheetOpen && (
         <ModelPricingSheet
           ref={editorPanelRef}
           open={sheetOpen}
-          onOpenChange={setSheetOpen}
+          onOpenChange={(open) => {
+            setSheetOpen(open)
+            setEditorOpen(open)
+          }}
           editData={editData}
           scrollHeader={scrollHeader}
           onDirtyChange={setPanelDirty}

@@ -16,8 +16,13 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import { useRef } from 'react'
+
 import { PlaygroundChat } from './components/chat/playground-chat'
-import { PlaygroundInput } from './components/input/playground-input'
+import {
+  PlaygroundInput,
+  type PlaygroundInputHandle,
+} from './components/input/playground-input'
 import {
   useChatHandler,
   usePlaygroundConversation,
@@ -26,6 +31,7 @@ import {
 } from './hooks'
 
 export function Playground() {
+  const input = useRef<PlaygroundInputHandle>(null)
   const {
     config,
     parameterEnabled,
@@ -75,7 +81,7 @@ export function Playground() {
   })
 
   return (
-    <div className='relative flex size-full min-h-0 flex-col overflow-hidden'>
+    <div className='group/playground relative flex size-full min-h-0 flex-col overflow-hidden'>
       {/* Full-width scroll container: scrolling works even over side whitespace */}
       <div className='flex min-h-0 flex-1 flex-col overflow-hidden'>
         <PlaygroundChat
@@ -84,7 +90,7 @@ export function Playground() {
           onRegenerateMessage={handleRegenerateMessage}
           onEditMessage={handleEditMessage}
           onDeleteMessage={handleDeleteMessage}
-          onSelectPrompt={handleSendMessage}
+          onSelectPrompt={(prompt) => input.current?.fillPrompt(prompt)}
           isGenerating={isGenerating}
           editingKey={editingMessageKey}
           onCancelEdit={handleEditOpenChange}
@@ -96,6 +102,7 @@ export function Playground() {
       {/* Input area: center content and constrain to the same container width */}
       <div className='mx-auto w-full max-w-4xl'>
         <PlaygroundInput
+          ref={input}
           config={config}
           disabled={isGenerating}
           groups={groups}

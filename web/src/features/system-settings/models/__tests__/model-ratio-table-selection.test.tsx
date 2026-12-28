@@ -392,6 +392,8 @@ it('opens the mobile pricing drawer with the same instructions through the keybo
     matches: query.includes('max-width') || originalMatchMedia(query).matches,
   }))
   await renderEditor(pricingIssueFixture)
+  expect(await screen.findByText('kling-v3')).toBeVisible()
+  expect(screen.queryByRole('row', { name: /kling-v3/ })).toBeNull()
   screen.getByRole('button', { name: 'Review prices' }).focus()
 
   await user.keyboard('{Enter}')

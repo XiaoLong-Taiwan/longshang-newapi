@@ -23,9 +23,11 @@ import {
   MessageSquarePlusIcon,
   NotepadTextIcon,
 } from 'lucide-react'
+import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button } from '@/components/ui/button'
+import { useMediaQuery } from '@/hooks'
 
 type PlaygroundEmptyStateProps = {
   onSelectPrompt: (prompt: string) => void
@@ -42,17 +44,21 @@ export function PlaygroundEmptyState({
   onSelectPrompt,
 }: PlaygroundEmptyStateProps) {
   const { t } = useTranslation()
+  const short = useMediaQuery('(max-height: 700px)')
+  const [expanded, setExpanded] = useState(false)
+  const prompts =
+    short && !expanded ? starterPrompts.slice(0, 2) : starterPrompts
 
   return (
-    <div className='flex min-h-[min(520px,calc(100svh-18rem))] items-center justify-center px-1 py-8 md:py-12'>
-      <div className='grid w-full max-w-2xl gap-5 text-center'>
-        <div className='bg-muted/50 text-muted-foreground mx-auto flex size-11 items-center justify-center rounded-xl border'>
+    <div className='flex min-h-[min(520px,calc(100dvh-18rem))] items-center justify-center px-1 py-8 md:py-12 [@media(max-height:700px)]:py-2'>
+      <div className='grid w-full max-w-2xl gap-5 text-center [@media(max-height:700px)]:gap-2'>
+        <div className='bg-muted/50 text-muted-foreground mx-auto flex size-11 items-center justify-center rounded-xl border [@media(max-height:700px)]:hidden'>
           <MessageSquarePlusIcon className='size-5' aria-hidden='true' />
         </div>
 
         <div className='grid gap-2'>
           <h2 className='text-xl font-semibold tracking-tight text-balance md:text-2xl'>
-            {t('Start a playground chat')}
+            {t('Playground')}
           </h2>
           <p className='text-muted-foreground mx-auto max-w-lg text-sm leading-6 text-balance'>
             {t(
@@ -61,8 +67,8 @@ export function PlaygroundEmptyState({
           </p>
         </div>
 
-        <div className='grid gap-2 sm:grid-cols-2'>
-          {starterPrompts.map(({ icon: Icon, text }) => {
+        <div className='grid gap-2 group-has-[textarea:focus]/playground:hidden sm:grid-cols-2'>
+          {prompts.map(({ icon: Icon, text }) => {
             const prompt = t(text)
 
             return (
@@ -77,6 +83,17 @@ export function PlaygroundEmptyState({
               </Button>
             )
           })}
+          {short && (
+            <Button
+              type='button'
+              variant='ghost'
+              aria-expanded={expanded}
+              onClick={() => setExpanded(!expanded)}
+              className='sm:col-span-2'
+            >
+              {expanded ? t('Collapse') : t('Expand')}
+            </Button>
+          )}
         </div>
       </div>
     </div>

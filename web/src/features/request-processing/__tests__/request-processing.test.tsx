@@ -253,6 +253,9 @@ test('moving an instance down saves the whole list in the new order', async () =
   )
 
   await waitFor(() => expect(put).toHaveBeenCalledOnce())
+  expect(
+    await screen.findByText('Block secrets is now at position 2.')
+  ).toBeVisible()
   expect(put).toHaveBeenCalledWith(
     '/api/request_plugin/instances',
     { instances: [instances[1], instances[0], instances[2]] },

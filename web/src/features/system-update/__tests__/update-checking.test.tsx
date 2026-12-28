@@ -179,6 +179,7 @@ describe('administrator update entry', () => {
     expect(await within(dialog).findByText(release.body)).toBeInTheDocument()
     expect(within(dialog).getByText('Pre-release')).toBeInTheDocument()
     expect(within(dialog).getByText('Published at')).toBeInTheDocument()
+    expect(within(dialog).getByText('Last check time')).toBeInTheDocument()
     expect(
       within(dialog).queryByText(
         'Checks hourly while you are online, including pre-releases.'
@@ -188,7 +189,7 @@ describe('administrator update entry', () => {
       within(dialog).queryByText('Last successful check')
     ).not.toBeInTheDocument()
     expect(
-      within(dialog).getByRole('link', { name: 'Go to GitHub' })
+      within(dialog).getByRole('link', { name: 'View release notes' })
     ).toHaveAttribute(
       'href',
       'https://github.com/XiaoLong-Taiwan/longshang-newapi/releases/tag/v1.0.0-rc.36'
@@ -258,7 +259,7 @@ describe('administrator update entry', () => {
       const dialog = screen.getByRole('dialog')
       expect(within(dialog).getByText('Unknown version')).toBeInTheDocument()
       expect(
-        await within(dialog).findByRole('link', { name: 'Go to GitHub' })
+        await within(dialog).findByRole('link', { name: 'View release notes' })
       ).toBeInTheDocument()
       expect(
         within(dialog).queryByText('Unable to compare versions')
@@ -267,7 +268,7 @@ describe('administrator update entry', () => {
         within(dialog).queryByText('No newer version available.')
       ).not.toBeInTheDocument()
       await user.click(
-        within(dialog).getByRole('button', { name: 'Ignore this version' })
+        within(dialog).getByRole('button', { name: 'Ignore this version only' })
       )
       expect(
         within(dialog).getByText('This version is ignored')
@@ -293,7 +294,9 @@ describe('administrator update entry', () => {
     })
     await user.click(triggers[0])
     const dialog = screen.getByRole('dialog')
-    within(dialog).getByRole('button', { name: 'Ignore this version' }).focus()
+    within(dialog)
+      .getByRole('button', { name: 'Ignore this version only' })
+      .focus()
     await user.keyboard('{Enter}')
     expect(dialog).toBeInTheDocument()
     expect(
@@ -312,7 +315,7 @@ describe('administrator update entry', () => {
       )
     }
     expect(
-      within(dialog).getByRole('link', { name: 'Go to GitHub' })
+      within(dialog).getByRole('link', { name: 'View release notes' })
     ).toBeInTheDocument()
     await user.keyboard('{Escape}')
     await waitFor(() =>

@@ -98,7 +98,7 @@ function PlaygroundParameterContent({
       className={cn(
         'grid gap-3',
         PLAYGROUND_PARAMETER_PANEL_SCROLL_CLASS,
-        compact ? 'px-4 pb-4' : 'p-1'
+        compact ? 'px-4 pb-1' : 'p-1'
       )}
     >
       {PLAYGROUND_PARAMETER_CONTROLS.map((control) => {
@@ -226,10 +226,10 @@ export function PlaygroundParameterPanel(props: PlaygroundParameterPanelProps) {
           </TooltipContent>
         </Tooltip>
         <SheetContent
-          className='max-h-[85vh] overflow-hidden rounded-t-xl'
+          className='max-h-[min(85dvh,var(--dialog-available-height))] overflow-hidden rounded-t-xl pb-[var(--dialog-inset-bottom)]'
           side='bottom'
         >
-          <SheetHeader>
+          <SheetHeader className='shrink-0'>
             <SheetTitle>{t('Parameter settings')}</SheetTitle>
           </SheetHeader>
           <PlaygroundParameterContent {...props} compact />

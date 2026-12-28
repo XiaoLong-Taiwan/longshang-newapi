@@ -67,6 +67,7 @@ import {
 export function RequestProcessing() {
   const { t, i18n } = useTranslation()
   const queryClient = useQueryClient()
+  const [moveResult, setMoveResult] = useState('')
   const [editing, setEditing] = useState<RequestPluginInstance | 'new' | null>(
     null
   )
@@ -96,6 +97,7 @@ export function RequestProcessing() {
     mutationFn: saveRequestPluginInstances,
     onSuccess: (instances) => {
       onSaved(instances)
+      setMoveResult('')
       setDeleteTarget(null)
     },
   })
@@ -104,6 +106,7 @@ export function RequestProcessing() {
     meta: { errorToast: false },
     onSuccess: (instances) => {
       onSaved(instances)
+      setMoveResult('')
       setEditing(null)
     },
   })
@@ -117,10 +120,29 @@ export function RequestProcessing() {
   const models = modelsQuery.data?.data ?? []
   const busy = listMutation.isPending || editorMutation.isPending
 
+  let listStatus = moveResult
+  if (listMutation.isPending) listStatus = t('Saving...')
+  else if (listMutation.isError) listStatus = t('Save failed, please retry')
+
   const move = (index: number, offset: -1 | 1) => {
+    const target = instances[index]
+    if (busy || !target || !instances[index + offset]) return
     const next = [...instances]
     ;[next[index], next[index + offset]] = [next[index + offset], next[index]]
-    listMutation.mutate(next)
+    setMoveResult('')
+    listMutation.mutate(next, {
+      onSuccess: (saved) => {
+        const position = saved.findIndex((item) => item.id === target.id)
+        if (position >= 0) {
+          setMoveResult(
+            t('{{name}} is now at position {{position}}.', {
+              name: target.name,
+              position: position + 1,
+            })
+          )
+        }
+      },
+    })
   }
   const openEditor = (instance: RequestPluginInstance | 'new') => {
     editorMutation.reset()
@@ -147,9 +169,13 @@ export function RequestProcessing() {
     )
   } else {
     content = (
-      <div className='overflow-x-auto rounded-md border'>
-        <Table aria-label={t('Request processing')}>
-          <TableHeader>
+      <div className='@container/rules min-w-0 overflow-x-auto rounded-md border'>
+        <Table
+          aria-label={t('Request processing')}
+          aria-busy={listMutation.isPending}
+          className='@max-[52rem]/rules:block'
+        >
+          <TableHeader className='@max-[52rem]/rules:sr-only'>
             <TableRow>
               <TableHead className='w-24'>{t('Order')}</TableHead>
               <TableHead>{t('Name')}</TableHead>
@@ -159,7 +185,7 @@ export function RequestProcessing() {
               <TableHead className='text-right'>{t('Actions')}</TableHead>
             </TableRow>
           </TableHeader>
-          <TableBody>
+          <TableBody className='@max-[52rem]/rules:block'>
             {instances.map((instance, index) => {
               const plugin = plugins.find(
                 (item) => item.key === instance.plugin
@@ -171,7 +197,10 @@ export function RequestProcessing() {
               }
               const needsReview = pluginScopeNeedsReview(instance, plugin)
               return (
-                <TableRow key={instance.id || index}>
+                <TableRow
+                  key={instance.id || index}
+                  className='@max-[52rem]/rules:grid @max-[52rem]/rules:grid-cols-[minmax(0,1fr)_auto] @max-[52rem]/rules:items-center @max-[52rem]/rules:gap-1 @max-[52rem]/rules:p-3 @max-[52rem]/rules:[&>td]:min-w-0 @max-[52rem]/rules:[&>td]:p-1 @max-[52rem]/rules:[&>td]:wrap-anywhere @max-[52rem]/rules:[&>td]:whitespace-normal'
+                >
                   <TableCell>
                     <div className='flex items-center gap-1'>
                       <span className='text-muted-foreground w-5 text-xs tabular-nums'>
@@ -201,10 +230,10 @@ export function RequestProcessing() {
                       </Button>
                     </div>
                   </TableCell>
-                  <TableCell className='max-w-48 font-medium break-words whitespace-normal'>
+                  <TableCell className='max-w-48 font-medium break-words whitespace-normal @max-[52rem]/rules:col-span-full @max-[52rem]/rules:max-w-none'>
                     {instance.name}
                   </TableCell>
-                  <TableCell>
+                  <TableCell className='@max-[52rem]/rules:col-span-full'>
                     <div className='flex min-w-0 items-center gap-2'>
                       <PluginIcon
                         plugin={plugin ?? { key: instance.plugin }}
@@ -222,7 +251,10 @@ export function RequestProcessing() {
                       )}
                     </div>
                   </TableCell>
-                  <TableCell className='max-w-72 break-words whitespace-normal'>
+                  <TableCell className='max-w-72 break-words whitespace-normal @max-[52rem]/rules:col-span-full @max-[52rem]/rules:max-w-none'>
+                    <span className='text-muted-foreground me-1 hidden text-xs @max-[52rem]/rules:inline'>
+                      {t('Applies to')}
+                    </span>
                     {instance.plugin_scope ? (
                       <div className='space-y-1.5'>
                         <span>{t('Where the plugin suggests')}</span>
@@ -258,7 +290,7 @@ export function RequestProcessing() {
                         </span>
                       )}
                   </TableCell>
-                  <TableCell>
+                  <TableCell className='@max-[52rem]/rules:col-start-2 @max-[52rem]/rules:row-start-1 @max-[52rem]/rules:justify-self-end'>
                     <Switch
                       checked={instance.enabled}
                       disabled={busy}
@@ -274,7 +306,7 @@ export function RequestProcessing() {
                       }
                     />
                   </TableCell>
-                  <TableCell>
+                  <TableCell className='@max-[52rem]/rules:col-span-full'>
                     <div className='flex justify-end gap-1'>
                       <Button
                         variant='ghost'
@@ -337,6 +369,12 @@ export function RequestProcessing() {
               {t(
                 "Instances run from top to bottom. Those for all requests run first, then those for the request's group, then those a channel adds."
               )}
+            </p>
+            <p
+              role='status'
+              className='text-muted-foreground text-sm wrap-anywhere empty:hidden'
+            >
+              {listStatus}
             </p>
             {content}
           </div>

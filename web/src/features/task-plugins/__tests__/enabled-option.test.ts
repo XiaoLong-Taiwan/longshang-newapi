@@ -18,10 +18,7 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { beforeEach, describe, expect, test, vi } from 'vitest'
 
-import {
-  getTaskPluginEnabledOption,
-  setTaskPluginEnabledOption,
-} from '../api'
+import { getTaskPluginEnabledOption, setTaskPluginEnabledOption } from '../api'
 
 const { get, put } = vi.hoisted(() => ({
   get: vi.fn(),
@@ -52,6 +49,15 @@ describe('task plugin master switch option', () => {
     await expect(getTaskPluginEnabledOption()).resolves.toBe(true)
     expect(get).toHaveBeenCalledWith('/api/option/')
   })
+
+  test.each([[], [{ key: 'TaskPluginEnabled', value: 'unreadable' }]])(
+    'treats an absent or malformed option as unknown',
+    async (...options) => {
+      get.mockResolvedValue({ data: { success: true, data: options } })
+      await expect(getTaskPluginEnabledOption()).resolves.toBeNull()
+      expect(put).not.toHaveBeenCalled()
+    }
+  )
 
   test('writes TaskPluginEnabled to /api/option/', async () => {
     put.mockResolvedValue({ data: { success: true, data: null } })
