@@ -33,6 +33,14 @@ import { CustomSidebarLinksSection } from './custom-sidebar-links-section'
 const SITE_SECTIONS = [
   {
     id: 'system-info',
+    searchKeys: [
+      'Home',
+      'Home Page Content',
+      'Logo',
+      'About',
+      'User Agreement',
+      'Privacy Policy',
+    ],
     titleKey: 'System Information',
     build: (settings: SiteSettings) => (
       <SystemInfoSection
@@ -81,6 +89,7 @@ const SITE_SECTIONS = [
   },
   {
     id: 'sidebar-modules',
+    searchKeys: ['Sidebar'],
     titleKey: 'Sidebar modules',
     build: (settings: SiteSettings) => {
       const sidebarConfig = parseSidebarModulesAdmin(

@@ -25,6 +25,7 @@ import type { ReactNode } from 'react'
 export type SectionDefinition<TSettings, TExtraArgs extends unknown[] = []> = {
   id: string
   titleKey: string
+  searchKeys?: readonly string[]
   build: (settings: TSettings, ...extraArgs: TExtraArgs) => ReactNode
 }
 
@@ -69,6 +70,10 @@ export function createSectionRegistry<
   ) {
     return sections.map((section) => ({
       title: t(section.titleKey),
+      keywords: [
+        section.titleKey,
+        ...(section.searchKeys ?? []).flatMap((key) => [key, t(key)]),
+      ],
       url:
         urlStyle === 'path'
           ? `${basePath}/${section.id}`

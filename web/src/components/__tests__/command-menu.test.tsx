@@ -20,10 +20,11 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import {
   createMemoryHistory,
   createRootRoute,
+  createRoute,
   createRouter,
   RouterProvider,
 } from '@tanstack/react-router'
-import { render, screen } from '@testing-library/react'
+import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { createInstance } from 'i18next'
 import { I18nextProvider } from 'react-i18next'
@@ -169,28 +170,33 @@ test('pages hidden in the sidebar settings stay out of search', async () => {
   expect(entries).toContain('Profile')
 })
 
-test('matches the displayed Traditional Chinese title of a nested settings page', async () => {
+async function openSettingsSearch(
+  initialEntry: string,
+  role: number = ROLE.SUPER_ADMIN,
+  sidebarModulesAdmin = ''
+) {
   const instance = createInstance()
   await instance.init({ lng: 'zhTW', resources, nsSeparator: false })
-  useAuthStore
-    .getState()
-    .auth.setUser({ id: 1, username: 'root', role: ROLE.SUPER_ADMIN })
+  useAuthStore.getState().auth.setUser({ id: 1, username: 'alice', role })
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   })
-  client.setQueryData(STATUS_QUERY_KEY, {})
+  client.setQueryData(STATUS_QUERY_KEY, {
+    SidebarModulesAdmin: sidebarModulesAdmin,
+  })
+  const root = createRootRoute({
+    component: () => (
+      <SearchProvider>
+        <Search />
+        <CommandMenu />
+      </SearchProvider>
+    ),
+  })
   const router = createRouter({
-    routeTree: createRootRoute({
-      component: () => (
-        <SearchProvider>
-          <Search />
-          <CommandMenu />
-        </SearchProvider>
-      ),
-    }),
-    history: createMemoryHistory({
-      initialEntries: ['/system-settings/request-policies/group-health'],
-    }),
+    routeTree: root.addChildren([
+      createRoute({ getParentRoute: () => root, path: '$' }),
+    ]),
+    history: createMemoryHistory({ initialEntries: [initialEntry] }),
   })
   await router.load()
   render(
@@ -201,9 +207,85 @@ test('matches the displayed Traditional Chinese title of a nested settings page'
     </I18nextProvider>
   )
   const user = userEvent.setup()
-  await user.click(await screen.findByRole('button', { name: '搜尋' }))
+  const button = await screen.findByRole('button', { name: '搜尋' })
+  await user.click(button)
   expect(await screen.findByText('主題')).toBeVisible()
-  await user.type(screen.getByRole('combobox'), '分組狀態')
+  return { user, button, client, router, input: screen.getByRole('combobox') }
+}
+
+test('matches the displayed Traditional Chinese title of a nested settings page', async () => {
+  const { user, input, client } = await openSettingsSearch(
+    '/system-settings/request-policies/group-health'
+  )
+  await user.type(input, '分組狀態')
   expect(screen.getByRole('option', { name: /分組狀態/ })).toBeVisible()
+  client.clear()
+})
+
+test('finds translated task words and distinguishes the console page from its own settings', async () => {
+  const { user, input, client, router, button } = await openSettingsSearch(
+    '/dashboard/overview?range=week'
+  )
+  for (const [text, path] of [
+    ['付款', /收費與支付.*支付閘道/],
+    ['首頁', /站點與品牌.*站台基本資料/],
+    ['重試', /請求策略.*工作階段與重試/],
+  ] as const) {
+    await user.type(input, text)
+    expect(await screen.findByRole('option', { name: path })).toBeVisible()
+    await user.clear(input)
+  }
+  await user.type(input, '分組狀態')
+  expect(screen.getByRole('option', { name: '分組狀態' })).toBeVisible()
+  await user.click(screen.getByRole('option', { name: /請求策略.*分組狀態/ }))
+  await waitFor(() =>
+    expect(router.state.location.pathname).toBe(
+      '/system-settings/request-policies/group-health'
+    )
+  )
+  router.history.back()
+  await waitFor(() =>
+    expect(router.state.location.href).toBe('/dashboard/overview?range=week')
+  )
+  await user.click(button)
+  expect(await screen.findByText('最近開啟的設定')).toBeVisible()
+  expect(
+    screen.getByRole('option', { name: /請求策略.*分組狀態/ })
+  ).toBeVisible()
+  client.clear()
+})
+
+test.each([
+  [ROLE.ADMIN, ''],
+  [ROLE.SUPER_ADMIN + 1, ''],
+  [ROLE.SUPER_ADMIN, JSON.stringify({ admin: { setting: false } })],
+])(
+  'does not expose a hidden settings workspace from a nested URL for role %i',
+  async (role, modules) => {
+    const { user, input, client } = await openSettingsSearch(
+      '/system-settings/site/system-info',
+      role,
+      modules
+    )
+    await user.type(input, '付款')
+    expect(await screen.findByText('未找到結果。')).toBeVisible()
+    expect(screen.queryByText('收費與支付')).not.toBeInTheDocument()
+    expect(screen.queryByText('支付閘道')).not.toBeInTheDocument()
+    client.clear()
+  }
+)
+
+test('offers visible settings categories after an unmatched search without echoing the query', async () => {
+  const { user, input, client, router } = await openSettingsSearch(
+    '/dashboard/overview'
+  )
+  await user.type(input, '不相關字串')
+  expect(await screen.findByText('未找到結果。')).toBeVisible()
+  expect(screen.getByRole('listbox')).not.toHaveTextContent('不相關字串')
+  screen.getByRole('button', { name: '站點與品牌' }).focus()
+  await user.keyboard('{Enter}')
+  await waitFor(() =>
+    expect(router.state.location.pathname).toBe('/system-settings/site')
+  )
   client.clear()
 })

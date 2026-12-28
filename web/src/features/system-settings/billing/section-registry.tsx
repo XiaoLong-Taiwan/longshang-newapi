@@ -118,6 +118,7 @@ const BILLING_SECTIONS = [
   },
   {
     id: 'model-pricing',
+    searchKeys: ['Price'],
     titleKey: 'Model Pricing',
     build: (settings: BillingSettings) => (
       <RatioSettingsCard
@@ -131,6 +132,7 @@ const BILLING_SECTIONS = [
   },
   {
     id: 'group-pricing',
+    searchKeys: ['Group', 'Price'],
     titleKey: 'Group Pricing',
     build: (settings: BillingSettings) => (
       <RatioSettingsCard
@@ -144,6 +146,7 @@ const BILLING_SECTIONS = [
   },
   {
     id: 'payment',
+    searchKeys: ['Payment methods', 'Recharge', 'Wallet'],
     titleKey: 'Payment Gateway',
     build: (settings: BillingSettings) => (
       <PaymentSettingsSection

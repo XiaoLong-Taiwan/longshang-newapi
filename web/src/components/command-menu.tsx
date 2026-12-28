@@ -17,14 +17,13 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { useNavigate } from '@tanstack/react-router'
-import { ArrowRight, ChevronRight, Laptop, Moon, Sun } from 'lucide-react'
+import { Laptop, Moon, Sun } from 'lucide-react'
 import React from 'react'
 import { useTranslation } from 'react-i18next'
 
 import {
   Command,
   CommandDialog,
-  CommandEmpty,
   CommandGroup,
   CommandInput,
   CommandItem,
@@ -33,17 +32,14 @@ import {
 } from '@/components/ui/command'
 import { useSearch } from '@/context/search-provider'
 import { useTheme } from '@/context/theme-provider'
-import { useSidebarView } from '@/hooks/use-sidebar-view'
+
+import { NavigationCommands } from './navigation-commands'
 
 export function CommandMenu() {
   const { t } = useTranslation()
   const navigate = useNavigate()
   const { setTheme } = useTheme()
   const { open, setOpen } = useSearch()
-  // Offer the same pages as the sidebar, so search never lists pages the
-  // user's role or the sidebar settings hide.
-  const { navGroups } = useSidebarView()
-
   const runCommand = React.useCallback(
     (command: () => unknown) => {
       setOpen(false)
@@ -61,45 +57,9 @@ export function CommandMenu() {
           inputGroupClassName='h-12! rounded-md! px-2'
         />
         <CommandList className='mt-2 max-h-[min(32rem,calc(var(--dialog-available-height)-6rem))] min-h-0'>
-          <CommandEmpty>{t('No results found.')}</CommandEmpty>
-          {navGroups.map((group) => (
-            <CommandGroup key={group.id || group.title} heading={group.title}>
-              {group.items.map((navItem) => {
-                if (navItem.url) {
-                  return (
-                    <CommandItem
-                      key={`${navItem.title}-${navItem.url}`}
-                      value={navItem.title}
-                      onSelect={() => {
-                        runCommand(() => navigate({ to: navItem.url }))
-                      }}
-                    >
-                      <div className='flex size-4 items-center justify-center'>
-                        <ArrowRight className='text-muted-foreground/80 size-2' />
-                      </div>
-                      {navItem.title}
-                    </CommandItem>
-                  )
-                }
-
-                return navItem.items?.map((subItem) => (
-                  <CommandItem
-                    key={`${navItem.title}-${subItem.url}`}
-                    value={`${navItem.title}-${subItem.url}`}
-                    keywords={[subItem.title]}
-                    onSelect={() => {
-                      runCommand(() => navigate({ to: subItem.url }))
-                    }}
-                  >
-                    <div className='flex size-4 items-center justify-center'>
-                      <ArrowRight className='text-muted-foreground/80 size-2' />
-                    </div>
-                    {navItem.title} <ChevronRight /> {subItem.title}
-                  </CommandItem>
-                ))
-              })}
-            </CommandGroup>
-          ))}
+          <NavigationCommands
+            onSelect={(to) => runCommand(() => navigate({ to }))}
+          />
           <CommandSeparator />
           <CommandGroup heading={t('Theme')}>
             <CommandItem onSelect={() => runCommand(() => setTheme('light'))}>

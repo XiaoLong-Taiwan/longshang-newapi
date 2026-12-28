@@ -52,25 +52,9 @@ const ROOT_VIEW_KEY = '__root'
 export function useSidebarView(): ResolvedSidebarView {
   const { t } = useTranslation()
   const pathname = useLocation({ select: (l) => l.pathname })
-  const userRole = useAuthStore((s) => s.auth.user?.role)
   const modelPricingBadge = useModelPricingIssueBadge()
   const badges: SidebarBadges = { modelPricing: modelPricingBadge }
-  const rootSidebarData = useSidebarData(badges)
-  const configFilteredRoot = useSidebarConfig(rootSidebarData.navGroups)
-
-  const rootNavGroups = useMemo<NavGroup[]>(() => {
-    const role = userRole ?? ROLE.GUEST
-    const isAdmin = role >= ROLE.ADMIN
-    return configFilteredRoot
-      .filter((group) => (group.id === 'admin' ? isAdmin : true))
-      .map((group) => {
-        const items = group.items.filter(
-          (item) => item.requiredRole === undefined || role >= item.requiredRole
-        )
-        return items.length === group.items.length ? group : { ...group, items }
-      })
-  }, [configFilteredRoot, userRole])
-
+  const rootNavGroups = useRootNavGroups(badges)
   const view = resolveSidebarView(pathname)
 
   if (view) {
@@ -86,4 +70,28 @@ export function useSidebarView(): ResolvedSidebarView {
     view: null,
     navGroups: rootNavGroups,
   }
+}
+
+/** Shared role and module gates for the sidebar and the command menu. */
+export function useRootNavGroups(badges: SidebarBadges = {}): NavGroup[] {
+  const userRole = useAuthStore((s) => s.auth.user?.role)
+  const rootSidebarData = useSidebarData(badges)
+  const configFilteredRoot = useSidebarConfig(rootSidebarData.navGroups)
+
+  return useMemo<NavGroup[]>(() => {
+    const role = userRole ?? ROLE.GUEST
+    const isAdmin = role >= ROLE.ADMIN
+    return configFilteredRoot
+      .filter((group) => (group.id === 'admin' ? isAdmin : true))
+      .map((group) => {
+        const items = group.items.filter((item) => {
+          // The corresponding route guards require this exact role.
+          if (item.requiredRole === ROLE.SUPER_ADMIN) {
+            return role === ROLE.SUPER_ADMIN
+          }
+          return item.requiredRole === undefined || role >= item.requiredRole
+        })
+        return items.length === group.items.length ? group : { ...group, items }
+      })
+  }, [configFilteredRoot, userRole])
 }

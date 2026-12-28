@@ -62,6 +62,7 @@ const OPERATIONS_SECTIONS = [
   },
   {
     id: 'email',
+    searchKeys: ['SMTP Host'],
     titleKey: 'Email & Notifications',
     build: (settings: OperationsSettings) => (
       <EmailSettingsSection
@@ -108,6 +109,7 @@ const OPERATIONS_SECTIONS = [
   },
   {
     id: 'logs',
+    searchKeys: ['Logs'],
     titleKey: 'Log Maintenance',
     build: (settings: OperationsSettings) => (
       <LogSettingsSection
@@ -151,6 +153,7 @@ const OPERATIONS_SECTIONS = [
   },
   {
     id: 'update-checker',
+    searchKeys: ['Version'],
     titleKey: 'System maintenance',
     build: (
       _settings: OperationsSettings,
