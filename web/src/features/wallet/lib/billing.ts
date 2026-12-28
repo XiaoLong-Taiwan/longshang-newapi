@@ -34,13 +34,13 @@ interface StatusConfig {
  * Status badge configuration
  */
 export const STATUS_CONFIG: Record<TopupStatus, StatusConfig> = {
-  success: {
-    variant: 'success',
-    label: 'Success',
-  },
   pending: {
     variant: 'warning',
     label: 'Pending',
+  },
+  success: {
+    variant: 'success',
+    label: 'Success',
   },
   expired: {
     variant: 'danger',
@@ -55,8 +55,11 @@ export const STATUS_CONFIG: Record<TopupStatus, StatusConfig> = {
 /**
  * Get status badge configuration
  */
-export function getStatusConfig(status: TopupStatus): StatusConfig {
-  return STATUS_CONFIG[status] || STATUS_CONFIG.pending
+export function getStatusConfig(status: string): StatusConfig {
+  if (!Object.hasOwn(STATUS_CONFIG, status)) {
+    return { variant: 'neutral', label: 'Unknown' }
+  }
+  return STATUS_CONFIG[status as TopupStatus]
 }
 
 /**

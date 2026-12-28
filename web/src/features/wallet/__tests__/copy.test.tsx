@@ -17,15 +17,14 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { act, render, screen, waitFor } from '@testing-library/react'
+import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { createInstance } from 'i18next'
 import { I18nextProvider, initReactI18next } from 'react-i18next'
 import { beforeEach, expect, it, vi } from 'vitest'
 
 import { BillingHistoryDialog } from '@/features/wallet/components/dialogs/billing-history-dialog'
-import en from '@/i18n/locales/en.json'
-import zh from '@/i18n/locales/zh.json'
+import { resources } from '@/i18n/config'
 import { api } from '@/lib/api'
 import { useAuthStore } from '@/stores/auth-store'
 import {
@@ -33,6 +32,7 @@ import {
   useSystemConfigStore,
 } from '@/stores/system-config-store'
 
+import { PaymentWebhookHistory } from '../components/dialogs/payment-webhook-history'
 import { RechargeFormCard } from '../components/recharge-form-card'
 import { SubscriptionPlansCard } from '../components/subscription-plans-card'
 
@@ -40,53 +40,103 @@ const i18n = createInstance()
 
 beforeEach(async () => {
   await i18n.use(initReactI18next).init({
-    lng: 'zh',
+    lng: 'zhCN',
     fallbackLng: false,
     nsSeparator: false,
-    resources: { en, zh },
+    resources,
     interpolation: { escapeValue: false },
   })
 })
 
-it('translates billing history statuses and updates them when the language changes', async () => {
+it('translates each order status across all interface languages without treating unknown states as pending', async ({
+  onTestFinished,
+}) => {
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  })
+  onTestFinished(() => client.clear())
+  const statuses = ['success', 'pending', 'expired', 'failed', 'unrecognized']
   vi.spyOn(api, 'get').mockResolvedValue({
     data: {
       success: true,
       data: {
-        total: 4,
-        items: ['success', 'pending', 'expired', 'failed'].map(
-          (status, id) => ({
-            id,
-            status,
-            amount: 10,
-            money: 10,
-            trade_no: `order-${id}`,
-            payment_method: 'stripe',
-            create_time: 1,
-          })
-        ),
+        total: statuses.length,
+        items: statuses.map((status, id) => ({
+          id,
+          status,
+          amount: 10,
+          money: 10,
+          trade_no: `order-${id}`,
+          payment_method: 'stripe',
+          create_time: 1,
+        })),
       },
     },
   })
   render(
-    <QueryClientProvider
-      client={
-        new QueryClient({ defaultOptions: { queries: { retry: false } } })
-      }
-    >
+    <QueryClientProvider client={client}>
       <I18nextProvider i18n={i18n}>
         <BillingHistoryDialog open onOpenChange={vi.fn()} />
       </I18nextProvider>
     </QueryClientProvider>
   )
-  await screen.findByText('order-0')
-  for (const label of ['成功', '待确认', '已过期', '失败']) {
-    expect(screen.getByText(label)).toBeVisible()
+  const cards = await screen.findAllByRole('article')
+  expect(cards).toHaveLength(statuses.length)
+  for (const [language, { translation }] of Object.entries(resources)) {
+    await act(() => i18n.changeLanguage(language))
+    const keys = ['Success', 'Pending', 'Expired', 'Failed', 'Unknown'] as const
+    for (const [id, key] of keys.entries()) {
+      const label = translation[key]
+      if (language !== 'en') expect(label).not.toBe(key)
+      expect(within(cards[id]).getByText(label)).toBeVisible()
+    }
   }
-  await act(() => i18n.changeLanguage('en'))
-  for (const label of ['Success', 'Pending', 'Expired', 'Failed']) {
-    expect(screen.getByText(label)).toBeVisible()
-  }
+})
+
+it('distinguishes unknown and missing order states in webhook history when the language changes', async ({
+  onTestFinished,
+}) => {
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  })
+  onTestFinished(() => client.clear())
+  const items = ['expired', 'unrecognized', undefined].map((status, index) => ({
+    event_id: `event-${index}`,
+    request_id: `request-${index}`,
+    created_at: 1,
+    status: 200,
+    other: {
+      op: {
+        params: {
+          provider: 'stripe',
+          trade_no: `order-${index}`,
+          order_status: status,
+        },
+      },
+    },
+  }))
+  vi.spyOn(api, 'get').mockResolvedValue({
+    data: { success: true, data: { items, total: items.length } },
+  })
+  render(
+    <QueryClientProvider client={client}>
+      <I18nextProvider i18n={i18n}>
+        <PaymentWebhookHistory
+          open
+          initialTradeNo=''
+          onClose={vi.fn()}
+          onViewOrder={vi.fn()}
+        />
+      </I18nextProvider>
+    </QueryClientProvider>
+  )
+  expect(await screen.findByRole('cell', { name: '已过期' })).toBeVisible()
+  expect(screen.getByRole('cell', { name: '未知' })).toBeVisible()
+  expect(screen.getByRole('cell', { name: '—' })).toBeVisible()
+  await act(() => i18n.changeLanguage('fr'))
+  expect(screen.getByRole('cell', { name: 'Expiré' })).toBeVisible()
+  expect(screen.getByRole('cell', { name: 'Inconnu' })).toBeVisible()
+  expect(screen.getByRole('cell', { name: '—' })).toBeVisible()
 })
 
 it('shows a retry action after billing history fails and loads records after retry', async () => {

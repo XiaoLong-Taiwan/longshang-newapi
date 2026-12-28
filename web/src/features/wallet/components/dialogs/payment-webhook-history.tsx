@@ -33,6 +33,8 @@ import { formatTimestampToDate } from '@/lib/format'
 import { requireServerSuccess } from '@/lib/server-error-message'
 import { useAuthStore } from '@/stores/auth-store'
 
+import { getStatusConfig } from '../../lib/billing'
+
 type WebhookEvent = {
   event_id: string
   created_at: number
@@ -186,13 +188,7 @@ export function PaymentWebhookHistory({
                 header: t('Order status'),
                 cell: (row) => {
                   const status = row.other?.op?.params?.order_status
-                  const labels: Record<string, string> = {
-                    pending: t('Pending'),
-                    success: t('Success'),
-                    expired: t('Expired'),
-                    failed: t('Failed'),
-                  }
-                  return status ? (labels[status] ?? status) : '—'
+                  return status ? t(getStatusConfig(status).label) : '—'
                 },
               },
               {
