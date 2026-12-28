@@ -64,9 +64,10 @@ export function BillingHistoryFilters(props: {
     status,
     provider,
     stale,
-    changeFilters,
+    changeStatus,
+    changeProvider,
   } = props.history
-  const activeCount = [status, provider, stale].filter(Boolean).length
+  const activeCount = [status, provider.trim()].filter(Boolean).length
   const statuses = [
     { value: 'all', label: t('All') },
     ...Object.entries(STATUS_CONFIG).map(([value, entry]) => ({
@@ -122,11 +123,7 @@ export function BillingHistoryFilters(props: {
                 items={statuses}
                 value={status || 'all'}
                 onValueChange={(value) =>
-                  changeFilters(
-                    value === 'all' ? '' : (value ?? ''),
-                    provider,
-                    stale
-                  )
+                  changeStatus(value === 'all' ? '' : (value ?? ''))
                 }
               >
                 <SelectTrigger
@@ -153,15 +150,13 @@ export function BillingHistoryFilters(props: {
                 className='h-10 sm:h-9'
                 value={provider}
                 maxLength={50}
-                onChange={(event) =>
-                  changeFilters(status, event.target.value, stale)
-                }
+                onChange={(event) => changeProvider(event.target.value)}
               />
             </div>
             <Button
               variant={stale ? 'secondary' : 'outline'}
               aria-pressed={stale}
-              onClick={() => changeFilters(status, provider, !stale)}
+              onClick={() => changeStatus(stale ? 'pending' : 'overdue')}
               className='h-auto min-h-10 py-1 wrap-anywhere whitespace-normal sm:min-h-9'
             >
               {t('Pending over one hour')}

@@ -17,7 +17,14 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { act, render, screen, within } from '@testing-library/react'
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { createInstance } from 'i18next'
 import { I18nextProvider } from 'react-i18next'
@@ -106,24 +113,117 @@ it('translates the closed admin status selector initially, after selection and o
   expect(screen.getByLabelText('Statut')).toHaveTextContent('En attente')
 })
 
-it('formats pagination totals for each interface language and falls back for invalid locales', async () => {
+it('formats payments and pagination totals on language changes and falls back for invalid locales', async () => {
   const { i18n } = await renderHistory({ mobile: true, total: 123450 })
   const nav = screen.getByRole('navigation', { name: 'Page' })
-  for (const [language, total] of [
-    ['zhCN', '12,345'],
-    ['zhTW', '12,345'],
-    ['fr', '12\u202f345'],
-    ['ru', '12\u00a0345'],
-    ['vi', '12.345'],
-    ['ja', '12,345'],
-    ['en', '12,345'],
-    ['not a language', '12,345'],
+  for (const [language, total, payment] of [
+    ['zhCN', '12,345', '7.5'],
+    ['zhTW', '12,345', '7.5'],
+    ['fr', '12\u202f345', '7,5'],
+    ['ru', '12\u00a0345', '7,5'],
+    ['vi', '12.345', '7,5'],
+    ['ja', '12,345', '7.5'],
+    ['en', '12,345', '7.5'],
+    ['not a language', '12,345', '7.5'],
   ]) {
     await act(() => i18n.changeLanguage(language))
+    expect(screen.getByText(`USD ${payment}`)).toBeVisible()
     expect(nav.querySelector('[aria-current=page]')?.textContent).toBe(
       `1 / ${total}`
     )
   }
+})
+
+it('switches overdue orders to pending and clears the overdue condition for other statuses', async () => {
+  const user = userEvent.setup()
+  const { get } = await renderHistory({ admin: true })
+  const status = screen.getByLabelText('Status')
+  const overdue = screen.getByRole('button', { name: 'Pending over one hour' })
+  await user.click(status)
+  await user.click(await screen.findByRole('option', { name: 'Success' }))
+  await user.click(overdue)
+  expect(status).toHaveTextContent('Pending')
+  expect(overdue).toHaveAttribute('aria-pressed', 'true')
+  expect(get).toHaveBeenLastCalledWith(
+    '/api/user/topup?p=1&page_size=10&status=pending&stale=true'
+  )
+  await user.click(status)
+  await user.click(await screen.findByRole('option', { name: 'Failed' }))
+  expect(overdue).toHaveAttribute('aria-pressed', 'false')
+  expect(get).toHaveBeenLastCalledWith(
+    '/api/user/topup?p=1&page_size=10&status=failed'
+  )
+})
+
+it('clears all filters from a filtered empty state on mobile', async () => {
+  const user = userEvent.setup()
+  const { get } = await renderHistory({ admin: true, mobile: true })
+  await user.click(screen.getByRole('button', { name: 'Filter' }))
+  get.mockResolvedValueOnce({
+    data: { success: true, data: { total: 0, items: [] } },
+  })
+  const overdue = screen.getByRole('button', { name: 'Pending over one hour' })
+  await user.click(overdue)
+  await user.click(
+    await screen.findByRole('button', { name: 'Clear all filters' })
+  )
+  expect(screen.getByLabelText('Status')).toHaveTextContent('All')
+  expect(overdue).toHaveAttribute('aria-pressed', 'false')
+  expect(get).toHaveBeenLastCalledWith('/api/user/topup?p=1&page_size=10')
+  expect(await screen.findByRole('article')).toBeVisible()
+})
+
+it('returns to the last available page without losing the filter when the last order disappears', async () => {
+  const user = userEvent.setup()
+  const { get } = await renderHistory({ admin: true, mobile: true })
+  await user.click(screen.getByRole('button', { name: 'Filter' }))
+  await user.click(screen.getByLabelText('Status'))
+  await user.click(await screen.findByRole('option', { name: 'Pending' }))
+  get
+    .mockResolvedValueOnce({
+      data: { success: true, data: { total: 10, items: [] } },
+    })
+    .mockResolvedValue({
+      data: { success: true, data: { total: 10, items: [order] } },
+    })
+  await user.click(await screen.findByRole('button', { name: 'Next' }))
+  expect(await screen.findByText('1 / 1')).toBeVisible()
+  expect(get.mock.calls.slice(-2)).toEqual([
+    ['/api/user/topup?p=2&page_size=10&status=pending'],
+    ['/api/user/topup?p=1&page_size=10&status=pending'],
+  ])
+  expect(screen.getByRole('article')).toBeVisible()
+})
+
+it('queries only the settled provider and keeps previous orders readable until the response arrives', async () => {
+  const { get } = await renderHistory({ admin: true })
+  let release!: () => void
+  const pending = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  get.mockImplementationOnce(async () => {
+    await pending
+    return {
+      data: {
+        success: true,
+        data: { total: 1, items: [{ ...order, trade_no: 'updated' }] },
+      },
+    }
+  })
+  const provider = screen.getByLabelText('Provider')
+  for (const value of ['a', 'ab', 'abc']) {
+    fireEvent.change(provider, { target: { value } })
+  }
+  await waitFor(() =>
+    expect(get).toHaveBeenLastCalledWith(
+      '/api/user/topup?p=1&page_size=10&provider=abc'
+    )
+  )
+  expect(get).toHaveBeenCalledTimes(2)
+  expect(screen.getByText(order.trade_no)).toBeVisible()
+  expect(screen.getByRole('button', { name: 'Complete Order' })).toBeDisabled()
+  release()
+  expect(await screen.findByText('updated')).toBeVisible()
 })
 
 it('keeps mobile admin filters collapsed by default and preserves an applied status when reopened', async () => {

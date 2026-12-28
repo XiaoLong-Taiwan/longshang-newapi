@@ -77,6 +77,7 @@ export function PaymentWebhookHistory({
   const query = useQuery({
     queryKey: ['payment-webhooks', userID, page, order, request],
     enabled: open && !editing,
+    meta: { errorToast: false, errorRedirect: false },
     queryFn: async () => {
       const response = await api.get<{
         success: boolean

@@ -56,26 +56,48 @@ export function useBillingHistory(options: UseBillingHistoryOptions = {}) {
   const [page, setPage] = useState(initialPage)
   const [pageSize, setPageSize] = useState(initialPageSize)
   const [keyword, setKeyword] = useState(options.initialKeyword ?? '')
-  const [status, setStatus] = useState('')
+  const [statusFilter, setStatusFilter] = useState('')
   const [provider, setProvider] = useState('')
-  const [stale, setStale] = useState(false)
   const debouncedKeyword = useDebounce(keyword)
+  const debouncedProvider = useDebounce(provider.trim())
   const [completing, setCompleting] = useState(false)
 
+  // Overdue is a subset of pending orders, never an independent status.
+  const stale = statusFilter === 'overdue'
+  const status = stale ? 'pending' : statusFilter
+  const editing =
+    !linkedOrder &&
+    (keyword !== debouncedKeyword || provider.trim() !== debouncedProvider)
   const filters = linkedOrder
     ? { tradeNo: linkedOrder }
-    : { keyword: debouncedKeyword, status, provider, stale }
+    : { keyword: debouncedKeyword, status, provider: debouncedProvider, stale }
   const currentPage = linkedOrder ? 1 : page
   const history = useQuery({
     queryKey: [
       'billing-history',
       userID,
       isAdmin,
+      linkedOrder,
       pageSize,
       currentPage,
       filters,
     ],
-    enabled: Boolean(linkedOrder) || keyword === debouncedKeyword,
+    enabled: !editing,
+    meta: { errorToast: false, errorRedirect: false },
+    staleTime: 0,
+    placeholderData: (previous, query) => {
+      // Never show another user's orders or a webhook detail as search results.
+      if (
+        !linkedOrder &&
+        query &&
+        query.queryKey[1] === userID &&
+        query.queryKey[2] === isAdmin &&
+        !query.queryKey[3]
+      ) {
+        return previous
+      }
+      return undefined
+    },
     queryFn: async () => {
       const response = isAdmin
         ? await getAllBillingHistory(currentPage, pageSize, filters)
@@ -83,6 +105,17 @@ export function useBillingHistory(options: UseBillingHistoryOptions = {}) {
       return requireServerSuccess(response).data
     },
   })
+  // Completing the last matching order may remove the current page.
+  if (
+    !linkedOrder &&
+    !history.isFetching &&
+    !history.isPlaceholderData &&
+    history.isSuccess &&
+    history.data
+  ) {
+    const lastPage = Math.max(1, Math.ceil(history.data.total / pageSize))
+    if (page > lastPage) setPage(lastPage)
+  }
   const fetchBillingHistory = history.refetch
 
   /**
@@ -149,17 +182,23 @@ export function useBillingHistory(options: UseBillingHistoryOptions = {}) {
     status,
     provider,
     stale,
-    changeFilters: (
-      nextStatus: string,
-      nextProvider: string,
-      nextStale: boolean
-    ) => {
-      setStatus(nextStatus)
-      setProvider(nextProvider)
-      setStale(nextStale)
+    changeStatus: (nextStatus: string) => {
+      setStatusFilter(nextStatus)
       setPage(1)
     },
-    loading: history.isFetching || history.isPending,
+    changeProvider: (nextProvider: string) => {
+      setProvider(nextProvider)
+      setPage(1)
+    },
+    hasFilters: Boolean(keyword || status || provider.trim()),
+    clearFilters: () => {
+      setKeyword('')
+      setProvider('')
+      setStatusFilter('')
+      setPage(1)
+    },
+    loading: history.isPending,
+    updating: editing || history.isFetching || history.isPlaceholderData,
     error: history.error,
     completing,
     isAdmin,

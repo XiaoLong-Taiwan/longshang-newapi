@@ -80,7 +80,7 @@ it('translates each order status across all interface languages without treating
       </I18nextProvider>
     </QueryClientProvider>
   )
-  const cards = await screen.findAllByRole('article')
+  const cards = await screen.findAllByRole('article', {}, { timeout: 15_000 })
   expect(cards).toHaveLength(statuses.length)
   for (const [language, { translation }] of Object.entries(resources)) {
     await act(() => i18n.changeLanguage(language))

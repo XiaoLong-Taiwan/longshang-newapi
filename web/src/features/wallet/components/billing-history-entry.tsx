@@ -27,6 +27,7 @@ import {
   CollapsibleContent,
   CollapsibleTrigger,
 } from '@/components/ui/collapsible'
+import { toIntlLocale } from '@/i18n/languages'
 import {
   formatCurrencyFromUSD,
   formatQuotaWithCurrency,
@@ -40,12 +41,6 @@ import {
   getStatusConfig,
 } from '../lib/billing'
 import type { TopupRecord } from '../types'
-
-const historyAmountOptions = {
-  digitsLarge: 2,
-  digitsSmall: 2,
-  abbreviate: false,
-}
 
 interface BillingHistoryEntryProps {
   record: TopupRecord
@@ -62,7 +57,14 @@ export function BillingHistoryEntry({
   compact,
   adminActions,
 }: BillingHistoryEntryProps) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
+  const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
+  const historyAmountOptions = {
+    digitsLarge: 2,
+    digitsSmall: 2,
+    abbreviate: false,
+    locale,
+  }
   const status = getStatusConfig(record.status)
   const gatewayMethod = /^epay:([^:]+):(.+)$/.exec(record.payment_method)
   const method = gatewayMethod?.[2] ?? record.payment_method
@@ -72,7 +74,7 @@ export function BillingHistoryEntry({
     showTokens && record.credit_quota != null
       ? formatQuotaWithCurrency(record.credit_quota, historyAmountOptions)
       : formatCurrencyFromUSD(record.amount, historyAmountOptions)
-  const payment = [record.payment_currency, formatNumber(record.money)]
+  const payment = [record.payment_currency, formatNumber(record.money, locale)]
     .filter(Boolean)
     .join(' ')
 

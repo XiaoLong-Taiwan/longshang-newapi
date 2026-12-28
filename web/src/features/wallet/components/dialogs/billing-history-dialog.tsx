@@ -60,8 +60,9 @@ function BillingHistoryContent({
   const history = useBillingHistory({ tradeNo: linkedOrder, initialKeyword })
   const {
     records,
-    keyword,
+    hasFilters,
     loading,
+    updating,
     error,
     completing,
     isAdmin,
@@ -95,6 +96,7 @@ function BillingHistoryContent({
         footer={
           !linkedOrder &&
           !loading &&
+          !updating &&
           records.length > 0 && <BillingHistoryPagination history={history} />
         }
       >
@@ -155,15 +157,29 @@ function BillingHistoryContent({
           <EmptyState
             title={t('No billing records found')}
             description={
-              keyword || linkedOrder
+              hasFilters || linkedOrder
                 ? t('Try adjusting your search')
                 : t('Your transaction history will appear here')
+            }
+            action={
+              hasFilters && !linkedOrder ? (
+                <Button
+                  variant='outline'
+                  size='sm'
+                  onClick={history.clearFilters}
+                >
+                  {t('Clear all filters')}
+                </Button>
+              ) : undefined
             }
             className='min-h-40'
           />
         )}
         {!loading && records.length > 0 && (
-          <div className='flex min-w-0 flex-col gap-2 sm:gap-3'>
+          <div
+            aria-busy={updating}
+            className='flex min-w-0 flex-col gap-2 sm:gap-3'
+          >
             {records.map((record) => (
               <BillingHistoryEntry
                 key={record.id}
@@ -172,7 +188,7 @@ function BillingHistoryContent({
                 adminActions={
                   isAdmin
                     ? {
-                        completing,
+                        completing: completing || updating,
                         onComplete: setConfirmTradeNo,
                         onViewWebhooks: (tradeNo) => {
                           if (!linkedOrder) setWebhookScope(tradeNo)
