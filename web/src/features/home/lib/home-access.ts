@@ -16,8 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { isHttpUrl } from '@/lib/content-format'
-import { parseHeaderNavModulesFromStatus } from '@/lib/nav-modules'
+import { getDocsLink, parseHeaderNavModulesFromStatus } from '@/lib/nav-modules'
 import type { StatusData } from '@/lib/status-query'
 
 export function getHomeAccess(
@@ -25,9 +24,6 @@ export function getHomeAccess(
   authenticated: boolean
 ) {
   const modules = parseHeaderNavModulesFromStatus(status)
-  const docs =
-    typeof status?.docs_link === 'string' ? status.docs_link.trim() : ''
-  const validDocs = isHttpUrl(docs) || /^\/(?![\\/])[^\s\\]*$/.test(docs)
   const pricing =
     !!status &&
     modules.pricing.enabled &&
@@ -39,7 +35,7 @@ export function getHomeAccess(
     primary = status.register_enabled === true ? '/sign-up' : '/sign-in'
   }
 
-  return { primary, pricing, docs: modules.docs && validDocs ? docs : null }
+  return { primary, pricing, docs: getDocsLink(status) }
 }
 
 export type HomeAccess = ReturnType<typeof getHomeAccess>

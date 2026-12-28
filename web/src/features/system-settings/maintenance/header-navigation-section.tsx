@@ -18,7 +18,7 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { zodResolver } from '@hookform/resolvers/zod'
 import { useEffect, useMemo } from 'react'
-import { useForm } from 'react-hook-form'
+import { useForm, useWatch } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
 import * as z from 'zod'
 
@@ -55,6 +55,7 @@ const headerNavSchema = z.object({
   pricingRequireAuth: z.boolean(),
   rankingsEnabled: z.boolean(),
   rankingsRequireAuth: z.boolean(),
+  groupHealth: z.boolean(),
   docs: z.boolean(),
   about: z.boolean(),
 })
@@ -89,6 +90,7 @@ const toFormValues = (config: HeaderNavModulesConfig): HeaderNavFormValues => ({
     config.rankings?.requireAuth === undefined
       ? HEADER_NAV_DEFAULT.rankings.requireAuth
       : Boolean(config.rankings.requireAuth),
+  groupHealth: config.groupHealth !== false,
   docs:
     config.docs === undefined ? HEADER_NAV_DEFAULT.docs : Boolean(config.docs),
   about:
@@ -110,6 +112,7 @@ export function HeaderNavigationSection({
     defaultValues: formDefaults,
   })
 
+  const visible = useWatch({ control: form.control })
   useEffect(() => {
     form.reset(formDefaults)
   }, [formDefaults, form])
@@ -119,6 +122,7 @@ export function HeaderNavigationSection({
       ...config,
       home: values.home,
       console: values.console,
+      groupHealth: values.groupHealth,
       docs: values.docs,
       about: values.about,
       pricing: {
@@ -162,6 +166,11 @@ export function HeaderNavigationSection({
       key: 'console',
       title: t('Console'),
       description: t('User dashboard and quota controls.'),
+    },
+    {
+      key: 'groupHealth',
+      title: t('Group status'),
+      description: t('Show group status in the public navigation.'),
     },
     {
       key: 'docs',
@@ -283,7 +292,7 @@ export function HeaderNavigationSection({
                           <Switch
                             checked={field.value}
                             onCheckedChange={field.onChange}
-                            disabled={!form.watch(module.requireAuthDependsOn)}
+                            disabled={!visible[module.requireAuthDependsOn]}
                           />
                         </FormControl>
                         <FormMessage />

@@ -18,6 +18,7 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import type { QueryClient } from '@tanstack/react-query'
 
+import { isHttpUrl } from '@/lib/content-format'
 import { readCachedStatus, statusQueryOptions } from '@/lib/status-query'
 
 export type ModuleAccess = { enabled: boolean; requireAuth: boolean }
@@ -29,6 +30,7 @@ export type HeaderNavModules = {
   console: boolean
   pricing: ModuleAccess
   rankings: ModuleAccess
+  groupHealth: boolean
   docs: boolean
   about: boolean
   [key: string]: boolean | ModuleAccess
@@ -39,6 +41,7 @@ const DEFAULT_HEADER_NAV_MODULES: HeaderNavModules = {
   console: true,
   pricing: { enabled: true, requireAuth: false },
   rankings: { enabled: true, requireAuth: false },
+  groupHealth: true,
   docs: true,
   about: true,
 }
@@ -136,6 +139,15 @@ export function parseHeaderNavModules(raw: unknown): HeaderNavModules {
   })
 
   return result
+}
+
+export function getDocsLink(
+  status: Record<string, unknown> | null
+): string | null {
+  if (!parseHeaderNavModulesFromStatus(status).docs) return null
+  const link =
+    typeof status?.docs_link === 'string' ? status.docs_link.trim() : ''
+  return isHttpUrl(link) || /^\/(?![\\/])[^\s\\]*$/.test(link) ? link : null
 }
 
 export function parseHeaderNavModulesFromStatus(
