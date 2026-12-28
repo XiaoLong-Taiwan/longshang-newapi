@@ -62,27 +62,6 @@ export function ModelsPrimaryButtons() {
 
   return (
     <div className='flex flex-wrap items-center gap-2'>
-      <Button onClick={handleSync} variant='outline' size='sm'>
-        {t('Sync metadata')}
-      </Button>
-      {canPrice && (
-        <Button
-          onClick={() => setOpen('price-sync')}
-          variant='outline'
-          size='sm'
-        >
-          {t('Sync pricing')}
-        </Button>
-      )}
-      {isRoot && (
-        <Button
-          onClick={() => setOpen('model-square-order')}
-          variant='outline'
-          size='sm'
-        >
-          {t('Model square order')}
-        </Button>
-      )}
       {/* Create Model */}
       <Button onClick={handleCreateModel} size='sm'>
         <Plus className='h-4 w-4' />
@@ -91,14 +70,25 @@ export function ModelsPrimaryButtons() {
 
       {/* More Actions */}
       <DropdownMenu>
-        <DropdownMenuTrigger
-          render={
-            <Button variant='outline' size='sm' aria-label={t('Open menu')} />
-          }
-        >
+        <DropdownMenuTrigger render={<Button variant='outline' size='sm' />}>
           <MoreHorizontal className='h-4 w-4' />
+          {t('Tools')}
         </DropdownMenuTrigger>
         <DropdownMenuContent align='end' className='w-56'>
+          <DropdownMenuItem onClick={handleSync}>
+            {t('Sync metadata')}
+          </DropdownMenuItem>
+          {canPrice && (
+            <DropdownMenuItem onClick={() => setOpen('price-sync')}>
+              {t('Sync pricing')}
+            </DropdownMenuItem>
+          )}
+          {isRoot && (
+            <DropdownMenuItem onClick={() => setOpen('model-square-order')}>
+              {t('Model square order')}
+            </DropdownMenuItem>
+          )}
+          <DropdownMenuSeparator />
           <DropdownMenuItem onClick={handleMissingModels}>
             {t('Missing Models')}
             <DropdownMenuShortcut>

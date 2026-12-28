@@ -24,6 +24,8 @@ import { StaticDataTable } from '@/components/data-table/static/static-data-tabl
 import { StaticRowActions } from '@/components/data-table/static/static-row-actions'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
+import { toIntlLocale } from '@/i18n/languages'
+import { formatNumber } from '@/lib/format'
 
 import { safeJsonParseWithValidation } from '../utils/json-parser'
 import { isObjectRecord } from '../utils/json-validators'
@@ -40,7 +42,8 @@ export function RateLimitVisualEditor({
   value,
   onChange,
 }: RateLimitVisualEditorProps) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
+  const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
   const [searchText, setSearchText] = useState('')
   const [dialogOpen, setDialogOpen] = useState(false)
   const [editData, setEditData] = useState<RateLimitEntry | null>(null)
@@ -121,24 +124,31 @@ export function RateLimitVisualEditor({
   }
 
   return (
-    <div className='space-y-4'>
-      <div className='flex items-center gap-4'>
-        <div className='relative flex-1'>
+    <div className='min-w-0 space-y-4'>
+      <div className='flex min-w-0 flex-wrap items-center gap-2'>
+        <div className='relative min-w-0 flex-[1_1_12rem]'>
           <Search className='text-muted-foreground absolute top-2.5 left-2.5 h-4 w-4' />
           <Input
+            aria-label={t('Search group names...')}
             placeholder={t('Search group names...')}
             value={searchText}
             onChange={(e) => setSearchText(e.target.value)}
             className='pl-9'
           />
         </div>
-        <Button onClick={handleAdd}>
+        <Button type='button' onClick={handleAdd}>
           <Plus className='mr-2 h-4 w-4' />
           {t('Add group')}
         </Button>
       </div>
 
       <StaticDataTable
+        compact={{
+          minWidth: 630,
+          title: 'group',
+          actions: 'actions',
+          summary: ['max-requests'],
+        }}
         data={filteredRateLimits}
         getRowKey={(limit) => limit.groupName}
         emptyContent={
@@ -164,7 +174,7 @@ export function RateLimitVisualEditor({
               <span className='font-mono'>
                 {limit.maxRequests === 0
                   ? t('Unlimited')
-                  : limit.maxRequests.toLocaleString()}
+                  : formatNumber(limit.maxRequests, locale)}
               </span>
             ),
           },
@@ -175,7 +185,7 @@ export function RateLimitVisualEditor({
             cellClassName: 'text-right',
             cell: (limit) => (
               <span className='font-mono'>
-                {limit.maxSuccess.toLocaleString()}
+                {formatNumber(limit.maxSuccess, locale)}
               </span>
             ),
           },

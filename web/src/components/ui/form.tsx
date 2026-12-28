@@ -183,12 +183,14 @@ const FormItemContext = React.createContext<FormItemContextValue>(
 
 function FormItem({ className, ...props }: React.ComponentProps<'div'>) {
   const id = React.useId()
+  const field = React.useContext(FormFieldContext)
   const formContext = React.useContext(FormRootContext)
 
   return (
     <FormItemContext.Provider value={{ id }}>
       <div
         data-slot='form-item'
+        data-form-field={field.name}
         data-form-root={formContext?.id}
         className={cn('grid gap-2', className)}
         {...props}

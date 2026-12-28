@@ -534,7 +534,7 @@ export function ChannelsTable() {
         onPointerUp={(event) => rootEvents.onPointerUp(event)}
         onPointerCancel={() => rootEvents.onPointerCancel()}
         onLostPointerCapture={() => rootEvents.onLostPointerCapture()}
-        className='relative h-full min-h-0 data-[priority-dragging=true]:select-none data-[priority-dragging=true]:[&_[data-sortable-id]]:pointer-events-none'
+        className='@container/channels relative h-full min-h-0 data-[priority-dragging=true]:select-none data-[priority-dragging=true]:[&_[data-sortable-id]]:pointer-events-none'
       >
         <DataTablePage
           table={table}
@@ -557,7 +557,7 @@ export function ChannelsTable() {
               reorderEnabled={reorderActive}
             />
           )}
-          cardGridClassName='grid grid-cols-1 gap-3 sm:gap-4 lg:grid-cols-3'
+          cardGridClassName='grid grid-cols-1 gap-3 @min-[39rem]/channels:grid-cols-2 @min-[39rem]/channels:gap-4 @min-[59rem]/channels:grid-cols-3'
           applyHeaderSize
           afterTable={<ChannelPriorityStatus order={priorityOrder} />}
           toolbarProps={{

@@ -305,13 +305,13 @@ export function MultiKeyManageDialog({
           'flex max-h-[min(90dvh,var(--dialog-available-height))] max-w-5xl flex-col',
           keyBalances && 'sm:max-w-5xl'
         )}
-        titleClassName='flex items-center gap-2'
-        contentHeight='min(72vh, 720px)'
+        titleClassName='flex min-w-0 flex-wrap items-center gap-2'
+        contentHeight='min(72dvh, 720px)'
         bodyClassName='space-y-4'
       >
         <div
           ref={bodyRef}
-          className='flex min-h-0 flex-1 flex-col space-y-4 overflow-hidden'
+          className='flex min-h-0 min-w-0 flex-1 flex-col space-y-3 overflow-auto'
         >
           {/* Statistics */}
           <div className='grid shrink-0 grid-cols-3 gap-3'>
@@ -335,7 +335,7 @@ export function MultiKeyManageDialog({
           <Separator className='shrink-0' />
 
           {/* Toolbar */}
-          <div className='flex shrink-0 items-center justify-between'>
+          <div className='flex shrink-0 flex-wrap items-center justify-between gap-2'>
             <Select
               items={MULTI_KEY_FILTER_OPTIONS.map((option) => ({
                 value: option.value,
@@ -358,10 +358,11 @@ export function MultiKeyManageDialog({
               </SelectContent>
             </Select>
 
-            <div className='flex items-center gap-2'>
+            <div className='flex flex-wrap items-center gap-2'>
               <Button
                 variant='outline'
                 size='sm'
+                aria-label={t('Refresh')}
                 onClick={() => loadKeyStatus()}
                 disabled={isLoading}
               >
@@ -418,7 +419,7 @@ export function MultiKeyManageDialog({
           )}
 
           {/* Table */}
-          <div className='min-h-0 flex-1 overflow-auto rounded-md border'>
+          <div className='min-h-52 flex-1 overflow-auto rounded-md border'>
             {isLoading && (
               <div className='flex items-center justify-center py-12'>
                 <Loader2 className='text-muted-foreground h-8 w-8 animate-spin' />
@@ -433,6 +434,12 @@ export function MultiKeyManageDialog({
               <StaticDataTable
                 className='rounded-none border-0'
                 tableClassName='min-w-[800px]'
+                compact={{
+                  minWidth: 800,
+                  title: 'index',
+                  summary: ['status', 'balance'],
+                  actions: 'actions',
+                }}
                 data={keys}
                 getRowKey={(key) => key.index}
                 columns={[
@@ -515,7 +522,7 @@ export function MultiKeyManageDialog({
 
           {/* Pagination */}
           {totalPages > 1 && (
-            <div className='flex shrink-0 items-center justify-between'>
+            <div className='flex shrink-0 flex-wrap items-center justify-between gap-2'>
               <div className='text-muted-foreground text-sm'>
                 {t('Page {{current}} of {{total}}', {
                   current: currentPage,
@@ -550,7 +557,14 @@ export function MultiKeyManageDialog({
         open={confirmAction !== null}
         onOpenChange={(open) => !open && setConfirmAction(null)}
         title={t('Confirm Action')}
-        desc={t(getMultiKeyConfirmMessage(confirmAction))}
+        desc={
+          <>
+            {confirmAction?.keyIndex !== undefined && (
+              <strong>#{confirmAction.keyIndex + 1} </strong>
+            )}
+            {t(getMultiKeyConfirmMessage(confirmAction))}
+          </>
+        }
         destructive={isDestructiveAction(confirmAction)}
         isLoading={isPerformingAction}
         handleConfirm={performAction}

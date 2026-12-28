@@ -982,7 +982,30 @@ export function ChannelMutateDrawer({
       ? assessBaseUrlTrust(currentBaseUrl)
       : null
 
+  const errorLabels: Record<string, string> = {
+    name: t('Name'),
+    type: t('Type'),
+    base_url: t('Base URL'),
+    key: t('API Key'),
+    task_plugin_key: t('Task Plugin'),
+    models: t('Models'),
+    group: t('Group'),
+    model_mapping: t('Model Mapping'),
+    status_code_mapping: t('Status Code Mapping'),
+    priority: t('Priority'),
+    weight: t('Weight'),
+    remark: t('Remark'),
+    param_override: t('Parameter Override'),
+    header_override: t('Request Header Override'),
+    proxy: t('Proxy Address'),
+    http2_connection_shards: t('HTTP/2 Connection Shards'),
+    advanced_custom: t('Advanced Custom Routes'),
+    other: t('Other Settings'),
+    upstream_model_update_check_enabled: t('Upstream Model Update Check'),
+    multi_key_mode: t('Add Mode'),
+  }
   const formErrors = form.formState.errors
+  const errorFields = Object.keys(formErrors)
   const configuration = getChannelConfigurationState(
     formValues,
     formErrors,
@@ -1916,10 +1939,16 @@ export function ChannelMutateDrawer({
       const panel = channelFormRef.current?.querySelector(
         '[role="tabpanel"]:not([hidden])'
       )
-      const invalid = panel?.querySelector<HTMLElement>('[aria-invalid="true"]')
-      const item = invalid?.closest<HTMLElement>('[data-slot="form-item"]')
+      const target = panel?.querySelector<HTMLElement>(
+        `[data-form-field="${pendingErrorFocus}"]`
+      )
+      const invalid = (target ?? panel)?.querySelector<HTMLElement>(
+        '[aria-invalid="true"]'
+      )
+      const item =
+        target ?? invalid?.closest<HTMLElement>('[data-slot="form-item"]')
       const controls =
-        'input:not([type="hidden"]), textarea, button, [contenteditable="true"], [tabindex]:not([tabindex="-1"])'
+        ':is(input:not([type="hidden"]),textarea,select,button,[contenteditable="true"],[tabindex]:not([tabindex="-1"])):not(:disabled):not([hidden])'
       const focusTarget = invalid?.matches(controls)
         ? invalid
         : item?.querySelector<HTMLElement>(controls)
@@ -5303,6 +5332,36 @@ export function ChannelMutateDrawer({
               )}
               hidden={showProviderPicker}
             >
+              {errorFields.length > 0 && (
+                <div
+                  role='group'
+                  aria-label={t(
+                    'Please fix the highlighted fields before saving'
+                  )}
+                  className='border-destructive/40 flex max-h-[24dvh] shrink-0 flex-wrap items-center gap-1 overflow-auto rounded-md border p-2'
+                >
+                  <span role='status' className='text-destructive text-xs'>
+                    {t('Please fix the highlighted fields before saving')} (
+                    {errorFields.length})
+                  </span>
+                  {errorFields.map((field) => (
+                    <Button
+                      key={field}
+                      type='button'
+                      size='sm'
+                      variant='outline'
+                      onClick={() => {
+                        setConfigurationSection(
+                          getChannelConfigurationSection(field)
+                        )
+                        setPendingErrorFocus(field)
+                      }}
+                    >
+                      {errorLabels[field] ?? t('Other Settings')}
+                    </Button>
+                  ))}
+                </div>
+              )}
               {formContent}
             </form>
           </Form>

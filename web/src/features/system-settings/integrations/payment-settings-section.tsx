@@ -30,14 +30,10 @@ import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
 import { RiskAcknowledgementDialog } from '@/components/risk-acknowledgement-dialog'
-import {
-  Alert,
-  AlertAction,
-  AlertDescription,
-  AlertTitle,
-} from '@/components/ui/alert'
+import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Form, FormField, FormItem, FormMessage } from '@/components/ui/form'
+import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { getPaymentErrorTranslation } from '@/features/wallet/lib/payment'
 import { handleServerError } from '@/lib/handle-server-error'
@@ -164,6 +160,17 @@ export function PaymentSettingsSection({
     [initialFormValues]
   )
   const [activeTab, setActiveTab] = React.useState('general')
+  const tabs = [
+    ['general', t('General')],
+    ['epay', 'Epay'],
+    ['epay-gateways', t('Additional Epay gateways')],
+    ['paypal', 'PayPal'],
+    ['stripe', t('Stripe')],
+    ['creem', 'Creem'],
+    ['waffo-pancake', 'Waffo Pancake'],
+    ['waffo', 'Waffo'],
+    ['external-purchase', t('Third-party purchase platforms')],
+  ] as const
   const [showComplianceDialog, setShowComplianceDialog] = React.useState(false)
   const complianceStatements = React.useMemo(
     () => [
@@ -312,6 +319,7 @@ export function PaymentSettingsSection({
   )
 
   const onSubmit = async (values: PaymentFormValues) => {
+    if (!complianceConfirmed) return
     const sanitized = normalizePaymentValues(values)
     const initial = normalizePaymentValues(initialFormValues)
     const updates = paymentOptionUpdates(sanitized, initial)
@@ -437,14 +445,19 @@ export function PaymentSettingsSection({
                   'Payment, redemption codes, subscription plans, and invitation rewards are locked until the root administrator confirms the compliance terms.'
                 )}
               </p>
-              <ol className='list-decimal space-y-1 pl-5'>
-                {complianceStatements.map((statement) => (
-                  <li key={statement}>{statement}</li>
-                ))}
-              </ol>
+              <details>
+                <summary className='cursor-pointer font-medium underline'>
+                  {t('Details')}
+                </summary>
+                <ol className='mt-2 list-decimal space-y-1 pl-5'>
+                  {complianceStatements.map((statement) => (
+                    <li key={statement}>{statement}</li>
+                  ))}
+                </ol>
+              </details>
             </div>
           </AlertDescription>
-          <AlertAction>
+          <div className='col-start-2 mt-2'>
             <Button
               type='button'
               size='sm'
@@ -453,7 +466,7 @@ export function PaymentSettingsSection({
             >
               {t('Confirm compliance')}
             </Button>
-          </AlertAction>
+          </div>
         </Alert>
       ) : (
         <Alert className='mb-6'>
@@ -493,39 +506,47 @@ export function PaymentSettingsSection({
       <Form {...form}>
         <SettingsForm
           onSubmit={save}
+          inert={!complianceConfirmed}
           className={cn(
-            'gap-y-8',
-            !complianceConfirmed && 'pointer-events-none opacity-40'
+            'gap-y-8 min-w-0',
+            !complianceConfirmed && 'opacity-60'
           )}
           data-no-autosubmit='true'
         >
           <SettingsPageFormActions
             onSave={save}
             isSaving={updateOption.isPending || isSubmitting}
-            saveLabel='Save settings'
+            isSaveDisabled={!complianceConfirmed}
+            saveLabel='Save Settings'
           />
           <Tabs
             value={activeTab}
             onValueChange={setActiveTab}
-            className='min-w-0'
+            className='@container/payment min-w-0'
           >
-            <div className='overflow-x-auto pb-1'>
-              <TabsList className='w-max min-w-full [&>[data-slot=tabs-trigger]]:flex-auto'>
-                <TabsTrigger value='general'>{t('General')}</TabsTrigger>
-                <TabsTrigger value='epay'>Epay</TabsTrigger>
-                <TabsTrigger value='epay-gateways'>
-                  {t('Additional Epay gateways')}
+            <NativeSelect
+              aria-label={t('Payment Gateway')}
+              value={activeTab}
+              onChange={(event) => setActiveTab(event.currentTarget.value)}
+              className='w-full @4xl/payment:hidden [&_select]:min-h-11'
+            >
+              {tabs.map(([value, label]) => (
+                <NativeSelectOption key={value} value={value}>
+                  {label}
+                </NativeSelectOption>
+              ))}
+            </NativeSelect>
+            <TabsList className='hidden w-full flex-wrap group-data-horizontal/tabs:h-auto @4xl/payment:flex'>
+              {tabs.map(([value, label]) => (
+                <TabsTrigger
+                  key={value}
+                  value={value}
+                  className='min-h-9 flex-auto whitespace-normal'
+                >
+                  {label}
                 </TabsTrigger>
-                <TabsTrigger value='paypal'>PayPal</TabsTrigger>
-                <TabsTrigger value='stripe'>{t('Stripe')}</TabsTrigger>
-                <TabsTrigger value='creem'>Creem</TabsTrigger>
-                <TabsTrigger value='waffo-pancake'>Waffo Pancake</TabsTrigger>
-                <TabsTrigger value='waffo'>Waffo</TabsTrigger>
-                <TabsTrigger value='external-purchase'>
-                  {t('Third-party purchase platforms')}
-                </TabsTrigger>
-              </TabsList>
-            </div>
+              ))}
+            </TabsList>
 
             <TabsContent value='general' className={paymentTabContentClassName}>
               <GeneralPaymentFields />

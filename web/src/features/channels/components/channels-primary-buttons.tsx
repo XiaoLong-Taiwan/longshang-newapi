@@ -153,6 +153,13 @@ export function ChannelsPrimaryButtons(props: ChannelsPrimaryButtonsProps) {
         </>
       )}
 
+      {props.mobile && (batchMode || enableTagMode) && (
+        <span role='status' className='text-muted-foreground text-xs'>
+          {[batchMode && t('Batch Operations'), enableTagMode && t('Tag Mode')]
+            .filter(Boolean)
+            .join(' · ')}
+        </span>
+      )}
       {/* Create Channel */}
       <Tooltip>
         <TooltipTrigger render={<span className='inline-flex' />}>

@@ -132,6 +132,18 @@ export function VendorOperationDialog(props: {
       contentHeight='min(75vh, 760px)'
       footer={
         <>
+          {preview.data && (
+            <span
+              role='status'
+              className='me-auto self-center text-sm wrap-anywhere'
+            >
+              {action === 'delete'
+                ? `${t('Vendors')} · ${preview.data.sources.length}`
+                : t('{{count}} linked model records', {
+                    count: preview.data.models.length,
+                  })}
+            </span>
+          )}
           <Button variant='outline' disabled={busy} onClick={props.onClose}>
             {t('Cancel')}
           </Button>
@@ -157,7 +169,7 @@ export function VendorOperationDialog(props: {
         </>
       }
     >
-      <div className='space-y-4'>
+      <div className='min-w-0 space-y-4 wrap-anywhere'>
         {action !== 'delete' && (
           <div className='space-y-2'>
             <Label htmlFor='vendor-operation-target'>
@@ -238,14 +250,14 @@ export function VendorOperationDialog(props: {
                   {preview.data.target?.name || t('No vendor')}
                 </p>
               )}
-              <p>
-                {t('{{count}} linked model records', {
-                  count: preview.data.models.length,
-                })}
-              </p>
             </div>
             {action === 'delete' ? (
               <StaticDataTable
+                compact={{
+                  minWidth: 480,
+                  title: 'vendor',
+                  summary: ['action'],
+                }}
                 data={preview.data.sources}
                 columns={[
                   {
@@ -263,6 +275,11 @@ export function VendorOperationDialog(props: {
             ) : (
               <StaticDataTable
                 tableClassName='min-w-[480px]'
+                compact={{
+                  minWidth: 480,
+                  title: 'model',
+                  summary: ['source', 'target'],
+                }}
                 data={preview.data.models}
                 columns={[
                   {

@@ -25,7 +25,7 @@ import {
   RefreshCcw,
   Trash2,
 } from 'lucide-react'
-import { useEffect, useMemo, useState, type ReactNode } from 'react'
+import { useMemo, useState, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
@@ -51,6 +51,7 @@ import {
   EmptyMedia,
   EmptyTitle,
 } from '@/components/ui/empty'
+import { useCompactContainer } from '@/hooks/use-compact-container'
 import { useIsMobile } from '@/hooks/use-mobile'
 import { handleServerError } from '@/lib/handle-server-error'
 import { requireServerSuccess } from '@/lib/server-error-message'
@@ -81,6 +82,7 @@ export function PrefillGroupManagementDialog({
   const { t } = useTranslation()
   const queryClient = useQueryClient()
   const isMobile = useIsMobile()
+  const { ref, compact } = useCompactContainer(680)
   const [deleteState, setDeleteState] = useState<{
     open: boolean
     group: PrefillGroup | null
@@ -128,12 +130,10 @@ export function PrefillGroupManagementDialog({
     [sortedGroups]
   )
 
-  useEffect(() => {
-    if (!open) {
-      setDeleteState({ open: false, group: null })
-      setIsDeleting(false)
-    }
-  }, [open])
+  if (!open && deleteState.open) {
+    setDeleteState({ open: false, group: null })
+    setIsDeleting(false)
+  }
 
   const handleDeleteClick = (group: PrefillGroup) => {
     setDeleteState({ open: true, group })
@@ -189,7 +189,7 @@ export function PrefillGroupManagementDialog({
         </EmptyDescription>
       </Empty>
     )
-  } else if (isMobile) {
+  } else if (isMobile || compact) {
     groupsContent = (
       <div className='space-y-3'>
         {normalizedGroups.map(({ group, meta, parsedItems }) => (
@@ -429,19 +429,18 @@ export function PrefillGroupManagementDialog({
             </Button>
           </div>
           <StatusBadge
-            label={`${groups.length} group${groups.length === 1 ? '' : 's'}`}
+            label={`${t('Groups')} · ${groups.length}`}
             variant='neutral'
             copyable={false}
           />
         </div>
 
-        <div className='flex flex-col gap-3'>
+        <div ref={ref} className='flex min-w-0 flex-col gap-3 wrap-anywhere'>
           {error && (
             <Alert variant='destructive'>
               <AlertTitle>{t('Unable to load groups')}</AlertTitle>
               <AlertDescription>
-                {(error as Error).message ||
-                  'Please retry or refresh the page.'}
+                {(error as Error).message || t('Please try again later.')}
               </AlertDescription>
             </Alert>
           )}

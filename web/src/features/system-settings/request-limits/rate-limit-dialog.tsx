@@ -35,19 +35,19 @@ import {
 } from '@/components/ui/form'
 import { Input } from '@/components/ui/input'
 
-const rateLimitDialogSchema = z.object({
-  groupName: z.string().min(1, 'Group name is required'),
-  maxRequests: z
-    .number()
-    .min(0, 'Must be ≥ 0')
-    .max(2147483647, 'Must be ≤ 2,147,483,647'),
-  maxSuccess: z
-    .number()
-    .min(1, 'Must be ≥ 1')
-    .max(2147483647, 'Must be ≤ 2,147,483,647'),
-})
+import { limitValue } from './limit-value'
 
-type RateLimitDialogFormValues = z.infer<typeof rateLimitDialogSchema>
+const createRateLimitDialogSchema = (
+  t: (key: string, options?: Record<string, number>) => string
+) =>
+  z.object({
+    groupName: z.string().min(1, t('Group name is required')),
+    maxRequests: limitValue(t, 0, 2147483647),
+    maxSuccess: limitValue(t, 1, 2147483647),
+  })
+type RateLimitDialogFormValues = z.infer<
+  ReturnType<typeof createRateLimitDialogSchema>
+>
 
 const RATE_LIMIT_FORM_ID = 'rate-limit-form'
 
@@ -74,7 +74,8 @@ export function RateLimitDialog({
   const isEditMode = !!editData
 
   const form = useForm<RateLimitDialogFormValues>({
-    resolver: zodResolver(rateLimitDialogSchema),
+    resolver: zodResolver(createRateLimitDialogSchema(t)),
+    mode: 'onBlur',
     defaultValues: {
       groupName: '',
       maxRequests: 0,
@@ -138,7 +139,7 @@ export function RateLimitDialog({
             control={form.control}
             name='groupName'
             render={({ field }) => (
-              <FormItem>
+              <FormItem className='min-w-0 grid-cols-1'>
                 <FormLabel>{t('Group Name')}</FormLabel>
                 <FormControl>
                   <Input
@@ -161,25 +162,26 @@ export function RateLimitDialog({
             control={form.control}
             name='maxRequests'
             render={({ field }) => (
-              <FormItem>
+              <FormItem className='min-w-0 grid-cols-1'>
                 <FormLabel>{t('Max Requests (including failures)')}</FormLabel>
-                <FormControl>
-                  <div className='flex items-center gap-2'>
+                <div className='flex min-w-0 items-center gap-2'>
+                  <FormControl>
                     <Input
                       type='number'
                       min={0}
                       max={2147483647}
                       step={1}
                       {...field}
+                      value={Number.isNaN(field.value) ? '' : field.value}
                       onChange={(e) =>
-                        field.onChange(parseInt(e.target.value) || 0)
+                        field.onChange(e.currentTarget.valueAsNumber)
                       }
                     />
-                    <span className='text-muted-foreground text-sm'>
-                      {t('times')}
-                    </span>
-                  </div>
-                </FormControl>
+                  </FormControl>
+                  <span className='text-muted-foreground shrink-0 text-sm'>
+                    {t('times')}
+                  </span>
+                </div>
                 <FormDescription>
                   {t('Total requests allowed per period. 0 = unlimited.')}
                 </FormDescription>
@@ -192,25 +194,26 @@ export function RateLimitDialog({
             control={form.control}
             name='maxSuccess'
             render={({ field }) => (
-              <FormItem>
+              <FormItem className='min-w-0 grid-cols-1'>
                 <FormLabel>{t('Max Successful Requests')}</FormLabel>
-                <FormControl>
-                  <div className='flex items-center gap-2'>
+                <div className='flex min-w-0 items-center gap-2'>
+                  <FormControl>
                     <Input
                       type='number'
                       min={1}
                       max={2147483647}
                       step={1}
                       {...field}
+                      value={Number.isNaN(field.value) ? '' : field.value}
                       onChange={(e) =>
-                        field.onChange(parseInt(e.target.value) || 1)
+                        field.onChange(e.currentTarget.valueAsNumber)
                       }
                     />
-                    <span className='text-muted-foreground text-sm'>
-                      {t('times')}
-                    </span>
-                  </div>
-                </FormControl>
+                  </FormControl>
+                  <span className='text-muted-foreground shrink-0 text-sm'>
+                    {t('times')}
+                  </span>
+                </div>
                 <FormDescription>
                   {t('Only successful requests count toward this limit.')}
                 </FormDescription>

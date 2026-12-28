@@ -178,6 +178,7 @@ test('after a key is deleted, Escape closes Manage Keys and not the dialog that 
   })
   const row = await within(manage).findByRole('row', { name: /^#2\s/ })
   await user.click(within(row).getByRole('button', { name: 'Delete' }))
+  expect(await screen.findByRole('alertdialog')).toHaveTextContent('#2')
   await user.click(await screen.findByRole('button', { name: 'Continue' }))
 
   await waitFor(() =>

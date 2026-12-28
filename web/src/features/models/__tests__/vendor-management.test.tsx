@@ -24,6 +24,7 @@ import { describe, expect, it, vi } from 'vitest'
 
 import { api, type ApiRequestConfig } from '@/lib/api'
 
+import { DeploymentsTable } from '../components/deployments-table'
 import { VendorMutateDialog } from '../components/dialogs/vendor-mutate-dialog'
 import { VendorOperationDialog } from '../components/dialogs/vendor-operation-dialog'
 import { VendorLinkedModels } from '../components/vendor-linked-models'
@@ -31,6 +32,14 @@ import { VendorLinkedModels } from '../components/vendor-linked-models'
 vi.mock('@tanstack/react-router', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@tanstack/react-router')>()),
   useNavigate: () => vi.fn(),
+  getRouteApi: () => ({
+    useSearch: () => ({
+      dPage: 3,
+      dFilter: 'test-deployment',
+      dStatus: ['running'],
+    }),
+    useNavigate: () => vi.fn(),
+  }),
 }))
 
 const vendor = {
@@ -79,6 +88,40 @@ function conflict() {
 }
 
 describe('vendor management', () => {
+  it('distinguishes deployment failures from an empty filter and retries the same request', async () => {
+    const get = vi
+      .spyOn(api, 'get')
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockResolvedValue({
+        data: { success: true, data: { items: [], total: 0 } },
+      })
+    const user = userEvent.setup()
+    renderWithClient(<DeploymentsTable />)
+    expect(await screen.findByText('Failed to load deployments')).toBeVisible()
+    expect(
+      screen.queryByText('No deployments available. Create one to get started.')
+    ).toBeNull()
+    await user.click(screen.getByRole('button', { name: 'Retry' }))
+    expect(await screen.findByText('No matching results')).toBeVisible()
+    expect(
+      get.mock.calls.filter(([url]) => url === '/api/deployments/search')
+    ).toEqual(
+      Array.from({ length: 2 }, () => [
+        '/api/deployments/search',
+        {
+          params: {
+            p: 3,
+            status: 'running',
+            keyword: 'test-deployment',
+            page_size: expect.any(Number),
+          },
+        },
+      ])
+    )
+    expect(
+      screen.queryByText('No deployments available. Create one to get started.')
+    ).toBeNull()
+  })
   it('edits only vendor metadata using the saved version and protects unsaved changes', async () => {
     vi.spyOn(api, 'get').mockResolvedValue({
       data: { success: true, data: vendor },

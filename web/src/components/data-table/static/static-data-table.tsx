@@ -1,3 +1,4 @@
+import { ChevronDown } from 'lucide-react'
 /*
 Copyright (C) 2023-2026 QuantumNous
 
@@ -17,7 +18,14 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import * as React from 'react'
+import { useTranslation } from 'react-i18next'
 
+import { Button } from '@/components/ui/button'
+import {
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
+} from '@/components/ui/collapsible'
 import {
   Table,
   TableBody,
@@ -26,6 +34,7 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table'
+import { useCompactContainer } from '@/hooks/use-compact-container'
 import { cn } from '@/lib/utils'
 
 import { TruncatedCell } from '../core/truncated-cell'
@@ -41,8 +50,18 @@ type StaticDataTableBaseProps = {
   >
 }
 
+type CompactColumns = {
+  minWidth: number
+  title: string
+  selection?: string
+  actions?: string
+  /** Column identifiers to keep above the details disclosure. */
+  summary?: string[]
+}
+
 type StaticDataTableDataProps<TData = unknown> = StaticDataTableBaseProps & {
   columns: StaticDataTableColumn<TData>[]
+  compact?: CompactColumns
   data: TData[]
   getRowKey?: (row: TData, index: number) => React.Key
   getRowClassName?: (row: TData, index: number) => string | undefined
@@ -76,6 +95,10 @@ export function StaticDataTable<TData = unknown>(
 ) {
   const { className, tableClassName, containerProps, tableProps } = props
 
+  if (props.columns && props.compact && !props.renderRow) {
+    return <ResponsiveStaticTable {...props} compact={props.compact} />
+  }
+
   return (
     <div
       className={cn(staticDataTableClassNames.container, className)}
@@ -89,6 +112,134 @@ export function StaticDataTable<TData = unknown>(
         )}
       </Table>
     </div>
+  )
+}
+
+function ResponsiveStaticTable<TData>(
+  props: StaticDataTableDataProps<TData> & { compact: CompactColumns }
+) {
+  const { compact: layout, columns, data, containerProps } = props
+  const { t } = useTranslation()
+  const { ref, compact } = useCompactContainer(layout.minWidth)
+  const select = columns.find((c) => c.id === layout.selection)
+  const title = columns.find((c) => c.id === layout.title)
+  const actions = columns.find((c) => c.id === layout.actions)
+  const fields = columns.filter(
+    (c) => c !== select && c !== title && c !== actions
+  )
+  const summary = fields.filter((c) => layout.summary?.includes(c.id))
+  const details = fields.filter((c) => !summary.includes(c))
+  let content: React.ReactNode
+  if (props.empty ?? !data.length) {
+    content = (
+      <div
+        className={cn(
+          'text-muted-foreground p-5 text-center text-sm wrap-anywhere',
+          props.emptyClassName
+        )}
+      >
+        {props.emptyContent}
+      </div>
+    )
+  } else if (!compact || !title) {
+    content = (
+      <Table className={props.tableClassName} {...props.tableProps}>
+        <StaticDataTableWithColumns {...props} />
+      </Table>
+    )
+  } else {
+    content = (
+      <>
+        {select && (
+          <div className='flex items-center gap-2 border-b p-3 text-sm'>
+            {select.header}
+            {t('Select all')}
+          </div>
+        )}
+        <ul className='divide-y text-sm'>
+          {data.map((row, index) => (
+            <li
+              key={props.getRowKey?.(row, index) ?? index}
+              className={cn(
+                'min-w-0 space-y-2 p-3 wrap-anywhere',
+                props.getRowClassName?.(row, index)
+              )}
+            >
+              <div className='flex min-w-0 flex-wrap items-center gap-2'>
+                {select?.cell?.(row, index)}
+                <div className='min-w-0 flex-[1_1_6rem] font-medium'>
+                  {title.cell?.(row, index)}
+                </div>
+                {actions && (
+                  <div className='ms-auto max-w-full min-w-0'>
+                    {actions.cell?.(row, index)}
+                  </div>
+                )}
+              </div>
+              {summary.length > 0 && (
+                <StaticCardFields columns={summary} row={row} index={index} />
+              )}
+              {details.length > 0 && (
+                <Collapsible>
+                  <CollapsibleTrigger
+                    render={
+                      <Button
+                        type='button'
+                        variant='ghost'
+                        className='w-full justify-between aria-expanded:[&_svg]:rotate-180'
+                      />
+                    }
+                  >
+                    {t('Details')}
+                    <ChevronDown aria-hidden='true' />
+                  </CollapsibleTrigger>
+                  <CollapsibleContent>
+                    <StaticCardFields
+                      columns={details}
+                      row={row}
+                      index={index}
+                    />
+                  </CollapsibleContent>
+                </Collapsible>
+              )}
+            </li>
+          ))}
+        </ul>
+      </>
+    )
+  }
+  return (
+    <div
+      {...containerProps}
+      className={cn(
+        staticDataTableClassNames.container,
+        'min-w-0 max-w-full',
+        props.className
+      )}
+    >
+      <div data-slot='static-table-body' ref={ref} className='min-w-0'>
+        {content}
+      </div>
+    </div>
+  )
+}
+
+function StaticCardFields<TData>(props: {
+  columns: StaticDataTableColumn<TData>[]
+  row: TData
+  index: number
+}) {
+  return (
+    <dl className='grid min-w-0 gap-2 py-1'>
+      {props.columns.map((column) => (
+        <div key={column.id} className='min-w-0'>
+          <dt className='text-muted-foreground text-xs'>{column.header}</dt>
+          <dd className='min-w-0 whitespace-pre-wrap'>
+            {column.cell?.(props.row, props.index)}
+          </dd>
+        </div>
+      ))}
+    </dl>
   )
 }
 

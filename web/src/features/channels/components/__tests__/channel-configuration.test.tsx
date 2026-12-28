@@ -1022,6 +1022,42 @@ test('loading a replacement plugin preserves an already selected legacy creation
   )
 })
 
+test('error summary locates multiple invalid fields without disclosing entered values', async () => {
+  const user = userEvent.setup()
+  render(<ConfigurationHarness />)
+  await user.click(await screen.findByRole('option', { name: /Video A/ }))
+  fireEvent.change(screen.getByLabelText('Name *'), { target: { value: '' } })
+  fireEvent.change(screen.getByLabelText('API Key *'), {
+    target: { value: 'not-in-summary' },
+  })
+  await user.click(screen.getByRole('tab', { name: /Other Settings/ }))
+  fireEvent.change(screen.getByLabelText('Proxy Address'), {
+    target: { value: 'invalid-proxy' },
+  })
+  fireEvent.change(screen.getByLabelText('Remark'), {
+    target: { value: 'x'.repeat(257) },
+  })
+  await user.click(screen.getByRole('button', { name: 'Create Channel' }))
+  const summary = await screen.findByRole('group', {
+    name: 'Please fix the highlighted fields before saving',
+  })
+  expect(summary).not.toHaveTextContent('invalid-proxy')
+  expect(summary).not.toHaveTextContent('not-in-summary')
+  expect(within(summary).getAllByRole('button')).toHaveLength(3)
+  for (const label of ['Proxy Address', 'Remark', 'Name']) {
+    await user.click(within(summary).getByRole('button', { name: label }))
+    const target = screen.getByLabelText(label === 'Name' ? 'Name *' : label)
+    await waitFor(() => expect(target).toHaveFocus())
+    fireEvent.change(target, {
+      target: { value: label === 'Name' ? 'corrected' : '' },
+    })
+    await waitFor(() =>
+      expect(within(summary).queryByRole('button', { name: label })).toBeNull()
+    )
+  }
+  expect(screen.getByLabelText('API Key *')).toHaveValue('not-in-summary')
+})
+
 test('an invalid setting in another category is revealed and focused on submission', async () => {
   const user = userEvent.setup()
   render(<ConfigurationHarness />)

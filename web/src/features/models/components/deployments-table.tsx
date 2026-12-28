@@ -23,6 +23,7 @@ import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
 import { DataTablePage, useDataTable } from '@/components/data-table'
+import { ErrorState } from '@/components/error-state'
 import {
   AlertDialog,
   AlertDialogAction,
@@ -33,6 +34,7 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog'
+import { Button } from '@/components/ui/button'
 import { useMediaQuery } from '@/hooks'
 import { useTableUrlState } from '@/hooks/use-table-url-state'
 import { handleServerError } from '@/lib/handle-server-error'
@@ -56,6 +58,7 @@ export function DeploymentsTable() {
   const queryClient = useQueryClient()
   const isMobile = useMediaQuery('(max-width: 640px)')
 
+  const navigate = route.useNavigate()
   // URL state (use dedicated keys so it won't collide with metadata table)
   const {
     globalFilter,
@@ -67,7 +70,7 @@ export function DeploymentsTable() {
     ensurePageInRange,
   } = useTableUrlState({
     search: route.useSearch(),
-    navigate: route.useNavigate(),
+    navigate,
     pagination: {
       pageKey: 'dPage',
       pageSizeKey: 'dPageSize',
@@ -116,7 +119,7 @@ export function DeploymentsTable() {
   const [deleteTarget, setDeleteTarget] = useState<Deployment | null>(null)
   const [isDeleting, setIsDeleting] = useState(false)
 
-  const { data, isLoading, isFetching } = useQuery({
+  const { data, isLoading, isFetching, isError, refetch } = useQuery({
     queryKey: deploymentsQueryKeys.list({
       keyword,
       status: activeStatus,
@@ -211,7 +214,8 @@ export function DeploymentsTable() {
     manualPagination: true,
     manualFiltering: true,
     withSortedRowModel: false,
-    ensurePageInRange,
+    ensurePageInRange:
+      data && !isError && !isFetching ? ensurePageInRange : undefined,
   })
 
   const statusFilterOptions = useMemo(() => {
@@ -221,6 +225,15 @@ export function DeploymentsTable() {
     }))
   }, [t])
 
+  if (isError)
+    return (
+      <ErrorState
+        title={t('Failed to load deployments')}
+        onRetry={() => void refetch()}
+      />
+    )
+  const filtered = Boolean(keyword.trim() || activeStatus)
+
   return (
     <>
       <DataTablePage
@@ -228,13 +241,38 @@ export function DeploymentsTable() {
         columns={columns}
         isLoading={isLoading}
         isFetching={isFetching}
-        emptyTitle={t('No Deployments Found')}
-        emptyDescription={t(
-          'No deployments available. Create one to get started.'
-        )}
+        emptyTitle={
+          filtered ? t('No matching results') : t('No Deployments Found')
+        }
+        emptyAction={
+          filtered ? (
+            <Button
+              variant='outline'
+              size='sm'
+              onClick={() =>
+                void navigate({
+                  search: (prev) => ({
+                    ...prev,
+                    dPage: undefined,
+                    dFilter: undefined,
+                    dStatus: undefined,
+                  }),
+                })
+              }
+            >
+              {t('Clear filters')}
+            </Button>
+          ) : undefined
+        }
+        emptyDescription={
+          filtered
+            ? t('Try adjusting your search')
+            : t('No deployments available. Create one to get started.')
+        }
         skeletonKeyPrefix='deployment-skeleton'
         applyHeaderSize
         toolbarProps={{
+          collapsibleOnMobile: 'collapsed',
           searchPlaceholder: t('Search deployments...'),
           searchDebounceMs: 500,
           filters: [

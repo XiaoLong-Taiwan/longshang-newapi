@@ -254,6 +254,7 @@ export function ModelsTable() {
         { columnId: 'actions', side: 'right' },
       ]}
       toolbarProps={{
+        collapsibleOnMobile: 'collapsed',
         searchPlaceholder: t('Filter by model name...'),
         searchDebounceMs: 500,
         filters: [

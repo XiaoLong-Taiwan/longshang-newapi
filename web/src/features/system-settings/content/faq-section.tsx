@@ -17,8 +17,8 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { zodResolver } from '@hookform/resolvers/zod'
-import { Plus, Trash2, Save } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { Plus, Trash2 } from 'lucide-react'
+import { useMemo, useState } from 'react'
 import { useForm } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
@@ -53,6 +53,7 @@ import { Textarea } from '@/components/ui/textarea'
 import { handleServerError } from '@/lib/handle-server-error'
 
 import { SettingsSwitchField } from '../components/settings-form-layout'
+import { SettingsPageFormActions } from '../components/settings-page-context'
 import { SettingsSection } from '../components/settings-section'
 import { useUpdateOption } from '../hooks/use-update-option'
 
@@ -85,9 +86,22 @@ const FAQ_FORM_ID = 'faq-form'
 export function FAQSection({ enabled, data }: FAQSectionProps) {
   const { t } = useTranslation()
   const updateOption = useUpdateOption()
-  const [faqList, setFaqList] = useState<FAQ[]>([])
-  const [isEnabled, setIsEnabled] = useState(enabled)
-  const [hasChanges, setHasChanges] = useState(false)
+  const [draft, setDraft] = useState<FAQ[] | null>(null)
+  const savedFAQs = useMemo<FAQ[]>(() => {
+    try {
+      const parsed: unknown = JSON.parse(data || '[]')
+      if (Array.isArray(parsed))
+        return parsed.map((item, index) => ({
+          ...item,
+          id: item.id || index + 1,
+        }))
+    } catch {
+      return []
+    }
+    return []
+  }, [data])
+  const faqList = draft ?? savedFAQs
+  const hasChanges = draft !== null
   const [selectedIds, setSelectedIds] = useState<number[]>([])
   const [showDialog, setShowDialog] = useState(false)
   const [showDeleteDialog, setShowDeleteDialog] = useState(false)
@@ -102,33 +116,12 @@ export function FAQSection({ enabled, data }: FAQSectionProps) {
     },
   })
 
-  useEffect(() => {
-    try {
-      const parsed = JSON.parse(data || '[]')
-      if (Array.isArray(parsed)) {
-        setFaqList(
-          parsed.map((item, idx) => ({
-            ...item,
-            id: item.id || idx + 1,
-          }))
-        )
-      }
-    } catch {
-      setFaqList([])
-    }
-  }, [data])
-
-  useEffect(() => {
-    setIsEnabled(enabled)
-  }, [enabled])
-
   const handleToggleEnabled = async (checked: boolean) => {
     try {
       await updateOption.mutateAsync({
         key: 'console_setting.faq_enabled',
         value: checked,
       })
-      setIsEnabled(checked)
       toast.success(t('Setting saved'))
     } catch (error) {
       handleServerError(error, t('Failed to update setting'))
@@ -170,15 +163,14 @@ export function FAQSection({ enabled, data }: FAQSectionProps) {
 
   const confirmDelete = () => {
     if (deleteTarget === 'single' && editingFaq) {
-      setFaqList((prev) => prev.filter((item) => item.id !== editingFaq.id))
-      setHasChanges(true)
+      setDraft(faqList.filter((item) => item.id !== editingFaq.id))
+      setSelectedIds((prev) => prev.filter((id) => id !== editingFaq.id))
+
       toast.success(t('FAQ deleted. Click "Save Settings" to apply.'))
     } else if (deleteTarget === 'batch') {
-      setFaqList((prev) =>
-        prev.filter((item) => !selectedIds.includes(item.id))
-      )
+      setDraft(faqList.filter((item) => !selectedIds.includes(item.id)))
       setSelectedIds([])
-      setHasChanges(true)
+
       toast.success(
         t('{{count}} FAQs deleted. Click "Save Settings" to apply.', {
           count: selectedIds.length,
@@ -191,28 +183,29 @@ export function FAQSection({ enabled, data }: FAQSectionProps) {
 
   const handleSubmitForm = (values: FAQFormValues) => {
     if (editingFaq) {
-      setFaqList((prev) =>
-        prev.map((item) =>
+      setDraft(
+        faqList.map((item) =>
           item.id === editingFaq.id ? { ...item, ...values } : item
         )
       )
       toast.success(t('FAQ updated. Click "Save Settings" to apply.'))
     } else {
       const newId = Math.max(...faqList.map((item) => item.id), 0) + 1
-      setFaqList((prev) => [...prev, { id: newId, ...values }])
+      setDraft([...faqList, { id: newId, ...values }])
       toast.success(t('FAQ added. Click "Save Settings" to apply.'))
     }
-    setHasChanges(true)
+
     setShowDialog(false)
   }
 
   const handleSaveAll = async () => {
+    if (!draft || updateOption.isPending) return
     try {
       await updateOption.mutateAsync({
         key: 'console_setting.faq',
         value: JSON.stringify(faqList),
       })
-      setHasChanges(false)
+      setDraft((current) => (current === draft ? null : current))
       toast.success(t('FAQ saved successfully'))
     } catch (error) {
       handleServerError(error, t('Failed to save FAQ'))
@@ -231,35 +224,39 @@ export function FAQSection({ enabled, data }: FAQSectionProps) {
 
   return (
     <SettingsSection title={t('FAQ')}>
-      <div className='space-y-4'>
+      <SettingsPageFormActions
+        onSave={handleSaveAll}
+        isSaving={updateOption.isPending}
+        isSaveDisabled={!hasChanges}
+        saveLabel='Save Settings'
+      />
+      <div className='min-w-0 space-y-4'>
+        {hasChanges && (
+          <p role='status' className='text-muted-foreground text-sm'>
+            {t('Unsaved changes')}
+          </p>
+        )}
         <div className='flex flex-wrap items-center justify-between gap-2'>
           <div className='flex flex-wrap items-center gap-2'>
             <Button onClick={handleAdd} size='sm'>
               <Plus className='mr-2 h-4 w-4' />
               {t('Add FAQ')}
             </Button>
-            <Button
-              onClick={handleBatchDelete}
-              size='sm'
-              variant='destructive'
-              disabled={selectedIds.length === 0}
-            >
-              <Trash2 className='mr-2 h-4 w-4' />
-              {t('Delete (')}
-              {selectedIds.length})
-            </Button>
-            <Button
-              onClick={handleSaveAll}
-              size='sm'
-              variant='secondary'
-              disabled={!hasChanges || updateOption.isPending}
-            >
-              <Save className='mr-2 h-4 w-4' />
-              {updateOption.isPending ? t('Saving...') : t('Save Settings')}
-            </Button>
+            {selectedIds.length > 0 && (
+              <Button
+                onClick={handleBatchDelete}
+                size='sm'
+                variant='destructive'
+                disabled={updateOption.isPending}
+              >
+                <Trash2 aria-hidden='true' />
+                {t('Delete')} ({selectedIds.length})
+              </Button>
+            )}
           </div>
           <SettingsSwitchField
-            checked={isEnabled}
+            checked={enabled}
+            disabled={updateOption.isPending}
             onCheckedChange={handleToggleEnabled}
             label={t('Enabled')}
             className='py-0'
@@ -267,6 +264,12 @@ export function FAQSection({ enabled, data }: FAQSectionProps) {
         </div>
 
         <StaticDataTable
+          compact={{
+            minWidth: 650,
+            title: 'question',
+            selection: 'select',
+            actions: 'actions',
+          }}
           data={faqList}
           getRowKey={(faq) => faq.id}
           emptyContent={t('No FAQ entries yet. Click "Add FAQ" to create one.')}
@@ -275,6 +278,7 @@ export function FAQSection({ enabled, data }: FAQSectionProps) {
               id: 'select',
               header: (
                 <Checkbox
+                  aria-label={t('Select all')}
                   checked={
                     selectedIds.length === faqList.length && faqList.length > 0
                   }
@@ -284,6 +288,7 @@ export function FAQSection({ enabled, data }: FAQSectionProps) {
               className: 'w-12',
               cell: (faq) => (
                 <Checkbox
+                  aria-label={faq.question}
                   checked={selectedIds.includes(faq.id)}
                   onCheckedChange={(checked) =>
                     toggleSelectOne(faq.id, checked as boolean)

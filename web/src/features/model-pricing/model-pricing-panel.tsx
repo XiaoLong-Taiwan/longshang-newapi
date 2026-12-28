@@ -16,7 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
@@ -78,14 +78,13 @@ export function ModelPricingPanel(props: {
     return pricingRow(entry.model_name, values)
   }, [entry])
 
-  useEffect(() => {
+  // Keep the version currently being edited through background refetches.
+  if (entry?.model_name !== props.modelName) {
     const loaded = query.data?.entries.find(
       (item) => item.model_name === props.modelName
     )
-    if (loaded && (!entry || entry.model_name !== props.modelName)) {
-      setEntry(loaded)
-    }
-  }, [query.data, entry, props.modelName])
+    if (loaded || entry) setEntry(loaded ?? null)
+  }
 
   const persist = async (reset = false) => {
     if (!entry) return
@@ -190,7 +189,7 @@ export function ModelPricingPanel(props: {
             </div>
             <section
               aria-label={t('Current Billing')}
-              className='space-y-3 border-b pb-3'
+              className='@container/current-price min-w-0 space-y-3 border-b pb-3'
             >
               <h3 className='text-muted-foreground text-xs'>
                 {!effectivePricing.billing_usage_schema &&
@@ -216,11 +215,11 @@ export function ModelPricingPanel(props: {
               ) : (
                 effectivePricing.quota_type === 0 &&
                 Number.isFinite(effectivePricing.model_ratio) && (
-                  <dl className='grid grid-cols-2 gap-x-4 gap-y-2 text-xs sm:grid-cols-3'>
+                  <dl className='grid min-w-0 grid-cols-1 gap-x-4 gap-y-2 text-xs @min-[29rem]/current-price:grid-cols-2 @min-[44rem]/current-price:grid-cols-3'>
                     {details.map((row) => (
-                      <div key={row.key}>
+                      <div key={row.key} className='min-w-0'>
                         <dt className='text-muted-foreground'>{row.label}</dt>
-                        <dd className='mt-1 font-mono tabular-nums'>
+                        <dd className='mt-1 overflow-x-auto font-mono whitespace-nowrap tabular-nums'>
                           {row.value}
                           {row.unit !== 'none' && ' / 1M'}
                         </dd>

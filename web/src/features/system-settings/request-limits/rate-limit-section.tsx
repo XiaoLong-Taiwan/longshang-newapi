@@ -45,6 +45,7 @@ import {
 import { SettingsPageFormActions } from '../components/settings-page-context'
 import { SettingsSection } from '../components/settings-section'
 import { useUpdateOption } from '../hooks/use-update-option'
+import { limitValue } from './limit-value'
 import { RateLimitVisualEditor } from './rate-limit-visual-editor'
 
 const isValidJSON = (value: string | undefined) => {
@@ -56,7 +57,7 @@ const isValidJSON = (value: string | undefined) => {
     }
     for (const [, val] of Object.entries(parsed)) {
       if (!Array.isArray(val) || val.length !== 2) return false
-      if (typeof val[0] !== 'number' || typeof val[1] !== 'number') return false
+      if (!Number.isInteger(val[0]) || !Number.isInteger(val[1])) return false
       if (val[0] < 0 || val[1] < 1) return false
       if (val[0] > 2147483647 || val[1] > 2147483647) return false
     }
@@ -66,12 +67,14 @@ const isValidJSON = (value: string | undefined) => {
   }
 }
 
-const createRateLimitSchema = (t: (key: string) => string) =>
+const createRateLimitSchema = (
+  t: (key: string, options?: Record<string, number>) => string
+) =>
   z.object({
     ModelRequestRateLimitEnabled: z.boolean(),
-    ModelRequestRateLimitDurationMinutes: z.number().min(0),
-    ModelRequestRateLimitCount: z.number().min(0).max(100000000),
-    ModelRequestRateLimitSuccessCount: z.number().min(1).max(100000000),
+    ModelRequestRateLimitDurationMinutes: limitValue(t, 0, 2147483647),
+    ModelRequestRateLimitCount: limitValue(t, 0, 100000000),
+    ModelRequestRateLimitSuccessCount: limitValue(t, 1, 100000000),
     ModelRequestRateLimitGroup: z
       .string()
       .optional()
@@ -95,7 +98,7 @@ export function RateLimitSection({ defaultValues }: RateLimitSectionProps) {
 
   const form = useForm<RateLimitFormValues>({
     resolver: zodResolver(rateLimitSchema),
-    mode: 'onChange', // Enable real-time validation
+    mode: 'onBlur',
     defaultValues,
   })
 
@@ -117,7 +120,10 @@ export function RateLimitSection({ defaultValues }: RateLimitSectionProps) {
   return (
     <SettingsSection title={t('Rate Limiting')}>
       <Form {...form}>
-        <SettingsForm onSubmit={form.handleSubmit(onSubmit)}>
+        <SettingsForm
+          className='grid-cols-1'
+          onSubmit={form.handleSubmit(onSubmit)}
+        >
           <SettingsPageFormActions
             onSave={form.handleSubmit(onSubmit)}
             isSaving={updateOption.isPending}
@@ -146,29 +152,30 @@ export function RateLimitSection({ defaultValues }: RateLimitSectionProps) {
             )}
           />
 
-          <div className='grid gap-4 md:grid-cols-3'>
+          <div className='grid min-w-0 grid-cols-[repeat(auto-fit,minmax(min(14rem,100%),1fr))] gap-4'>
             <FormField
               control={form.control}
               name='ModelRequestRateLimitDurationMinutes'
               render={({ field }) => (
-                <FormItem>
+                <FormItem className='min-w-0 grid-cols-1'>
                   <FormLabel>{t('Limit period')}</FormLabel>
-                  <FormControl>
-                    <div className='flex items-center gap-2'>
+                  <div className='flex min-w-0 items-center gap-2'>
+                    <FormControl>
                       <Input
                         type='number'
                         min={0}
                         step={1}
                         {...field}
+                        value={Number.isNaN(field.value) ? '' : field.value}
                         onChange={(e) =>
-                          field.onChange(parseInt(e.target.value) || 0)
+                          field.onChange(e.currentTarget.valueAsNumber)
                         }
                       />
-                      <span className='text-muted-foreground text-sm'>
-                        {t('minutes')}
-                      </span>
-                    </div>
-                  </FormControl>
+                    </FormControl>
+                    <span className='text-muted-foreground shrink-0 text-sm'>
+                      {t('minutes')}
+                    </span>
+                  </div>
                   <FormDescription>
                     {t('Time window for rate limiting')}
                   </FormDescription>
@@ -181,25 +188,26 @@ export function RateLimitSection({ defaultValues }: RateLimitSectionProps) {
               control={form.control}
               name='ModelRequestRateLimitCount'
               render={({ field }) => (
-                <FormItem>
+                <FormItem className='min-w-0 grid-cols-1'>
                   <FormLabel>{t('Max requests per period')}</FormLabel>
-                  <FormControl>
-                    <div className='flex items-center gap-2'>
+                  <div className='flex min-w-0 items-center gap-2'>
+                    <FormControl>
                       <Input
                         type='number'
                         min={0}
                         max={100000000}
                         step={1}
                         {...field}
+                        value={Number.isNaN(field.value) ? '' : field.value}
                         onChange={(e) =>
-                          field.onChange(parseInt(e.target.value) || 0)
+                          field.onChange(e.currentTarget.valueAsNumber)
                         }
                       />
-                      <span className='text-muted-foreground text-sm'>
-                        {t('times')}
-                      </span>
-                    </div>
-                  </FormControl>
+                    </FormControl>
+                    <span className='text-muted-foreground shrink-0 text-sm'>
+                      {t('times')}
+                    </span>
+                  </div>
                   <FormDescription>
                     {t('Including failed requests, 0 = unlimited')}
                   </FormDescription>
@@ -212,25 +220,26 @@ export function RateLimitSection({ defaultValues }: RateLimitSectionProps) {
               control={form.control}
               name='ModelRequestRateLimitSuccessCount'
               render={({ field }) => (
-                <FormItem>
+                <FormItem className='min-w-0 grid-cols-1'>
                   <FormLabel>{t('Max successful requests')}</FormLabel>
-                  <FormControl>
-                    <div className='flex items-center gap-2'>
+                  <div className='flex min-w-0 items-center gap-2'>
+                    <FormControl>
                       <Input
                         type='number'
                         min={1}
                         max={100000000}
                         step={1}
                         {...field}
+                        value={Number.isNaN(field.value) ? '' : field.value}
                         onChange={(e) =>
-                          field.onChange(parseInt(e.target.value) || 1)
+                          field.onChange(e.currentTarget.valueAsNumber)
                         }
                       />
-                      <span className='text-muted-foreground text-sm'>
-                        {t('times')}
-                      </span>
-                    </div>
-                  </FormControl>
+                    </FormControl>
+                    <span className='text-muted-foreground shrink-0 text-sm'>
+                      {t('times')}
+                    </span>
+                  </div>
                   <FormDescription>
                     {t('Only successful requests')}
                   </FormDescription>
@@ -244,8 +253,11 @@ export function RateLimitSection({ defaultValues }: RateLimitSectionProps) {
             control={form.control}
             name='ModelRequestRateLimitGroup'
             render={({ field }) => (
-              <FormItem>
-                <div className='flex items-center justify-between'>
+              <FormItem
+                data-settings-form-span='full'
+                className='min-w-0 grid-cols-1'
+              >
+                <div className='flex min-w-0 flex-wrap items-center justify-between gap-2'>
                   <FormLabel>{t('Group-based rate limits')}</FormLabel>
                   <Button
                     type='button'
@@ -287,31 +299,29 @@ export function RateLimitSection({ defaultValues }: RateLimitSectionProps) {
                   )}
                 </FormControl>
                 {!useVisualEditor && (
-                  <FormDescription>
-                    <div className='space-y-1 text-xs'>
-                      <p className='font-semibold'>{t('Format:')}</p>
-                      <ul className='list-inside list-disc space-y-0.5 pl-2'>
-                        <li>
-                          {t('JSON object:')}{' '}
-                          {`{"groupName": [maxRequests, maxSuccess]}`}
-                        </li>
-                        <li>
-                          {t('Example:')}{' '}
-                          {`{"default": [200, 100], "vip": [0, 1000]}`}
-                        </li>
-                        <li>
-                          {t(
-                            'maxRequests ≥ 0, maxSuccess ≥ 1, both ≤ 2,147,483,647'
-                          )}
-                        </li>
-                        <li>
-                          {t(
-                            'Group config overrides global limits, shares the same period'
-                          )}
-                        </li>
-                      </ul>
-                    </div>
-                  </FormDescription>
+                  <div className='text-muted-foreground space-y-1 text-xs wrap-anywhere'>
+                    <p className='font-semibold'>{t('Format:')}</p>
+                    <ul className='list-inside list-disc space-y-0.5 pl-2'>
+                      <li>
+                        {t('JSON object:')}{' '}
+                        {`{"groupName": [maxRequests, maxSuccess]}`}
+                      </li>
+                      <li>
+                        {t('Example:')}{' '}
+                        {`{"default": [200, 100], "vip": [0, 1000]}`}
+                      </li>
+                      <li>
+                        {t(
+                          'maxRequests ≥ 0, maxSuccess ≥ 1, both ≤ 2,147,483,647'
+                        )}
+                      </li>
+                      <li>
+                        {t(
+                          'Group config overrides global limits, shares the same period'
+                        )}
+                      </li>
+                    </ul>
+                  </div>
                 )}
                 <FormMessage />
               </FormItem>

@@ -61,7 +61,7 @@ const defaults: PaymentValues = {
   CreemProducts: '[]',
 }
 
-function PaymentFixture(props: { values: PaymentValues }) {
+function PaymentFixture(props: { values: PaymentValues; locked?: boolean }) {
   const [actions, setActions] = useState<HTMLDivElement | null>(null)
   return (
     <SettingsPageProvider actionsContainer={actions}>
@@ -91,7 +91,7 @@ function PaymentFixture(props: { values: PaymentValues }) {
           WaffoPancakeReturnURL: '',
         }}
         complianceDefaults={{
-          confirmed: true,
+          confirmed: !props.locked,
           termsVersion: 'v1',
           confirmedAt: 1,
           confirmedBy: 1,
@@ -159,7 +159,7 @@ describe('Epay signature type', () => {
       'platform-public-key'
     )
 
-    await user.click(screen.getByRole('button', { name: 'Save settings' }))
+    await user.click(screen.getByRole('button', { name: 'Save Settings' }))
 
     await waitFor(() => expect(request).toHaveBeenCalledTimes(3))
     expect(request.mock.calls.map((call) => call[1])).toEqual([
@@ -192,7 +192,7 @@ describe('Epay signature type', () => {
 
     await user.click(screen.getByRole('combobox', { name: 'Signature type' }))
     await user.click(screen.getByRole('option', { name: 'MD5' }))
-    await user.click(screen.getByRole('button', { name: 'Save settings' }))
+    await user.click(screen.getByRole('button', { name: 'Save Settings' }))
 
     await waitFor(() =>
       expect(request).toHaveBeenCalledWith('/api/option/', {
@@ -210,12 +210,20 @@ describe('payment provider settings', () => {
       .spyOn(api, 'put')
       .mockResolvedValue({ data: { success: true } })
     const user = await openEpayTab()
-    expect(screen.getByRole('tablist')).toHaveClass('min-w-full', 'w-max')
+    expect(screen.getByRole('tablist')).toHaveClass('w-full', 'flex-wrap')
+    const paymentPicker = screen.getByRole('combobox', {
+      name: 'Payment Gateway',
+    })
+    expect(paymentPicker).toHaveValue('epay')
+    await user.selectOptions(paymentPicker, 'external-purchase')
+    expect(
+      screen.getByRole('tab', { name: 'Third-party purchase platforms' })
+    ).toHaveAttribute('aria-selected', 'true')
     await user.click(screen.getByRole('tab', { name: 'Stripe' }))
     await user.click(screen.getByRole('switch', { name: 'Promotion codes' }))
     await user.click(screen.getByRole('tab', { name: 'Creem' }))
     await user.click(screen.getByRole('switch', { name: 'Test Mode' }))
-    await user.click(screen.getByRole('button', { name: 'Save settings' }))
+    await user.click(screen.getByRole('button', { name: 'Save Settings' }))
     await waitFor(() => expect(request).toHaveBeenCalledTimes(2))
     expect(request.mock.calls.map((call) => call[1])).toEqual([
       { key: 'StripePromotionCodesEnabled', value: true },
@@ -249,7 +257,7 @@ describe('payment provider settings', () => {
     })
     await user.click(screen.getByRole('tab', { name: 'Stripe' }))
     await user.click(screen.getByRole('switch', { name: 'Promotion codes' }))
-    await user.click(screen.getByRole('button', { name: 'Save settings' }))
+    await user.click(screen.getByRole('button', { name: 'Save Settings' }))
     expect(await screen.findByLabelText('Purchase URL')).toHaveAttribute(
       'aria-invalid',
       'true'
@@ -259,7 +267,7 @@ describe('payment provider settings', () => {
     fireEvent.change(screen.getByLabelText('Purchase URL'), {
       target: { value: 'https://shop.example.com' },
     })
-    await user.click(screen.getByRole('button', { name: 'Save settings' }))
+    await user.click(screen.getByRole('button', { name: 'Save Settings' }))
     await waitFor(() => expect(request).toHaveBeenCalledTimes(2))
     expect(request.mock.calls[0][1]).toEqual({
       key: 'StripePromotionCodesEnabled',
@@ -274,4 +282,16 @@ describe('payment provider settings', () => {
       }),
     ])
   })
+})
+it('keeps the save action unavailable until compliance is confirmed', async () => {
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <PaymentFixture values={defaults} locked />
+    </QueryClientProvider>
+  )
+  expect(screen.getByRole('button', { name: 'Save Settings' })).toBeDisabled()
+  expect(
+    screen.getByRole('button', { name: 'Confirm compliance' })
+  ).toBeEnabled()
+  expect(screen.getByRole('tabpanel').closest('[inert]')).not.toBeNull()
 })
