@@ -32,6 +32,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
 import { api } from '@/lib/api'
 
+import { getChannels, searchChannels } from '../../api'
 import type { Channel } from '../../types'
 import { ChannelsProvider } from '../channels-provider'
 import { ChannelsTable } from '../channels-table'
@@ -130,6 +131,27 @@ async function renderChannelsPage(searchGate: () => Promise<void>) {
   expect((await screen.findAllByText('prod')).length).toBeGreaterThan(0)
   return get
 }
+
+it('uses the canonical list URL without a redirect and keeps search on its own route', async () => {
+  const get = vi
+    .spyOn(api, 'get')
+    .mockResolvedValue({ data: { success: true } })
+  const params = {
+    p: 2,
+    page_size: 5,
+    group: 'vip',
+    status: 'enabled',
+    sort_by: 'priority',
+    sort_order: 'desc',
+  } as const
+  await getChannels(params)
+  const search = { ...params, keyword: 'prod', model: 'gpt-4o' }
+  await searchChannels(search)
+  expect(get.mock.calls).toEqual([
+    ['/api/channel/', { params }],
+    ['/api/channel/search', { params: search }],
+  ])
+})
 
 it('refetches the channel list with the current filters and marks Refresh busy while it runs', async () => {
   let gate = Promise.resolve()
