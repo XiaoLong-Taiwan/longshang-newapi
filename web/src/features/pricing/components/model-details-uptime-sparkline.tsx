@@ -119,11 +119,6 @@ export function UptimeSparkline(props: UptimeSparklineProps) {
             <TooltipContent side='top' className='font-mono text-xs'>
               <div className='font-medium'>{day.date}</div>
               <div>{formatUptimePct(day.uptime_pct)}</div>
-              {day.outage_minutes > 0 && (
-                <div className='text-muted-foreground'>
-                  {day.outage_minutes} min outage
-                </div>
-              )}
             </TooltipContent>
           </Tooltip>
         ))}

@@ -22,7 +22,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { PerformanceOverview } from '@/features/dashboard/components/models/performance-overview'
 import { PerformanceHealthPanel } from '@/features/dashboard/components/overview/performance-health-panel'
-import { ModelDetailsPerformance } from '@/features/pricing/components/model-details-performance'
+import { ModelDetailsContent } from '@/features/pricing/components/model-details'
 import { UptimeSparkline } from '@/features/pricing/components/model-details-uptime-sparkline'
 import { api } from '@/lib/api'
 import { ROLE } from '@/lib/roles'
@@ -127,7 +127,15 @@ function renderModelDetails() {
   })
   return render(
     <QueryClientProvider client={client}>
-      <ModelDetailsPerformance
+      <ModelDetailsContent
+        tab='performance'
+        groupRatio={{}}
+        usableGroup={{}}
+        endpointMap={{}}
+        autoGroups={[]}
+        priceRate={1}
+        usdExchangeRate={1}
+        tokenUnit='M'
         model={{
           id: 1,
           model_name: 'test-model',
@@ -177,11 +185,13 @@ describe('server performance summaries', () => {
     expect(screen.queryByText('Performance health')).not.toBeInTheDocument()
   })
 
-  it('shows the server summary and series incident count for model details instead of averaging groups', () => {
+  it('shows the server summary and count of hourly samples with failures for model details instead of averaging groups', () => {
     renderModelDetails()
     expect(screen.getByText('99.01%')).toBeVisible()
     expect(screen.queryByText('50.00%')).not.toBeInTheDocument()
-    expect(screen.getByText('1 incidents in the last 24 hours')).toBeVisible()
+    expect(
+      screen.getByText('Hourly samples below 100% success: 1')
+    ).toBeVisible()
   })
 
   it('feeds the uptime chart from the backend series rather than group averages', async () => {
@@ -208,14 +218,10 @@ describe('server performance summaries', () => {
           {
             date: '2026-09-14T11:00:00Z',
             uptime_pct: 100,
-            incidents: 0,
-            outage_minutes: 0,
           },
           {
             date: '2026-09-14T12:00:00Z',
             uptime_pct: 0,
-            incidents: 1,
-            outage_minutes: 0,
           },
         ]}
       />

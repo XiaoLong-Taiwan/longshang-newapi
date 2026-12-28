@@ -31,7 +31,9 @@ import { readCachedStatus, statusQueryOptions } from '@/lib/status-query'
 import { DirectionProvider } from './context/direction-provider'
 import { FontProvider } from './context/font-provider'
 import { ThemeProvider } from './context/theme-provider'
-import './i18n/config'
+import i18n, { languageReady } from './i18n/config'
+import { toIntlLocale } from './i18n/languages'
+import { documentTitle } from './i18n/page-title'
 // Generated Routes
 import { routeTree } from './routeTree.gen'
 
@@ -71,8 +73,22 @@ if (!rootElement) {
 ;(function initSystemBranding() {
   try {
     if (typeof window === 'undefined' || typeof document === 'undefined') return
+    let siteName = document.title
+    const refreshTitle = () => {
+      document.documentElement.lang =
+        toIntlLocale(i18n.resolvedLanguage || i18n.language) ?? 'en'
+      document.title = documentTitle(
+        router.state.location.pathname,
+        siteName,
+        i18n.t
+      )
+    }
+    router.subscribe('onResolved', refreshTitle)
+    i18n.on('languageChanged', refreshTitle)
+    void languageReady.then(refreshTitle)
     const apply = (name: string) => {
-      document.title = name
+      siteName = name
+      if (i18n.isInitialized) refreshTitle()
       const metaTitle = document.querySelector(
         'meta[name="title"]'
       ) as HTMLMetaElement | null
@@ -102,17 +118,19 @@ if (!rootElement) {
 })()
 if (!rootElement.innerHTML) {
   const root = ReactDOM.createRoot(rootElement)
-  root.render(
-    <StrictMode>
-      <QueryClientProvider client={queryClient}>
-        <ThemeProvider>
-          <FontProvider>
-            <DirectionProvider>
-              <RouterProvider router={router} />
-            </DirectionProvider>
-          </FontProvider>
-        </ThemeProvider>
-      </QueryClientProvider>
-    </StrictMode>
+  void languageReady.then(() =>
+    root.render(
+      <StrictMode>
+        <QueryClientProvider client={queryClient}>
+          <ThemeProvider>
+            <FontProvider>
+              <DirectionProvider>
+                <RouterProvider router={router} />
+              </DirectionProvider>
+            </FontProvider>
+          </ThemeProvider>
+        </QueryClientProvider>
+      </StrictMode>
+    )
   )
 }

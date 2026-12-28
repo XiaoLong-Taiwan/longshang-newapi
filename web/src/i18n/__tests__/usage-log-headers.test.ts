@@ -18,7 +18,7 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { describe, expect, test } from 'vitest'
 
-import { resources } from '../config'
+import { resources } from '../testing-resources'
 
 describe('common usage log table headers', () => {
   test.each(Object.entries(resources))(

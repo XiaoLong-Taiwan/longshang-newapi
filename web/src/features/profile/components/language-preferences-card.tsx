@@ -17,7 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { Languages, Loader2 } from 'lucide-react'
-import { useEffect, useMemo, useState } from 'react'
+import { useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
@@ -27,6 +27,7 @@ import {
   INTERFACE_LANGUAGE_OPTIONS,
   normalizeInterfaceLanguage,
 } from '@/i18n/languages'
+import { switchInterfaceLanguage } from '@/i18n/load-language'
 import { handleServerError } from '@/lib/handle-server-error'
 import { createServerError } from '@/lib/server-error-message'
 import { useAuthStore } from '@/stores/auth-store'
@@ -50,23 +51,19 @@ export function LanguagePreferencesCard(props: LanguagePreferencesCardProps) {
     return normalizeInterfaceLanguage(settings.language || i18n.language)
   }, [props.profile?.setting, i18n.language])
 
-  const [currentLanguage, setCurrentLanguage] = useState(savedLanguage)
-
-  useEffect(() => {
-    setCurrentLanguage(savedLanguage)
-  }, [savedLanguage])
+  const [pending, setPending] = useState<string | null>(null)
+  const currentLanguage = pending ?? savedLanguage
 
   const handleLanguageChange = async (language: string | null) => {
     if (!language) return
     const nextLanguage = normalizeInterfaceLanguage(language)
     if (nextLanguage === currentLanguage) return
 
-    const previousLanguage = currentLanguage
-    setCurrentLanguage(nextLanguage)
+    const previousLanguage = i18n.language
+    setPending(nextLanguage)
     setSaving(true)
-    await i18n.changeLanguage(nextLanguage)
-
     try {
+      await switchInterfaceLanguage(i18n, nextLanguage)
       const response = await updateUserLanguage(nextLanguage)
       if (!response.success) {
         throw createServerError(response, t('Failed to update settings'))
@@ -89,10 +86,11 @@ export function LanguagePreferencesCard(props: LanguagePreferencesCardProps) {
       props.onProfileUpdate()
       toast.success(t('Language preference saved'))
     } catch (error) {
-      setCurrentLanguage(previousLanguage)
+      setPending(null)
       await i18n.changeLanguage(previousLanguage)
       handleServerError(error, t('Failed to update settings'))
     } finally {
+      setPending(null)
       setSaving(false)
     }
   }

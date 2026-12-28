@@ -30,7 +30,7 @@ import { createInstance } from 'i18next'
 import { I18nextProvider } from 'react-i18next'
 import { expect, it, onTestFinished, vi } from 'vitest'
 
-import { resources } from '@/i18n/config'
+import { resources } from '@/i18n/testing-resources'
 import { api } from '@/lib/api'
 import { useAuthStore } from '@/stores/auth-store'
 

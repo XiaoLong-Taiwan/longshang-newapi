@@ -24,8 +24,8 @@ import type { ReactNode } from 'react'
 import { I18nextProvider } from 'react-i18next'
 import { afterEach, expect, it, vi } from 'vitest'
 
-import { resources } from '@/i18n/config'
 import { toIntlLocale } from '@/i18n/languages'
+import { resources } from '@/i18n/testing-resources'
 import { api } from '@/lib/api'
 import { formatNumber } from '@/lib/format'
 
@@ -80,7 +80,7 @@ function renderPage(
 it('uses the console section heading below fixed public navigation on phones and wider screens', () => {
   renderPage([])
   const heading = screen.getByRole('heading', {
-    level: 2,
+    level: 1,
     name: 'Group status',
   })
   expect(heading).toHaveClass('text-lg', 'sm:text-xl')
@@ -290,12 +290,11 @@ it('lets keyboard and touch users inspect zero, missing and legacy latencies fro
   )
   fireEvent.pointerDown(slider, { pointerType: 'touch', clientX: 25 })
   fireEvent.pointerLeave(slider, { pointerType: 'touch' })
-  const details = await screen.findByRole('tooltip')
+  const details = await screen.findByRole('region',{name:'View details'})
   expect(details).toHaveTextContent('No data')
   expect(details).toHaveClass(
     'bg-popover',
     'text-popover-foreground',
-    'max-w-[min(18rem,90vw)]',
     'wrap-anywhere'
   )
   expect(slider).toHaveAttribute(
@@ -304,7 +303,7 @@ it('lets keyboard and touch users inspect zero, missing and legacy latencies fro
   )
   await user.pointer({
     keys: '[TouchA]',
-    target: screen.getByRole('heading', { level: 2 }),
+    target: screen.getByRole('heading', { level: 1 }),
   })
   expect(await screen.findByText('24 hours ago')).toBeVisible()
 })
@@ -336,9 +335,10 @@ it('keeps selected availability and latency when switching languages or falling 
       await instance.changeLanguage(language)
     })
     expect(screen.getByText(instance.t('Actual request'))).toBeVisible()
-    expect(screen.getByText('42.50%')).toBeVisible()
-    expect(screen.getByText('91.25%')).toBeVisible()
     const locale = toIntlLocale(instance.resolvedLanguage || instance.language)
+    const percent=new Intl.NumberFormat(locale,{style:'percent',minimumFractionDigits:2,maximumFractionDigits:2})
+    expect(screen.getByText(percent.format(.425),{normalizer:value=>value})).toBeVisible()
+    expect(screen.getByText(percent.format(.9125),{normalizer:value=>value})).toBeVisible()
     expect(
       screen.getByText(
         `≤${instance.t('{{value}}s', { value: formatNumber(1, locale) })}`
@@ -427,6 +427,7 @@ it('does not claim full uptime before publication and only fetches a snapshot on
   expect(screen.queryByText('All systems operational')).not.toBeInTheDocument()
   await user.click(screen.getByRole('button', { name: 'Refresh' }))
   expect(await screen.findByText(online.name)).toBeVisible()
+  await user.click(screen.getByText('How monitoring works'))
   expect(screen.getByText(/Every 12 min,/)).toBeVisible()
   expect(get).toHaveBeenCalledWith('/api/group-health')
 })
@@ -469,4 +470,24 @@ it('identifies dates across midnight and marks available intervals colored by av
   )
   fireEvent.change(slider, { target: { value: '46' } })
   expect(tooltip).not.toHaveTextContent('Color based on average latency')
+})
+
+it('keeps a rolling window stable during inspection then restores live data',async()=>{
+ renderPage([online])
+ const slider=screen.getByRole('slider')
+ act(()=>slider.focus())
+ const label=slider.getAttribute('aria-valuetext')
+ await act(async()=>{client.setQueryData(['group-health'],{as_of:asOf+60,groups:[{...online,history:[{availability:0}]}]})})
+ expect(await screen.findByText('New data available')).toBeInTheDocument()
+ expect(slider).toHaveAttribute('aria-valuetext',label)
+ fireEvent.keyDown(slider,{key:'Escape'})
+ expect(slider).toHaveAttribute('aria-valuetext',expect.stringContaining('0.00%'))
+})
+it('intersects status and text filters without changing the global summary',()=>{
+ renderPage([online,{...online,name:'Backup',status:'stale'},{...online,name:'Slow',latency_ms:15000}])
+ fireEvent.change(screen.getByRole('combobox',{name:'Status'}),{target:{value:'issues'}})
+ expect(screen.getAllByRole('listitem')).toHaveLength(2)
+ fireEvent.change(screen.getByRole('searchbox'),{target:{value:'backup'}})
+ expect(screen.getByText('1 matching groups · 1 need attention')).toBeVisible()
+ expect(screen.getByText('2 of 3 groups online')).toBeVisible()
 })

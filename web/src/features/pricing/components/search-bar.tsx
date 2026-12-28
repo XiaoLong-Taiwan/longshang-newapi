@@ -1,3 +1,9 @@
+import { Search, X } from 'lucide-react'
+import { useEffect, useRef } from 'react'
+import { useTranslation } from 'react-i18next'
+
+import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
 /*
 Copyright (C) 2023-2026 QuantumNous
 
@@ -16,12 +22,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { Search, X } from 'lucide-react'
-import { useEffect, useRef } from 'react'
-import { useTranslation } from 'react-i18next'
-
-import { Button } from '@/components/ui/button'
-import { Input } from '@/components/ui/input'
+import { allowsGlobalShortcut, shortcutModifier } from '@/lib/shortcuts'
 import { cn } from '@/lib/utils'
 
 export interface SearchBarProps {
@@ -41,11 +42,20 @@ export function SearchBar(props: SearchBarProps) {
     if (props.enableShortcut === false) return
 
     function handleKeyDown(e: KeyboardEvent) {
-      if ((e.metaKey || e.ctrlKey) && e.key === 'k') {
+      if (
+        (e.metaKey || e.ctrlKey) &&
+        allowsGlobalShortcut(e) &&
+        e.key === 'k'
+      ) {
         e.preventDefault()
         inputRef.current?.focus()
       }
-      if (e.key === 'Escape' && document.activeElement === inputRef.current) {
+      if (
+        !e.defaultPrevented &&
+        !e.isComposing &&
+        e.key === 'Escape' &&
+        document.activeElement === inputRef.current
+      ) {
         inputRef.current?.blur()
       }
     }
@@ -83,8 +93,8 @@ export function SearchBar(props: SearchBarProps) {
           </Button>
         ) : (
           props.enableShortcut !== false && (
-            <kbd className='bg-muted text-muted-foreground pointer-events-none hidden rounded border px-1.5 py-0.5 font-mono text-[10px] sm:inline-block'>
-              ⌘K
+            <kbd className='bg-muted text-muted-foreground pointer-events-none hidden rounded border px-1.5 py-0.5 font-mono text-xs sm:pointer-fine:inline-block'>
+              {shortcutModifier()} K
             </kbd>
           )
         )}

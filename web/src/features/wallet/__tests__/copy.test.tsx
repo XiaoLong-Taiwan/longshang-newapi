@@ -24,7 +24,7 @@ import { I18nextProvider, initReactI18next } from 'react-i18next'
 import { beforeEach, expect, it, vi } from 'vitest'
 
 import { BillingHistoryDialog } from '@/features/wallet/components/dialogs/billing-history-dialog'
-import { resources } from '@/i18n/config'
+import { resources } from '@/i18n/testing-resources'
 import { api } from '@/lib/api'
 import { useAuthStore } from '@/stores/auth-store'
 import {

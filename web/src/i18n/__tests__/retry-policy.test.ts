@@ -18,7 +18,7 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { describe, expect, test } from 'vitest'
 
-import { resources } from '../config'
+import { resources } from '../testing-resources'
 
 const descriptions = [
   'Measured from the primary start. Continue with other channels when this time expires.',

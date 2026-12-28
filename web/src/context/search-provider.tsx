@@ -1,3 +1,5 @@
+import { createContext, useContext, useEffect, useState } from 'react'
+
 /*
 Copyright (C) 2023-2026 QuantumNous
 
@@ -16,7 +18,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { createContext, useContext, useEffect, useState } from 'react'
+import { allowsGlobalShortcut } from '@/lib/shortcuts'
 
 type SearchContextType = {
   open: boolean
@@ -34,7 +36,11 @@ export function SearchProvider({ children }: SearchProviderProps) {
 
   useEffect(() => {
     const down = (e: KeyboardEvent) => {
-      if (e.key === 'k' && (e.metaKey || e.ctrlKey)) {
+      if (
+        e.key === 'k' &&
+        (e.metaKey || e.ctrlKey) &&
+        allowsGlobalShortcut(e)
+      ) {
         e.preventDefault()
         setOpen((open) => !open)
       }

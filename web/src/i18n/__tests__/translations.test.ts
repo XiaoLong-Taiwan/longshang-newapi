@@ -18,7 +18,7 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { expect, test } from 'vitest'
 
-import { resources } from '../config'
+import { resources } from '../testing-resources'
 
 test.each(Object.entries(resources))(
   '%s keeps all interpolation variables intact',

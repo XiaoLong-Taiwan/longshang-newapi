@@ -29,6 +29,7 @@ import {
   type ViewMode,
 } from '../constants'
 import { publicCatalogSearch, type CatalogSearch } from '../lib/catalog-search'
+import { filterByTask } from '../lib/catalog-tasks'
 import { filterAndSortModels, extractAllTags } from '../lib/filters'
 import type { ModelOrder, PricingModel, TokenUnit } from '../types'
 
@@ -40,7 +41,7 @@ function normalizeViewMode(value: unknown): ViewMode {
 }
 
 export function useFilters(models: PricingModel[], modelOrder?: ModelOrder) {
-  const navigate = useNavigate()
+  const navigate = useNavigate({ from: '/pricing/' })
   const filterState = useSearch({ from: '/pricing/' })
   const key = useLocation({ select: (location) => location.state.key })
   const [pending, setPending] = useState<{ value: string; key?: string }>()
@@ -135,6 +136,7 @@ export function useFilters(models: PricingModel[], modelOrder?: ModelOrder) {
     [updateFilters]
   )
 
+  const task = filterState.task
   const availableTags = useMemo(() => {
     if (!models || models.length === 0) return []
     return extractAllTags(models)
@@ -143,7 +145,7 @@ export function useFilters(models: PricingModel[], modelOrder?: ModelOrder) {
   const filteredModels = useMemo(() => {
     if (!models || models.length === 0) return []
 
-    return filterAndSortModels(models, {
+    return filterAndSortModels(filterByTask(models, task), {
       search: debouncedSearchInput,
       vendor: vendorFilter,
       group: groupFilter,
@@ -156,6 +158,7 @@ export function useFilters(models: PricingModel[], modelOrder?: ModelOrder) {
   }, [
     models,
     modelOrder,
+    task,
     debouncedSearchInput,
     vendorFilter,
     groupFilter,
@@ -167,26 +170,43 @@ export function useFilters(models: PricingModel[], modelOrder?: ModelOrder) {
 
   const hasActiveFilters = useMemo(
     () =>
+      Boolean(task) ||
       vendorFilter !== FILTER_ALL ||
       groupFilter !== FILTER_ALL ||
       quotaTypeFilter !== QUOTA_TYPES.ALL ||
       endpointTypeFilter !== ENDPOINT_TYPES.ALL ||
       tagFilter !== FILTER_ALL,
-    [vendorFilter, groupFilter, quotaTypeFilter, endpointTypeFilter, tagFilter]
+    [
+      task,
+      vendorFilter,
+      groupFilter,
+      quotaTypeFilter,
+      endpointTypeFilter,
+      tagFilter,
+    ]
   )
 
   const activeFilterCount = useMemo(
     () =>
+      (task ? 1 : 0) +
       (vendorFilter !== FILTER_ALL ? 1 : 0) +
       (groupFilter !== FILTER_ALL ? 1 : 0) +
       (quotaTypeFilter !== QUOTA_TYPES.ALL ? 1 : 0) +
       (endpointTypeFilter !== ENDPOINT_TYPES.ALL ? 1 : 0) +
       (tagFilter !== FILTER_ALL ? 1 : 0),
-    [vendorFilter, groupFilter, quotaTypeFilter, endpointTypeFilter, tagFilter]
+    [
+      task,
+      vendorFilter,
+      groupFilter,
+      quotaTypeFilter,
+      endpointTypeFilter,
+      tagFilter,
+    ]
   )
 
   const clearFilters = useCallback(() => {
     updateFilters({
+      task: undefined,
       vendor: undefined,
       group: undefined,
       quotaType: undefined,
@@ -223,7 +243,9 @@ export function useFilters(models: PricingModel[], modelOrder?: ModelOrder) {
     setViewMode,
     setShowRechargePrice,
     filteredModels,
+    clearTask: () => updateFilters({ task: undefined }),
     paginationKey: JSON.stringify([
+      task,
       debouncedSearchInput,
       sortBy,
       vendorFilter,

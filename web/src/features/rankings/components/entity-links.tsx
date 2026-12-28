@@ -58,6 +58,7 @@ function SignInHint() {
 }
 
 export function ModelLink(props: EntityProps & { modelName: string }) {
+  const { t } = useTranslation()
   const access = useContext(PricingAccess)
   const label = props.children ?? props.modelName
   if (access === 'disabled') {
@@ -67,6 +68,11 @@ export function ModelLink(props: EntityProps & { modelName: string }) {
     <Link
       to='/pricing/$modelId'
       params={{ modelId: props.modelName }}
+      aria-label={
+        access === 'protected'
+          ? `${props.modelName} ${t('Sign in required')}`
+          : undefined
+      }
       state={{ fromModelCatalogLink: true }}
       className={cn(
         'inline-block min-h-7 decoration-foreground/30 hover:decoration-foreground underline decoration-1 underline-offset-4 transition-colors pointer-coarse:min-h-10',
@@ -80,6 +86,7 @@ export function ModelLink(props: EntityProps & { modelName: string }) {
 }
 
 export function VendorLink(props: EntityProps & { vendor: string }) {
+  const { t } = useTranslation()
   const access = useContext(PricingAccess)
   const label = props.children ?? props.vendor
   if (access === 'disabled') {
@@ -89,6 +96,11 @@ export function VendorLink(props: EntityProps & { vendor: string }) {
     <Link
       to='/pricing'
       search={{ vendor: props.vendor }}
+      aria-label={
+        access === 'protected'
+          ? `${props.vendor} ${t('Sign in required')}`
+          : undefined
+      }
       className={cn(
         'inline-block min-h-7 hover:text-foreground underline decoration-current/40 decoration-1 underline-offset-2 transition-colors hover:decoration-current pointer-coarse:min-h-10',
         props.className

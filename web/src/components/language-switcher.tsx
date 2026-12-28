@@ -31,7 +31,9 @@ import {
   INTERFACE_LANGUAGE_OPTIONS,
   normalizeInterfaceLanguage,
 } from '@/i18n/languages'
+import { switchInterfaceLanguage } from '@/i18n/load-language'
 import { api } from '@/lib/api'
+import { handleServerError } from '@/lib/handle-server-error'
 import { cn } from '@/lib/utils'
 import { useAuthStore } from '@/stores/auth-store'
 
@@ -41,7 +43,12 @@ export function LanguageSwitcher() {
   const currentLanguage = normalizeInterfaceLanguage(i18n.language)
   const handleChangeLanguage = useCallback(
     async (code: string) => {
-      await i18n.changeLanguage(code)
+      try {
+        await switchInterfaceLanguage(i18n, code)
+      } catch (error) {
+        handleServerError(error, t('Failed to update settings'))
+        return
+      }
       if (user) {
         try {
           await api.put('/api/user/self', { language: code })
@@ -50,7 +57,7 @@ export function LanguageSwitcher() {
         }
       }
     },
-    [i18n, user]
+    [i18n, user, t]
   )
 
   return (
