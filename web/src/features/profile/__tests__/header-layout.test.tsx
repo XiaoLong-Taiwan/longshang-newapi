@@ -28,7 +28,7 @@ const profile: UserProfile = {
   display_name: 'A long display name '.repeat(8),
   email: 'alice@example.com',
   role: 1,
-  group: 'default',
+  group: 'A-long-group-name'.repeat(12),
   quota: 1000000,
   used_quota: 500000,
   request_count: 42,
@@ -42,13 +42,16 @@ const profile: UserProfile = {
 describe('profile header responsive layout', () => {
   it('stacks statistics on mobile and wraps badges around a long display name', () => {
     render(<ProfileHeader profile={profile} loading={false} />)
-    expect(
-      screen.getByRole('heading', { name: profile.display_name.trim() })
-    ).toHaveClass('max-w-full', 'truncate')
-    expect(screen.getByRole('heading').parentElement).toHaveClass(
-      'flex-wrap',
-      'min-w-0'
+    const heading = screen.getByRole('heading', {
+      name: profile.display_name.trim(),
+    })
+    expect(heading).toHaveClass('max-w-full', 'wrap-anywhere')
+    expect(heading).not.toHaveClass('truncate')
+    expect(screen.getByText(profile.group)).toHaveClass(
+      'min-w-0',
+      'wrap-anywhere'
     )
+    expect(heading.parentElement).toHaveClass('flex-wrap', 'min-w-0')
     const balance = screen.getByText('Current Balance')
     expect(balance.parentElement?.parentElement?.parentElement).toHaveClass(
       'grid-cols-1',

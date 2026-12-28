@@ -52,13 +52,20 @@ export function UnauthorisedError() {
         </p>
         <div className='mt-3 flex flex-wrap justify-center gap-3'>
           <Button
+            nativeButton={false}
+            role='link'
             render={
               <Link to='/sign-in' search={redirect ? { redirect } : {}} />
             }
           >
             {t('Sign in')}
           </Button>
-          <Button variant='outline' render={<Link to='/' />}>
+          <Button
+            nativeButton={false}
+            role='link'
+            variant='outline'
+            render={<Link to='/' />}
+          >
             {t('Back to Home')}
           </Button>
         </div>

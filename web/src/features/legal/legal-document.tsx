@@ -78,6 +78,8 @@ export function LegalDocument({
                     )}
                   </p>
                   <Button
+                    nativeButton={false}
+                    role='link'
                     render={
                       <a
                         href={rawContent}

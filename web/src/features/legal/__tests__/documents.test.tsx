@@ -94,9 +94,10 @@ it.each(pages)(
     if (Page === About) {
       expect(await screen.findByTitle('About')).toHaveAttribute('src', url)
     } else {
-      expect(
-        await screen.findByRole('link', { name: 'View document' })
-      ).toHaveAttribute('href', url)
+      const link = await screen.findByRole('link', { name: 'View document' })
+      expect(link).toHaveAttribute('href', url)
+      expect(link).toHaveAttribute('target', '_blank')
+      expect(link).toHaveAttribute('rel', 'noopener noreferrer')
     }
     await act(() => client.invalidateQueries())
     expect(await screen.findByText(/Last updated/)).toBeVisible()

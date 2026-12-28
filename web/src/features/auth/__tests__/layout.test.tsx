@@ -306,6 +306,10 @@ it.each([true, false])(
     expect(options).toHaveLength(6)
     for (const option of options) expect(option).toBeDisabled()
     expect(options[3]).toHaveAccessibleName(`Continue with ${longName}`)
+    const longProvider = getComputedStyle(options[3])
+    expect(longProvider.height).toBe('auto')
+    expect(longProvider.whiteSpace).toBe('normal')
+    expect(longProvider.overflowWrap).toBe('anywhere')
     await user.click(panel.getByRole('checkbox'))
     for (const option of options) expect(option).toBeEnabled()
     if (more) {

@@ -17,11 +17,30 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { act, fireEvent, render, screen } from '@testing-library/react'
-import { expect, it, onTestFinished, vi } from 'vitest'
+import { afterAll, beforeAll, expect, it, onTestFinished, vi } from 'vitest'
 
 import { AudioPreviewDialog } from '../dialogs/audio-preview-dialog'
 
 const audioUrl = 'https://example.org/audio/42.ogg'
+
+// Base UI waits for the scroll viewport's animations. jsdom does not implement WAAPI.
+const animations = Object.getOwnPropertyDescriptor(
+  HTMLElement.prototype,
+  'getAnimations'
+)
+beforeAll(() => {
+  Object.defineProperty(HTMLElement.prototype, 'getAnimations', {
+    configurable: true,
+    value: () => [],
+  })
+})
+afterAll(() => {
+  if (animations) {
+    Object.defineProperty(HTMLElement.prototype, 'getAnimations', animations)
+  } else {
+    Reflect.deleteProperty(HTMLElement.prototype, 'getAnimations')
+  }
+})
 
 async function preview(clipboard?: {
   writeText: (value: string) => Promise<void>

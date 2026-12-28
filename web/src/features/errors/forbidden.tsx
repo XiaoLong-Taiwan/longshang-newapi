@@ -41,7 +41,9 @@ export function ForbiddenError() {
               {t('Go Back')}
             </Button>
           )}
-          <Button render={<Link to='/' />}>{t('Back to Home')}</Button>
+          <Button nativeButton={false} role='link' render={<Link to='/' />}>
+            {t('Back to Home')}
+          </Button>
         </div>
       </div>
     </div>

@@ -76,7 +76,7 @@ async function renderMobileFilter() {
   const original = window.matchMedia
   vi.spyOn(window, 'matchMedia').mockImplementation((query) => ({
     ...original(query),
-    matches: query === '(max-width: 640px)',
+    matches: query === '(width < 40rem)',
   }))
   vi.spyOn(api, 'get').mockImplementation(async (url) => ({
     data: {
@@ -182,7 +182,7 @@ it('exposes privacy and applied count while keeping export and columns in More',
   await renderMobileFilter()
   const user = userEvent.setup()
   expect(screen.getByRole('button', { name: 'Filter' })).toHaveTextContent('2')
-  expect(screen.queryByRole('button', { name: 'View' })).toBeNull()
+  expect(screen.queryByRole('button', { name: 'Show columns' })).toBeNull()
   expect(screen.queryByRole('button', { name: 'Export' })).toBeNull()
   await user.click(screen.getByRole('button', { name: 'Hide usage and costs' }))
   expect(
@@ -191,7 +191,9 @@ it('exposes privacy and applied count while keeping export and columns in More',
   const more = screen.getByRole('button', { name: 'More actions' })
   more.focus()
   await user.keyboard('{Enter}')
-  expect(await screen.findByRole('button', { name: 'View' })).toBeVisible()
+  expect(
+    await screen.findByRole('button', { name: 'Show columns' })
+  ).toBeVisible()
   await user.click(screen.getByRole('button', { name: 'Export' }))
   expect(
     await screen.findByRole('dialog', { name: 'Export logs' })
@@ -222,7 +224,7 @@ it('keeps Search visible while loading and prevents repeated searches', async ()
   const original = window.matchMedia
   vi.spyOn(window, 'matchMedia').mockImplementation((query) => ({
     ...original(query),
-    matches: query === '(max-width: 640px)',
+    matches: query === '(width < 40rem)',
   }))
   const onSearch = vi.fn()
   const user = userEvent.setup()
@@ -239,7 +241,7 @@ it('keeps Search visible while loading and prevents repeated searches', async ()
   expect(onSearch).toHaveBeenCalledTimes(1)
 })
 
-it('places the end action between Search and View on desktop', () => {
+it('places the end action between Search and Show columns on desktop', () => {
   function DesktopFixture() {
     const table = useReactTable({
       data: [],
@@ -261,7 +263,7 @@ it('places the end action between Search and View on desktop', () => {
   const names = screen
     .getAllByRole('button')
     .map((button) => button.textContent)
-  expect(names.slice(-4)).toEqual(['Reset', 'Search', 'Export', 'View'])
+  expect(names.slice(-4)).toEqual(['Reset', 'Search', 'Export', 'Show columns'])
 })
 
 it('keeps the date and apply button visible when statistics collapse', async () => {
@@ -367,10 +369,14 @@ it('resets the filtered log query without reopening the collapsed mobile panel',
   const router = await renderMobileFilter()
   const user = userEvent.setup()
   await user.click(screen.getByRole('button', { name: 'Collapse' }))
-  await user.click(screen.getByRole('button', { name: 'Reset' }))
-  await waitFor(() =>
+  const more = screen.getByRole('button', { name: 'More actions' })
+  await user.click(more)
+  await user.click(await screen.findByRole('button', { name: 'Reset' }))
+  await waitFor(() => {
     expect(router.state.location.search).not.toHaveProperty('group')
-  )
+    expect(router.state.location.search).toMatchObject({ page: 1, type: ['0'] })
+    expect(more).toHaveAttribute('aria-expanded', 'false')
+  })
   expect(screen.getByRole('button', { name: 'Expand' })).toHaveAttribute(
     'aria-expanded',
     'false'
