@@ -58,7 +58,7 @@ export function HistoryStrip(props: MonitorProps) {
   }
   if (bucket.max_latency_ms != null) {
     timings.push([
-      t('Highest latency'),
+      t('Peak latency'),
       t('{{value}}ms', { value: formatNumber(bucket.max_latency_ms, locale) }),
     ])
   }
@@ -142,7 +142,8 @@ export function HistoryStrip(props: MonitorProps) {
           />
           <TooltipContent
             role='tooltip'
-            className='max-w-[min(18rem,90vw)] flex-col items-stretch gap-1 py-2 tabular-nums'
+            sideOffset={8}
+            className='bg-popover text-popover-foreground ring-foreground/10 [&>[data-side]]:bg-popover max-w-[min(18rem,90vw)] flex-col items-stretch gap-1.5 py-2.5 wrap-anywhere tabular-nums shadow-md ring-1'
           >
             <span className='font-semibold'>{range}</span>
             <span className='flex items-center gap-1.5'>
@@ -156,11 +157,17 @@ export function HistoryStrip(props: MonitorProps) {
               {summary}
             </span>
             {timings.map(([name, value]) => (
-              <span key={name} className='flex justify-between gap-3'>
-                {name} <strong className='whitespace-nowrap'>{value}</strong>
+              <span
+                key={name}
+                className='flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5'
+              >
+                <span className='text-muted-foreground'>{name}</span>
+                <strong className='whitespace-nowrap'>{value}</strong>
               </span>
             ))}
-            {noTiming}
+            {noTiming && (
+              <span className='text-muted-foreground'>{noTiming}</span>
+            )}
           </TooltipContent>
         </Tooltip>
       </div>

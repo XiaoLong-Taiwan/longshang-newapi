@@ -49,9 +49,12 @@ import { cn } from '@/lib/utils'
 import { useAuthStore } from '@/stores/auth-store'
 
 import {
+  fastMs,
+  regularMs,
   responseStatus,
   segmentColors,
   segmentLabels,
+  segmentStatus,
   slowMs,
   verySlowMs,
 } from './latency'
@@ -124,19 +127,34 @@ function MonitorList({ report }: { report: Report }) {
     tone = 'neutral'
   }
   const labels = segmentLabels(t)
-  const legend = [
-    [labels.up, segmentColors.up],
-    [
-      `${labels.slow} (>${t('{{value}}s', { value: formatNumber(slowMs / 1000, locale) })})`,
-      segmentColors.slow,
-    ],
-    [
-      `${labels.verySlow} (>${t('{{value}}s', { value: formatNumber(verySlowMs / 1000, locale) })})`,
-      segmentColors.verySlow,
-    ],
+  const [fast, regular, slow, verySlow] = [
+    fastMs,
+    regularMs,
+    slowMs,
+    verySlowMs,
+  ].map((ms) => t('{{value}}s', { value: formatNumber(ms / 1000, locale) }))
+  const latencyLegend = [
+    [`≤${fast}`, segmentColors.fast],
+    [`${fast}–${regular}`, segmentColors.regular],
+    [`${regular}–${slow}`, segmentColors.up],
+    [`${slow}–${verySlow}`, segmentColors.slow],
+    [`>${verySlow}`, segmentColors.verySlow],
+  ]
+  const statusLegend = [
     [labels.partial, segmentColors.partial],
     [labels.down, segmentColors.down],
     [labels.missing, segmentColors.missing],
+  ]
+  if (
+    filtered.some((row) =>
+      row.history.some((item) => segmentStatus(item) === 'untimed')
+    )
+  ) {
+    statusLegend.push([t('No latency data available'), segmentColors.untimed])
+  }
+  const legends = [
+    { title: t('Peak latency'), items: latencyLegend },
+    { title: t('Status'), items: statusLegend },
   ]
   return (
     <Card
@@ -197,18 +215,27 @@ function MonitorList({ report }: { report: Report }) {
           }
         />
       )}
-      <div className='text-muted-foreground flex flex-wrap items-center justify-between gap-3 border-t px-4 py-4 text-xs @xl/monitors:px-6'>
-        <div className='flex flex-wrap gap-x-4 gap-y-2'>
-          {legend.map(([label, color]) => (
-            <span key={label} className='flex items-center gap-1.5'>
+      <div className='text-muted-foreground flex flex-wrap items-center justify-between gap-x-6 gap-y-3 border-t px-4 py-4 text-xs tabular-nums @xl/monitors:px-6'>
+        {legends.map(({ title, items }) => (
+          <div
+            key={title}
+            className='flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2'
+          >
+            <span className='text-foreground font-medium'>{title}</span>
+            {items.map(([label, color]) => (
               <span
-                className={cn('size-2.5 rounded-[3px]', color)}
-                aria-hidden
-              />
-              {label}
-            </span>
-          ))}
-        </div>
+                key={label}
+                className='flex min-w-0 items-center gap-1.5 wrap-anywhere'
+              >
+                <span
+                  className={cn('size-2.5 shrink-0 rounded-[3px]', color)}
+                  aria-hidden
+                />
+                {label}
+              </span>
+            ))}
+          </div>
+        ))}
         <span>{t('Each segment represents 30 minutes.')}</span>
       </div>
     </Card>

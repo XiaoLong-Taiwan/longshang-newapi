@@ -5069,6 +5069,7 @@
     "PayPal settles in USD. CNY unit prices are converted using the latest published USD/CNY reference rate, cached daily. If unavailable, the configured USD exchange rate is used. Existing USD prices are preserved. Register CHECKOUT.ORDER.APPROVED and PAYMENT.CAPTURE.COMPLETED at the webhook URL below.": "PayPal settles in USD. CNY unit prices are converted using the latest published USD/CNY reference rate, cached daily. If unavailable, the configured USD exchange rate is used. Existing USD prices are preserved. Register CHECKOUT.ORDER.APPROVED and PAYMENT.CAPTURE.COMPLETED at the webhook URL below.",
     "Peak": "Peak",
     "Peak KV cache usage": "Peak KV cache usage",
+    "Peak latency": "Peak latency",
     "Peak throughput": "Peak throughput",
     "Peak token pool usage": "Peak token pool usage",
     "Penalises repetition of frequent tokens": "Penalises repetition of frequent tokens",

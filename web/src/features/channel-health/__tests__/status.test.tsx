@@ -170,7 +170,58 @@ it('shows the reported group availability and lets users inspect each interval w
   expect(screen.getByText('24 hours ago')).toBeVisible()
 })
 
-it('colors successful segments by peak latency while preserving outages and missing samples', async () => {
+it('uses one solid color per peak latency band, distinct from incidents and unknown timings', () => {
+  renderPage([
+    {
+      ...online,
+      history: [
+        { availability: 100, latency_ms: 0 },
+        { availability: 100, latency_ms: 500, max_latency_ms: 1000 },
+        { availability: 100, latency_ms: 500, max_latency_ms: 1001 },
+        { availability: 100, latency_ms: 3000, max_latency_ms: null },
+        { availability: 100, max_latency_ms: 3001 },
+        { availability: 100, max_latency_ms: 10000 },
+        { availability: 100, max_latency_ms: 10001 },
+        { availability: 100, max_latency_ms: 30000 },
+        { availability: 100, max_latency_ms: 30001 },
+        { availability: 100 },
+        { availability: 50, max_latency_ms: 36000 },
+        { availability: 0, max_latency_ms: 36000 },
+        { availability: null, max_latency_ms: null },
+      ],
+    },
+  ])
+  const cells = screen
+    .getByRole('listitem')
+    .querySelectorAll('span[aria-hidden="true"]')
+  const entries = [
+    ['≤1s', 0, 1],
+    ['1s–3s', 2, 3],
+    ['3s–10s', 4, 5],
+    ['10s–30s', 6, 7],
+    ['>30s', 8, 8],
+    ['No latency data available', 9, 9],
+    ['Partial outage', 10, 10],
+    ['Offline', 11, 11],
+    ['No data', 12, 12],
+  ] as const
+  const colors = new Set<string>()
+  for (const [label, first, last] of entries) {
+    const swatch = screen.getByText(label).querySelector('[aria-hidden="true"]')
+    const color = [...(swatch?.classList ?? [])].find((name) =>
+      name.startsWith('bg-')
+    )
+    if (!color) throw new Error(`Missing color for ${label}`)
+    colors.add(color)
+    for (let i = first; i <= last; i++) {
+      expect(cells[i]).toHaveClass(color)
+      expect(cells[i].className).not.toMatch(/gradient|linear-|from-|to-/)
+    }
+  }
+  expect(colors.size).toBe(entries.length)
+})
+
+it('shows the selected interval and peak timing on hover and resets the strip on pointer leave', async () => {
   renderPage([
     {
       ...online,
@@ -186,19 +237,6 @@ it('colors successful segments by peak latency while preserving outages and miss
     },
   ])
   const slider = screen.getByRole('slider')
-  const cells = screen
-    .getByRole('listitem')
-    .querySelectorAll('span[aria-hidden="true"]')
-  expect(cells[0]).toHaveClass('bg-muted-foreground/20')
-  expect(cells[1]).toHaveClass('bg-destructive')
-  expect(cells[2]).toHaveClass('bg-warning')
-  expect(cells[3]).toHaveClass('bg-success')
-  for (const i of [4, 5]) {
-    expect(cells[i]).toHaveClass('from-yellow-400', 'to-success')
-  }
-  expect(cells[6]).toHaveClass('bg-orange-500')
-  expect(screen.getByText(/Slow response.*>\s*10s/)).toBeVisible()
-  expect(screen.getByText(/Very slow response.*>\s*30s/)).toBeVisible()
   vi.spyOn(slider, 'getBoundingClientRect').mockReturnValue(
     new DOMRect(20, 0, 350, 36)
   )
@@ -207,7 +245,7 @@ it('colors successful segments by peak latency while preserving outages and miss
   expect(tooltip).toHaveTextContent('Slow response')
   expect(tooltip).toHaveTextContent('100.00%')
   expect(tooltip).toHaveTextContent(/Average latency\s*250ms/)
-  expect(tooltip).toHaveTextContent(/Highest latency\s*10,001ms/)
+  expect(tooltip).toHaveTextContent(/Peak latency\s*10,001ms/)
   fireEvent.pointerMove(slider, { pointerType: 'mouse', clientX: 369 })
   expect(tooltip).toHaveTextContent('Very slow response')
   expect(tooltip).toHaveTextContent('30,001ms')
@@ -219,6 +257,7 @@ it('colors successful segments by peak latency while preserving outages and miss
 })
 
 it('lets keyboard and touch users inspect zero, missing and legacy latencies from a single slider', async () => {
+  const user = userEvent.setup()
   renderPage([
     {
       ...online,
@@ -235,7 +274,7 @@ it('lets keyboard and touch users inspect zero, missing and legacy latencies fro
   expect(tooltip).toHaveTextContent(/Average latency\s*0ms/)
   expect(slider).toHaveAttribute(
     'aria-valuetext',
-    expect.stringContaining('Highest latency 0ms')
+    expect.stringContaining('Peak latency 0ms')
   )
   fireEvent.change(slider, { target: { value: '1' } })
   expect(tooltip).toHaveTextContent('No latency data available')
@@ -246,11 +285,24 @@ it('lets keyboard and touch users inspect zero, missing and legacy latencies fro
     new DOMRect(0, 0, 300, 36)
   )
   fireEvent.pointerDown(slider, { pointerType: 'touch', clientX: 25 })
-  expect(await screen.findByRole('tooltip')).toHaveTextContent('No data')
+  fireEvent.pointerLeave(slider, { pointerType: 'touch' })
+  const details = await screen.findByRole('tooltip')
+  expect(details).toHaveTextContent('No data')
+  expect(details).toHaveClass(
+    'bg-popover',
+    'text-popover-foreground',
+    'max-w-[min(18rem,90vw)]',
+    'wrap-anywhere'
+  )
   expect(slider).toHaveAttribute(
     'aria-valuetext',
     expect.stringContaining('No data')
   )
+  await user.pointer({
+    keys: '[TouchA]',
+    target: screen.getByRole('heading', { level: 2 }),
+  })
+  expect(await screen.findByText('24 hours ago')).toBeVisible()
 })
 
 it('keeps slow groups online but distinguishes their latest latency in the summary and rows', () => {
@@ -283,10 +335,15 @@ it('keeps selected availability and latency when switching languages or falling 
     expect(screen.getByText('42.50%')).toBeVisible()
     expect(screen.getByText('91.25%')).toBeVisible()
     const locale = toIntlLocale(instance.resolvedLanguage || instance.language)
+    expect(
+      screen.getByText(
+        `≤${instance.t('{{value}}s', { value: formatNumber(1, locale) })}`
+      )
+    ).toBeVisible()
     expect(slider).toHaveAttribute(
       'aria-valuetext',
       expect.stringContaining(
-        instance.t('{{value}}ms', { value: formatNumber(3456, locale) })
+        `${instance.t('Peak latency')} ${instance.t('{{value}}ms', { value: formatNumber(3456, locale) })}`
       )
     )
   }

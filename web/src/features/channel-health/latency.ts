@@ -24,6 +24,8 @@ export interface HistoryBucket {
   max_latency_ms?: number | null
 }
 
+export const fastMs = 1_000
+export const regularMs = 3_000
 export const slowMs = 10_000
 export const verySlowMs = 30_000
 
@@ -39,21 +41,32 @@ export function segmentStatus(bucket: HistoryBucket) {
   if (bucket.availability === 0) return 'down'
   if (bucket.availability < 100) return 'partial'
   // A fast average can hide a slow response in a busy half hour.
-  return responseStatus(bucket.max_latency_ms ?? bucket.latency_ms)
+  const peak = bucket.max_latency_ms ?? bucket.latency_ms
+  if (peak == null) return 'untimed'
+  if (peak <= fastMs) return 'fast'
+  if (peak <= regularMs) return 'regular'
+  return responseStatus(peak)
 }
 
 export const segmentColors = {
+  fast: 'bg-info',
+  regular: 'bg-chart-2',
   up: 'bg-success',
-  slow: 'bg-linear-to-b from-yellow-400 from-50% to-success to-50%',
-  verySlow: 'bg-orange-500',
-  partial: 'bg-warning',
+  slow: 'bg-warning',
+  verySlow: 'bg-orange-600',
+  partial: 'bg-chart-4',
   down: 'bg-destructive',
+  untimed: 'bg-muted-foreground',
   missing: 'bg-muted-foreground/20',
 }
 
 export function segmentLabels(t: TFunction) {
+  const online = t('Online')
   return {
-    up: t('Online'),
+    fast: online,
+    regular: online,
+    up: online,
+    untimed: online,
     slow: t('Slow response'),
     verySlow: t('Very slow response'),
     partial: t('Partial outage'),

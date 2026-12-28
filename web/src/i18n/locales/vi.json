@@ -5069,6 +5069,7 @@
     "PayPal settles in USD. CNY unit prices are converted using the latest published USD/CNY reference rate, cached daily. If unavailable, the configured USD exchange rate is used. Existing USD prices are preserved. Register CHECKOUT.ORDER.APPROVED and PAYMENT.CAPTURE.COMPLETED at the webhook URL below.": "PayPal thanh toán bằng USD. Đơn giá CNY được quy đổi theo tỷ giá tham chiếu USD/CNY công bố gần nhất và lưu đệm hằng ngày. Nếu không lấy được tỷ giá, hệ thống dùng tỷ giá USD đã cấu hình. Đơn giá USD hiện có được giữ nguyên. Đăng ký CHECKOUT.ORDER.APPROVED và PAYMENT.CAPTURE.COMPLETED tại URL Webhook bên dưới.",
     "Peak": "Đỉnh",
     "Peak KV cache usage": "Mức sử dụng bộ nhớ đệm KV cao nhất",
+    "Peak latency": "Độ trễ cao nhất",
     "Peak throughput": "Thông lượng đỉnh",
     "Peak token pool usage": "Mức sử dụng nhóm token cao nhất",
     "Penalises repetition of frequent tokens": "Phạt việc lặp các token phổ biến",

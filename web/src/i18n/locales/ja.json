@@ -5069,6 +5069,7 @@
     "PayPal settles in USD. CNY unit prices are converted using the latest published USD/CNY reference rate, cached daily. If unavailable, the configured USD exchange rate is used. Existing USD prices are preserved. Register CHECKOUT.ORDER.APPROVED and PAYMENT.CAPTURE.COMPLETED at the webhook URL below.": "PayPalはUSDで決済します。CNY単価は最新公表のUSD/CNY参考レートで換算し、毎日キャッシュします。取得できない場合は設定済みのUSD為替レートを使用します。既存のUSD単価は維持されます。下記Webhook URLにCHECKOUT.ORDER.APPROVEDとPAYMENT.CAPTURE.COMPLETEDを登録してください。",
     "Peak": "ピーク",
     "Peak KV cache usage": "最大 KV キャッシュ使用率",
+    "Peak latency": "最大レイテンシ",
     "Peak throughput": "ピークスループット",
     "Peak token pool usage": "トークンプールの最大使用率",
     "Penalises repetition of frequent tokens": "頻出トークンの繰り返しを抑制します",
