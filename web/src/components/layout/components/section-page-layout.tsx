@@ -90,6 +90,9 @@ export function SectionPageLayout(props: SectionPageLayoutProps) {
       <Main
         className={cn(
           'bg-background',
+          // Let the header and footer scroll together if a short viewport
+          // would otherwise leave the inner table with no visible rows.
+          props.fixedContent && 'overflow-y-auto',
           props.scrollWholePage && 'overflow-auto'
         )}
       >
@@ -124,9 +127,11 @@ export function SectionPageLayout(props: SectionPageLayoutProps) {
 
         <div
           className={cn(
-            'min-h-0 flex-1 pt-1 pb-4 sm:pt-1.5 sm:pb-6',
+            'flex-1 pt-1 pb-4 sm:pt-1.5 sm:pb-6',
             horizontalPadding,
-            props.fixedContent ? 'overflow-hidden' : 'overflow-auto',
+            props.fixedContent
+              ? 'min-h-96 overflow-hidden'
+              : 'min-h-0 overflow-auto',
             props.scrollWholePage && 'isolate flex-none overflow-visible'
           )}
         >

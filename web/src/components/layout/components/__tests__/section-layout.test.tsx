@@ -45,7 +45,11 @@ describe('section page layout', () => {
     expect(scrollContainer).toHaveClass('overflow-auto')
     expect(scrollContainer).not.toHaveClass('overflow-hidden')
     expect(content).toHaveClass('flex-none', 'isolate')
-    expect(content).not.toHaveClass('flex-1', 'overflow-auto', 'overflow-hidden')
+    expect(content).not.toHaveClass(
+      'flex-1',
+      'overflow-auto',
+      'overflow-hidden'
+    )
     const footer = screen.getByText('Next page')
     expect(footer).toHaveClass('relative', 'z-10', 'shrink-0', 'bg-card')
     expect(content?.nextElementSibling).toBe(footer)
@@ -76,10 +80,17 @@ describe('section page layout', () => {
       )
       const content = screen.getByText('Scrollable content').parentElement
       expect(content).toHaveClass(
-        'min-h-0',
+        fixedContent ? 'min-h-96' : 'min-h-0',
         'flex-1',
         fixedContent ? 'overflow-hidden' : 'overflow-auto'
       )
+      if (fixedContent) {
+        const page = content?.parentElement
+        expect(page).toHaveClass('overflow-y-auto')
+        expect(page).toContainElement(
+          screen.getByRole('button', { name: 'Next page' })
+        )
+      }
       expect(
         content?.contains(screen.getByRole('button', { name: 'Next page' }))
       ).toBe(false)
