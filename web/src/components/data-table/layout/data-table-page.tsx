@@ -382,11 +382,9 @@ export function DataTablePage<TData>(props: DataTablePageProps<TData>) {
         {mobileNode}
         {desktopNode}
         {props.afterTable}
+        {/* Reserve the actual toolbar height above the separate page footer. */}
+        {(!showMobile || props.showMobileBulkActions) && props.bulkActions}
       </div>
-
-      {/* Bulk actions are typically a fixed-position toolbar; let the consumer
-          handle its own visibility, we just gate it to non-mobile. */}
-      {(!showMobile || props.showMobileBulkActions) && props.bulkActions}
 
       {paginationNode}
     </>

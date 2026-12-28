@@ -951,6 +951,14 @@ it('lets mobile users select, copy and clear keys without offering desktop colum
   expect(screen.queryByLabelText('Show columns')).not.toBeInTheDocument()
   await user.click(screen.getByRole('checkbox', { name: 'Select all' }))
   expect(screen.getByRole('checkbox', { name: 'Select row 1' })).toBeChecked()
+  const actions = screen.getByRole('toolbar')
+  expect(actions).toHaveClass('sticky', 'shrink-0')
+  expect(actions.parentElement).toContainElement(
+    screen.getByRole('checkbox', { name: 'Select all' })
+  )
+  expect(actions.parentElement).not.toContainElement(
+    screen.getByLabelText('Rows per page')
+  )
   expect(screen.getByLabelText('Delete selected API keys')).toBeEnabled()
   const copy = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue()
   post.mockResolvedValue({

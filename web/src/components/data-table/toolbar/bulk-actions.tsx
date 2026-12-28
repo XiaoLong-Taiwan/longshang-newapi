@@ -18,7 +18,7 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import type { Table } from '@tanstack/react-table'
 import { X } from 'lucide-react'
-import { useLayoutEffect, useRef, useState } from 'react'
+import { useLayoutEffect, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Badge } from '@/components/ui/badge'
@@ -57,17 +57,6 @@ export function DataTableBulkActions<TData>({
   const selectedRows = table.getFilteredSelectedRowModel().rows
   const selectedCount = selectedRows.length
   const toolbarRef = useRef<HTMLDivElement>(null)
-  const [reserve, setReserve] = useState(0)
-  const visible = selectedCount > 0
-  useLayoutEffect(() => {
-    const element = toolbarRef.current
-    if (!visible || !element || placement !== 'floating') return
-    const observer = new ResizeObserver(() =>
-      setReserve(element.offsetHeight + 16)
-    )
-    observer.observe(element)
-    return () => observer.disconnect()
-  }, [visible, placement])
   const buttonsRef = useRef<HTMLButtonElement[]>([])
 
   useLayoutEffect(() => {
@@ -148,89 +137,72 @@ export function DataTableBulkActions<TData>({
   }
 
   return (
-    <>
-      {placement === 'floating' && (
-        <div
-          aria-hidden
-          className='shrink-0'
-          style={{ height: `calc(${reserve}px + env(safe-area-inset-bottom))` }}
-        />
+    <div
+      ref={toolbarRef}
+      role='toolbar'
+      aria-label={t('Bulk actions for {{count}} selected records', {
+        count: selectedCount,
+      })}
+      aria-describedby='bulk-actions-description'
+      tabIndex={-1}
+      onKeyDown={handleKeyDown}
+      className={cn(
+        placement === 'floating'
+          ? 'sticky bottom-0 z-10 mx-auto max-h-[min(35dvh,16rem)] w-max max-w-full shrink-0 overflow-auto rounded-xl shadow-md'
+          : 'shrink-0 rounded-xl',
+        'focus-visible:ring-ring/50 focus-visible:ring-2 focus-visible:outline-none'
       )}
+    >
       <div
-        ref={toolbarRef}
-        role='toolbar'
-        aria-label={t('Bulk actions for {{count}} selected records', {
-          count: selectedCount,
-        })}
-        aria-describedby='bulk-actions-description'
-        tabIndex={-1}
-        onKeyDown={handleKeyDown}
         className={cn(
-          placement === 'floating'
-            ? 'fixed bottom-[max(0.75rem,env(safe-area-inset-bottom))] left-1/2 z-50 w-max max-h-[min(45dvh,20rem)] overflow-auto max-w-[calc(100vw-1rem)] -translate-x-1/2 rounded-xl transition-all delay-100 duration-300 ease-out motion-safe:sm:hover:scale-105'
-            : 'shrink-0 rounded-xl',
-          'focus-visible:ring-ring/50 focus-visible:ring-2 focus-visible:outline-none'
+          'p-2 shadow-xl',
+          'rounded-xl border',
+          'bg-background/95 supports-[backdrop-filter]:bg-background/60 backdrop-blur-lg',
+          'flex flex-wrap items-center gap-2'
         )}
       >
-        <div
-          className={cn(
-            'p-2 shadow-xl',
-            'rounded-xl border',
-            'bg-background/95 supports-[backdrop-filter]:bg-background/60 backdrop-blur-lg',
-            'flex flex-wrap items-center gap-2'
-          )}
-        >
-          <Tooltip>
-            <TooltipTrigger
-              render={
-                <Button
-                  variant='outline'
-                  size='icon'
-                  onClick={handleClearSelection}
-                  className='size-11 sm:size-9'
-                  aria-label={t('Clear selection')}
-                  title={t('Clear selection (Escape)')}
-                />
-              }
-            >
-              <X />
-              <span className='sr-only'>{t('Clear selection')}</span>
-            </TooltipTrigger>
-            <TooltipContent>
-              <p>{t('Clear selection (Escape)')}</p>
-            </TooltipContent>
-          </Tooltip>
-
-          <Separator
-            className='h-5'
-            orientation='vertical'
-            aria-hidden='true'
-          />
-
-          <div
-            className='flex items-center gap-x-1 text-sm'
-            id='bulk-actions-description'
+        <Tooltip>
+          <TooltipTrigger
+            render={
+              <Button
+                variant='outline'
+                size='icon'
+                onClick={handleClearSelection}
+                className='size-11 sm:size-9'
+                aria-label={t('Clear selection')}
+                title={t('Clear selection (Escape)')}
+              />
+            }
           >
-            <Badge
-              variant='default'
-              className='min-w-8 rounded-lg whitespace-normal'
-              role='status'
-              aria-live='polite'
-              aria-atomic='true'
-            >
-              {t('{{count}} selected', { count: selectedCount })}
-            </Badge>
-          </div>
+            <X />
+            <span className='sr-only'>{t('Clear selection')}</span>
+          </TooltipTrigger>
+          <TooltipContent>
+            <p>{t('Clear selection (Escape)')}</p>
+          </TooltipContent>
+        </Tooltip>
 
-          <Separator
-            className='h-5'
-            orientation='vertical'
-            aria-hidden='true'
-          />
+        <Separator className='h-5' orientation='vertical' aria-hidden='true' />
 
-          {children}
+        <div
+          className='flex items-center gap-x-1 text-sm'
+          id='bulk-actions-description'
+        >
+          <Badge
+            variant='default'
+            className='min-w-8 rounded-lg whitespace-normal'
+            role='status'
+            aria-live='polite'
+            aria-atomic='true'
+          >
+            {t('{{count}} selected', { count: selectedCount })}
+          </Badge>
         </div>
+
+        <Separator className='h-5' orientation='vertical' aria-hidden='true' />
+
+        {children}
       </div>
-    </>
+    </div>
   )
 }

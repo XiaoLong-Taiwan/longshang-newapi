@@ -136,7 +136,7 @@ export function SectionPageLayout(props: SectionPageLayoutProps) {
         <div
           ref={setFooterContainer}
           className={cn(
-            'bg-card border-border/70 relative z-10 shrink-0 border-t py-3 empty:hidden sm:py-4',
+            'bg-card border-border/70 relative z-10 shrink-0 border-t pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] empty:hidden sm:pt-4 sm:pb-[max(1rem,env(safe-area-inset-bottom))]',
             horizontalPadding
           )}
         />
