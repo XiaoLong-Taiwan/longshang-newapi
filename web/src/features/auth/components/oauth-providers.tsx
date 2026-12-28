@@ -17,7 +17,8 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { Google } from '@lobehub/icons'
-import type { ReactNode } from 'react'
+import { ChevronDown, Loader2 } from 'lucide-react'
+import { useId, useState, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import {
@@ -61,6 +62,9 @@ export function OAuthProviders({
   redirectTo,
 }: OAuthProvidersProps) {
   const { t } = useTranslation()
+  const [expanded, setExpanded] = useState(false)
+  const [selected, setSelected] = useState('')
+  const listId = useId()
   const {
     isLoading,
     githubButtonText,
@@ -156,6 +160,9 @@ export function OAuthProviders({
   }
 
   if (providerButtons.length === 0) return null
+  const collapsible = showDivider && providerButtons.length > 3
+  const visibleProviders =
+    collapsible && !expanded ? providerButtons.slice(0, 3) : providerButtons
 
   return (
     <div className={cn('space-y-3', className)}>
@@ -172,23 +179,57 @@ export function OAuthProviders({
         </div>
       )}
 
-      <div className='flex flex-col gap-2'>
-        {providerButtons.map(
-          ({ key, label, onClick, icon, disabled: extraDisabled }) => (
-            <Button
-              key={key}
-              variant='outline'
-              type='button'
-              disabled={disabled || isLoading || extraDisabled}
-              onClick={onClick}
-              className='auth-control justify-center gap-2'
-            >
-              {icon}
-              {label}
-            </Button>
-          )
+      <div id={listId} className='flex flex-col gap-2'>
+        {visibleProviders.map(
+          ({ key, label, onClick, icon, disabled: extraDisabled }) => {
+            const busy =
+              key === 'wechat' ? isWeChatLoading : isLoading && selected === key
+            return (
+              <Button
+                key={key}
+                variant='outline'
+                type='button'
+                disabled={disabled || isLoading || extraDisabled}
+                aria-busy={busy}
+                onClick={() => {
+                  setSelected(key)
+                  onClick()
+                }}
+                className='auth-control auth-provider justify-center gap-2'
+              >
+                {busy ? (
+                  <Loader2
+                    aria-hidden='true'
+                    className='size-4 motion-safe:animate-spin'
+                  />
+                ) : (
+                  icon
+                )}
+                <span className='min-w-0 wrap-anywhere'>{label}</span>
+              </Button>
+            )
+          }
         )}
       </div>
+      {collapsible && (
+        <Button
+          variant='ghost'
+          type='button'
+          aria-expanded={expanded}
+          aria-controls={listId}
+          disabled={isLoading || isWeChatLoading}
+          className='h-auto min-h-11 w-full whitespace-normal'
+          onClick={() => setExpanded(!expanded)}
+        >
+          {expanded
+            ? t('Show fewer sign-in options')
+            : t('Show all sign-in options')}
+          <ChevronDown
+            aria-hidden='true'
+            className={cn('size-4', expanded && 'rotate-180')}
+          />
+        </Button>
+      )}
     </div>
   )
 }

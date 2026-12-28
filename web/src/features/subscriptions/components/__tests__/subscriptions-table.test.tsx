@@ -17,7 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { render, screen } from '@testing-library/react'
+import { act, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { expect, it, onTestFinished, vi } from 'vitest'
 
@@ -58,4 +58,15 @@ it('retries failed subscription plans before offering to create the first plan',
   ).not.toBeInTheDocument()
   await userEvent.click(screen.getByRole('button', { name: 'Retry' }))
   expect(await screen.findByText('No subscription plans yet')).toBeVisible()
+  expect(screen.queryByText(/Click "Create Plan"/)).not.toBeInTheDocument()
+  await act(() =>
+    client.setQueryData(['system-options'], {
+      success: true,
+      data: [
+        { key: 'payment_setting.compliance_confirmed', value: 'true' },
+        { key: 'payment_setting.compliance_terms_version', value: 'v1' },
+      ],
+    })
+  )
+  expect(await screen.findByText(/Click "Create Plan"/)).toBeVisible()
 })

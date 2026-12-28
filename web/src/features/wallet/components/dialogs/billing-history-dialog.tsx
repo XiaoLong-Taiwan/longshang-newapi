@@ -25,7 +25,7 @@ import { EmptyState } from '@/components/empty-state'
 import { ErrorState } from '@/components/error-state'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
-import { useMediaQuery } from '@/hooks/use-media-query'
+import { useCompactContainer } from '@/hooks/use-compact-container'
 import { useAuthStore } from '@/stores/auth-store'
 
 import { useBillingHistory } from '../../hooks/use-billing-history'
@@ -56,7 +56,7 @@ function BillingHistoryContent({
   const { t } = useTranslation()
   const [webhookScope, setWebhookScope] = useState<string | null>(null)
   const [linkedOrder, setLinkedOrder] = useState<string>()
-  const compact = useMediaQuery('(max-width: 640px)')
+  const { ref, compact } = useCompactContainer(640)
   const history = useBillingHistory({ tradeNo: linkedOrder, initialKeyword })
   const {
     records,
@@ -100,107 +100,116 @@ function BillingHistoryContent({
           records.length > 0 && <BillingHistoryPagination history={history} />
         }
       >
-        {linkedOrder ? (
-          <div className='flex flex-wrap items-center justify-between gap-2'>
-            <span className='font-mono text-sm wrap-anywhere'>
-              {linkedOrder}
-            </span>
-            <Button
-              variant='outline'
-              size='sm'
-              onClick={() => setLinkedOrder(undefined)}
-            >
-              {t('Back to webhook history')}
-            </Button>
-          </div>
-        ) : (
-          <BillingHistoryFilters
-            history={history}
-            compact={compact}
-            onViewWebhooks={() => setWebhookScope('')}
-          />
-        )}
-        {isAdmin && webhookScope != null && (
-          <PaymentWebhookHistory
-            initialTradeNo={webhookScope}
-            open={!linkedOrder}
-            onClose={() => setWebhookScope(null)}
-            onViewOrder={setLinkedOrder}
-          />
-        )}
-        {!loading && error != null && (
-          <ErrorState onRetry={() => void refresh()} />
-        )}
-        {loading && (
-          <div className='flex min-w-0 flex-col gap-2 sm:gap-3'>
-            {['first', 'second', 'third', 'fourth', 'fifth'].map(
-              (placeholder) => (
-                <div key={placeholder} className='rounded-lg border p-3 sm:p-4'>
-                  <div className='flex items-start justify-between'>
-                    <div className='flex min-w-0 flex-1 flex-col gap-2'>
-                      <Skeleton className='h-4 w-48 max-w-full' />
-                      <Skeleton className='h-3 w-32 max-w-full' />
+        <div
+          ref={ref}
+          data-billing-content
+          className='flex min-w-0 flex-col gap-3'
+        >
+          {linkedOrder ? (
+            <div className='flex flex-wrap items-center justify-between gap-2'>
+              <span className='font-mono text-sm wrap-anywhere'>
+                {linkedOrder}
+              </span>
+              <Button
+                variant='outline'
+                size='sm'
+                onClick={() => setLinkedOrder(undefined)}
+              >
+                {t('Back to webhook history')}
+              </Button>
+            </div>
+          ) : (
+            <BillingHistoryFilters
+              history={history}
+              compact={compact}
+              onViewWebhooks={() => setWebhookScope('')}
+            />
+          )}
+          {isAdmin && webhookScope != null && (
+            <PaymentWebhookHistory
+              initialTradeNo={webhookScope}
+              open={!linkedOrder}
+              onClose={() => setWebhookScope(null)}
+              onViewOrder={setLinkedOrder}
+            />
+          )}
+          {!loading && error != null && (
+            <ErrorState onRetry={() => void refresh()} />
+          )}
+          {loading && (
+            <div className='flex min-w-0 flex-col gap-2 sm:gap-3'>
+              {['first', 'second', 'third', 'fourth', 'fifth'].map(
+                (placeholder) => (
+                  <div
+                    key={placeholder}
+                    className='rounded-lg border p-3 sm:p-4'
+                  >
+                    <div className='flex items-start justify-between'>
+                      <div className='flex min-w-0 flex-1 flex-col gap-2'>
+                        <Skeleton className='h-4 w-48 max-w-full' />
+                        <Skeleton className='h-3 w-32 max-w-full' />
+                      </div>
+                      <Skeleton className='h-5 w-16' />
                     </div>
-                    <Skeleton className='h-5 w-16' />
+                    <div className='mt-3 grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-4'>
+                      <Skeleton className='h-3 w-full' />
+                      <Skeleton className='h-3 w-full' />
+                      <Skeleton className='h-3 w-full' />
+                    </div>
                   </div>
-                  <div className='mt-3 grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-4'>
-                    <Skeleton className='h-3 w-full' />
-                    <Skeleton className='h-3 w-full' />
-                    <Skeleton className='h-3 w-full' />
-                  </div>
-                </div>
-              )
-            )}
-          </div>
-        )}
-        {!loading && error == null && records.length === 0 && (
-          <EmptyState
-            title={t('No billing records found')}
-            description={
-              hasFilters || linkedOrder
-                ? t('Try adjusting your search')
-                : t('Your transaction history will appear here')
-            }
-            action={
-              hasFilters && !linkedOrder ? (
-                <Button
-                  variant='outline'
-                  size='sm'
-                  onClick={history.clearFilters}
-                >
-                  {t('Clear all filters')}
-                </Button>
-              ) : undefined
-            }
-            className='min-h-40'
-          />
-        )}
-        {!loading && records.length > 0 && (
-          <div
-            aria-busy={updating}
-            className='flex min-w-0 flex-col gap-2 sm:gap-3'
-          >
-            {records.map((record) => (
-              <BillingHistoryEntry
-                key={record.id}
-                record={record}
-                compact={compact}
-                adminActions={
-                  isAdmin
-                    ? {
-                        completing: completing || updating,
-                        onComplete: setConfirmTradeNo,
-                        onViewWebhooks: (tradeNo) => {
-                          if (!linkedOrder) setWebhookScope(tradeNo)
-                          setLinkedOrder(undefined)
-                        },
-                      }
-                    : undefined
-                }
-              />
-            ))}
-          </div>
-        )}
+                )
+              )}
+            </div>
+          )}
+          {!loading && error == null && records.length === 0 && (
+            <EmptyState
+              title={t('No billing records found')}
+              description={
+                hasFilters || linkedOrder
+                  ? t('Try adjusting your search')
+                  : t('Your transaction history will appear here')
+              }
+              action={
+                hasFilters && !linkedOrder ? (
+                  <Button
+                    variant='outline'
+                    size='sm'
+                    onClick={history.clearFilters}
+                  >
+                    {t('Clear all filters')}
+                  </Button>
+                ) : undefined
+              }
+              className='min-h-40'
+            />
+          )}
+          {!loading && records.length > 0 && (
+            <div
+              aria-busy={updating}
+              className='flex min-w-0 flex-col gap-2 sm:gap-3'
+            >
+              {records.map((record) => (
+                <BillingHistoryEntry
+                  key={record.id}
+                  record={record}
+                  compact={compact}
+                  adminActions={
+                    isAdmin
+                      ? {
+                          completing: completing || updating,
+                          onComplete: setConfirmTradeNo,
+                          onViewWebhooks: (tradeNo) => {
+                            if (!linkedOrder) setWebhookScope(tradeNo)
+                            setLinkedOrder(undefined)
+                          },
+                        }
+                      : undefined
+                  }
+                />
+              ))}
+            </div>
+          )}
+        </div>
       </Dialog>
 
       {/* Confirm Complete Order Dialog */}

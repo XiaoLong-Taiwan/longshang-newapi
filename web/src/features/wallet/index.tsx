@@ -22,7 +22,6 @@ import { useTranslation } from 'react-i18next'
 import { SectionPageLayout } from '@/components/layout'
 import { useStatus } from '@/hooks/use-status'
 import { useSystemConfig } from '@/hooks/use-system-config'
-import { getSelf } from '@/lib/api'
 import { useAuthStore } from '@/stores/auth-store'
 
 import { AffiliateRewardsCard } from './components/affiliate-rewards-card'
@@ -52,6 +51,7 @@ import {
   useCheckoutStatus,
   type CheckoutReturn,
 } from './hooks/use-checkout-status'
+import { useWalletSummary } from './hooks/use-wallet-summary'
 import {
   getDefaultPaymentType,
   getMinTopupAmount,
@@ -59,7 +59,6 @@ import {
   dispatchSelectedPayment,
 } from './lib'
 import type {
-  UserWalletData,
   PaymentMethod,
   PresetAmount,
   CreemProduct,
@@ -78,8 +77,9 @@ export function Wallet(props: WalletProps) {
 
 function WalletContent(props: WalletProps & { userId: number }) {
   const { t } = useTranslation()
-  const [user, setUser] = useState<UserWalletData | null>(null)
-  const [userLoading, setUserLoading] = useState(true)
+  const summary = useWalletSummary(props.userId)
+  const user = summary.data ?? null
+  const fetchUser = summary.refetch
   const [topupAmount, setTopupAmount] = useState(0)
   const [selectedPreset, setSelectedPreset] = useState<number | null>(null)
   const [selectedPaymentMethod, setSelectedPaymentMethod] =
@@ -102,7 +102,13 @@ function WalletContent(props: WalletProps & { userId: number }) {
 
   const { status } = useStatus()
   const { currency } = useSystemConfig()
-  const { topupInfo, presetAmounts, loading: topupLoading } = useTopupInfo()
+  const {
+    topupInfo,
+    presetAmounts,
+    loading: topupLoading,
+    failed: topupFailed,
+    refetch: retryTopup,
+  } = useTopupInfo()
 
   // Token presets already use raw quota units.
   const effectiveUsdExchangeRate = useMemo(() => {
@@ -111,38 +117,6 @@ function WalletContent(props: WalletProps & { userId: number }) {
       ? 1
       : currency?.usdExchangeRate || 1
   }, [currency?.quotaDisplayType, currency?.usdExchangeRate])
-  // Fetch and refresh user data
-  const userRequest = useRef(0)
-  const fetchUser = useCallback(async () => {
-    const request = ++userRequest.current
-    try {
-      setUserLoading(true)
-      const response = await getSelf()
-      if (
-        request === userRequest.current &&
-        response.success &&
-        response.data
-      ) {
-        setUser(response.data as UserWalletData)
-      }
-    } catch (error) {
-      // eslint-disable-next-line no-console
-      console.error('Failed to fetch user data:', error)
-    } finally {
-      if (request === userRequest.current) setUserLoading(false)
-    }
-  }, [])
-
-  useEffect(() => {
-    let cancelled = false
-    queueMicrotask(() => {
-      if (!cancelled) void fetchUser()
-    })
-    return () => {
-      cancelled = true
-    }
-  }, [fetchUser])
-
   const checkout = useCheckoutStatus(
     props.userId,
     fetchUser,
@@ -317,7 +291,13 @@ function WalletContent(props: WalletProps & { userId: number }) {
         <SectionPageLayout.Content>
           <div className='mx-auto flex w-full max-w-7xl flex-col gap-4 sm:gap-5'>
             <CheckoutNotice checkout={checkout} onHistory={showBilling} />
-            <WalletStatsCard user={user} loading={userLoading} />
+            <WalletStatsCard
+              user={user}
+              loading={summary.isPending}
+              failed={summary.isError}
+              updatedAt={summary.dataUpdatedAt}
+              onRetry={() => void fetchUser()}
+            />
             <PlatformRewardGuide
               userId={user?.id ?? 0}
               createdAt={user?.created_at}
@@ -347,6 +327,7 @@ function WalletContent(props: WalletProps & { userId: number }) {
                   onRedeem={handleRedeem}
                   redeeming={redeeming}
                   loading={topupLoading}
+                  onRetry={topupFailed ? () => void retryTopup() : undefined}
                   priceRatio={(status?.price as number) || 1}
                   usdExchangeRate={effectiveUsdExchangeRate}
                   onOpenBilling={() => showBilling()}
@@ -366,20 +347,24 @@ function WalletContent(props: WalletProps & { userId: number }) {
                 topupInfo={topupInfo}
                 onAvailabilityChange={handleSubscriptionAvailabilityChange}
                 userQuota={user?.quota}
-                onPurchaseSuccess={fetchUser}
+                onPurchaseSuccess={async () => {
+                  await fetchUser()
+                }}
                 trackCheckout={checkout.track}
               />
             </div>
             <ExternalPurchaseCard info={topupInfo} />
-            <AffiliateRewardsCard
-              user={user}
-              affiliateLink={affiliateLink}
-              onTransfer={() => setTransferDialogOpen(true)}
-              complianceConfirmed={
-                topupInfo?.payment_compliance_confirmed !== false
-              }
-              loading={affiliateLoading}
-            />
+            {user && !topupFailed && (
+              <AffiliateRewardsCard
+                user={user}
+                affiliateLink={affiliateLink}
+                onTransfer={() => setTransferDialogOpen(true)}
+                complianceConfirmed={
+                  topupInfo?.payment_compliance_confirmed !== false
+                }
+                loading={affiliateLoading}
+              />
+            )}
           </div>
         </SectionPageLayout.Content>
       </SectionPageLayout>

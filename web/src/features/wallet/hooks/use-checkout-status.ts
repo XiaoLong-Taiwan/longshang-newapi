@@ -33,6 +33,7 @@ const checkoutSchema = z.object({
   createdAt: z.number().int().positive(),
 })
 type Checkout = z.infer<typeof checkoutSchema>
+const automaticCheckLimit = 6
 const statusSchema = z.enum(['pending', 'success', 'failed', 'expired'])
 
 function readCheckout(key: string): Checkout | undefined {
@@ -79,8 +80,14 @@ export function useCheckoutStatus(
     [key]
   )
 
+  const queryKey = [
+    'wallet-checkout',
+    userId,
+    order?.kind,
+    order?.tradeNo,
+  ] as const
   const query = useQuery({
-    queryKey: ['wallet-checkout', userId, order?.kind, order?.tradeNo],
+    queryKey,
     enabled: !!order && userId > 0,
     gcTime: 0,
     retry: false,
@@ -89,7 +96,7 @@ export function useCheckoutStatus(
     refetchInterval: (query) =>
       !query.state.error &&
       query.state.data === 'pending' &&
-      query.state.dataUpdateCount < 6
+      query.state.dataUpdateCount < automaticCheckLimit
         ? 3000
         : false,
     queryFn: async () => {
@@ -132,6 +139,11 @@ export function useCheckoutStatus(
     status,
     error: query.isError,
     checking: query.isFetching,
+    checkedAt: query.dataUpdatedAt,
+    paused:
+      query.isPaused ||
+      (client.getQueryState(queryKey)?.dataUpdateCount ?? 0) >=
+        automaticCheckLimit,
     refresh: query.refetch,
     dismiss: () => {
       saveCheckout(key)

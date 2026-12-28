@@ -319,6 +319,7 @@ export function SignUpForm({
               </FormControl>
               <PasswordStrength
                 id='sign-up-password-strength'
+                compactWhenEmpty
                 value={passwordValue}
               />
               <FormMessage />

@@ -16,11 +16,14 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import { Link } from '@tanstack/react-router'
 import { Info } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 
 import { SectionPageLayout } from '@/components/layout'
 import { Alert, AlertDescription } from '@/components/ui/alert'
+import { ROLE } from '@/lib/roles'
+import { useAuthStore } from '@/stores/auth-store'
 
 import { SubscriptionsDialogs } from './components/subscriptions-dialogs'
 import { SubscriptionsPrimaryButtons } from './components/subscriptions-primary-buttons'
@@ -32,6 +35,9 @@ import { SubscriptionsTable } from './components/subscriptions-table'
 
 function SubscriptionsContent() {
   const { t } = useTranslation()
+  const isRoot = useAuthStore(
+    (state) => state.auth.user?.role === ROLE.SUPER_ADMIN
+  )
   const { complianceConfirmed } = useSubscriptions()
 
   return (
@@ -60,6 +66,15 @@ function SubscriptionsContent() {
                 <AlertDescription>
                   {t(
                     'Subscription plan creation and changes are locked until the administrator confirms compliance terms in Payment Gateway settings.'
+                  )}
+                  {isRoot && (
+                    <Link
+                      className='font-medium underline underline-offset-2'
+                      to='/system-settings/billing/$section'
+                      params={{ section: 'payment' }}
+                    >
+                      {t('Go to settings')}
+                    </Link>
                   )}
                 </AlertDescription>
               </Alert>

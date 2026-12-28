@@ -24,8 +24,9 @@ import { Avatar, AvatarFallback } from '@/components/ui/avatar'
 import { Card, CardContent } from '@/components/ui/card'
 import { IconBadge, type IconBadgeTone } from '@/components/ui/icon-badge'
 import { Skeleton } from '@/components/ui/skeleton'
+import { toIntlLocale } from '@/i18n/languages'
 import { getUserAvatarFallback, getUserAvatarStyle } from '@/lib/avatar'
-import { formatCompactNumber, formatQuota } from '@/lib/format'
+import { formatNumber, formatQuota } from '@/lib/format'
 import { getRoleLabel } from '@/lib/roles'
 
 import { getDisplayName } from '../lib'
@@ -41,7 +42,8 @@ interface ProfileHeaderProps {
 }
 
 export function ProfileHeader({ profile, loading }: ProfileHeaderProps) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
+  const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
 
   if (loading) {
     return (
@@ -107,7 +109,7 @@ export function ProfileHeader({ profile, loading }: ProfileHeaderProps) {
     },
     {
       label: t('API Requests'),
-      value: formatCompactNumber(profile.request_count),
+      value: formatNumber(profile.request_count, locale),
       description: t('Total requests made'),
       icon: Activity,
       tone: 'chart-4',
@@ -129,7 +131,7 @@ export function ProfileHeader({ profile, loading }: ProfileHeaderProps) {
 
           <div className='min-w-0 flex-1 space-y-1.5 sm:space-y-3'>
             <div className='flex min-w-0 flex-wrap items-center gap-2'>
-              <h1 className='max-w-full truncate text-xl font-semibold tracking-tight sm:text-2xl'>
+              <h1 className='max-w-full text-xl font-semibold tracking-tight wrap-anywhere sm:text-2xl'>
                 {displayName}
               </h1>
               <StatusBadge
@@ -145,17 +147,17 @@ export function ProfileHeader({ profile, loading }: ProfileHeaderProps) {
             </div>
 
             <div className='text-muted-foreground flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs sm:gap-x-4 sm:text-sm'>
-              <span className='truncate'>@{profile.username}</span>
+              <span className='min-w-0 wrap-anywhere'>@{profile.username}</span>
               {profile.email && (
                 <>
                   <span>•</span>
-                  <span className='truncate'>{profile.email}</span>
+                  <span className='min-w-0 wrap-anywhere'>{profile.email}</span>
                 </>
               )}
               {profile.group && (
                 <>
                   <span>•</span>
-                  <span className='truncate'>{profile.group}</span>
+                  <span className='min-w-0 wrap-anywhere'>{profile.group}</span>
                 </>
               )}
             </div>
@@ -170,12 +172,12 @@ export function ProfileHeader({ profile, loading }: ProfileHeaderProps) {
                 <IconBadge tone={item.tone} size='stat'>
                   <item.icon />
                 </IconBadge>
-                <div className='text-muted-foreground truncate text-xs font-medium tracking-wider uppercase'>
+                <div className='text-muted-foreground text-xs font-medium wrap-anywhere'>
                   {item.label}
                 </div>
               </div>
 
-              <div className='text-foreground mt-2 truncate text-2xl font-semibold tracking-tight tabular-nums'>
+              <div className='text-foreground mt-2 overflow-x-auto text-lg font-semibold tracking-tight whitespace-nowrap tabular-nums xl:text-2xl'>
                 {item.value}
               </div>
               <div className='text-muted-foreground mt-1 text-xs'>

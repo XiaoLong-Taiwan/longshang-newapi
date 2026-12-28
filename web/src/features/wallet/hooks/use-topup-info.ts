@@ -186,11 +186,14 @@ export function useTopupInfo() {
   const query = useQuery({
     ...topupInfoOptions(userId),
     select: walletTopupData,
+    meta: { errorToast: false, errorRedirect: false },
   })
+  const failed = query.isError || (query.isSuccess && !query.data)
   return {
-    topupInfo: query.data?.topupInfo ?? null,
-    presetAmounts: query.data?.presetAmounts ?? [],
-    loading: query.isLoading,
+    topupInfo: failed ? null : (query.data?.topupInfo ?? null),
+    presetAmounts: failed ? [] : (query.data?.presetAmounts ?? []),
+    loading: query.isPending || (failed && query.isFetching),
+    failed,
     refetch: query.refetch,
   }
 }

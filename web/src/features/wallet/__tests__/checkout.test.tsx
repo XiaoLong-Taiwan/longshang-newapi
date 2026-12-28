@@ -185,3 +185,34 @@ it('keeps token units separate from the PayPal reference rate and its fallback',
   ).toBeVisible()
   expect(screen.queryByText(/Frankfurter/)).not.toBeInTheDocument()
 })
+
+it('shows paused automatic checking after six pending responses and permits manual recovery', async () => {
+  const get = vi
+    .spyOn(api, 'get')
+    .mockResolvedValue({ data: { success: true, data: { status: 'pending' } } })
+  const user = userEvent.setup()
+  show(12)
+  await user.click(screen.getByText('Subscribe'))
+  expect(
+    await screen.findByText('Checking payment automatically')
+  ).toBeVisible()
+  const refresh = screen.getByRole('button', { name: 'Refresh' })
+  for (let i = 1; i < 6; i++) {
+    await user.click(refresh)
+    await waitFor(() => expect(refresh).toBeEnabled())
+  }
+  expect(await screen.findByText('Automatic checks paused')).toBeVisible()
+  expect(screen.getByText(/Last check time/)).toBeVisible()
+  get.mockRejectedValueOnce(new Error('503'))
+  await user.click(refresh)
+  expect(await screen.findByText('Unable to confirm payment')).toBeVisible()
+  expect(
+    screen.queryByText('Checking payment automatically')
+  ).not.toBeInTheDocument()
+  get.mockResolvedValueOnce({
+    data: { success: true, data: { status: 'success' } },
+  })
+  await user.click(refresh)
+  expect(await screen.findByText('Payment confirmed')).toBeVisible()
+  expect(screen.queryByText('Automatic checks paused')).not.toBeInTheDocument()
+})

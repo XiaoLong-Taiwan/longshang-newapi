@@ -48,7 +48,7 @@ async function renderAuthPage(page: typeof SignUp, status: SystemStatus) {
       <Toaster />
     </QueryClientProvider>
   )
-  await screen.findByRole('heading', { level: 2 })
+  await screen.findByRole('heading', { level: 1 })
 }
 
 afterEach(() => {
@@ -88,7 +88,7 @@ it('allows registration without sending mail when email verification is off', as
 it('does not offer a reset email on a direct visit when password login is off', async () => {
   await renderAuthPage(ForgotPassword, { password_login_enabled: false })
   expect(screen.queryByRole('button', { name: 'Send reset email' })).toBeNull()
-  expect(screen.getByRole('link', { name: 'Sign in' })).toBeVisible()
+  expect(screen.getByRole('link', { name: 'Back to login' })).toBeVisible()
 })
 
 it('shows a conditional notice and cooldown for an accepted registration email request', async () => {

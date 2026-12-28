@@ -78,3 +78,38 @@ it('shares the overview request with the wallet and drops rewards when switching
     get.mockRestore()
   }
 })
+
+it('exposes missing payment configuration as retryable without confusing it with disabled gateways', async ({
+  onTestFinished,
+}) => {
+  const previous = useAuthStore.getState().auth.user
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  })
+  onTestFinished(() => {
+    act(() => useAuthStore.getState().auth.setUser(previous))
+    client.clear()
+  })
+  useAuthStore.getState().auth.setUser({ id: 7, username: 'wallet', role: 1 })
+  vi.spyOn(api, 'get')
+    .mockRejectedValueOnce(new Error('503'))
+    .mockResolvedValueOnce({ data: { success: true, data: null } })
+    .mockResolvedValueOnce({
+      data: { success: true, data: { enable_online_topup: false } },
+    })
+  const { result } = renderHook(useTopupInfo, {
+    wrapper: ({ children }) => (
+      <QueryClientProvider client={client}>{children}</QueryClientProvider>
+    ),
+  })
+  await waitFor(() => expect(result.current.failed).toBe(true))
+  await act(async () => {
+    await result.current.refetch()
+  })
+  await waitFor(() => expect(result.current.failed).toBe(true))
+  await act(async () => {
+    await result.current.refetch()
+  })
+  await waitFor(() => expect(result.current.failed).toBe(false))
+  expect(result.current.topupInfo?.enable_online_topup).toBe(false)
+})

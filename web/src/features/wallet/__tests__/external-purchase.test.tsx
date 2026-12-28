@@ -103,7 +103,9 @@ it('shows platform links, fees and logos alongside cumulative binding offers', a
   )
   expect(await screen.findByText('Example shop')).toBeVisible()
   expect(screen.getByText('Handling fee 3% + $0.30')).toBeVisible()
-  const purchase = screen.getByRole('button', { name: 'Purchase' })
+  const purchase = screen.getByRole('button', {
+    name: /Purchase.*Example shop.*Open in new tab/,
+  })
   expect(purchase).toHaveClass('min-h-10', 'px-4', 'whitespace-normal')
   expect(purchase).toHaveAttribute('href', 'https://shop.example.com/buy')
   expect(purchase).toHaveAttribute('rel', 'noopener noreferrer')

@@ -193,6 +193,9 @@ describe('security page migration', () => {
     const access = screen.getByRole('region', { name: 'Sessions & Access' })
     expect(within(access).getByText('Access tokens')).toBeVisible()
     expect(
+      within(access).getByRole('link', { name: 'Manage API keys' })
+    ).toHaveAttribute('href', '/keys')
+    expect(
       await within(access).findByText('No active login sessions')
     ).toBeVisible()
     expect(

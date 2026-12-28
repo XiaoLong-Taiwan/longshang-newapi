@@ -21,6 +21,7 @@ import { useTranslation } from 'react-i18next'
 import { CopyButton } from '@/components/copy-button'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
+import { formatTimestampToDate } from '@/lib/format'
 
 import type { useCheckoutStatus } from '../hooks/use-checkout-status'
 
@@ -63,7 +64,24 @@ export function CheckoutNotice({ checkout, onHistory }: CheckoutNoticeProps) {
               </code>
               <CopyButton value={order.tradeNo} className='size-7' />
             </div>
-            {pending && <p>{t('Check this order before paying again.')}</p>}
+            {pending && (
+              <>
+                <p>{t('Check this order before paying again.')}</p>
+                {!error && (
+                  <p>
+                    {checkout.paused && !checking
+                      ? t('Automatic checks paused')
+                      : t('Checking payment automatically')}
+                  </p>
+                )}
+                {checkout.checkedAt > 0 && (
+                  <p className='text-xs tabular-nums'>
+                    {t('Last check time')}{' '}
+                    {formatTimestampToDate(checkout.checkedAt, 'milliseconds')}
+                  </p>
+                )}
+              </>
+            )}
           </AlertDescription>
         )}
       </div>

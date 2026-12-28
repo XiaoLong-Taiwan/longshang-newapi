@@ -19,7 +19,7 @@ For commercial licensing, please contact support@quantumnous.com
 import { Link } from '@tanstack/react-router'
 import { useTranslation } from 'react-i18next'
 
-import { AuthLayout } from '../auth-layout'
+import { AuthHeading, AuthLayout } from '../auth-layout'
 import { OtpForm } from './components/otp-form'
 
 export function Otp() {
@@ -28,9 +28,7 @@ export function Otp() {
     <AuthLayout>
       <div className='w-full space-y-6'>
         <div className='space-y-3'>
-          <h2 className='text-left text-2xl font-semibold tracking-tight'>
-            {t('Security verification')}
-          </h2>
+          <AuthHeading kind='login' title={t('Security verification')} />
           <p className='text-muted-foreground text-left text-sm leading-relaxed'>
             {t('Verify your identity to finish signing in.')}
           </p>
@@ -42,7 +40,6 @@ export function Otp() {
             >
               {t('Re-login')}
             </Link>
-            .
           </p>
         </div>
 

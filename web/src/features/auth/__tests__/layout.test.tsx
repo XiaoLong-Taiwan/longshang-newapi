@@ -91,7 +91,7 @@ it.each([
   'places a decorative icon next to the wrapping $title heading',
   async ({ path, title }) => {
     const panel = await renderPage(path)
-    const heading = panel.getByRole('heading', { name: title, level: 2 })
+    const heading = panel.getByRole('heading', { name: title, level: 1 })
     const label = within(heading).getByText(title)
     expect(heading).toHaveClass('flex', 'items-center')
     expect(heading.querySelector('svg[aria-hidden="true"]')).toAppearBefore(
@@ -207,7 +207,12 @@ it.each([
     for (const control of controls) {
       const style = getComputedStyle(control)
       expect(style.width).toBe('100%')
-      expect(style.height).toBe('50px')
+      if (control.classList.contains('auth-provider')) {
+        expect(style.minHeight).toBe('50px')
+        expect(style.height).toBe('auto')
+      } else {
+        expect(style.height).toBe('50px')
+      }
       expect(style.borderRadius).toBe('var(--radius-md)')
     }
   }
@@ -237,4 +242,89 @@ it('keeps a compact password visibility action inside the full-width field after
   expect(getComputedStyle(password).height).toBe('50px')
   expect(getComputedStyle(password).paddingInlineEnd).toBe('56px')
   expect(panel.getByRole('button', { name: 'Hide password' })).toBeVisible()
+})
+
+it('reveals optional advice only with input while keeping requirements attached', async () => {
+  const user = userEvent.setup()
+  const panel = await renderPage('sign-up')
+  const password = panel.getByLabelText('Password', { exact: true })
+  expect(password).toHaveAttribute('autocomplete', 'new-password')
+  expect(password).toHaveAccessibleDescription(/8–128 characters/)
+  expect(panel.queryByText('For a stronger password')).toBeNull()
+  await user.click(password)
+  await user.paste(' Example 42! ')
+  expect(password).toHaveValue(' Example 42! ')
+  expect(panel.getByText('For a stronger password')).toBeVisible()
+  await user.clear(password)
+  expect(panel.queryByText('For a stronger password')).toBeNull()
+  expect(password).toHaveAccessibleDescription(/8–128 characters/)
+})
+
+it.each([true, false])(
+  'keeps a direct return to login with registration enabled=%s',
+  async (register_enabled) => {
+    const panel = await renderPage('forgot-password', { register_enabled })
+    expect(panel.getByRole('link', { name: 'Back to login' })).toHaveAttribute(
+      'href',
+      '/sign-in'
+    )
+    const register = panel.queryByRole('link', { name: 'Sign up' })
+    expect(Boolean(register)).toBe(register_enabled)
+    if (register) expect(register).toHaveAttribute('href', '/sign-up')
+  }
+)
+
+it.each([true, false])(
+  'offers all six providers in order and respects consent with password login enabled=%s',
+  async (password_login_enabled) => {
+    const user = userEvent.setup()
+    const longName = 'ExampleProvider'.repeat(12)
+    const panel = await renderPage('sign-in', {
+      password_login_enabled,
+      passkey_login: false,
+      user_agreement_enabled: true,
+      discord_oauth: true,
+      oidc_enabled: true,
+      oidc_display_name: longName,
+      linuxdo_oauth: true,
+      telegram_oauth: true,
+    })
+    const more = panel.queryByRole('button', {
+      name: 'Show all sign-in options',
+    })
+    if (password_login_enabled) {
+      expect(
+        panel.getAllByRole('button', { name: /Continue with/ })
+      ).toHaveLength(3)
+      expect(more).toHaveAttribute('aria-expanded', 'false')
+      if (!more) throw new Error('Missing provider toggle')
+      await user.click(more)
+    } else {
+      expect(more).toBeNull()
+    }
+    const options = panel.getAllByRole('button', { name: /Continue with/ })
+    expect(options).toHaveLength(6)
+    for (const option of options) expect(option).toBeDisabled()
+    expect(options[3]).toHaveAccessibleName(`Continue with ${longName}`)
+    await user.click(panel.getByRole('checkbox'))
+    for (const option of options) expect(option).toBeEnabled()
+    if (more) {
+      expect(more).toHaveAttribute('aria-expanded', 'true')
+      await user.click(more)
+      expect(
+        panel.getAllByRole('button', { name: /Continue with/ })
+      ).toHaveLength(3)
+    }
+  }
+)
+
+it('does not show an empty provider group', async () => {
+  const panel = await renderPage('sign-in', {
+    google_oauth: false,
+    github_oauth: false,
+  })
+  expect(panel.queryByText('Or continue with')).toBeNull()
+  expect(
+    panel.queryByRole('button', { name: 'Show all sign-in options' })
+  ).toBeNull()
 })

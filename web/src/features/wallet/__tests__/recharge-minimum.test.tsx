@@ -91,6 +91,9 @@ it('allows lower-minimum channels without bypassing the Epay minimum', async () 
       screen.getByText(name, { selector: 'span' }).closest('button')
     ).toHaveClass('h-auto')
   }
+  expect(
+    screen.getByRole('button', { name: /Stripe/ }).parentElement
+  ).toHaveClass('@lg/recharge:grid-cols-3')
   expect(screen.getByRole('button', { name: /Alipay/ })).toBeDisabled()
   expect(screen.getByRole('button', { name: /Backup/ })).toBeDisabled()
   fireEvent.click(screen.getByRole('button', { name: /PayPal/ }))

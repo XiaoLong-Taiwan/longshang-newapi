@@ -64,6 +64,11 @@ For commercial licensing, please contact support@quantumnous.com
   overflow-wrap: anywhere;
 }
 
+.auth-access-panel .auth-provider {
+  height: auto;
+  padding-block: 8px;
+}
+
 .auth-access-panel .auth-verification-controls {
   display: grid;
   grid-template-columns: minmax(0, 1fr);

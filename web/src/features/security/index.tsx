@@ -17,8 +17,9 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { useQueryClient } from '@tanstack/react-query'
+import { Link, useLocation } from '@tanstack/react-router'
 import { Link2 } from 'lucide-react'
-import type { ReactNode } from 'react'
+import { useEffect, useRef, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { SectionPageLayout } from '@/components/layout/components/section-page-layout'
@@ -46,6 +47,13 @@ export function Security() {
   const { t } = useTranslation()
   const { profile, loading, refreshProfile, fetchProfile } = useProfile()
   const queryClient = useQueryClient()
+  const accessTokens = useRef<HTMLDivElement>(null)
+  const showTokens = useLocation({
+    select: (state) => state.hash === 'access-tokens',
+  })
+  useEffect(() => {
+    if (showTokens && !loading && profile?.id) accessTokens.current?.focus()
+  }, [loading, profile?.id, showTokens])
 
   let content: ReactNode
   if (loading) {
@@ -116,7 +124,23 @@ export function Security() {
               {t('Sessions & Access')}
             </h3>
             <LoginSessionsCard />
-            <AccessTokensCard />
+            <div
+              id='access-tokens'
+              tabIndex={-1}
+              ref={accessTokens}
+              className='space-y-2 rounded-md'
+            >
+              <AccessTokensCard />
+              <p className='text-muted-foreground text-sm wrap-anywhere'>
+                {t('Use an API key for model requests.')}{' '}
+                <Link
+                  to='/keys'
+                  className='text-primary underline underline-offset-4'
+                >
+                  {t('Manage API keys')}
+                </Link>
+              </p>
+            </div>
           </section>
           <section aria-labelledby='security-account' className='space-y-4'>
             <h3 id='security-account' className='text-sm font-semibold'>

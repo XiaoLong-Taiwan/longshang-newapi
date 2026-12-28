@@ -254,12 +254,15 @@ export function SidebarModulesCard() {
             >
               <div className='flex items-start justify-between gap-3'>
                 <div className='min-w-0'>
-                  <p className='text-sm font-medium'>{section.title}</p>
-                  <p className='text-muted-foreground text-xs'>
+                  <p className='text-sm font-medium wrap-anywhere'>
+                    {section.title}
+                  </p>
+                  <p className='text-muted-foreground text-xs wrap-anywhere'>
                     {section.description}
                   </p>
                 </div>
                 <Switch
+                  aria-label={section.title}
                   checked={sectionEnabled}
                   onCheckedChange={(v) => toggleSection(section.key, v)}
                 />
@@ -273,14 +276,15 @@ export function SidebarModulesCard() {
                     }`}
                   >
                     <div className='mr-2 min-w-0'>
-                      <p className='truncate text-sm font-medium'>
+                      <p className='text-sm font-medium wrap-anywhere'>
                         {mod.title}
                       </p>
-                      <p className='text-muted-foreground truncate text-xs'>
+                      <p className='text-muted-foreground text-xs wrap-anywhere'>
                         {mod.description}
                       </p>
                     </div>
                     <Switch
+                      aria-label={mod.title}
                       checked={config[section.key]?.[mod.key] !== false}
                       onCheckedChange={(v) =>
                         toggleModule(section.key, mod.key, v)

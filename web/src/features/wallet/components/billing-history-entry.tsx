@@ -1,3 +1,4 @@
+import { ChevronDown } from 'lucide-react'
 /*
 Copyright (C) 2023-2026 QuantumNous
 
@@ -16,7 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { ChevronDown } from 'lucide-react'
+import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { CopyButton } from '@/components/copy-button'
@@ -34,6 +35,7 @@ import {
   getCurrencyDisplay,
 } from '@/lib/currency'
 import { formatNumber } from '@/lib/format'
+import { cn } from '@/lib/utils'
 
 import {
   formatTimestamp,
@@ -58,6 +60,7 @@ export function BillingHistoryEntry({
   adminActions,
 }: BillingHistoryEntryProps) {
   const { t, i18n } = useTranslation()
+  const [expanded, setExpanded] = useState(false)
   const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
   const historyAmountOptions = {
     digitsLarge: 2,
@@ -157,7 +160,12 @@ export function BillingHistoryEntry({
           className='shrink-0'
         />
       </div>
-      <dl className='bg-muted/40 [&_dt]:text-muted-foreground mt-2 grid grid-cols-2 gap-3 rounded-lg p-2 text-sm wrap-anywhere sm:mt-3 sm:grid-cols-4 sm:p-3 [&_dt]:mb-1 [&_dt]:text-xs'>
+      <dl
+        className={cn(
+          'bg-muted/40 [&_dt]:text-muted-foreground mt-2 grid gap-3 rounded-lg p-2 text-sm wrap-anywhere sm:mt-3 sm:p-3 [&_dt]:mb-1 [&_dt]:text-xs',
+          compact ? 'grid-cols-2' : 'grid-cols-4'
+        )}
+      >
         <div>
           <dt>{t('Payment')}</dt>
           <dd className='font-semibold tabular-nums'>{payment}</dd>
@@ -182,7 +190,11 @@ export function BillingHistoryEntry({
         )}
       </dl>
       {compact ? (
-        <Collapsible className='group/order mt-1'>
+        <Collapsible
+          open={expanded}
+          onOpenChange={setExpanded}
+          className='group/order mt-1'
+        >
           <div className='flex min-w-0 items-center justify-between gap-1'>
             {orderNumber}
             <CollapsibleTrigger

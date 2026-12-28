@@ -47,16 +47,25 @@ export function ForgotPassword() {
                 )
               : t('Password login has been disabled by administrator')}
           </p>
-          <p className='text-muted-foreground text-left text-sm leading-relaxed'>
-            {showSignUp && t("Don't have an account?")}{' '}
+          <div className='text-muted-foreground flex flex-wrap items-center gap-x-4 gap-y-1 text-sm leading-relaxed'>
             <Link
-              to={showSignUp ? '/sign-up' : '/sign-in'}
-              className='hover:text-primary font-medium underline underline-offset-4'
+              to='/sign-in'
+              className='text-primary font-medium underline underline-offset-4'
             >
-              {showSignUp ? t('Sign up') : t('Sign in')}
+              {t('Back to login')}
             </Link>
-            .
-          </p>
+            {showSignUp && (
+              <span>
+                {t("Don't have an account?")}{' '}
+                <Link
+                  to='/sign-up'
+                  className='hover:text-primary font-medium underline underline-offset-4'
+                >
+                  {t('Sign up')}
+                </Link>
+              </span>
+            )}
+          </div>
         </div>
 
         {passwordLoginEnabled && <ForgotPasswordForm className='space-y-0' />}

@@ -17,7 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { useQueryClient } from '@tanstack/react-query'
-import { Gift } from 'lucide-react'
+import { Gift, ExternalLink } from 'lucide-react'
 import { useEffect, useState, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -51,7 +51,7 @@ function PlatformRow(props: {
   action?: ReactNode
 }) {
   return (
-    <li className='flex min-w-0 flex-wrap items-center gap-3 rounded-md border p-3'>
+    <li className='@container/platform flex min-w-0 flex-wrap items-center gap-3 rounded-md border p-3'>
       <PlatformLogo src={props.logo} />
       <div className='min-w-0 flex-[1_1_7rem]'>
         <p className='font-medium [overflow-wrap:anywhere]'>{props.name}</p>
@@ -192,7 +192,7 @@ export function ExternalPurchaseCard(props: { info: TopupInfo | null }) {
             <CardTitle>{t('Third-party purchase platforms')}</CardTitle>
           </CardHeader>
           <CardContent>
-            <ul className='grid min-w-0 gap-3 sm:grid-cols-2'>
+            <ul className='grid min-w-0 grid-cols-[repeat(auto-fit,minmax(min(100%,20rem),1fr))] gap-3'>
               {platforms.map((platform) => (
                 <PlatformRow
                   key={platform.id}
@@ -205,7 +205,8 @@ export function ExternalPurchaseCard(props: { info: TopupInfo | null }) {
                     <Button
                       variant='outline'
                       size='lg'
-                      className='h-auto min-h-10 max-w-full px-4 py-2 wrap-anywhere whitespace-normal'
+                      aria-label={`${t('Purchase')} · ${platform.name} · ${t('Open in new tab')}`}
+                      className='h-auto min-h-10 w-full max-w-full px-4 py-2 wrap-anywhere whitespace-normal @xs/platform:w-auto'
                       render={
                         <a
                           href={platform.url}
@@ -214,7 +215,7 @@ export function ExternalPurchaseCard(props: { info: TopupInfo | null }) {
                         />
                       }
                     >
-                      {t('Purchase')}
+                      {t('Purchase')} <ExternalLink aria-hidden='true' />
                     </Button>
                   }
                 />

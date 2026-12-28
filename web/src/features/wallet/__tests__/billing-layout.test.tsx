@@ -55,11 +55,32 @@ async function renderHistory(options: {
   language?: string
   total?: number
 }) {
-  const original = window.matchMedia
-  vi.spyOn(window, 'matchMedia').mockImplementation((query) => ({
-    ...original(query),
-    matches: !!options.mobile && query === '(max-width: 640px)',
-  }))
+  let resize = (_width: number) => {}
+  vi.stubGlobal(
+    'ResizeObserver',
+    class extends ResizeObserver {
+      constructor(callback: ResizeObserverCallback) {
+        super(callback)
+        const original = this.observe.bind(this)
+        this.observe = (target, ...rest) => {
+          original(target, ...rest)
+          if (target.hasAttribute('data-billing-content')) {
+            resize = (width: number) => {
+              act(() =>
+                callback(
+                  [{ target, contentRect: { width } } as ResizeObserverEntry],
+                  this
+                )
+              )
+            }
+          }
+        }
+      }
+    }
+  )
+  onTestFinished(() => {
+    vi.unstubAllGlobals()
+  })
   const i18n = createInstance()
   await i18n.init({
     lng: options.language ?? 'en',
@@ -95,7 +116,8 @@ async function renderHistory(options: {
     </QueryClientProvider>
   )
   await screen.findByRole('article')
-  return { get, i18n }
+  resize(options.mobile ? 320 : 760)
+  return { get, i18n, resize }
 }
 
 it('translates the closed admin status selector initially, after selection and on language change', async () => {
@@ -297,4 +319,23 @@ it('groups page size and touch navigation in the mobile footer without exposing 
   await user.click(within(nav).getByRole('button', { name: 'Next' }))
   expect(get).toHaveBeenLastCalledWith('/api/user/topup/self?p=2&page_size=10')
   expect(await screen.findByRole('button', { name: 'Next' })).toBeDisabled()
+})
+
+it('retains expanded details across dialog width changes, using two columns only on compact entries', async () => {
+  const { resize } = await renderHistory({ mobile: true, admin: true })
+  const user = userEvent.setup()
+  const amount = screen.getByText('USD 7.5')
+  expect(amount.closest('dl')).not.toHaveClass('sm:grid-cols-4')
+  await user.click(screen.getByRole('button', { name: 'Details' }))
+  resize(760)
+  expect(
+    screen.queryByRole('button', { name: 'Details' })
+  ).not.toBeInTheDocument()
+  expect(screen.getByText('Finish Time')).toBeVisible()
+  resize(600)
+  expect(screen.getByRole('button', { name: 'Details' })).toHaveAttribute(
+    'aria-expanded',
+    'true'
+  )
+  expect(screen.getByText('Finish Time')).toBeVisible()
 })

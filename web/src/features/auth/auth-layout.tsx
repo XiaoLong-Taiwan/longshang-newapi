@@ -35,7 +35,7 @@ type AuthHeadingProps = {
 
 export function AuthHeading(props: AuthHeadingProps) {
   return (
-    <h2 className='flex min-w-0 items-center gap-3 text-left text-2xl font-semibold tracking-tight sm:text-3xl'>
+    <h1 className='flex min-w-0 items-center gap-3 text-left text-2xl font-semibold tracking-tight sm:text-3xl'>
       <IconBadge
         size='lg'
         tone='primary'
@@ -44,7 +44,7 @@ export function AuthHeading(props: AuthHeadingProps) {
         <AuthPageIcon kind={props.kind} className='size-5 sm:size-6' />
       </IconBadge>
       <span className='min-w-0 wrap-anywhere'>{props.title}</span>
-    </h2>
+    </h1>
   )
 }
 
@@ -91,15 +91,21 @@ export function AuthLayout({ children }: AuthLayoutProps) {
         </div>
       </header>
       <main className='mx-auto grid w-full max-w-6xl flex-1 items-center gap-14 py-10 pb-[max(2.5rem,env(safe-area-inset-bottom))] lg:grid-cols-[1.05fr_1fr] lg:py-16'>
-        <aside className='hidden min-w-0 lg:block'>
+        <section
+          aria-label={t('Account access')}
+          className='auth-access-panel bg-card border-border/70 mx-auto w-full max-w-[500px] min-w-0 rounded-md border px-4 py-6 shadow-[var(--surface-shadow)] sm:p-10'
+        >
+          {children}
+        </section>
+        <aside className='hidden min-w-0 lg:order-first lg:block'>
           <p className='text-primary mb-6 text-sm font-medium'>
             {t('AI Application Infrastructure Foundation')}
           </p>
-          <h1 className='max-w-lg text-5xl leading-[1.15] font-semibold tracking-tight'>
+          <h2 className='max-w-lg text-5xl leading-[1.15] font-semibold tracking-tight'>
             {t('Unified API Gateway for')}
             <br />
             <span className='text-primary'>{t('Vast Range of AI Models')}</span>
-          </h1>
+          </h2>
           <p className='text-muted-foreground mt-6 max-w-md text-base leading-8'>
             {t(
               'Access a vast selection of models via a standard, unified API protocol. Power AI applications, manage digital assets, and connect the Future.'
@@ -136,12 +142,6 @@ export function AuthLayout({ children }: AuthLayoutProps) {
             <ArrowUpRight aria-hidden='true' className='size-4' />
           </Button>
         </aside>
-        <section
-          aria-label={t('Account access')}
-          className='auth-access-panel bg-card border-border/70 mx-auto w-full max-w-[500px] min-w-0 rounded-md border px-4 py-6 shadow-[var(--surface-shadow)] sm:p-10'
-        >
-          {children}
-        </section>
       </main>
     </div>
   )
