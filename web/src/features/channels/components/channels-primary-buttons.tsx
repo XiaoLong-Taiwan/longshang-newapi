@@ -16,34 +16,14 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { useQueryClient } from '@tanstack/react-query'
 import { getRouteApi } from '@tanstack/react-router'
-import {
-  Plus,
-  MoreHorizontal,
-  Settings2,
-  Trash2,
-  Tags,
-  TestTube,
-  DollarSign,
-  ListChecks,
-  RefreshCw,
-  ArrowUpFromLine,
-} from 'lucide-react'
-import { useState } from 'react'
+import { ListChecks, MoreHorizontal, Plus, Tags } from 'lucide-react'
+import type { ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { ConfirmDialog } from '@/components/confirm-dialog'
+import { Dialog } from '@/components/dialog'
 import { Button } from '@/components/ui/button'
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuCheckboxItem,
-  DropdownMenuItem,
-  DropdownMenuSeparator,
-  DropdownMenuShortcut,
-  DropdownMenuTrigger,
-} from '@/components/ui/dropdown-menu'
+import { DialogClose } from '@/components/ui/dialog'
 import { Label } from '@/components/ui/label'
 import { Separator } from '@/components/ui/separator'
 import { Switch } from '@/components/ui/switch'
@@ -58,22 +38,23 @@ import {
   ADMIN_PERMISSION_RESOURCES,
   hasPermission,
 } from '@/lib/admin-permissions'
+import { cn } from '@/lib/utils'
 import { useAuthStore } from '@/stores/auth-store'
 
-import {
-  handleDeleteAllDisabled,
-  handleFixAbilities,
-  handleTestAllChannels,
-  handleUpdateAllBalances,
-} from '../lib'
 import type { ChannelSortBy } from '../types'
 import { ChannelDiagnostics } from './channel-diagnostics'
 import { ChannelSortControl } from './channel-priority-controls'
+import { ChannelsMaintenanceMenu } from './channels-maintenance-menu'
 import { useChannels } from './channels-provider'
 
 const route = getRouteApi('/_authenticated/channels/')
 
-export function ChannelsPrimaryButtons() {
+type ChannelsPrimaryButtonsProps = {
+  mobile: boolean
+  retryBadge?: ReactNode
+}
+
+export function ChannelsPrimaryButtons(props: ChannelsPrimaryButtonsProps) {
   const { t } = useTranslation()
   const navigate = route.useNavigate()
   const {
@@ -86,13 +67,8 @@ export function ChannelsPrimaryButtons() {
     batchMode,
     setBatchMode,
     setPriorityActionContainer,
-    upstream,
   } = useChannels()
-  const queryClient = useQueryClient()
-  const [showDeleteDialog, setShowDeleteDialog] = useState(false)
-  const [showConsistencyDialog, setShowConsistencyDialog] = useState(false)
-  const [isRepairingConsistency, setIsRepairingConsistency] = useState(false)
-  const currentUser = useAuthStore((s) => s.auth.user)
+  const currentUser = useAuthStore((state) => state.auth.user)
   const canEditSensitive = hasPermission(
     currentUser,
     ADMIN_PERMISSION_RESOURCES.CHANNEL,
@@ -104,250 +80,140 @@ export function ChannelsPrimaryButtons() {
     setEnableTagMode(checked)
   }
 
-  const handleBatchModeToggle = (checked: boolean) => {
-    setBatchMode(checked)
-  }
+  const sortControl = (
+    <ChannelSortControl
+      field={(sorting[0]?.id ?? 'priority') as ChannelSortBy}
+      desc={sorting[0]?.desc ?? true}
+      onChange={(field, desc) => {
+        setSorting([{ id: field, desc }])
+        void navigate({
+          search: (previous) => ({ ...previous, page: 1 }),
+          replace: true,
+        })
+      }}
+    />
+  )
+  const priorityControl = (
+    <div ref={setPriorityActionContainer} className='empty:hidden' />
+  )
+  const modeLabelClassName = cn(
+    'cursor-pointer gap-1.5',
+    props.mobile ? 'min-h-8' : 'text-xs whitespace-nowrap'
+  )
+  const displayModes = (
+    <div
+      className={cn(
+        'bg-muted/40 flex shrink-0 gap-2.5 rounded-lg border px-2.5',
+        props.mobile ? 'flex-col py-2' : 'h-8 items-center'
+      )}
+    >
+      <div className='text-muted-foreground has-data-checked:text-foreground flex min-w-0 items-center justify-between gap-2'>
+        <Label htmlFor='channel-batch-mode' className={modeLabelClassName}>
+          <ListChecks className='size-3.5' aria-hidden />
+          {t('Batch Operations')}
+        </Label>
+        <Switch
+          id='channel-batch-mode'
+          size='sm'
+          checked={batchMode}
+          onCheckedChange={setBatchMode}
+        />
+      </div>
+      {!props.mobile && <Separator orientation='vertical' className='my-2' />}
+      <div className='text-muted-foreground has-data-checked:text-foreground flex min-w-0 items-center justify-between gap-2'>
+        <Label htmlFor='tag-mode' className={modeLabelClassName}>
+          <Tags className='size-3.5' aria-hidden />
+          {t('Tag Mode')}
+        </Label>
+        <Switch
+          id='tag-mode'
+          size='sm'
+          checked={enableTagMode}
+          onCheckedChange={handleTagModeToggle}
+        />
+      </div>
+    </div>
+  )
+  const maintenanceMenu = (
+    <ChannelsMaintenanceMenu
+      mobile={props.mobile}
+      canEditSensitive={canEditSensitive}
+    />
+  )
 
   return (
-    <>
-      <div className='flex flex-wrap items-center gap-2'>
-        <NodeSyncIndicator topics={['channels']} />
-        <ChannelDiagnostics />
-        <div ref={setPriorityActionContainer} className='empty:hidden' />
-        {/* Desktop: Toggle switches visible */}
-        <div className='bg-muted/40 hidden h-8 shrink-0 items-center gap-2.5 rounded-lg border px-2.5 sm:flex'>
-          <div className='text-muted-foreground has-data-checked:text-foreground flex items-center gap-2'>
-            <Label
-              htmlFor='channel-batch-mode'
-              className='cursor-pointer gap-1.5 text-xs whitespace-nowrap'
-            >
-              <ListChecks className='size-3.5' aria-hidden />
-              {t('Batch Operations')}
-            </Label>
-            <Switch
-              id='channel-batch-mode'
-              size='sm'
-              checked={batchMode}
-              onCheckedChange={handleBatchModeToggle}
-            />
-          </div>
-          <Separator orientation='vertical' className='my-2' />
-          <div className='text-muted-foreground has-data-checked:text-foreground flex items-center gap-2'>
-            <Label
-              htmlFor='tag-mode'
-              className='cursor-pointer gap-1.5 text-xs whitespace-nowrap'
-            >
-              <Tags className='size-3.5' aria-hidden />
-              {t('Tag Mode')}
-            </Label>
-            <Switch
-              id='tag-mode'
-              size='sm'
-              checked={enableTagMode}
-              onCheckedChange={handleTagModeToggle}
-            />
-          </div>
-        </div>
+    <div className='flex flex-wrap items-center gap-2'>
+      {!props.mobile && (
+        <>
+          <NodeSyncIndicator topics={['channels']} />
+          <ChannelDiagnostics />
+          {priorityControl}
+          {displayModes}
+          {sortControl}
+        </>
+      )}
 
-        <ChannelSortControl
-          field={(sorting[0]?.id ?? 'priority') as ChannelSortBy}
-          desc={sorting[0]?.desc ?? true}
-          onChange={(field, desc) => {
-            setSorting([{ id: field, desc }])
-            void navigate({
-              search: (previous) => ({ ...previous, page: 1 }),
-              replace: true,
-            })
-          }}
-        />
-
-        {/* Create Channel */}
-        <Tooltip>
-          <TooltipTrigger render={<span className='inline-flex' />}>
-            <Button
-              onClick={() => {
-                if (!canEditSensitive) return
-                setCurrentRow(null)
-                setOpen('create-channel')
-              }}
-              disabled={!canEditSensitive}
-            >
-              <Plus className='h-4 w-4' />
-              <span className='max-sm:hidden'>{t('Create Channel')}</span>
-              <span className='sm:hidden'>{t('Create')}</span>
-            </Button>
-          </TooltipTrigger>
-          {!canEditSensitive && (
-            <TooltipContent>
-              {t('No permission to perform this action')}
-            </TooltipContent>
-          )}
-        </Tooltip>
-
-        {/* More Actions */}
-        <DropdownMenu>
-          <DropdownMenuTrigger
-            render={<Button variant='outline' size='icon' />}
-            aria-label={t('More actions')}
+      {/* Create Channel */}
+      <Tooltip>
+        <TooltipTrigger render={<span className='inline-flex' />}>
+          <Button
+            size={props.mobile ? 'lg' : 'default'}
+            onClick={() => {
+              if (!canEditSensitive) return
+              setCurrentRow(null)
+              setOpen('create-channel')
+            }}
+            disabled={!canEditSensitive}
           >
-            <MoreHorizontal className='size-4' aria-hidden />
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align='end' className='w-56'>
-            {/* Mobile-only: toggle switches */}
-            <DropdownMenuCheckboxItem
-              className='sm:hidden'
-              checked={batchMode}
-              onCheckedChange={handleBatchModeToggle}
-            >
-              <ListChecks className='mr-2 h-4 w-4' />
-              {t('Batch Operations')}
-            </DropdownMenuCheckboxItem>
-
-            <DropdownMenuCheckboxItem
-              className='sm:hidden'
-              checked={enableTagMode}
-              onCheckedChange={handleTagModeToggle}
-            >
-              <Tags className='mr-2 h-4 w-4' />
-              {t('Tag Mode')}
-            </DropdownMenuCheckboxItem>
-
-            <DropdownMenuSeparator className='sm:hidden' />
-
-            <DropdownMenuItem
-              onClick={() => {
-                handleTestAllChannels(queryClient)
-              }}
-            >
-              {t('Test All Channels')}
-              <DropdownMenuShortcut>
-                <TestTube className='h-4 w-4' />
-              </DropdownMenuShortcut>
-            </DropdownMenuItem>
-
-            <DropdownMenuItem
-              onClick={() =>
-                handleTestAllChannels(queryClient, undefined, true)
-              }
-            >
-              {t('Retest automatically disabled channels')}
-            </DropdownMenuItem>
-
-            <DropdownMenuItem
-              onClick={() => {
-                handleUpdateAllBalances(queryClient)
-              }}
-            >
-              {t('Update All Balances')}
-              <DropdownMenuShortcut>
-                <DollarSign className='h-4 w-4' />
-              </DropdownMenuShortcut>
-            </DropdownMenuItem>
-
-            <DropdownMenuSeparator />
-
-            <DropdownMenuItem
-              onClick={() => upstream.detectAllUpdates()}
-              disabled={
-                upstream.detectAllLoading ||
-                upstream.applyAllLoading ||
-                !hasPermission(currentUser, 'channel', 'operate')
-              }
-            >
-              {t('Detect All Upstream Updates')}
-              <DropdownMenuShortcut>
-                <RefreshCw className='h-4 w-4' />
-              </DropdownMenuShortcut>
-            </DropdownMenuItem>
-
-            <DropdownMenuItem
-              onClick={() => upstream.applyAllUpdates()}
-              disabled={
-                upstream.applyAllLoading ||
-                upstream.detectAllLoading ||
-                !hasPermission(currentUser, 'channel', 'write')
-              }
-            >
-              {t('Apply All Upstream Updates')}
-              <DropdownMenuShortcut>
-                <ArrowUpFromLine className='h-4 w-4' />
-              </DropdownMenuShortcut>
-            </DropdownMenuItem>
-
-            <DropdownMenuSeparator />
-
-            <DropdownMenuItem
-              onSelect={(e) => {
-                e.preventDefault()
-                setShowConsistencyDialog(true)
-              }}
-            >
-              {t('Repair Channel Consistency')}
-              <DropdownMenuShortcut>
-                <Settings2 className='h-4 w-4' />
-              </DropdownMenuShortcut>
-            </DropdownMenuItem>
-
-            <DropdownMenuSeparator />
-
-            <DropdownMenuItem
-              onSelect={(e) => {
-                e.preventDefault()
-                if (!canEditSensitive) return
-                setShowDeleteDialog(true)
-              }}
-              disabled={!canEditSensitive}
-              className='text-destructive focus:text-destructive'
-            >
-              {t('Delete All Disabled')}
-              <DropdownMenuShortcut>
-                <Trash2 className='h-4 w-4' />
-              </DropdownMenuShortcut>
-            </DropdownMenuItem>
-          </DropdownMenuContent>
-        </DropdownMenu>
-      </div>
-
-      <ConfirmDialog
-        open={showDeleteDialog}
-        onOpenChange={setShowDeleteDialog}
-        title={t('Delete All Disabled Channels?')}
-        desc={t(
-          'This will permanently delete all manually and automatically disabled channels. This action cannot be undone.'
+            <Plus data-icon='inline-start' aria-hidden />
+            {props.mobile ? t('Create') : t('Create Channel')}
+          </Button>
+        </TooltipTrigger>
+        {!canEditSensitive && (
+          <TooltipContent>
+            {t('No permission to perform this action')}
+          </TooltipContent>
         )}
-        destructive
-        handleConfirm={() => {
-          if (!canEditSensitive) return
-          handleDeleteAllDisabled(queryClient, (_count) => {
-            // eslint-disable-next-line no-console
-            console.log(`Deleted ${_count} channels`)
-          })
-          setShowDeleteDialog(false)
-        }}
-      />
+      </Tooltip>
 
-      <ConfirmDialog
-        open={showConsistencyDialog}
-        onOpenChange={setShowConsistencyDialog}
-        title={t('Repair channel consistency?')}
-        desc={t(
-          'This will rebuild the channel routing index from every channel configuration, including supported models, groups, priorities, and weights. Routing may be briefly incomplete while the rebuild is running. Continue?'
-        )}
-        confirmText={t('Repair')}
-        isLoading={isRepairingConsistency}
-        handleConfirm={async () => {
-          setIsRepairingConsistency(true)
-          try {
-            await handleFixAbilities(queryClient, (_result) => {
-              // eslint-disable-next-line no-console
-              console.log('Repair channel consistency result:', _result)
-            })
-            setShowConsistencyDialog(false)
-          } finally {
-            setIsRepairingConsistency(false)
+      {props.mobile ? (
+        <Dialog
+          title={t('More actions')}
+          trigger={
+            <Button
+              variant='outline'
+              size='icon-lg'
+              aria-label={t('More actions')}
+            >
+              <MoreHorizontal aria-hidden />
+            </Button>
           }
-        }}
-      />
-    </>
+          contentClassName='sm:max-w-sm'
+          bodyClassName='flex min-w-0 flex-col gap-3'
+          footer={
+            <DialogClose render={<Button size='lg' />}>{t('Done')}</DialogClose>
+          }
+        >
+          <div className='flex min-w-0 flex-col gap-2'>
+            <p className='text-muted-foreground text-xs'>
+              {t('Sort channels by')}
+            </p>
+            {sortControl}
+            {priorityControl}
+          </div>
+          {displayModes}
+          <div className='flex flex-wrap gap-2 [&>button]:h-auto [&>button]:min-h-9 [&>button]:grow [&>button]:whitespace-normal'>
+            <ChannelDiagnostics />
+            {maintenanceMenu}
+          </div>
+          <div className='flex min-w-0 flex-wrap items-center justify-between gap-2 empty:hidden [&>button]:h-auto [&>button]:min-h-9 [&>button]:max-w-full [&>button]:whitespace-normal'>
+            {props.retryBadge}
+            <NodeSyncIndicator topics={['channels']} />
+          </div>
+        </Dialog>
+      ) : (
+        maintenanceMenu
+      )}
+    </div>
   )
 }

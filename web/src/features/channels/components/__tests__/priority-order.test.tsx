@@ -37,6 +37,7 @@ import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { api, type ApiRequestConfig } from '@/lib/api'
 import { useAuthStore } from '@/stores/auth-store'
 
+import { Channels } from '../..'
 import { CHANNEL_PRIORITY_GUIDE_KEYS } from '../../constants'
 import type {
   PriorityMove,
@@ -124,6 +125,24 @@ beforeEach(() => {
   })
   vi.spyOn(api, 'get').mockImplementation(
     async (url, config?: ApiRequestConfig) => {
+      if (url === '/api/channel/ops') {
+        return { data: { success: true, data: { retry_times: 10 } } }
+      }
+      if (url === '/api/system-info/sync') {
+        return {
+          data: {
+            success: true,
+            data: {
+              topics: [{ topic: 'channels' }],
+              nodes: ['East', 'West'].map((node_name) => ({
+                node_name,
+                online: true,
+                topics: { channels: { synced: true } },
+              })),
+            },
+          },
+        }
+      }
       if (url === '/api/channel/priority/order') {
         return { data: { success: true, data: current } }
       }
@@ -182,7 +201,15 @@ beforeEach(() => {
   })
 })
 
-async function mount(view: 'table' | 'card' = 'card', enabled = true) {
+async function mountPage(view: 'table' | 'card', mobile: boolean) {
+  if (mobile) {
+    vi.spyOn(window, 'scrollTo').mockImplementation(() => {})
+    const original = window.matchMedia
+    vi.spyOn(window, 'matchMedia').mockImplementation((query) => ({
+      ...original(query),
+      matches: query === '(max-width: 640px)',
+    }))
+  }
   localStorage.setItem('channels:view-mode', view)
   const root = createRootRoute()
   const authenticated = createRoute({
@@ -193,14 +220,16 @@ async function mount(view: 'table' | 'card' = 'card', enabled = true) {
     getParentRoute: () => authenticated,
     path: '/channels/',
     validateSearch: (search) => ({ page: 1, pageSize: 10, ...search }),
-    component: () => (
-      <ChannelsProvider>
-        <header>
-          <ChannelsPrimaryButtons />
-        </header>
-        <ChannelsTable />
-      </ChannelsProvider>
-    ),
+    component: mobile
+      ? Channels
+      : () => (
+          <ChannelsProvider>
+            <header>
+              <ChannelsPrimaryButtons mobile={false} />
+            </header>
+            <ChannelsTable />
+          </ChannelsProvider>
+        ),
   })
   const router = createRouter({
     routeTree: root.addChildren([authenticated.addChildren([channels])]),
@@ -214,7 +243,14 @@ async function mount(view: 'table' | 'card' = 'card', enabled = true) {
       <RouterProvider router={router} />
     </QueryClientProvider>
   )
-  await screen.findByRole('button', { name: 'Drag mode' })
+  await screen.findByRole('button', {
+    name: mobile ? 'More actions' : 'Drag mode',
+  })
+  return { client, router }
+}
+
+async function mount(view: 'table' | 'card' = 'card', enabled = true) {
+  const page = await mountPage(view, false)
   if (enabled) {
     await waitFor(() =>
       expect(screen.getByRole('button', { name: 'Drag mode' })).toBeEnabled()
@@ -224,7 +260,7 @@ async function mount(view: 'table' | 'card' = 'card', enabled = true) {
       .click(screen.getByRole('button', { name: 'Drag mode' }))
     await screen.findByRole('button', { name: 'Reorder channel 3' })
   }
-  return { client, router }
+  return page
 }
 
 function orderInView() {
@@ -346,20 +382,194 @@ test('card and table views share the saved order', async () => {
   expect(orderInView()).toEqual(['channel:1', 'channel:3', 'channel:2'])
 })
 
-test('mobile view controls stay available with the filter panel collapsed', async () => {
-  const original = window.matchMedia
-  vi.spyOn(window, 'matchMedia').mockImplementation((query) => ({
-    ...original(query),
-    matches: query === '(max-width: 640px)',
-  }))
-  await mount('card', false)
+test('mobile header keeps create visible and moves channel tools into More actions', async () => {
+  await mountPage('card', true)
   const user = userEvent.setup()
-  await user.click(screen.getByRole('button', { name: 'Collapse' }))
+  expect(screen.getByRole('heading', { name: 'Channels' })).toBeVisible()
+  expect(screen.getByRole('button', { name: 'Create' })).toBeEnabled()
+  expect(screen.queryByText('Max Retries: 10')).not.toBeInTheDocument()
+  expect(
+    screen.queryByRole('button', { name: 'Channel diagnostics' })
+  ).not.toBeInTheDocument()
+  expect(
+    screen.queryByRole('button', { name: 'Drag mode' })
+  ).not.toBeInTheDocument()
+  expect(
+    screen.queryByRole('combobox', { name: 'Sort channels by' })
+  ).not.toBeInTheDocument()
+  const more = screen.getByRole('button', { name: 'More actions' })
+  more.focus()
+  await user.keyboard('{Enter}')
+  const tools = within(
+    await screen.findByRole('dialog', { name: 'More actions' })
+  )
+  expect(more).toHaveAttribute('aria-expanded', 'true')
+  expect(
+    await tools.findByRole('link', { name: 'Retry Settings' })
+  ).toHaveTextContent('Max Retries: 10')
+  expect(
+    await tools.findByRole('button', { name: 'Up to date on 2 nodes' })
+  ).toBeVisible()
+  expect(tools.getByRole('switch', { name: 'Batch Operations' })).toBeEnabled()
+  expect(tools.getByRole('switch', { name: 'Tag Mode' })).toBeEnabled()
+  await user.click(tools.getByRole('button', { name: 'Channel diagnostics' }))
+  expect(
+    await screen.findByRole('dialog', { name: 'Channel diagnostics' })
+  ).toBeVisible()
+  await user.keyboard('{Escape}')
+  await waitFor(() =>
+    expect(
+      tools.getByRole('button', { name: 'Channel diagnostics' })
+    ).toHaveFocus()
+  )
+  await user.keyboard('{Escape}')
+  await waitFor(() => expect(more).toHaveFocus())
+  expect(more).toHaveAttribute('aria-expanded', 'false')
+})
+
+test('mobile More actions keeps sorting and reordering available between visits', async () => {
+  await mountPage('card', true)
+  const user = userEvent.setup()
+  const more = screen.getByRole('button', { name: 'More actions' })
+  await user.click(more)
+  const tools = within(
+    await screen.findByRole('dialog', { name: 'More actions' })
+  )
+  expect(tools.getByRole('group', { name: 'Sort channels by' })).toHaveClass(
+    'max-sm:w-full'
+  )
+  expect(tools.getByRole('button', { name: 'Drag mode' })).toHaveClass(
+    'max-sm:whitespace-normal'
+  )
+  await user.click(tools.getByRole('combobox', { name: 'Sort channels by' }))
+  await user.click(await screen.findByRole('option', { name: /^ID$/ }))
+  expect(tools.getByRole('button', { name: 'Drag mode' })).toBeDisabled()
+  await user.click(tools.getByRole('combobox', { name: 'Sort channels by' }))
+  await user.click(await screen.findByRole('option', { name: /^Priority$/ }))
+  await waitFor(() =>
+    expect(tools.getByRole('button', { name: 'Drag mode' })).toBeEnabled()
+  )
+  await user.click(tools.getByRole('button', { name: 'Drag mode' }))
+  await user.click(tools.getByRole('button', { name: 'Done' }))
+  expect(
+    await screen.findByRole('button', { name: 'Reorder channel 3' })
+  ).toBeEnabled()
+  await user.click(more)
+  await user.click(
+    await screen.findByRole('button', { name: 'Finish reordering' })
+  )
+  await user.keyboard('{Escape}')
+  await waitFor(() => expect(more).toHaveFocus())
+  expect(
+    screen.queryByRole('button', { name: 'Reorder channel 3' })
+  ).not.toBeInTheDocument()
+})
+
+test('mobile drag help returns to the channel tools without enabling reordering', async () => {
+  await mountPage('card', true)
+  const user = userEvent.setup()
+  await user.click(screen.getByRole('button', { name: 'More actions' }))
+  const help = await screen.findByRole('button', { name: 'Drag mode help' })
+  await user.click(help)
+  const guide = within(
+    await screen.findByRole('dialog', { name: 'Drag to set channel priority' })
+  )
+  await user.click(guide.getByRole('button', { name: 'Got it' }))
+  await waitFor(() => expect(help).toHaveFocus())
+  expect(screen.getByRole('button', { name: 'Drag mode' })).toHaveAttribute(
+    'aria-pressed',
+    'false'
+  )
+})
+
+test('mobile maintenance requires confirmation before deleting disabled channels', async () => {
+  await mountPage('card', true)
+  const user = userEvent.setup()
+  await user.click(screen.getByRole('button', { name: 'More actions' }))
+  const maintenance = await screen.findByRole('button', { name: 'Maintenance' })
+  await user.click(maintenance)
+  await user.click(
+    await screen.findByRole('menuitem', { name: 'Delete All Disabled' })
+  )
+  const confirm = within(
+    await screen.findByRole('alertdialog', {
+      name: 'Delete All Disabled Channels?',
+    })
+  )
+  await user.click(confirm.getByRole('button', { name: 'Cancel' }))
+  await waitFor(() => expect(maintenance).toHaveFocus())
+  expect(screen.getByRole('dialog', { name: 'More actions' })).toBeVisible()
+})
+
+test('mobile channel tools keep retry settings and destructive actions restricted', async () => {
+  useAuthStore.getState().auth.setUser({
+    id: 2,
+    username: 'readonly',
+    display_name: 'Read only',
+    role: 10,
+    group: 'default',
+  })
+  await mountPage('card', true)
+  const user = userEvent.setup()
+  expect(screen.getByRole('button', { name: 'Create' })).toBeDisabled()
+  await user.click(screen.getByRole('button', { name: 'More actions' }))
+  const tools = within(
+    await screen.findByRole('dialog', { name: 'More actions' })
+  )
+  expect(await tools.findByText('Max Retries: 10')).toBeVisible()
+  expect(
+    tools.queryByRole('link', { name: 'Retry Settings' })
+  ).not.toBeInTheDocument()
+  expect(tools.getByRole('button', { name: 'Drag mode' })).toBeDisabled()
+  await user.click(tools.getByRole('button', { name: 'Maintenance' }))
+  expect(
+    await screen.findByRole('menuitem', { name: 'Delete All Disabled' })
+  ).toHaveAttribute('aria-disabled', 'true')
+})
+
+test('mobile batch mode exposes actions for selected cards and clears the selection', async () => {
+  await mountPage('card', true)
+  const user = userEvent.setup()
+  await user.click(screen.getByRole('button', { name: 'More actions' }))
+  await user.click(
+    await screen.findByRole('switch', { name: 'Batch Operations' })
+  )
+  await user.click(screen.getByRole('button', { name: 'Done' }))
+  const rows = await screen.findAllByRole('checkbox', { name: 'Select row' })
+  await user.click(rows[0])
+  expect(rows[0]).toBeChecked()
+  const actions = within(
+    await screen.findByRole('toolbar', {
+      name: 'Bulk actions for 1 selected records',
+    })
+  )
+  expect(
+    actions.getByRole('button', { name: 'Set tag for selected channels' })
+  ).toBeEnabled()
+  await user.click(actions.getByRole('button', { name: 'Clear selection' }))
+  expect(rows[0]).not.toBeChecked()
+  expect(
+    screen.queryByRole('button', { name: 'Clear selection' })
+  ).not.toBeInTheDocument()
+})
+
+test('mobile view controls stay available with the filter panel collapsed', async () => {
+  await mountPage('card', true)
+  const user = userEvent.setup()
+  const filters = screen.getByRole('button', { name: 'Filters' })
+  expect(filters).toHaveAttribute('aria-expanded', 'false')
+  await user.click(filters)
+  expect(filters).toHaveAttribute('aria-expanded', 'true')
+  expect(
+    screen.getByPlaceholderText('Filter by name, ID, or key...')
+  ).toBeVisible()
+  await user.click(filters)
+  expect(filters).toHaveAttribute('aria-expanded', 'false')
   expect(
     screen.queryByPlaceholderText('Filter by name, ID, or key...')
   ).not.toBeInTheDocument()
   expect(screen.getByRole('button', { name: 'Refresh' })).toBeVisible()
-  expect(screen.getByRole('button', { name: 'Drag mode' })).toBeVisible()
+  expect(screen.getByRole('button', { name: 'More actions' })).toBeVisible()
   await user.click(screen.getByRole('button', { name: 'Table view' }))
   expect(await screen.findByRole('table')).toBeVisible()
   await user.click(screen.getByRole('button', { name: 'View' }))

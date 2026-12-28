@@ -28,6 +28,7 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from '@/components/ui/tooltip'
+import { useMediaQuery } from '@/hooks'
 import { ROLE } from '@/lib/roles'
 import { requireServerSuccess } from '@/lib/server-error-message'
 import { useAuthStore } from '@/stores/auth-store'
@@ -40,6 +41,7 @@ import { ChannelsTable } from './components/channels-table'
 
 export function Channels() {
   const { t } = useTranslation()
+  const isMobile = useMediaQuery('(max-width: 640px)')
   const isRoot = useAuthStore(
     (state) => state.auth.user?.role === ROLE.SUPER_ADMIN
   )
@@ -60,8 +62,9 @@ export function Channels() {
           render={
             <Badge
               variant='outline'
-              className='shrink-0 cursor-pointer'
+              className='shrink-0 cursor-pointer max-sm:min-h-9'
               aria-label={t('Retry Settings')}
+              aria-description={retryLabel}
               render={
                 <Link
                   to='/system-settings/request-policies/$section'
@@ -91,11 +94,11 @@ export function Channels() {
         <SectionPageLayout.Title>
           <span className='flex min-w-0 items-center gap-2'>
             <span className='truncate'>{t('Channels')}</span>
-            {retryBadge}
+            {!isMobile && retryBadge}
           </span>
         </SectionPageLayout.Title>
         <SectionPageLayout.Actions>
-          <ChannelsPrimaryButtons />
+          <ChannelsPrimaryButtons mobile={isMobile} retryBadge={retryBadge} />
         </SectionPageLayout.Actions>
         <SectionPageLayout.Content>
           <ChannelsTable />

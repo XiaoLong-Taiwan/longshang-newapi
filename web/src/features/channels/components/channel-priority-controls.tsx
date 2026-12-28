@@ -100,7 +100,10 @@ export function ChannelSortControl(props: {
     { value: 'test_time', label: t('Last Tested') },
   ]
   return (
-    <ButtonGroup aria-label={t('Sort channels by')} className='shrink-0'>
+    <ButtonGroup
+      aria-label={t('Sort channels by')}
+      className='shrink-0 max-sm:w-full'
+    >
       <Select
         value={props.field}
         disabled={props.disabled}
@@ -111,9 +114,9 @@ export function ChannelSortControl(props: {
       >
         <SelectTrigger
           aria-label={t('Sort channels by')}
-          className='bg-background min-w-24'
+          className='bg-background min-w-24 max-sm:flex-1 max-sm:data-[size=default]:h-9'
         >
-          <SelectValue />
+          <SelectValue className='min-w-0 truncate' />
         </SelectTrigger>
         <SelectContent>
           {options.map((option) => (
@@ -127,6 +130,7 @@ export function ChannelSortControl(props: {
         type='button'
         size='icon'
         variant='outline'
+        className='max-sm:size-9'
         disabled={props.disabled}
         aria-label={props.desc ? t('Descending') : t('Ascending')}
         title={props.desc ? t('Descending') : t('Ascending')}
@@ -181,15 +185,20 @@ export function ChannelPriorityModeToggle(props: {
   }
   if (props.reason === 'busy') hint = t('Saving...')
   return (
-    <ButtonGroup aria-label={t('Drag mode')} className='shrink-0'>
+    <ButtonGroup
+      aria-label={t('Drag mode')}
+      className='shrink-0 max-sm:w-full max-sm:[&>button]:h-auto max-sm:[&>button]:w-9'
+    >
       <Tooltip>
         <TooltipTrigger
-          render={<span className='inline-flex [&>button]:rounded-r-none' />}
+          render={
+            <span className='inline-flex min-w-0 max-sm:flex-1 [&>button]:rounded-r-none' />
+          }
         >
           <Button
             type='button'
             variant='outline'
-            className='text-muted-foreground aria-pressed:border-primary/30 aria-pressed:bg-primary/10 aria-pressed:text-primary aria-pressed:hover:bg-primary/15'
+            className='text-muted-foreground aria-pressed:border-primary/30 aria-pressed:bg-primary/10 aria-pressed:text-primary aria-pressed:hover:bg-primary/15 max-sm:h-auto max-sm:min-h-9 max-sm:w-full max-sm:whitespace-normal'
             aria-pressed={props.active}
             disabled={!!props.reason}
             onClick={() => {

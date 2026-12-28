@@ -546,6 +546,7 @@ export function ChannelsTable() {
           )}
           skeletonKeyPrefix='channel-skeleton'
           enableCardView
+          showMobileBulkActions
           viewMode={viewMode}
           onViewModeChange={setViewMode}
           renderCard={(row, { isSelected }) => (
@@ -559,7 +560,7 @@ export function ChannelsTable() {
           applyHeaderSize
           afterTable={<ChannelPriorityStatus order={priorityOrder} />}
           toolbarProps={{
-            collapsibleOnMobile: true,
+            collapsibleOnMobile: 'collapsed',
             searchPlaceholder: t('Filter by name, ID, or key...'),
             searchDebounceMs: 500,
             onReset: () => {
