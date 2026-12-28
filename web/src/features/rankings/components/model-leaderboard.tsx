@@ -103,10 +103,8 @@ function ModelList(props: {
                   : 'text-muted-foreground/80 truncate text-xs italic'
               }
             >
-              by{' '}
-              <VendorLink vendor={row.vendor}>
-                {row.vendor.toLowerCase()}
-              </VendorLink>
+              {t('by')}{' '}
+              <VendorLink vendor={row.vendor}>{row.vendor}</VendorLink>
             </p>
           </div>
           <div className='shrink-0 text-right'>

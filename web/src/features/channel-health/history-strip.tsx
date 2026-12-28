@@ -44,7 +44,7 @@ export function HistoryStrip(props: MonitorProps) {
   if (!bucket) return null
   const step = 86400 / history.length
   const end = asOf - (last - index) * step
-  const range = `${clock.format((end - step) * 1000)} – ${clock.format(end * 1000)}`
+  const range = clock.formatRange((end - step) * 1000, end * 1000)
   const detail = formatUptimePct(bucket.availability ?? Number.NaN)
   const status = segmentStatus(bucket)
   const label = labels[status]
@@ -66,11 +66,18 @@ export function HistoryStrip(props: MonitorProps) {
     bucket.availability !== null && !timings.length
       ? t('No latency data available')
       : ''
+  const colorBasis =
+    bucket.availability === 100 &&
+    bucket.max_latency_ms == null &&
+    bucket.latency_ms != null
+      ? t('Color based on average latency')
+      : ''
   const description = [
     range,
     summary,
     ...timings.map(([name, value]) => `${name} ${value}`),
     noTiming,
+    colorBasis,
   ]
     .filter(Boolean)
     .join(' · ')
@@ -165,6 +172,9 @@ export function HistoryStrip(props: MonitorProps) {
                 <strong className='whitespace-nowrap'>{value}</strong>
               </span>
             ))}
+            {colorBasis && (
+              <span className='text-muted-foreground'>{colorBasis}</span>
+            )}
             {noTiming && (
               <span className='text-muted-foreground'>{noTiming}</span>
             )}

@@ -24,7 +24,8 @@ import {
   createRouter,
   RouterProvider,
 } from '@tanstack/react-router'
-import { render, screen } from '@testing-library/react'
+import { render, screen, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { afterEach, expect, it, vi } from 'vitest'
 
 import { api } from '@/lib/api'
@@ -113,4 +114,57 @@ it('wraps long errors in the same public frame when the rankings request fails',
   const error = await screen.findByText(message)
   expect(error.closest('.public-page-frame')).toHaveClass('pt-20', 'lg:pt-24')
   expect(error).toHaveClass('wrap-anywhere')
+})
+
+it('counts history outside the leaderboard and refreshes a stale weekly snapshot after a failure', async () => {
+  const listed = {
+    model_name: 'alpha',
+    vendor: 'Vendor',
+    total_tokens: 200,
+    rank: 1,
+    share: 200 / 210,
+    growth_pct: 0,
+  }
+  const snapshot = {
+    models: [listed],
+    vendors: [],
+    top_movers: [],
+    top_droppers: [],
+    models_history: {
+      points: [],
+      models: [
+        { name: 'alpha', total: 200, vendor: 'Vendor' },
+        { name: 'Others', total: 10, vendor: 'Various' },
+      ],
+      buckets: 1,
+    },
+    vendor_share_history: { points: [], vendors: [], buckets: 0 },
+  }
+  vi.spyOn(api, 'get')
+    .mockRejectedValueOnce(new Error('Temporarily unavailable'))
+    .mockResolvedValueOnce({ data: { success: true, data: snapshot } })
+    .mockRejectedValueOnce(new Error('Refresh unavailable'))
+    .mockResolvedValue({ data: { success: true, data: snapshot } })
+  await renderRankings()
+  const user = userEvent.setup()
+  await user.click(await screen.findByRole('button', { name: 'Retry' }))
+  expect(await screen.findByText('210')).toBeVisible()
+  expect(
+    screen.getByText('Daily token usage by model over the last 7 days')
+  ).toBeVisible()
+  expect(
+    screen.getByText('Token share by model author over the last 7 days')
+  ).toBeVisible()
+  expect(screen.getByRole('tab', { name: 'Last 24 hours' })).toBeVisible()
+  expect(screen.getByText(/Last updated/)).toBeVisible()
+  await user.click(screen.getByRole('button', { name: 'Refresh' }))
+  const stale = await screen.findByText(
+    'Refresh failed. Showing the last successful snapshot.'
+  )
+  expect(screen.getByText('210')).toBeVisible()
+  await user.click(screen.getByRole('button', { name: 'Refresh' }))
+  expect(
+    await screen.findByRole('heading', { name: 'Top Models' })
+  ).toBeVisible()
+  await waitFor(() => expect(stale).not.toBeInTheDocument())
 })

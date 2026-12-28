@@ -27,6 +27,7 @@ export function useRankings(period: RankingPeriod) {
   return useQuery({
     queryKey: ['rankings', period],
     queryFn: async () => requireServerSuccess(await getRankings(period)),
+    meta: { errorToast: false, errorRedirect: false },
     staleTime: 5 * 60 * 1000,
   })
 }

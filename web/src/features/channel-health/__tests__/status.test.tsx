@@ -61,9 +61,13 @@ const online: GroupMonitor = {
 let client: QueryClient
 afterEach(() => client.clear())
 
-function renderPage(groups: GroupMonitor[], instance = i18next) {
+function renderPage(
+  groups: GroupMonitor[],
+  instance = i18next,
+  timestamp = asOf
+) {
   client = new QueryClient({ defaultOptions: { queries: { retryDelay: 0 } } })
-  client.setQueryData(['group-health'], { as_of: asOf, groups })
+  client.setQueryData(['group-health'], { as_of: timestamp, groups })
   return render(
     <QueryClientProvider client={client}>
       <I18nextProvider i18n={instance}>
@@ -196,9 +200,9 @@ it('uses one solid color per peak latency band, distinct from incidents and unkn
     .querySelectorAll('span[aria-hidden="true"]')
   const entries = [
     ['≤1s', 0, 1],
-    ['1s–3s', 2, 3],
-    ['3s–10s', 4, 5],
-    ['10s–30s', 6, 7],
+    ['>1s–≤3s', 2, 3],
+    ['>3s–≤10s', 4, 5],
+    ['>10s–≤30s', 6, 7],
     ['>30s', 8, 8],
     ['No latency data available', 9, 9],
     ['Partial outage', 10, 10],
@@ -447,4 +451,22 @@ it('keeps the last snapshot after HTTP 499 and lets the user refresh without an 
   await user.click(refresh)
   expect(await screen.findByText('No public group monitors yet')).toBeVisible()
   expect(get).toHaveBeenCalledTimes(2)
+})
+
+it('identifies dates across midnight and marks available intervals colored by average when the peak is missing', async () => {
+  const midnight = new Date(2026, 11, 28, 0, 15).getTime() / 1000
+  const history = [...online.history]
+  history[47] = { availability: 100, latency_ms: 1234 }
+  renderPage([{ ...online, history }], i18next, midnight)
+  const slider = screen.getByRole('slider')
+  fireEvent.focus(slider)
+  const tooltip = await screen.findByRole('tooltip')
+  expect(tooltip).toHaveTextContent(/Dec 27.*23:45.*Dec 28.*00:15/)
+  expect(tooltip).toHaveTextContent('Color based on average latency')
+  expect(slider).toHaveAttribute(
+    'aria-valuetext',
+    expect.stringContaining('Color based on average latency')
+  )
+  fireEvent.change(slider, { target: { value: '46' } })
+  expect(tooltip).not.toHaveTextContent('Color based on average latency')
 })

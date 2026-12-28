@@ -25,9 +25,12 @@ import {
 } from '@tanstack/react-router'
 import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { createInstance } from 'i18next'
+import { I18nextProvider } from 'react-i18next'
 import { afterAll, afterEach, beforeAll, expect, test } from 'vitest'
 
 import { SearchProvider } from '@/context/search-provider'
+import { resources } from '@/i18n/config'
 import { ROLE } from '@/lib/roles'
 import { STATUS_QUERY_KEY } from '@/lib/status-query'
 import { useAuthStore } from '@/stores/auth-store'
@@ -164,4 +167,43 @@ test('pages hidden in the sidebar settings stay out of search', async () => {
 
   expect(entries).not.toContain('Wallet')
   expect(entries).toContain('Profile')
+})
+
+test('matches the displayed Traditional Chinese title of a nested settings page', async () => {
+  const instance = createInstance()
+  await instance.init({ lng: 'zhTW', resources, nsSeparator: false })
+  useAuthStore
+    .getState()
+    .auth.setUser({ id: 1, username: 'root', role: ROLE.SUPER_ADMIN })
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  })
+  client.setQueryData(STATUS_QUERY_KEY, {})
+  const router = createRouter({
+    routeTree: createRootRoute({
+      component: () => (
+        <SearchProvider>
+          <Search />
+          <CommandMenu />
+        </SearchProvider>
+      ),
+    }),
+    history: createMemoryHistory({
+      initialEntries: ['/system-settings/request-policies/group-health'],
+    }),
+  })
+  await router.load()
+  render(
+    <I18nextProvider i18n={instance}>
+      <QueryClientProvider client={client}>
+        <RouterProvider router={router} />
+      </QueryClientProvider>
+    </I18nextProvider>
+  )
+  const user = userEvent.setup()
+  await user.click(await screen.findByRole('button', { name: '搜尋' }))
+  expect(await screen.findByText('主題')).toBeVisible()
+  await user.type(screen.getByRole('combobox'), '分組狀態')
+  expect(screen.getByRole('option', { name: /分組狀態/ })).toBeVisible()
+  client.clear()
 })

@@ -72,3 +72,12 @@ test('keeps French on the French calendar locale', async () => {
   render(<DatePicker selected={selected} onSelect={() => undefined} />)
   expect(await openCalendar()).toHaveTextContent('fr')
 })
+
+test('localizes the clear action when the language changes', async () => {
+  const clear = '清除日期'
+  i18next.addResourceBundle('zhTW', 'translation', { Clear: clear }, true, true)
+  render(<DateTimePicker value={selected} onChange={vi.fn()} />)
+  expect(screen.getByRole('button', { name: 'Clear' })).toBeVisible()
+  await setInterfaceLanguage('zhTW')
+  expect(screen.getByRole('button', { name: clear })).toBeVisible()
+})

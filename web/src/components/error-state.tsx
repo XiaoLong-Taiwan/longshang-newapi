@@ -62,7 +62,9 @@ export function ErrorState(props: ErrorStateProps) {
             {props.title ?? t('Oops! Something went wrong')}
           </EmptyTitle>
           {props.description != null && (
-            <EmptyDescription>{props.description}</EmptyDescription>
+            <EmptyDescription className='wrap-anywhere'>
+              {props.description}
+            </EmptyDescription>
           )}
         </EmptyHeader>
         <EmptyContent>

@@ -82,6 +82,8 @@ function MonitorList({ report }: { report: Report }) {
   const clock = useMemo(
     () =>
       new Intl.DateTimeFormat(locale, {
+        month: 'short',
+        day: 'numeric',
         hour: '2-digit',
         minute: '2-digit',
         hourCycle: 'h23',
@@ -135,9 +137,9 @@ function MonitorList({ report }: { report: Report }) {
   ].map((ms) => t('{{value}}s', { value: formatNumber(ms / 1000, locale) }))
   const latencyLegend = [
     [`≤${fast}`, segmentColors.fast],
-    [`${fast}–${regular}`, segmentColors.regular],
-    [`${regular}–${slow}`, segmentColors.up],
-    [`${slow}–${verySlow}`, segmentColors.slow],
+    [`>${fast}–≤${regular}`, segmentColors.regular],
+    [`>${regular}–≤${slow}`, segmentColors.up],
+    [`>${slow}–≤${verySlow}`, segmentColors.slow],
     [`>${verySlow}`, segmentColors.verySlow],
   ]
   const statusLegend = [
@@ -269,7 +271,7 @@ function GroupHealthReport({ publicPage }: { publicPage?: boolean }) {
     refetchInterval: 60_000,
     staleTime: 15_000,
     retry: (failureCount, error) => failureCount < 1 && canRetryQuery(error),
-    meta: { errorToast: false },
+    meta: { errorToast: false, errorRedirect: false },
   })
   const report = health.data
   const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
@@ -310,7 +312,13 @@ function GroupHealthReport({ publicPage }: { publicPage?: boolean }) {
                 <span className='text-xs tabular-nums'>
                   {t('Last updated')}{' '}
                   <span className='whitespace-nowrap'>
-                    {new Date(report.as_of * 1000).toLocaleTimeString(locale)}
+                    {new Date(report.as_of * 1000).toLocaleString(locale, {
+                      month: 'short',
+                      day: 'numeric',
+                      hour: '2-digit',
+                      minute: '2-digit',
+                      second: '2-digit',
+                    })}
                   </span>
                 </span>
               )}

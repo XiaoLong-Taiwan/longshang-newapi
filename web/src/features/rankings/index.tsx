@@ -17,11 +17,16 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { useNavigate, useSearch } from '@tanstack/react-router'
+import { RefreshCw } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 
+import { ErrorState } from '@/components/error-state'
 import { PublicLayout } from '@/components/layout'
 import { PageTransition } from '@/components/page-transition'
+import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
+import { toIntlLocale } from '@/i18n/languages'
+import { getServerErrorMessage } from '@/lib/server-error-message'
 
 import {
   MarketShareSection,
@@ -35,7 +40,7 @@ import type { RankingPeriod } from './types'
 const VALID_PERIODS = new Set<RankingPeriod>(['today', 'week', 'month', 'year'])
 
 export function Rankings() {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
   const search = useSearch({ from: '/rankings/' })
   const navigate = useNavigate()
 
@@ -47,6 +52,8 @@ export function Rankings() {
 
   const rankingsQuery = useRankings(period)
   const snapshot = rankingsQuery.data?.data
+  const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
+  const refresh = () => void rankingsQuery.refetch()
 
   const handlePeriodChange = (next: RankingPeriod) => {
     navigate({
@@ -59,17 +66,42 @@ export function Rankings() {
   if (rankingsQuery.isLoading) content = <RankingsLoading />
   else if (!snapshot) {
     content = (
-      <RankingsError
-        message={
-          rankingsQuery.error instanceof Error
-            ? rankingsQuery.error.message
-            : t('Unable to load rankings data')
-        }
+      <ErrorState
+        title={t('Unable to load rankings')}
+        description={getServerErrorMessage(
+          rankingsQuery.error,
+          t('Unable to load rankings data')
+        )}
+        onRetry={refresh}
       />
     )
   } else {
     content = (
       <>
+        <div className='flex flex-wrap items-center justify-end gap-3 max-lg:px-3'>
+          {rankingsQuery.isError && (
+            <p role='alert' className='text-warning me-auto text-sm'>
+              {t('Refresh failed. Showing the last successful snapshot.')}
+            </p>
+          )}
+          <span className='text-muted-foreground text-xs tabular-nums'>
+            {t('Last updated')}{' '}
+            {new Date(rankingsQuery.dataUpdatedAt).toLocaleString(locale)}
+          </span>
+          <Button
+            variant='outline'
+            disabled={rankingsQuery.isFetching}
+            aria-busy={rankingsQuery.isFetching}
+            onClick={refresh}
+          >
+            <RefreshCw
+              data-icon='inline-start'
+              aria-hidden
+              className={rankingsQuery.isFetching ? 'animate-spin' : undefined}
+            />
+            {t('Refresh')}
+          </Button>
+        </div>
         <ModelsSection
           history={snapshot.models_history}
           rows={snapshot.models}
@@ -113,20 +145,6 @@ function RankingsLoading() {
       <Skeleton className='h-[420px] w-full rounded-xl' />
       <Skeleton className='h-[360px] w-full rounded-xl' />
       <Skeleton className='h-[180px] w-full rounded-xl' />
-    </div>
-  )
-}
-
-function RankingsError(props: { message: string }) {
-  const { t } = useTranslation()
-  return (
-    <div className='bg-card rounded-xl border border-dashed px-6 py-12 text-center'>
-      <h2 className='text-foreground text-base font-semibold'>
-        {t('Unable to load rankings')}
-      </h2>
-      <p className='text-muted-foreground mx-auto mt-2 max-w-md text-sm wrap-anywhere'>
-        {props.message}
-      </p>
     </div>
   )
 }

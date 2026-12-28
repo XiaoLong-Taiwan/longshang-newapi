@@ -32,6 +32,8 @@ import {
   within,
 } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { createInstance } from 'i18next'
+import { I18nextProvider } from 'react-i18next'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 
 import { api, type ApiRequestConfig } from '@/lib/api'
@@ -47,6 +49,7 @@ import type { Channel } from '../../types'
 import { ChannelsPrimaryButtons } from '../channels-primary-buttons'
 import { ChannelsProvider } from '../channels-provider'
 import { ChannelsTable } from '../channels-table'
+import { NumericSpinnerInput } from '../numeric-spinner-input'
 
 const initial: PriorityOrder = {
   revision: 'initial',
@@ -1099,3 +1102,20 @@ test.each(['table', 'card'] as const)(
     )
   }
 )
+
+test('uses translated action names for priority adjustments', async () => {
+  const instance = createInstance()
+  await instance.init({
+    lng: 'zhTW',
+    resources: {
+      zhTW: { translation: { Increment: '增加', Decrement: '減少' } },
+    },
+  })
+  render(
+    <I18nextProvider i18n={instance}>
+      <NumericSpinnerInput value={1} onChange={vi.fn()} />
+    </I18nextProvider>
+  )
+  expect(screen.getByRole('button', { name: '增加' })).toBeEnabled()
+  expect(screen.getByRole('button', { name: '減少' })).toBeEnabled()
+})

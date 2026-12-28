@@ -86,6 +86,7 @@ export function CommandMenu() {
                   <CommandItem
                     key={`${navItem.title}-${subItem.url}`}
                     value={`${navItem.title}-${subItem.url}`}
+                    keywords={[subItem.title]}
                     onSelect={() => {
                       runCommand(() => navigate({ to: subItem.url }))
                     }}
@@ -100,7 +101,7 @@ export function CommandMenu() {
             </CommandGroup>
           ))}
           <CommandSeparator />
-          <CommandGroup heading='Theme'>
+          <CommandGroup heading={t('Theme')}>
             <CommandItem onSelect={() => runCommand(() => setTheme('light'))}>
               <Sun /> <span>{t('Light')}</span>
             </CommandItem>

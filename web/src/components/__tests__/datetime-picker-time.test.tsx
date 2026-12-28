@@ -72,3 +72,15 @@ test('keeps the current time when the time field is emptied', () => {
   expect(onChange).not.toHaveBeenCalled()
   expect(field).toHaveValue('20:30:45')
 })
+
+test('synchronizes external date changes and resets the clock when cleared', () => {
+  const { rerender } = render(
+    <DateTimePicker value={new Date(2026, 9, 11, 8, 30, 45)} />
+  )
+  rerender(<DateTimePicker value={new Date(2026, 10, 12, 14, 0, 1)} />)
+  expect(screen.getByText('2026-11-12')).toBeVisible()
+  expect(screen.getByLabelText('Time')).toHaveValue('14:00:01')
+  rerender(<DateTimePicker />)
+  expect(screen.getByLabelText('Time')).toHaveValue('00:00:00')
+  expect(screen.getByLabelText('Time')).toBeDisabled()
+})

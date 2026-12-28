@@ -30,7 +30,7 @@ import { ModelLeaderboard } from './model-leaderboard'
 
 const PERIOD_DESCRIPTIONS: Record<RankingPeriod, string> = {
   today: 'Hourly token usage by model across the last 24 hours',
-  week: 'Weekly token usage by model across the past few weeks',
+  week: 'Daily token usage by model over the last 7 days',
   month: 'Daily token usage by model across the past month',
   year: 'Weekly token usage by model across the past year',
 }
@@ -73,8 +73,8 @@ export function ModelsSection(props: ModelsSectionProps) {
   }, [props.history])
 
   const totalTokens = useMemo(
-    () => props.rows.reduce((s, r) => s + r.total_tokens, 0),
-    [props.rows]
+    () => props.history.models.reduce((sum, model) => sum + model.total, 0),
+    [props.history.models]
   )
 
   const spec = useMemo(() => {
