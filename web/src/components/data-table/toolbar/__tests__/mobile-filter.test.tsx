@@ -372,6 +372,10 @@ it('starts with one filter control, keeps actions available and preserves filter
   }
   trigger.focus()
   await user.keyboard('{Enter}')
+  const search = screen.getByRole('textbox', { name: 'Search channels' })
+  const panel = search.closest('[data-slot=collapsible-content]')
+  expect(panel).toHaveClass('overflow-y-auto')
+  expect(panel).not.toContainElement(trigger)
   await user.type(screen.getByRole('textbox', { name: 'Model' }), 'gpt')
   await user.click(trigger)
   expect(trigger).toHaveAccessibleDescription('Active filters: 2')

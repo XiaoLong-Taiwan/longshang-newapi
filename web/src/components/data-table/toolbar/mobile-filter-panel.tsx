@@ -49,7 +49,15 @@ export function DataTableMobileFilterPanel(
   const countLabel = props.activeFilterCount
     ? t('Active filters: {{count}}', { count: props.activeFilterCount })
     : null
-  const content = <CollapsibleContent>{props.children}</CollapsibleContent>
+  const content = (
+    <CollapsibleContent
+      className={
+        props.defaultCollapsed ? '-m-1 min-h-0 overflow-y-auto p-1' : undefined
+      }
+    >
+      {props.children}
+    </CollapsibleContent>
+  )
   let trigger = (
     <CollapsibleTrigger
       aria-label={open ? t('Collapse') : t('Expand')}
@@ -106,7 +114,7 @@ export function DataTableMobileFilterPanel(
       className={cn(
         'flex min-w-0 flex-col',
         props.defaultCollapsed
-          ? '@container/filters'
+          ? '@container/filters max-h-full min-h-0'
           : 'bg-card/50 rounded-lg border p-2.5',
         open && (props.compact ? 'gap-2.5' : 'gap-2'),
         props.className

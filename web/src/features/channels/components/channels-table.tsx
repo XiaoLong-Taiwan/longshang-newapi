@@ -568,6 +568,7 @@ export function ChannelsTable() {
             },
             additionalSearch: (
               <Input
+                aria-label={t('Filter by model...')}
                 placeholder={t('Filter by model...')}
                 value={modelFilterInput}
                 onChange={onModelFilterInputChange}
