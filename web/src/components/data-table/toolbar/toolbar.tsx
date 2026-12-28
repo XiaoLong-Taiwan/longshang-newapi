@@ -53,6 +53,7 @@ type FilterDef = {
 type SearchDraft = {
   baseValue: string
   value: string
+  submittedValue?: string
 }
 
 export type DataTableToolbarProps<TData> = {
@@ -86,9 +87,9 @@ export type DataTableToolbarProps<TData> = {
    */
   additionalSearch?: ReactNode
   /**
-   * Collapse the complete filter panel on mobile while keeping actions visible.
+   * Keep actions visible on mobile. Use 'collapsed' for an initially compact toolbar.
    */
-  collapsibleOnMobile?: boolean
+  collapsibleOnMobile?: boolean | 'collapsed'
   /**
    * Whether non-table filters (e.g. `additionalSearch` or `expandable`
    * inputs) are currently active. Controls Reset button visibility
@@ -167,6 +168,7 @@ export function DataTableToolbar<TData>(props: DataTableToolbarProps<TData>) {
   const [expanded, setExpanded] = useState(false)
   const [isSearchComposing, setIsSearchComposing] = useState(false)
   const isMobile = useMediaQuery('(max-width: 640px)')
+  const compactActions = isMobile && props.collapsibleOnMobile === 'collapsed'
 
   const filters = props.filters ?? []
   const hasExpandable = props.expandable != null
@@ -179,12 +181,19 @@ export function DataTableToolbar<TData>(props: DataTableToolbarProps<TData>) {
     : ((props.table.getState().globalFilter as string | undefined) ?? '')
 
   const [searchDraft, setSearchDraft] = useState<SearchDraft | null>(null)
-  const activeSearchDraft =
-    searchDraft &&
-    (isSearchComposing || searchDraft.baseValue === currentSearchValue)
-      ? searchDraft
-      : null
-  const searchValue = activeSearchDraft?.value ?? currentSearchValue
+  if (searchDraft && searchDraft.baseValue !== currentSearchValue) {
+    // A delayed table update can acknowledge an earlier keystroke while the
+    // user is still typing. Only unrelated changes should replace the draft.
+    const hasNewerInput =
+      searchDraft.submittedValue === currentSearchValue &&
+      searchDraft.value !== currentSearchValue
+    setSearchDraft(
+      isSearchComposing || hasNewerInput
+        ? { baseValue: currentSearchValue, value: searchDraft.value }
+        : null
+    )
+  }
+  const searchValue = searchDraft?.value ?? currentSearchValue
   const { columnFilters, globalFilter } = props.table.getState()
   const activeFilterCount =
     columnFilters.filter(({ id }) => id !== props.searchKey).length +
@@ -211,32 +220,41 @@ export function DataTableToolbar<TData>(props: DataTableToolbarProps<TData>) {
   )
 
   React.useEffect(() => {
-    if (searchDebounceMs <= 0 || isSearchComposing || !activeSearchDraft) return
-    const timer = window.setTimeout(
-      () => commitSearchValue(activeSearchDraft.value),
-      searchDebounceMs
-    )
+    if (
+      searchDebounceMs <= 0 ||
+      isSearchComposing ||
+      searchValue === currentSearchValue
+    ) {
+      return
+    }
+    const timer = window.setTimeout(() => {
+      setSearchDraft(
+        (draft) => draft && { ...draft, submittedValue: searchValue }
+      )
+      commitSearchValue(searchValue)
+    }, searchDebounceMs)
     return () => window.clearTimeout(timer)
   }, [
     commitSearchValue,
-    activeSearchDraft,
+    currentSearchValue,
     isSearchComposing,
     searchDebounceMs,
+    searchValue,
   ])
 
-  const queueSearchValue = (value: string) => {
-    if (searchDebounceMs <= 0) {
+  const queueSearchValue = (value: string, composing: boolean) => {
+    setSearchDraft((draft) => ({
+      baseValue: currentSearchValue,
+      submittedValue: draft?.submittedValue,
+      value,
+    }))
+    if (!composing && searchDebounceMs <= 0) {
       commitSearchValue(value)
     }
   }
 
   const handleSearchChange = (event: React.ChangeEvent<HTMLInputElement>) => {
-    const value = event.target.value
-    setSearchDraft({ baseValue: currentSearchValue, value })
-
-    if (!isSearchComposing) {
-      queueSearchValue(value)
-    }
+    queueSearchValue(event.target.value, isSearchComposing)
   }
 
   const handleSearchCompositionStart = () => {
@@ -247,9 +265,7 @@ export function DataTableToolbar<TData>(props: DataTableToolbarProps<TData>) {
     event: React.CompositionEvent<HTMLInputElement>
   ) => {
     setIsSearchComposing(false)
-    const value = event.currentTarget.value
-    setSearchDraft({ baseValue: currentSearchValue, value })
-    queueSearchValue(value)
+    queueSearchValue(event.currentTarget.value, false)
   }
 
   const searchInput = (
@@ -306,9 +322,11 @@ export function DataTableToolbar<TData>(props: DataTableToolbarProps<TData>) {
       <Button
         variant='ghost'
         onClick={handleReset}
+        aria-label={t('Reset')}
+        size={compactActions ? 'icon' : 'default'}
         className='text-muted-foreground hover:text-foreground gap-1 px-2'
       >
-        {t('Reset')}
+        {!compactActions && t('Reset')}
         <Cross2Icon />
       </Button>
     )
@@ -322,7 +340,7 @@ export function DataTableToolbar<TData>(props: DataTableToolbarProps<TData>) {
   ) : null
 
   const viewOptionsNode = !props.hideViewOptions ? (
-    <DataTableViewOptions table={props.table} />
+    <DataTableViewOptions table={props.table} iconOnly={compactActions} />
   ) : null
 
   const viewToggleNode = props.viewToggle ?? null
@@ -355,6 +373,7 @@ export function DataTableToolbar<TData>(props: DataTableToolbarProps<TData>) {
     return (
       <DataTableMobileFilterPanel
         compact
+        defaultCollapsed={compactActions}
         activeFilterCount={activeFilterCount}
         className={props.className}
         actions={

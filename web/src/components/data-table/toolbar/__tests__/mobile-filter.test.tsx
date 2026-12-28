@@ -21,7 +21,7 @@ import {
   useReactTable,
   type ColumnFiltersState,
 } from '@tanstack/react-table'
-import { render, screen, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import i18next from 'i18next'
 import { useState, type ComponentProps } from 'react'
@@ -48,8 +48,9 @@ const filters: ToolbarFilters = [
 ]
 
 function Fixture(props: {
-  collapsibleOnMobile?: boolean
+  collapsibleOnMobile?: boolean | 'collapsed'
   filters?: ToolbarFilters
+  search?: { value: string; onChange: (value: string) => void }
 }) {
   const [columnFilters, setColumnFilters] = useState<ColumnFiltersState>([
     { id: 'status', value: ['enabled'] },
@@ -65,7 +66,11 @@ function Fixture(props: {
       { accessorKey: 'group' },
     ],
     getCoreRowModel: getCoreRowModel(),
-    state: { columnFilters },
+    state: {
+      columnFilters,
+      ...(props.search && { globalFilter: props.search.value }),
+    },
+    ...(props.search && { onGlobalFilterChange: props.search.onChange }),
     onColumnFiltersChange: setColumnFilters,
   })
   return (
@@ -105,6 +110,7 @@ function setMobileViewport(mobile: boolean) {
 }
 
 afterEach(() => {
+  vi.useRealTimers()
   vi.restoreAllMocks()
 })
 
@@ -308,6 +314,73 @@ it('hides the mobile filter group while keeping reset and quick actions accessib
     expect(screen.getByRole('button', { name })).toBeVisible()
     expect(screen.getByRole('button', { name })).toBeEnabled()
   }
+})
+
+it('retains newer input when the table applies the previous debounced search', () => {
+  vi.useFakeTimers()
+  setMobileViewport(true)
+  const onChange = vi.fn()
+  const view = render(<Fixture search={{ value: '', onChange }} />)
+  const input = screen.getByPlaceholderText('Search channels')
+  fireEvent.change(input, { target: { value: 'prod' } })
+  act(() => {
+    vi.advanceTimersByTime(50)
+  })
+  expect(onChange).toHaveBeenLastCalledWith('prod')
+
+  fireEvent.change(input, { target: { value: 'production' } })
+  view.rerender(<Fixture search={{ value: 'prod', onChange }} />)
+  expect(input).toHaveValue('production')
+  act(() => {
+    vi.advanceTimersByTime(50)
+  })
+  expect(onChange).toHaveBeenLastCalledWith('production')
+
+  view.rerender(<Fixture search={{ value: 'external', onChange }} />)
+  expect(input).toHaveValue('external')
+})
+
+it('waits for composition to finish before applying a Chinese search', () => {
+  vi.useFakeTimers()
+  const onChange = vi.fn()
+  render(<Fixture search={{ value: '', onChange }} />)
+  const input = screen.getByPlaceholderText('Search channels')
+  fireEvent.compositionStart(input)
+  fireEvent.change(input, { target: { value: '測' } })
+  act(() => {
+    vi.advanceTimersByTime(50)
+  })
+  expect(onChange).not.toHaveBeenCalled()
+  fireEvent.change(input, { target: { value: '測試' } })
+  fireEvent.compositionEnd(input)
+  act(() => {
+    vi.advanceTimersByTime(50)
+  })
+  expect(onChange).toHaveBeenCalledExactlyOnceWith('測試')
+})
+
+it('starts with one filter control, keeps actions available and preserves filters across keyboard toggles', async () => {
+  setMobileViewport(true)
+  const user = userEvent.setup()
+  render(<Fixture collapsibleOnMobile='collapsed' />)
+  const trigger = screen.getByRole('button', { name: 'Filters' })
+  expect(trigger).toHaveAttribute('aria-expanded', 'false')
+  expect(trigger).toHaveAccessibleDescription('Active filters: 1')
+  expect(screen.queryByRole('textbox')).not.toBeInTheDocument()
+  for (const name of ['Refresh', 'Card view', 'View']) {
+    expect(screen.getByRole('button', { name })).toBeVisible()
+  }
+  trigger.focus()
+  await user.keyboard('{Enter}')
+  await user.type(screen.getByRole('textbox', { name: 'Model' }), 'gpt')
+  await user.click(trigger)
+  expect(trigger).toHaveAccessibleDescription('Active filters: 2')
+  await user.click(trigger)
+  expect(screen.getByRole('textbox', { name: 'Model' })).toHaveValue('gpt')
+  await user.click(trigger)
+  await user.click(screen.getByRole('button', { name: 'Reset' }))
+  expect(trigger).not.toHaveAccessibleDescription()
+  expect(trigger).toHaveAttribute('aria-expanded', 'false')
 })
 
 it('retains mobile search and filter values after expanding and resets them while collapsed', async () => {

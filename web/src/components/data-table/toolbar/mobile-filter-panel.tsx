@@ -16,8 +16,8 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { ChevronDown } from 'lucide-react'
-import { useState, type ReactNode } from 'react'
+import { ChevronDown, ListFilter } from 'lucide-react'
+import { useId, useState, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Badge } from '@/components/ui/badge'
@@ -27,12 +27,14 @@ import {
   CollapsibleContent,
   CollapsibleTrigger,
 } from '@/components/ui/collapsible'
+import { formatNumber } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
 type DataTableMobileFilterPanelProps = {
   children: ReactNode
   actions: ReactNode
   compact?: boolean
+  defaultCollapsed?: boolean
   activeFilterCount?: number
   collapsedActions?: ReactNode
   className?: string
@@ -42,19 +44,75 @@ export function DataTableMobileFilterPanel(
   props: DataTableMobileFilterPanelProps
 ) {
   const { t } = useTranslation()
-  const [open, setOpen] = useState(true)
+  const [open, setOpen] = useState(!props.defaultCollapsed)
+  const countId = useId()
+  const countLabel = props.activeFilterCount
+    ? t('Active filters: {{count}}', { count: props.activeFilterCount })
+    : null
+  const content = <CollapsibleContent>{props.children}</CollapsibleContent>
+  let trigger = (
+    <CollapsibleTrigger
+      aria-label={open ? t('Collapse') : t('Expand')}
+      render={
+        <Button
+          variant='ghost'
+          size='icon'
+          className={cn(
+            'text-muted-foreground hover:text-foreground',
+            props.compact ? 'size-9' : 'mr-auto size-7'
+          )}
+        />
+      }
+    >
+      <ChevronDown
+        aria-hidden
+        className={cn(
+          'transition-transform duration-200',
+          props.compact ? 'size-4' : 'size-3.5',
+          open && 'rotate-180'
+        )}
+      />
+    </CollapsibleTrigger>
+  )
+  if (props.defaultCollapsed) {
+    trigger = (
+      <CollapsibleTrigger
+        aria-label={t('Filters')}
+        aria-describedby={countLabel ? countId : undefined}
+        render={<Button variant='outline' className='h-9 gap-1.5 px-2' />}
+      >
+        <ListFilter aria-hidden />
+        <span className='hidden @min-[20rem]/filters:inline'>
+          {t('Filters')}
+        </span>
+        {countLabel && (
+          <>
+            <Badge className='min-w-5 px-1 tabular-nums'>
+              {formatNumber(props.activeFilterCount)}
+            </Badge>
+            <span id={countId} className='sr-only'>
+              {countLabel}
+            </span>
+          </>
+        )}
+      </CollapsibleTrigger>
+    )
+  }
 
   return (
     <Collapsible
       open={open}
       onOpenChange={setOpen}
       className={cn(
-        'bg-card/50 flex min-w-0 flex-col rounded-lg border p-2.5',
+        'flex min-w-0 flex-col',
+        props.defaultCollapsed
+          ? '@container/filters'
+          : 'bg-card/50 rounded-lg border p-2.5',
         open && (props.compact ? 'gap-2.5' : 'gap-2'),
         props.className
       )}
     >
-      <CollapsibleContent>{props.children}</CollapsibleContent>
+      {!props.defaultCollapsed && content}
       <div
         className={cn(
           props.compact
@@ -62,28 +120,7 @@ export function DataTableMobileFilterPanel(
             : 'flex items-center justify-end gap-1.5'
         )}
       >
-        <CollapsibleTrigger
-          aria-label={open ? t('Collapse') : t('Expand')}
-          render={
-            <Button
-              variant='ghost'
-              size='icon'
-              className={cn(
-                'text-muted-foreground hover:text-foreground',
-                props.compact ? 'size-9' : 'mr-auto size-7'
-              )}
-            />
-          }
-        >
-          <ChevronDown
-            aria-hidden='true'
-            className={cn(
-              'transition-transform duration-200',
-              props.compact ? 'size-4' : 'size-3.5',
-              open && 'rotate-180'
-            )}
-          />
-        </CollapsibleTrigger>
+        {trigger}
         <div
           role='group'
           aria-label={t('Actions')}
@@ -93,21 +130,20 @@ export function DataTableMobileFilterPanel(
               'min-w-0 flex-wrap [&>button]:h-auto [&>button]:min-h-9 [&>button]:max-w-full [&>button]:[overflow-wrap:anywhere] [&>button]:whitespace-normal'
           )}
         >
-          {!open && !!props.activeFilterCount && (
+          {!props.defaultCollapsed && !open && countLabel && (
             <Badge
               variant='secondary'
               role='status'
               className='max-w-full whitespace-normal'
             >
-              {t('Active filters: {{count}}', {
-                count: props.activeFilterCount,
-              })}
+              {countLabel}
             </Badge>
           )}
           {!open && props.collapsedActions}
           {props.actions}
         </div>
       </div>
+      {props.defaultCollapsed && content}
     </Collapsible>
   )
 }
