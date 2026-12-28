@@ -1,4 +1,3 @@
-import type { PricingModel } from '../types'
 /*
 Copyright (C) 2023-2026 QuantumNous
 
@@ -17,6 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import type { PricingModel } from '../types'
 import type { CatalogSearch } from './catalog-search'
 import { parseTags } from './filters'
 

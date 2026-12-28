@@ -51,6 +51,8 @@ export function GroupHealthSection(props: {
   const channels = useIsSidebarModuleVisible('/channels')
   const models = useIsSidebarModuleVisible('/models')
   const [activeTab, setActiveTab] = useState('list')
+  // Reset removal history with the draft, including after saving an empty list.
+  const [listRevision, setListRevision] = useState(0)
   const targets = useQuery({
     queryKey: ['group-health-targets'],
     queryFn: ({ signal }) => getGroupHealthTargets(signal),
@@ -96,6 +98,7 @@ export function GroupHealthSection(props: {
       try {
         await save.mutateAsync(options)
         form.reset({ ...values, monitors: next })
+        setListRevision((revision) => revision + 1)
       } catch {
         // useSavePolicy displays the error. Keep unsaved edits in the form.
       }
@@ -112,7 +115,10 @@ export function GroupHealthSection(props: {
         <SettingsForm noValidate onSubmit={submit}>
           <SettingsPageFormActions
             onSave={submit}
-            onReset={() => form.reset()}
+            onReset={() => {
+              form.reset()
+              setListRevision((revision) => revision + 1)
+            }}
             isSaving={saving}
             isResetDisabled={!form.formState.isDirty}
             isSaveDisabled={!form.formState.isDirty}
@@ -214,7 +220,7 @@ export function GroupHealthSection(props: {
                   </Button>
                 )}
               </div>
-              <GroupHealthList routes={targets.data} />
+              <GroupHealthList key={listRevision} routes={targets.data} />
             </TabsContent>
             <TabsContent keepMounted value='settings' className='mt-6 min-w-0'>
               <GroupHealthSchedule />

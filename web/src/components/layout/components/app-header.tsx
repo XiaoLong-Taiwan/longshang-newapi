@@ -111,8 +111,8 @@ export function AppHeader({
   const notifications = useNotifications()
 
   return (
-    <Header>
-      <div className='@container/system-brand flex min-w-0 flex-1 items-center gap-1 lg:w-[clamp(8rem,16vw,18rem)] lg:flex-none'>
+    <Header className='@container/console-header'>
+      <div className='@container/system-brand flex min-w-0 flex-1 items-center gap-1 lg:w-[clamp(8rem,16vw,18rem)] lg:flex-initial'>
         <SystemBrand variant='inline' />
         <SystemUpdateAction presentation='version' />
       </div>
@@ -125,7 +125,7 @@ export function AppHeader({
       {rightContent ?? (
         <div className='ms-auto flex shrink-0 items-center gap-1 sm:gap-2'>
           {showSearch && (
-            <Search className='w-9 flex-none justify-center sm:justify-start [&>span]:hidden sm:[&>span]:inline' />
+            <Search className='w-9 flex-none justify-center sm:justify-start @max-2xl/console-header:max-w-9 @max-2xl/console-header:justify-center! @max-2xl/console-header:pe-1.5! @max-2xl/console-header:[&>kbd]:hidden! [&>span]:hidden sm:[&>span]:inline @max-2xl/console-header:[&>span]:hidden!' />
           )}
           {showNotifications && (
             <NotificationPopover

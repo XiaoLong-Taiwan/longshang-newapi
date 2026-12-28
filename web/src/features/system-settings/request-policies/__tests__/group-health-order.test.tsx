@@ -1,4 +1,3 @@
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 /*
 Copyright (C) 2023-2026 QuantumNous
 
@@ -17,6 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import {
   createRouter,
   createMemoryHistory,
@@ -177,4 +177,7 @@ it('moves directly, restores a deletion and preserves other draft fields', async
   expect(
     screen.getAllByRole('textbox', { name: 'Public alias' })[1]
   ).toHaveValue('Standard updated')
+  await user.click(screen.getAllByRole('button', { name: 'Remove' })[0])
+  await user.click(screen.getByRole('button', { name: 'Reset' }))
+  expect(screen.queryByRole('button', { name: 'Undo' })).not.toBeInTheDocument()
 })

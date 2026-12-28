@@ -4775,6 +4775,7 @@
     "On or off": "Activé ou désactivé",
     "One API": "One API",
     "One API gateway": "Une seule passerelle API",
+    "One attempt, no retries or waiting. Traffic replaces the idle check.": "Une seule tentative, sans nouvel essai ni attente. Le trafic remplace le contrôle à vide.",
     "One domain per line": "Un domaine par ligne",
     "One domain per line (only used when domain restriction is enabled)": "Un domaine par ligne (utilisé uniquement lorsque la restriction de domaine est activée)",
     "One IP or CIDR range per line": "Une IP ou plage CIDR par ligne",

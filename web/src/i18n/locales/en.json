@@ -4775,6 +4775,7 @@
     "On or off": "On or off",
     "One API": "One API",
     "One API gateway": "One API gateway",
+    "One attempt, no retries or waiting. Traffic replaces the idle check.": "One attempt, no retries or waiting. Traffic replaces the idle check.",
     "One domain per line": "One domain per line",
     "One domain per line (only used when domain restriction is enabled)": "One domain per line (only used when domain restriction is enabled)",
     "One IP or CIDR range per line": "One IP or CIDR range per line",

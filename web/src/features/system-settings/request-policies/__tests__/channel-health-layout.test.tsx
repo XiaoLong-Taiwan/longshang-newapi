@@ -1,4 +1,3 @@
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 /*
 Copyright (C) 2023-2026 QuantumNous
 
@@ -17,6 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import {
   createRouter,
   createMemoryHistory,
@@ -185,6 +185,7 @@ it('validates the idle check schedule, saves zero retries and resets to the save
     fireEvent.change(interval, { target: { value: '1' } })
     fireEvent.change(count, { target: { value: '0' } })
     fireEvent.change(delay, { target: { value: '0' } })
+    expect(screen.getByText(/One attempt, no retries/)).toBeVisible()
     await user.click(save)
     await waitFor(() =>
       expect(patch).toHaveBeenCalledWith('/api/option/request_policy', {
@@ -229,6 +230,11 @@ it('publishes one alias and idle model per group and clears the model when switc
       </QueryClientProvider>
     )
     await user.click(await screen.findByRole('button', { name: 'Add group' }))
+    await user.type(screen.getByLabelText('Public alias'), 'Draft')
+    await user.click(screen.getByRole('button', { name: 'Remove' }))
+    await user.click(screen.getByRole('button', { name: 'Undo' }))
+    expect(screen.getByLabelText('Public alias')).toHaveValue('Draft')
+    await user.clear(screen.getByLabelText('Public alias'))
     const group = screen.getByRole('combobox', { name: 'Group' })
     const model = screen.getByRole('combobox', { name: 'Idle check model' })
     await user.click(group)
@@ -272,6 +278,11 @@ it('publishes one alias and idle model per group and clears the model when switc
       expect(patch).toHaveBeenLastCalledWith('/api/option/request_policy', {
         options: { GroupHealthMonitors: '[]' },
       })
+    )
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('button', { name: 'Undo' })
+      ).not.toBeInTheDocument()
     )
   } finally {
     actions.remove()

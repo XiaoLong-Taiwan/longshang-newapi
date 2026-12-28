@@ -33,6 +33,18 @@ it.each(['zhCN', 'zhTW', 'en', 'fr', 'ru', 'ja', 'vi'])(
     })
     await switchInterfaceLanguage(instance, code)
     expect(instance.resolvedLanguage).toBe(code)
+    if (code === 'zhTW') {
+      for (const [route, page] of [
+        ['/forgot-password', '忘記密碼'],
+        ['/task-plugins', '任務外掛'],
+        ['/request-processing', '請求處理'],
+        ['/setup', '系統設定精靈'],
+      ]) {
+        expect(documentTitle(route, 'New API', instance.t)).toBe(
+          `${page} · New API`
+        )
+      }
+    }
     expect(instance.exists('Home', { lng: code, fallbackLng: false })).toBe(
       true
     )

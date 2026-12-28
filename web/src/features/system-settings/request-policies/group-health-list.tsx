@@ -1,5 +1,3 @@
-import { Plus, Trash2 } from 'lucide-react'
-import { Reorder } from 'motion/react'
 /*
 Copyright (C) 2023-2026 QuantumNous
 
@@ -18,6 +16,8 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import { Plus, Trash2 } from 'lucide-react'
+import { Reorder } from 'motion/react'
 import { useState } from 'react'
 import { useFieldArray, useFormContext, useWatch } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
@@ -48,7 +48,6 @@ export function GroupHealthList(props: { routes: Record<string, string[]> }) {
   const [removed, setRemoved] = useState<{
     index: number
     row: GroupHealthMonitor
-    revision: number
   } | null>(null)
   const form = useFormContext<{ monitors: GroupHealthMonitor[] }>()
   const rows = useFieldArray({ control: form.control, name: 'monitors' })
@@ -79,31 +78,25 @@ export function GroupHealthList(props: { routes: Record<string, string[]> }) {
             .join(' → ')}
         </p>
       )}
-      {removed &&
-        form.formState.isDirty &&
-        removed.revision === form.formState.submitCount &&
-        !selected.has(removed.row.group) && (
-          <div className='bg-muted flex flex-wrap items-center gap-2 rounded-md px-3 py-2 text-sm'>
-            <span className='min-w-0 wrap-anywhere'>
-              {removed.row.name || removed.row.group}
-            </span>
-            <Button
-              type='button'
-              disabled={saving}
-              variant='outline'
-              size='sm'
-              onClick={() => {
-                rows.insert(
-                  Math.min(removed.index, monitors.length),
-                  removed.row
-                )
-                setRemoved(null)
-              }}
-            >
-              {t('Undo')}
-            </Button>
-          </div>
-        )}
+      {removed && !selected.has(removed.row.group) && (
+        <div className='bg-muted flex flex-wrap items-center gap-2 rounded-md px-3 py-2 text-sm'>
+          <span className='min-w-0 wrap-anywhere'>
+            {removed.row.name || removed.row.group}
+          </span>
+          <Button
+            type='button'
+            disabled={saving}
+            variant='outline'
+            size='sm'
+            onClick={() => {
+              rows.insert(Math.min(removed.index, monitors.length), removed.row)
+              setRemoved(null)
+            }}
+          >
+            {t('Undo')}
+          </Button>
+        </div>
+      )}
       <Reorder.Group
         as='ol'
         axis='y'
@@ -255,7 +248,6 @@ export function GroupHealthList(props: { routes: Record<string, string[]> }) {
                         setRemoved({
                           index,
                           row: { ...monitors[index] },
-                          revision: form.formState.submitCount,
                         })
                         rows.remove(index)
                       }}

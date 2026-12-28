@@ -71,7 +71,7 @@ export function TopNav({ links, onSelectLink, landmark }: TopNavProps) {
         space: parent.clientWidth,
         widths: Array.from(
           measure.children,
-          (el) => Math.ceil(el.getBoundingClientRect().width) + 4
+          (el) => (el as HTMLElement).offsetWidth + 5
         ),
       })
     update()
@@ -131,7 +131,7 @@ export function TopNav({ links, onSelectLink, landmark }: TopNavProps) {
     <div
       ref={container}
       role={landmark ? 'navigation' : undefined}
-      className='relative hidden min-w-0 flex-1 items-center justify-end gap-1 lg:flex'
+      className='relative hidden min-w-10 flex-1 items-center justify-end gap-1 lg:flex'
     >
       <div
         className='pointer-events-none invisible absolute inset-0 overflow-hidden'

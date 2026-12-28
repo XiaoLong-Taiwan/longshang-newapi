@@ -179,6 +179,8 @@ it('keeps console controls compact around the logo and expands search on wider s
   )
   expect(search.querySelector('svg')).not.toHaveClass('absolute')
   expect(search).toHaveClass('[&>span]:hidden', 'sm:[&>span]:inline')
+  expect(search.closest('header')).toHaveClass('@container/console-header')
+  expect(search).toHaveClass('@max-2xl/console-header:max-w-9')
 })
 
 it('offers group status in the console header for regular users', async () => {

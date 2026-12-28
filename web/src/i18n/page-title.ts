@@ -40,13 +40,14 @@ const pageNames = new Map(
     security: 'Security',
     'sign-in': 'Sign in',
     'sign-up': 'Sign up',
-    'forgot-password': 'Forgot Password',
+    'forgot-password': 'Forgot password',
     'redemption-codes': 'Redemption Codes',
-    'task-plugins': 'Task Plugins',
-    'request-processing': 'Request Processing',
+    'task-plugins': 'Task plugins',
+    'request-processing': 'Request processing',
     'privacy-policy': 'Privacy Policy',
     'user-agreement': 'User Agreement',
-    setup: 'Setup',
+    setup: 'System setup wizard',
+    reset: 'Reset password',
     chat: 'Chat',
   })
 )

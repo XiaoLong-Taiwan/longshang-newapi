@@ -4775,6 +4775,7 @@
     "On or off": "開關",
     "One API": "One API",
     "One API gateway": "單一 API 閘道",
+    "One attempt, no retries or waiting. Traffic replaces the idle check.": "僅嘗試一次，不重試也不等待。有請求流量時以實際請求取代閒置檢查。",
     "One domain per line": "每行一個域名",
     "One domain per line (only used when domain restriction is enabled)": "每行一個域名 (僅在啟用域名限制時使用)",
     "One IP or CIDR range per line": "每行一個 IP 或 CIDR 範圍",

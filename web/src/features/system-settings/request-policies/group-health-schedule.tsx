@@ -1,16 +1,3 @@
-import { useFormContext, useWatch } from 'react-hook-form'
-import { useTranslation } from 'react-i18next'
-import { z } from 'zod'
-
-import {
-  FormControl,
-  FormField,
-  FormItem,
-  FormLabel,
-  FormMessage,
-} from '@/components/ui/form'
-import { Input } from '@/components/ui/input'
-import { toIntlLocale } from '@/i18n/languages'
 /*
 Copyright (C) 2023-2026 QuantumNous
 
@@ -29,6 +16,19 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import { useFormContext, useWatch } from 'react-hook-form'
+import { useTranslation } from 'react-i18next'
+import { z } from 'zod'
+
+import {
+  FormControl,
+  FormField,
+  FormItem,
+  FormLabel,
+  FormMessage,
+} from '@/components/ui/form'
+import { Input } from '@/components/ui/input'
+import { toIntlLocale } from '@/i18n/languages'
 import { formatNumber } from '@/lib/format'
 
 import { SettingsCard } from '../components/settings-card'
@@ -102,13 +102,17 @@ export function GroupHealthSchedule() {
       </SettingsFormGrid>
       {valid && (
         <p className='text-muted-foreground mt-3 text-sm' aria-live='polite'>
-          {t(
-            'Up to {{attempts}} attempts, {{wait}} s total wait, excluding request time. Traffic replaces the idle check.',
-            {
-              attempts: formatNumber(1 + retries, locale),
-              wait: formatNumber(wait, locale),
-            }
-          )}
+          {retries === 0
+            ? t(
+                'One attempt, no retries or waiting. Traffic replaces the idle check.'
+              )
+            : t(
+                'Up to {{attempts}} attempts, {{wait}} s total wait, excluding request time. Traffic replaces the idle check.',
+                {
+                  attempts: formatNumber(1 + retries, locale),
+                  wait: formatNumber(wait, locale),
+                }
+              )}
         </p>
       )}
     </SettingsCard>

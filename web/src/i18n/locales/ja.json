@@ -4775,6 +4775,7 @@
     "On or off": "オン/オフ",
     "One API": "1つのAPI",
     "One API gateway": "1 つの API ゲートウェイで",
+    "One attempt, no retries or waiting. Traffic replaces the idle check.": "試行は 1 回のみで、再試行や待機はありません。通信がある場合はアイドル時のチェックを省略します。",
     "One domain per line": "1行に1つのドメイン",
     "One domain per line (only used when domain restriction is enabled)": "1行に1つのドメイン (ドメイン制限が有効な場合のみ使用されます)",
     "One IP or CIDR range per line": "1行に1つのIPまたはCIDR範囲",

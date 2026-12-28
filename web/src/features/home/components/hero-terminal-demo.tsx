@@ -1,16 +1,3 @@
-import { useState, useMemo } from 'react'
-import { useTranslation } from 'react-i18next'
-
-import {
-  Select,
-  SelectTrigger,
-  SelectValue,
-  SelectContent,
-  SelectItem,
-} from '@/components/ui/select'
-import { CodeSamplesSection } from '@/features/pricing/components/model-details-api'
-import type { PricingData, PricingModel } from '@/features/pricing/types'
-
 /*
 Copyright (C) 2023-2026 QuantumNous
 
@@ -29,6 +16,19 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import { useState, useMemo } from 'react'
+import { useTranslation } from 'react-i18next'
+
+import {
+  Select,
+  SelectTrigger,
+  SelectValue,
+  SelectContent,
+  SelectItem,
+} from '@/components/ui/select'
+import { CodeSamplesSection } from '@/features/pricing/components/model-details-api'
+import type { PricingData, PricingModel } from '@/features/pricing/types'
+
 import { homeExamples } from '../lib/home-examples'
 
 type ExampleModel = Pick<
