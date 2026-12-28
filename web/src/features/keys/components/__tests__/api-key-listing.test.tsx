@@ -695,7 +695,7 @@ it('keeps full mobile information without group or quota section headings', asyn
   const matchMedia = window.matchMedia
   vi.spyOn(window, 'matchMedia').mockImplementation((query) => ({
     ...matchMedia(query),
-    matches: query.includes('max-width'),
+    matches: query === '(width < 40rem)',
   }))
   i18n.addResourceBundle('zh', 'translation', zh.translation)
   await i18n.changeLanguage('zh')
@@ -728,7 +728,7 @@ it('keeps mobile quota readable and opens complete model and IP restrictions by 
   const matchMedia = window.matchMedia
   vi.spyOn(window, 'matchMedia').mockImplementation((query) => ({
     ...matchMedia(query),
-    matches: query.includes('max-width'),
+    matches: query === '(width < 40rem)',
   }))
   await renderKeysPage(1, {
     name: 'production-with-a-long-key-name',
@@ -837,7 +837,8 @@ it('retrieves matching keys and total from all pages when filtering by status', 
   await user.keyboard('{Escape}')
   await screen.findByText('standby', {}, { timeout: 5000 })
   expect(screen.getByText('Total: 1')).toBeVisible()
-  expect(screen.getByLabelText('Go to next page')).toBeDisabled()
+  expect(screen.queryByLabelText('Go to next page')).not.toBeInTheDocument()
+  expect(screen.getByLabelText('Rows per page')).toBeEnabled()
   expect(screen.queryByRole('toolbar')).not.toBeInTheDocument()
 })
 
@@ -943,7 +944,7 @@ it('lets mobile users select, copy and clear keys without offering desktop colum
   const original = window.matchMedia.bind(window)
   vi.spyOn(window, 'matchMedia').mockImplementation((query) => ({
     ...original(query),
-    matches: query.includes('max-width'),
+    matches: query === '(width < 40rem)',
   }))
   const user = userEvent.setup()
   const { post } = await renderKeysPage()

@@ -66,7 +66,7 @@ async function renderMobileCodes(items: Redemption[], failFirst = false) {
   const originalMatchMedia = window.matchMedia
   vi.spyOn(window, 'matchMedia').mockImplementation((query) => ({
     ...originalMatchMedia(query),
-    matches: query.includes('max-width') || originalMatchMedia(query).matches,
+    matches: query === '(width < 40rem)' || originalMatchMedia(query).matches,
   }))
   vi.spyOn(window, 'scrollTo').mockImplementation(() => {})
   let unavailable = failFirst

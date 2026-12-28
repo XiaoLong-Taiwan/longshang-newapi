@@ -310,7 +310,7 @@ it('hides the mobile filter group while keeping reset and quick actions accessib
   expect(
     screen.queryByRole('button', { name: /^Status/ })
   ).not.toBeInTheDocument()
-  for (const name of ['Reset', 'Refresh', 'Card view', 'View']) {
+  for (const name of ['Reset', 'Refresh', 'Card view', 'Show columns']) {
     expect(screen.getByRole('button', { name })).toBeVisible()
     expect(screen.getByRole('button', { name })).toBeEnabled()
   }
@@ -367,7 +367,7 @@ it('starts with one filter control, keeps actions available and preserves filter
   expect(trigger).toHaveAttribute('aria-expanded', 'false')
   expect(trigger).toHaveAccessibleDescription('Active filters: 1')
   expect(screen.queryByRole('textbox')).not.toBeInTheDocument()
-  for (const name of ['Refresh', 'Card view', 'View']) {
+  for (const name of ['Refresh', 'Card view', 'Show columns']) {
     expect(screen.getByRole('button', { name })).toBeVisible()
   }
   trigger.focus()

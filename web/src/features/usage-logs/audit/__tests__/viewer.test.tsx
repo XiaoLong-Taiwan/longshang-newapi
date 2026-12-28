@@ -271,10 +271,11 @@ it('uses the shared log toolbar and opens details in a keyboard-accessible dialo
   renderViewer()
   expect(screen.getByRole('button', { name: 'Date Range' })).toBeVisible()
   expect(screen.getByRole('button', { name: 'Search' })).toBeVisible()
-  expect(
-    await screen.findByRole('button', { name: 'Go to next page' })
-  ).toBeDisabled()
   const trigger = await screen.findByRole('button', { name: 'Details' })
+  expect(
+    screen.queryByRole('button', { name: 'Go to next page' })
+  ).not.toBeInTheDocument()
+  expect(screen.getByRole('combobox', { name: 'Rows per page' })).toBeEnabled()
   const row = screen.getByRole('row', { name: /127.0.0.1/ })
   const clientCell = within(row).getByRole('cell', {
     name: 'Browser client with a long version description',
@@ -772,13 +773,13 @@ it('mobile access history keeps pagination visible and puts result filters in a 
       matches: query === '(width < 40rem)',
     }))
     const get = vi.spyOn(api, 'get').mockResolvedValue({
-      data: { success: true, data: { items: [], total: 0 } },
+      data: { success: true, data: { items: [], total: 45 } },
     })
     renderViewer()
     const user = userEvent.setup()
     expect(
-      screen.getByRole('button', { name: 'Go to next page' })
-    ).toBeVisible()
+      await screen.findByRole('button', { name: 'Go to next page' })
+    ).toBeEnabled()
     expect(
       screen.queryByRole('combobox', { name: 'Result' })
     ).not.toBeInTheDocument()

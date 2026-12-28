@@ -338,7 +338,7 @@ it.each([false, true])(
       vi.spyOn(window, 'matchMedia').mockImplementation((query) => ({
         ...originalMatchMedia(query),
         matches:
-          query.includes('max-width') || originalMatchMedia(query).matches,
+          query === '(width < 40rem)' || originalMatchMedia(query).matches,
       }))
     }
     const user = userEvent.setup()
@@ -394,7 +394,7 @@ it('shows balance above usage on mobile cards in Chinese', async () => {
   const originalMatchMedia = window.matchMedia
   vi.spyOn(window, 'matchMedia').mockImplementation((query) => ({
     ...originalMatchMedia(query),
-    matches: query.includes('max-width'),
+    matches: query === '(width < 40rem)',
   }))
   i18n.addResourceBundle('zh', 'translation', zh.translation)
   await i18n.changeLanguage('zh')
