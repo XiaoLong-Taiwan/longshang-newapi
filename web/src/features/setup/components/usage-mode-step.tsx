@@ -84,7 +84,7 @@ export function UsageModeStep({ form }: UsageModeStepProps) {
                 form.clearErrors('usageMode')
                 field.onChange(value as SetupUsageMode)
               }}
-              className='grid gap-3 sm:grid-cols-3'
+              className='grid gap-3 lg:grid-cols-3'
             >
               {USAGE_MODE_OPTIONS.map(
                 ({ value, titleKey, descriptionKey, icon: Icon }) => {
@@ -96,13 +96,13 @@ export function UsageModeStep({ form }: UsageModeStepProps) {
                         'hover:border-primary/40 focus-within:border-primary/50 has-data-[checked]:border-primary has-data-[checked]:ring-primary/20 group bg-card border-muted flex cursor-pointer flex-col gap-3 rounded-xl border p-4 font-normal transition-all has-data-[checked]:ring-2'
                       )}
                     >
-                      <div className='flex items-center gap-3'>
+                      <div className='flex w-full min-w-0 items-center gap-2 wrap-anywhere sm:gap-3'>
                         <RadioGroupItem
                           id={`usage-mode-${value}`}
                           value={value}
                           className='mt-1'
                         />
-                        <div>
+                        <div className='min-w-0'>
                           <Label
                             htmlFor={`usage-mode-${value}`}
                             className='text-base leading-none font-semibold'

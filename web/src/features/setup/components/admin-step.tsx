@@ -106,6 +106,7 @@ export function AdminStep({ form, rootInitialized }: AdminStepProps) {
             </FormControl>
             <PasswordStrength
               id='setup-admin-password-strength'
+              compactWhenEmpty
               value={passwordValue}
             />
             <FormMessage />

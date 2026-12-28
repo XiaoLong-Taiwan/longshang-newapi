@@ -16,15 +16,29 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { useNavigate, useRouter } from '@tanstack/react-router'
+import { Link, useLocation } from '@tanstack/react-router'
 import { useTranslation } from 'react-i18next'
 
 import { Button } from '@/components/ui/button'
+import { sanitizeAuthRedirect } from '@/features/auth/lib/auth-redirect'
+
+// Error URLs can contain stale or sensitive parameters. Keep only known
+// console entry points with no query, fragment, or dynamic path.
+const safeDestinations = new Set([
+  '/dashboard',
+  '/dashboard/overview',
+  '/profile',
+  '/security',
+  '/keys',
+  '/wallet',
+  '/usage-logs/common',
+])
 
 export function UnauthorisedError() {
   const { t } = useTranslation()
-  const navigate = useNavigate()
-  const { history } = useRouter()
+  const raw = useLocation({ select: (location) => location.search.redirect })
+  const target = sanitizeAuthRedirect(raw, window.location.origin)
+  const redirect = target && safeDestinations.has(target) ? target : undefined
   return (
     <div className='error-page'>
       <div className='error-page-content'>
@@ -37,10 +51,14 @@ export function UnauthorisedError() {
           {t('to access this resource.')}
         </p>
         <div className='mt-3 flex flex-wrap justify-center gap-3'>
-          <Button variant='outline' onClick={() => history.go(-1)}>
-            {t('Go Back')}
+          <Button
+            render={
+              <Link to='/sign-in' search={redirect ? { redirect } : {}} />
+            }
+          >
+            {t('Sign in')}
           </Button>
-          <Button onClick={() => navigate({ to: '/' })}>
+          <Button variant='outline' render={<Link to='/' />}>
             {t('Back to Home')}
           </Button>
         </div>

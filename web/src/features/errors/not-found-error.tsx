@@ -16,14 +16,13 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { useNavigate, useRouter } from '@tanstack/react-router'
+import { Link, useRouter } from '@tanstack/react-router'
 import { useTranslation } from 'react-i18next'
 
 import { Button } from '@/components/ui/button'
 
 export function NotFoundError() {
   const { t } = useTranslation()
-  const navigate = useNavigate()
   const { history } = useRouter()
   return (
     <div className='error-page'>
@@ -37,12 +36,12 @@ export function NotFoundError() {
           {t('does not exist or might have been removed.')}
         </p>
         <div className='mt-3 flex flex-wrap justify-center gap-3'>
-          <Button variant='outline' onClick={() => history.go(-1)}>
-            {t('Go Back')}
-          </Button>
-          <Button onClick={() => navigate({ to: '/' })}>
-            {t('Back to Home')}
-          </Button>
+          {history.canGoBack() && (
+            <Button variant='outline' onClick={() => history.back()}>
+              {t('Go Back')}
+            </Button>
+          )}
+          <Button render={<Link to='/' />}>{t('Back to Home')}</Button>
         </div>
       </div>
     </div>

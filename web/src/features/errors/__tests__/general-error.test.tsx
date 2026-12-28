@@ -28,7 +28,10 @@ import {
 import { act, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 
+import { ForbiddenError } from '../forbidden'
 import { GeneralError } from '../general-error'
+import { NotFoundError } from '../not-found-error'
+import { UnauthorisedError } from '../unauthorized-error'
 
 const reload = vi.fn()
 
@@ -166,3 +169,36 @@ test('a chunk failure with blocked session storage shows the error without riski
   expect(screen.queryByText('500')).not.toBeInTheDocument()
   expect(reload).not.toHaveBeenCalled()
 })
+
+test.each([
+  [UnauthorisedError, '/401?redirect=%2Fkeys', '/sign-in?redirect=%2Fkeys'],
+  [UnauthorisedError, '/401?redirect=%2F%2Fexample.org', '/sign-in'],
+  [UnauthorisedError, '/401?redirect=%2Fkeys%3Ftoken%3Dhidden', '/sign-in'],
+  [ForbiddenError, '/403', null],
+  [NotFoundError, '/404', null],
+] as const)(
+  'offers a safe direct exit from %s at %s',
+  async (Page, path, login) => {
+    const root = createRootRoute()
+    const page = createRoute({
+      getParentRoute: () => root,
+      path: '/$code',
+      component: Page,
+    })
+    const router = createRouter({
+      routeTree: root.addChildren([page]),
+      history: createMemoryHistory({ initialEntries: [path] }),
+    })
+    await router.load()
+    render(<RouterProvider router={router} />)
+    expect(
+      await screen.findByRole('link', { name: 'Back to Home' })
+    ).toHaveAttribute('href', '/')
+    if (login) {
+      const href =
+        screen.getByRole('link', { name: 'Sign in' }).getAttribute('href') ?? ''
+      expect(decodeURIComponent(href)).toEqual(decodeURIComponent(login))
+    } else expect(screen.queryByText('Sign in')).toBeNull()
+    expect(screen.queryByText('Go Back')).toBeNull()
+  }
+)

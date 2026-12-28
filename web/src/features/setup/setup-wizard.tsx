@@ -18,14 +18,16 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
-import { useEffect, useMemo, useState } from 'react'
-import { useForm } from 'react-hook-form'
+import { ChevronDown } from 'lucide-react'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { useForm, useWatch } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
 import { ErrorState } from '@/components/error-state'
 import { LanguageSwitcher } from '@/components/language-switcher'
 import { LoadingState } from '@/components/loading-state'
+import { Button } from '@/components/ui/button'
 import {
   Card,
   CardContent,
@@ -35,6 +37,7 @@ import {
   CardTitle,
 } from '@/components/ui/card'
 import { Form } from '@/components/ui/form'
+import { Progress } from '@/components/ui/progress'
 import { Skeleton } from '@/components/ui/skeleton'
 import { useSystemConfig } from '@/hooks/use-system-config'
 import { handleServerError } from '@/lib/handle-server-error'
@@ -48,7 +51,7 @@ import { CompleteStep } from './components/complete-step'
 import { DatabaseStep } from './components/database-step'
 import { StepNavigation } from './components/step-navigation'
 import { UsageModeStep } from './components/usage-mode-step'
-import type { SetupFormValues, SetupStatus } from './types'
+import type { SetupFormValues } from './types'
 
 const STEPS = [
   {
@@ -83,14 +86,23 @@ export function SetupWizard() {
   const { systemName, logo, loading: systemConfigLoading } = useSystemConfig()
 
   const [currentStep, setCurrentStep] = useState(0)
-  const [setupStatus, setSetupStatus] = useState<SetupStatus | undefined>()
+  const [stepsVisible, setStepsVisible] = useState(false)
+  const submitting = useRef(false)
+  const progressLabel = t('Step {{current}} of {{total}}: {{label}}', {
+    current: currentStep + 1,
+    total: STEPS.length,
+    label: t(STEPS[currentStep].titleKey),
+  })
 
   const form = useForm<SetupFormValues>({
     defaultValues: DEFAULT_FORM_VALUES,
     mode: 'onBlur',
   })
 
-  const watchedValues = form.watch()
+  const [username, usageMode] = useWatch({
+    control: form.control,
+    name: ['username', 'usageMode'],
+  })
 
   const {
     data: statusResponse,
@@ -99,10 +111,22 @@ export function SetupWizard() {
     refetch,
   } = useQuery({
     queryKey: ['setup-status'],
-    queryFn: async () => requireServerSuccess(await getSetupStatus()),
+    queryFn: async () => {
+      const response = requireServerSuccess(await getSetupStatus())
+      if (
+        !response?.success ||
+        typeof response.data?.status !== 'boolean' ||
+        typeof response.data?.root_init !== 'boolean'
+      ) {
+        throw new Error('Failed to load setup status')
+      }
+      return response
+    },
     retry: false,
   })
 
+  const setupStatus = statusResponse?.data
+  const ready = !!setupStatus && !setupStatus.status && !isError
   const mutation = useMutation({
     mutationKey: ['setup-submit'],
     mutationFn: submitSetup,
@@ -119,6 +143,9 @@ export function SetupWizard() {
           t('Initialization failed, please try again.')
         )
       }
+    },
+    onSettled: (response) => {
+      if (!response?.success) submitting.current = false
     },
     onError: (error) => {
       handleServerError(error, t('Failed to initialize system'))
@@ -141,9 +168,6 @@ export function SetupWizard() {
       return
     }
 
-    setSetupStatus(status)
-    setCurrentStep(0)
-
     // Pre-fill usage mode if backend echoes it
     if (status.SelfUseModeEnabled) {
       form.setValue('usageMode', 'self', {
@@ -164,8 +188,7 @@ export function SetupWizard() {
         shouldValidate: false,
       })
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [statusResponse, navigate, form])
+  }, [statusResponse, navigate, form, t])
 
   useEffect(() => {
     if (!setupStatus) return
@@ -205,8 +228,10 @@ export function SetupWizard() {
     if (currentStep === 2) {
       return <UsageModeStep form={form} />
     }
-    return <CompleteStep status={setupStatus} values={watchedValues} />
-  }, [currentStep, setupStatus, form, watchedValues])
+    return (
+      <CompleteStep status={setupStatus} values={{ username, usageMode }} />
+    )
+  }, [currentStep, setupStatus, form, username, usageMode])
 
   const validateAdminStep = () => {
     if (setupStatus?.root_init) return true
@@ -216,28 +241,40 @@ export function SetupWizard() {
     const confirmPassword = form.getValues('confirmPassword')
 
     if (!username) {
-      form.setError('username', {
-        type: 'manual',
-        message: t('Please enter an administrator username'),
-      })
+      form.setError(
+        'username',
+        {
+          type: 'manual',
+          message: t('Please enter an administrator username'),
+        },
+        { shouldFocus: true }
+      )
       toast.error(t('Please enter an administrator username'))
       return false
     }
 
     if (!accountPasswordSchema.safeParse(password).success) {
-      form.setError('password', {
-        type: 'manual',
-        message: t('Password must contain between 8 and 128 characters.'),
-      })
+      form.setError(
+        'password',
+        {
+          type: 'manual',
+          message: t('Password must contain between 8 and 128 characters.'),
+        },
+        { shouldFocus: true }
+      )
       toast.error(t('Password must contain between 8 and 128 characters.'))
       return false
     }
 
     if (password !== confirmPassword) {
-      form.setError('confirmPassword', {
-        type: 'manual',
-        message: t('Passwords do not match'),
-      })
+      form.setError(
+        'confirmPassword',
+        {
+          type: 'manual',
+          message: t('Passwords do not match'),
+        },
+        { shouldFocus: true }
+      )
       toast.error(t('Passwords do not match'))
       return false
     }
@@ -248,10 +285,14 @@ export function SetupWizard() {
   const validateUsageModeStep = () => {
     const usageMode = form.getValues('usageMode')
     if (!usageMode) {
-      form.setError('usageMode', {
-        type: 'manual',
-        message: t('Select a usage mode to continue'),
-      })
+      form.setError(
+        'usageMode',
+        {
+          type: 'manual',
+          message: t('Select a usage mode to continue'),
+        },
+        { shouldFocus: true }
+      )
       toast.error(t('Select a usage mode to continue'))
       return false
     }
@@ -262,60 +303,67 @@ export function SetupWizard() {
     if (currentStep === 1 && !validateAdminStep()) return
     if (currentStep === 2 && !validateUsageModeStep()) return
 
-    setCurrentStep((step) => Math.min(step + 1, STEPS.length - 1))
+    setStepsVisible(false)
+    setCurrentStep(Math.min(currentStep + 1, STEPS.length - 1))
   }
 
   const handlePreviousStep = () => {
-    setCurrentStep((step) => Math.max(step - 1, 0))
+    setStepsVisible(false)
+    setCurrentStep(Math.max(currentStep - 1, 0))
   }
 
-  const handleSubmit = async () => {
+  const handleSubmit = () => {
+    if (!ready || submitting.current || currentStep !== STEPS.length - 1) return
     const adminValid = validateAdminStep()
     const usageValid = validateUsageModeStep()
-    if (!adminValid || !usageValid) return
+    if (!adminValid || !usageValid) {
+      setCurrentStep(!adminValid ? 1 : 2)
+      return
+    }
 
     const payload = buildSetupPayload(
       form.getValues(),
       Boolean(setupStatus?.root_init)
     )
 
+    submitting.current = true
     mutation.mutate(payload)
   }
 
   return (
-    <div className='bg-muted/40 relative min-h-svh py-10'>
+    <div className='bg-muted/40 relative min-h-svh py-4 pb-[max(1rem,env(safe-area-inset-bottom))] lg:py-10'>
       <div className='absolute top-4 right-4 sm:top-6 sm:right-6'>
         <LanguageSwitcher />
       </div>
-      <div className='container mx-auto flex max-w-5xl flex-col gap-8 px-4 sm:px-6'>
-        <div className='flex flex-col items-center gap-3'>
-          <div className='relative h-12 w-12'>
+      <div className='container mx-auto flex max-w-5xl flex-col gap-4 px-3 sm:px-6 lg:gap-8'>
+        <div className='flex min-h-9 items-center gap-2 pe-12 lg:flex-col lg:gap-3 lg:pe-0'>
+          <div className='relative size-9 shrink-0 lg:size-12'>
             {systemConfigLoading ? (
               <Skeleton className='absolute inset-0 rounded-md' />
             ) : (
               <img
                 src={logo}
                 alt={t('System logo')}
-                className='h-12 w-12 rounded-md object-cover shadow-sm'
+                className='size-9 rounded-md object-cover shadow-sm lg:size-12'
               />
             )}
           </div>
           {systemConfigLoading ? (
             <Skeleton className='h-7 w-40' />
           ) : (
-            <h1 className='text-2xl font-semibold tracking-tight'>
+            <h1 className='min-w-0 text-lg font-semibold tracking-tight wrap-anywhere lg:text-2xl'>
               {t('Initialize')} {systemName}
             </h1>
           )}
-          <p className='text-muted-foreground text-center text-sm sm:text-base'>
+          <p className='text-muted-foreground hidden text-center text-base lg:block'>
             {t(
               'Follow the guided steps to prepare your workspace before the first login.'
             )}
           </p>
         </div>
 
-        <Card className='shadow-lg'>
-          <CardHeader className='space-y-2'>
+        <Card className='min-w-0 gap-4 py-4 shadow-lg lg:gap-6 lg:py-6'>
+          <CardHeader className='hidden space-y-2 lg:block'>
             <CardTitle className='text-xl font-semibold'>
               {t('System setup wizard')}
             </CardTitle>
@@ -324,14 +372,44 @@ export function SetupWizard() {
             </CardDescription>
           </CardHeader>
 
-          <CardContent className='space-y-6'>
-            <ol className='grid gap-3 sm:grid-cols-4'>
+          <CardContent className='min-w-0 space-y-4 px-3 sm:px-6 lg:space-y-6'>
+            <div className='space-y-2 lg:hidden'>
+              <Button
+                type='button'
+                variant='ghost'
+                aria-expanded={stepsVisible}
+                aria-controls='setup-steps'
+                onClick={() => setStepsVisible(!stepsVisible)}
+                className='h-auto min-h-11 w-full justify-between px-0 py-1 text-left whitespace-normal'
+              >
+                <span aria-live='polite' className='min-w-0 wrap-anywhere'>
+                  {progressLabel}
+                </span>
+                <ChevronDown
+                  aria-hidden='true'
+                  className={cn('size-4', stepsVisible && 'rotate-180')}
+                />
+              </Button>
+              <Progress
+                value={currentStep + 1}
+                max={STEPS.length}
+                aria-label={progressLabel}
+              />
+            </div>
+            <ol
+              id='setup-steps'
+              className={cn(
+                'gap-2 sm:grid-cols-2 lg:grid lg:grid-cols-4 lg:gap-3',
+                stepsVisible ? 'grid' : 'hidden'
+              )}
+            >
               {STEPS.map((step, index) => {
                 const isActive = currentStep === index
                 const isCompleted = currentStep > index
                 return (
                   <li
                     key={step.titleKey}
+                    aria-current={isActive ? 'step' : undefined}
                     className={cn('rounded-xl border p-3', {
                       'border-primary ring-primary/20 ring-2': isActive,
                       'border-primary/40 bg-primary/5':
@@ -342,7 +420,7 @@ export function SetupWizard() {
                     <div className='flex items-start gap-3'>
                       <span
                         className={cn(
-                          'flex size-6 items-center justify-center rounded-md border text-xs font-semibold',
+                          'flex size-6 shrink-0 items-center justify-center rounded-md border text-xs font-semibold',
                           isActive || isCompleted
                             ? 'border-primary bg-primary text-primary-foreground'
                             : 'border-muted-foreground/40 text-muted-foreground'
@@ -350,7 +428,7 @@ export function SetupWizard() {
                       >
                         {index + 1}
                       </span>
-                      <div className='space-y-1'>
+                      <div className='min-w-0 space-y-1 wrap-anywhere'>
                         <p className='text-sm font-semibold'>
                           {t(step.titleKey)}
                         </p>
@@ -364,14 +442,16 @@ export function SetupWizard() {
               })}
             </ol>
 
-            {isLoading && <LoadingState message={t('Loading setup status…')} />}
+            {(isLoading || (!ready && !isError)) && (
+              <LoadingState message={t('Loading setup status…')} />
+            )}
             {!isLoading && isError && (
               <ErrorState
                 title={t('We could not load the setup status.')}
                 onRetry={() => refetch()}
               />
             )}
-            {!isLoading && !isError && (
+            {ready && (
               <Form {...form}>
                 <form
                   className='space-y-6'
@@ -383,15 +463,17 @@ export function SetupWizard() {
             )}
           </CardContent>
 
-          {!isLoading && !isError && (
-            <CardFooter className='w-full justify-end border-t'>
+          {ready && (
+            <CardFooter className='w-full justify-end border-t px-3 pt-3 sm:px-6'>
               <StepNavigation
                 currentStep={currentStep}
                 totalSteps={STEPS.length}
                 onBack={handlePreviousStep}
                 onNext={handleNextStep}
                 onSubmit={handleSubmit}
-                isSubmitting={mutation.isPending}
+                isSubmitting={
+                  mutation.isPending || mutation.data?.success === true
+                }
               />
             </CardFooter>
           )}

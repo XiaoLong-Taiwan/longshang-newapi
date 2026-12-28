@@ -43,6 +43,7 @@
     },
     "files": [
       "main.js",
+      "desktop-ui.js",
       "preload.js",
       "icon.png",
       "tray-iconTemplate.png",

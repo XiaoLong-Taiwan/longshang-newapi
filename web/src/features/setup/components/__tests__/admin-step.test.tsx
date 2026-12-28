@@ -16,13 +16,22 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { render, screen } from '@testing-library/react'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import {
+  createMemoryHistory,
+  createRootRoute,
+  createRouter,
+  RouterProvider,
+} from '@tanstack/react-router'
+import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { useForm } from 'react-hook-form'
-import { expect, it } from 'vitest'
+import { expect, it, vi, onTestFinished } from 'vitest'
 
 import { Form } from '@/components/ui/form'
+import { api } from '@/lib/api'
 
+import { SetupWizard } from '../../setup-wizard'
 import type { SetupFormValues } from '../../types'
 import { AdminStep } from '../admin-step'
 
@@ -53,4 +62,67 @@ it('a mismatched administrator password confirmation is announced on the confirm
   expect(screen.getByLabelText('Confirm password')).toHaveAccessibleDescription(
     expect.stringContaining('Passwords do not match')
   )
+})
+
+it('keeps the four steps discoverable and blocks invalid or duplicate setup submissions', async () => {
+  const user = userEvent.setup()
+  vi.spyOn(api, 'get').mockResolvedValue({
+    data: {
+      success: true,
+      data: { status: false, root_init: false, database_type: 'sqlite' },
+    },
+  })
+  const post = vi
+    .spyOn(api, 'post')
+    .mockResolvedValue({ data: { success: true } })
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  })
+  onTestFinished(() => client.clear())
+  const router = createRouter({
+    routeTree: createRootRoute({ component: SetupWizard }),
+    history: createMemoryHistory({ initialEntries: ['/setup'] }),
+  })
+  await router.load()
+  render(
+    <QueryClientProvider client={client}>
+      <RouterProvider router={router} />
+    </QueryClientProvider>
+  )
+  const steps = await screen.findByRole('button', { name: /Step 1 of 4/ })
+  expect(steps).toHaveAttribute('aria-expanded', 'false')
+  await user.click(steps)
+  expect(steps).toHaveAttribute('aria-expanded', 'true')
+  expect(screen.getAllByRole('listitem')).toHaveLength(4)
+  await user.click(await screen.findByRole('button', { name: 'Next' }))
+  expect(screen.getByRole('button', { name: /Step 2 of 4/ })).toHaveAttribute(
+    'aria-expanded',
+    'false'
+  )
+  await user.click(screen.getByRole('button', { name: 'Next' }))
+  const username = screen.getByRole('textbox', {
+    name: 'Administrator username',
+  })
+  expect(username).toHaveFocus()
+  expect(post).not.toHaveBeenCalled()
+  await user.type(username, 'admin')
+  await user.click(screen.getByRole('button', { name: 'Next' }))
+  const password = screen.getByLabelText('Password')
+  expect(password).toHaveFocus()
+  await user.paste('Example only 123')
+  await user.click(screen.getByRole('button', { name: 'Next' }))
+  expect(screen.getByLabelText('Confirm password')).toHaveFocus()
+  await user.paste('Example only 123')
+  await user.click(screen.getByRole('button', { name: 'Next' }))
+  await user.click(screen.getByRole('button', { name: 'Back' }))
+  expect(screen.getByLabelText('Password')).toHaveValue('Example only 123')
+  await user.click(screen.getByRole('button', { name: 'Next' }))
+  await user.click(screen.getByRole('button', { name: 'Next' }))
+  expect(screen.getByText('Ready to initialize')).toBeVisible()
+  expect(screen.queryByText('Example only 123')).toBeNull()
+  expect(post).not.toHaveBeenCalled()
+  const submit = screen.getByRole('button', { name: 'Initialize system' })
+  await user.dblClick(submit)
+  await waitFor(() => expect(post).toHaveBeenCalledTimes(1))
+  expect(submit).toBeDisabled()
 })

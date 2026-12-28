@@ -26,7 +26,7 @@ import type { SetupFormValues, SetupStatus } from '../types'
 
 interface CompleteStepProps {
   status?: SetupStatus
-  values: SetupFormValues
+  values: Pick<SetupFormValues, 'username' | 'usageMode'>
 }
 
 const USAGE_MODE_LABEL_KEYS: Record<SetupFormValues['usageMode'], string> = {
@@ -66,7 +66,7 @@ export function CompleteStep({ status, values }: CompleteStepProps) {
         </p>
       </div>
 
-      <div className='bg-card w-full rounded-xl border p-6 text-left shadow-sm sm:p-8'>
+      <div className='bg-card w-full min-w-0 rounded-xl border p-3 text-left wrap-anywhere shadow-sm sm:p-8'>
         <dl className='grid gap-6'>
           <div className='space-y-1.5'>
             <dt className='text-muted-foreground text-xs font-medium tracking-wide uppercase'>

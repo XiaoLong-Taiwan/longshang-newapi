@@ -82,8 +82,8 @@ export function DatabaseStep({ status }: DatabaseStepProps) {
 
   return (
     <div className='space-y-4'>
-      <div className='bg-card flex items-center justify-between rounded-lg border p-4'>
-        <div className='space-y-1'>
+      <div className='bg-card flex flex-wrap items-start justify-between gap-2 rounded-lg border p-3 sm:p-4'>
+        <div className='min-w-0 flex-1 basis-56 space-y-1 wrap-anywhere'>
           <p className='text-muted-foreground text-sm font-medium'>
             {t('Detected database')}
           </p>

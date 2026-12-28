@@ -1,8 +1,9 @@
-const { app, BrowserWindow, dialog, Tray, Menu, shell } = require('electron');
+const { app, BrowserWindow, dialog, Tray, Menu, shell, screen, ipcMain } = require('electron');
 const { spawn } = require('child_process');
 const path = require('path');
 const http = require('http');
 const fs = require('fs');
+const { nativeLanguage, nativeLabels, nativeFailure, desktopPreferences, fitWindow } = require('./desktop-ui');
 
 let mainWindow;
 let serverProcess;
@@ -10,6 +11,40 @@ let tray = null;
 let serverErrorLogs = [];
 const PORT = 3000;
 const DEV_FRONTEND_PORT = 5173; // Rsbuild dev server port
+
+const loadPort = process.env.NODE_ENV === 'development' ? DEV_FRONTEND_PORT : PORT;
+const appOrigin = `http://127.0.0.1:${loadPort}`;
+let preferences = {};
+let preferencePath;
+let labels = nativeLabels('en');
+let failureOpen = false;
+
+function savePreferences() {
+  if (!preferencePath) return;
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    preferences.bounds = mainWindow.getNormalBounds();
+  }
+  try {
+    fs.writeFileSync(preferencePath, JSON.stringify(preferences), { mode: 0o600 });
+  } catch (error) {
+    console.error('Could not save desktop preferences:', error.message);
+  }
+}
+
+function visibleBounds(saved) {
+  return fitWindow(saved, screen.getPrimaryDisplay().workArea,
+    screen.getAllDisplays().map(display => display.workArea));
+}
+
+function keepWindowVisible() {
+  if (!mainWindow || mainWindow.isDestroyed() || mainWindow.isMaximized() ||
+      mainWindow.isMinimized() || mainWindow.isFullScreen()) return;
+  const current = mainWindow.getBounds();
+  const fitted = visibleBounds(current);
+  if (Object.keys(fitted).some(key => fitted[key] !== current[key])) {
+    mainWindow.setBounds(fitted);
+  }
+}
 
 // 保存日志到文件并打开
 function saveAndOpenErrorLog() {
@@ -69,6 +104,7 @@ function analyzeError(errorLogs) {
       allLogs.includes('bind: address already in use') ||
       allLogs.includes('listen tcp') && allLogs.includes('bind: address already in use')) {
     return {
+      code: 'port',
       type: '端口被占用',
       title: '端口 ' + PORT + ' 被占用',
       message: '无法启动服务器，端口已被其他程序占用',
@@ -80,6 +116,7 @@ function analyzeError(errorLogs) {
   if (allLogs.includes('database is locked') || 
       allLogs.includes('unable to open database')) {
     return {
+      code: 'database',
       type: '数据文件被占用',
       title: '无法访问数据文件',
       message: '应用的数据文件正被其他程序占用',
@@ -91,6 +128,7 @@ function analyzeError(errorLogs) {
   if (allLogs.includes('permission denied') || 
       allLogs.includes('access denied')) {
     return {
+      code: 'permission',
       type: '权限错误',
       title: '权限不足',
       message: '程序没有足够的权限执行操作',
@@ -103,6 +141,7 @@ function analyzeError(errorLogs) {
       allLogs.includes('no such host') ||
       allLogs.includes('connection refused')) {
     return {
+      code: 'network',
       type: '网络错误',
       title: '网络连接失败',
       message: '无法建立网络连接',
@@ -115,6 +154,7 @@ function analyzeError(errorLogs) {
       allLogs.includes('failed to parse config') ||
       allLogs.includes('yaml') || allLogs.includes('json') && allLogs.includes('parse')) {
     return {
+      code: 'config',
       type: '配置错误',
       title: '配置文件错误',
       message: '配置文件格式不正确或包含无效配置',
@@ -126,6 +166,7 @@ function analyzeError(errorLogs) {
   if (allLogs.includes('out of memory') || 
       allLogs.includes('cannot allocate memory')) {
     return {
+      code: 'memory',
       type: '内存不足',
       title: '系统内存不足',
       message: '程序运行时内存不足',
@@ -137,6 +178,7 @@ function analyzeError(errorLogs) {
   if (allLogs.includes('no such file or directory') || 
       allLogs.includes('cannot find the file')) {
     return {
+      code: 'file',
       type: '文件缺失',
       title: '找不到必需的文件',
       message: '缺少程序运行所需的文件',
@@ -145,6 +187,33 @@ function analyzeError(errorLogs) {
   }
   
   return null;
+}
+
+async function showFailure(startup, error) {
+  if (failureOpen || app.isQuitting) return;
+  failureOpen = true;
+  if (error) serverErrorLogs.push(error.message);
+  const cause = analyzeError(serverErrorLogs);
+  const options = nativeFailure(labels, cause?.code, startup);
+  if (cause && preferences.language === 'zh-CN') {
+    options.title = cause.title;
+    options.detail = cause.message + '\n\n' + cause.solution;
+  }
+  try {
+    const { response } = await dialog.showMessageBox(options);
+    if (response === 1) {
+      const logPath = saveAndOpenErrorLog();
+      await dialog.showMessageBox({
+        type: logPath ? 'info' : 'error',
+        title: 'New API',
+        message: logPath ? labels.saved : labels.failed,
+        detail: logPath || '',
+        buttons: [labels.quit]
+      });
+    }
+  } finally {
+    app.quit();
+  }
 }
 
 function getBinaryPath() {
@@ -298,78 +367,14 @@ function startServer() {
       reject(err);
     });
 
-    serverProcess.on('close', (code) => {
-      console.log(`Server process exited with code ${code}`);
-      
-      // 如果退出代码不是0，说明服务器异常退出
-      if (code !== 0 && code !== null) {
-        const errorDetails = serverErrorLogs.length > 0 
-          ? serverErrorLogs.slice(-20).join('\n') 
-          : '没有捕获到错误日志';
-        
-        // 分析错误类型
-        const knownError = analyzeError(serverErrorLogs);
-        
-        let dialogOptions;
-        if (knownError) {
-          // 识别到已知错误，显示友好的错误信息和解决方案
-          dialogOptions = {
-            type: 'error',
-            title: knownError.title,
-            message: knownError.message,
-            detail: `${knownError.solution}\n\n━━━━━━━━━━━━━━━━━━━━━━\n\n退出代码: ${code}\n\n错误类型: ${knownError.type}\n\n最近的错误日志:\n${errorDetails}`,
-            buttons: ['退出应用', '查看完整日志'],
-            defaultId: 0,
-            cancelId: 0
-          };
-        } else {
-          // 未识别的错误，显示通用错误信息
-          dialogOptions = {
-            type: 'error',
-            title: '服务器崩溃',
-            message: '服务器进程异常退出',
-            detail: `退出代码: ${code}\n\n最近的错误信息:\n${errorDetails}`,
-            buttons: ['退出应用', '查看完整日志'],
-            defaultId: 0,
-            cancelId: 0
-          };
-        }
-        
-        dialog.showMessageBox(dialogOptions).then((result) => {
-          if (result.response === 1) {
-            // 用户选择查看详情，保存并打开日志文件
-            const logPath = saveAndOpenErrorLog();
-            
-            // 显示确认对话框
-            const confirmMessage = logPath 
-              ? `日志已保存到:\n${logPath}\n\n日志文件已在默认文本编辑器中打开。\n\n点击"退出"关闭应用程序。`
-              : '日志保存失败，但已在控制台输出。\n\n点击"退出"关闭应用程序。';
-            
-            dialog.showMessageBox({
-              type: 'info',
-              title: '日志已保存',
-              message: confirmMessage,
-              buttons: ['退出'],
-              defaultId: 0
-            }).then(() => {
-              app.isQuitting = true;
-              app.quit();
-            });
-            
-            // 同时在控制台输出
-            console.log('=== 完整错误日志 ===');
-            console.log(serverErrorLogs.join('\n'));
-          } else {
-            // 用户选择直接退出
-            app.isQuitting = true;
-            app.quit();
-          }
-        });
+    serverProcess.once('close', (code) => {
+      serverProcess = null;
+      if (app.isQuitting) return;
+      const error = new Error(`Server process exited with code ${code}`);
+      if (!tray) {
+        reject(error);
       } else {
-        // 正常退出（code为0或null），直接关闭窗口
-        if (mainWindow && !mainWindow.isDestroyed()) {
-          mainWindow.close();
-        }
+        void showFailure(false, error);
       }
     });
 
@@ -387,11 +392,8 @@ function startServer() {
 
 function createWindow() {
   const isDev = process.env.NODE_ENV === 'development';
-  const loadPort = isDev ? DEV_FRONTEND_PORT : PORT;
-  
   mainWindow = new BrowserWindow({
-    width: 1080,
-    height: 720,
+    ...visibleBounds(preferences.bounds),
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       nodeIntegration: false,
@@ -401,7 +403,7 @@ function createWindow() {
     icon: path.join(__dirname, 'icon.png')
   });
 
-  mainWindow.loadURL(`http://127.0.0.1:${loadPort}`);
+  mainWindow.loadURL(appOrigin);
   
   console.log(`Loading from: http://127.0.0.1:${loadPort}`);
 
@@ -413,6 +415,18 @@ function createWindow() {
   mainWindow.on('close', (event) => {
     if (!app.isQuitting) {
       event.preventDefault();
+      if (!preferences.trayExplained) {
+        const choice = dialog.showMessageBoxSync(mainWindow, {
+          type: 'info', title: 'New API', message: labels.tray,
+          buttons: [labels.hide, labels.quit], defaultId: 0, cancelId: 0
+        });
+        preferences.trayExplained = true;
+        if (choice === 1) {
+          setImmediate(() => app.quit());
+          return;
+        }
+      }
+      savePreferences();
       mainWindow.hide();
       if (process.platform === 'darwin') {
         app.dock.hide();
@@ -425,6 +439,27 @@ function createWindow() {
   });
 }
 
+function showWindow() {
+  if (!tray || app.isQuitting || failureOpen) return;
+  if (!mainWindow || mainWindow.isDestroyed()) createWindow();
+  if (mainWindow.isMinimized()) mainWindow.restore();
+  keepWindowVisible();
+  mainWindow.show();
+  mainWindow.focus();
+  if (process.platform === 'darwin') app.dock.show();
+}
+
+function refreshTray() {
+  if (!tray) return;
+  const contextMenu = Menu.buildFromTemplate([
+    { label: labels.show, click: showWindow },
+    { type: 'separator' },
+    { label: labels.quit, click: () => app.quit() }
+  ]);
+  tray.setToolTip('New API');
+  tray.setContextMenu(contextMenu);
+}
+
 function createTray() {
   // Use template icon for macOS (black with transparency, auto-adapts to theme)
   // Use colored icon for Windows
@@ -434,157 +469,73 @@ function createTray() {
 
   tray = new Tray(trayIconPath);
 
-  const contextMenu = Menu.buildFromTemplate([
-    {
-      label: 'Show New API',
-      click: () => {
-        if (mainWindow === null) {
-          createWindow();
-        } else {
-          mainWindow.show();
-          if (process.platform === 'darwin') {
-            app.dock.show();
-          }
-        }
-      }
-    },
-    { type: 'separator' },
-    {
-      label: 'Quit',
-      click: () => {
-        app.isQuitting = true;
-        app.quit();
-      }
-    }
-  ]);
-
-  tray.setToolTip('New API');
-  tray.setContextMenu(contextMenu);
-
-  // On macOS, clicking the tray icon shows the window
+  refreshTray();
   tray.on('click', () => {
-    if (mainWindow === null) {
-      createWindow();
-    } else {
-      mainWindow.isVisible() ? mainWindow.hide() : mainWindow.show();
-      if (mainWindow.isVisible() && process.platform === 'darwin') {
-        app.dock.show();
-      }
-    }
+    if (mainWindow?.isVisible() && !mainWindow.isMinimized()) mainWindow.hide();
+    else showWindow();
   });
 }
 
-app.whenReady().then(async () => {
+async function startApplication() {
+  preferencePath = path.join(app.getPath('userData'), 'desktop-window.json');
   try {
-    await startServer();
-    createTray();
-    createWindow();
-  } catch (err) {
-    console.error('Failed to start application:', err);
-    
-    // 分析启动失败的错误
-    const knownError = analyzeError(serverErrorLogs);
-    
-    if (knownError) {
-      dialog.showMessageBox({
-        type: 'error',
-        title: knownError.title,
-        message: `启动失败: ${knownError.message}`,
-        detail: `${knownError.solution}\n\n━━━━━━━━━━━━━━━━━━━━━━\n\n错误信息: ${err.message}\n\n错误类型: ${knownError.type}`,
-        buttons: ['退出', '查看完整日志'],
-        defaultId: 0,
-        cancelId: 0
-      }).then((result) => {
-        if (result.response === 1) {
-          // 用户选择查看日志
-          const logPath = saveAndOpenErrorLog();
-          
-          const confirmMessage = logPath 
-            ? `日志已保存到:\n${logPath}\n\n日志文件已在默认文本编辑器中打开。\n\n点击"退出"关闭应用程序。`
-            : '日志保存失败，但已在控制台输出。\n\n点击"退出"关闭应用程序。';
-          
-          dialog.showMessageBox({
-            type: 'info',
-            title: '日志已保存',
-            message: confirmMessage,
-            buttons: ['退出'],
-            defaultId: 0
-          }).then(() => {
-            app.quit();
-          });
-          
-          console.log('=== 完整错误日志 ===');
-          console.log(serverErrorLogs.join('\n'));
-        } else {
-          app.quit();
-        }
-      });
-    } else {
-      dialog.showMessageBox({
-        type: 'error',
-        title: '启动失败',
-        message: '无法启动服务器',
-        detail: `错误信息: ${err.message}\n\n请检查日志获取更多信息。`,
-        buttons: ['退出', '查看完整日志'],
-        defaultId: 0,
-        cancelId: 0
-      }).then((result) => {
-        if (result.response === 1) {
-          // 用户选择查看日志
-          const logPath = saveAndOpenErrorLog();
-          
-          const confirmMessage = logPath 
-            ? `日志已保存到:\n${logPath}\n\n日志文件已在默认文本编辑器中打开。\n\n点击"退出"关闭应用程序。`
-            : '日志保存失败，但已在控制台输出。\n\n点击"退出"关闭应用程序。';
-          
-          dialog.showMessageBox({
-            type: 'info',
-            title: '日志已保存',
-            message: confirmMessage,
-            buttons: ['退出'],
-            defaultId: 0
-          }).then(() => {
-            app.quit();
-          });
-          
-          console.log('=== 完整错误日志 ===');
-          console.log(serverErrorLogs.join('\n'));
-        } else {
-          app.quit();
-        }
-      });
-    }
+    preferences = desktopPreferences(fs.readFileSync(preferencePath, 'utf8'));
+  } catch (error) {
+    if (error.code !== 'ENOENT') console.error('Could not read desktop preferences:', error.message);
   }
-});
+  preferences.language ??= nativeLanguage(app.getLocale());
+  labels = nativeLabels(preferences.language);
+  ipcMain.on('desktop:language', (event, value) => {
+    const frame = event.senderFrame;
+    if (!frame || !mainWindow || mainWindow.isDestroyed() ||
+        frame !== mainWindow.webContents.mainFrame ||
+        !frame.url.startsWith(appOrigin + '/') ||
+        typeof value !== 'string' || value.length > 32) return;
+    const language = nativeLanguage(value);
+    if (language === preferences.language) return;
+    preferences.language = language;
+    labels = nativeLabels(language);
+    refreshTray();
+    savePreferences();
+  });
+  screen.on('display-removed', keepWindowVisible);
+  screen.on('display-metrics-changed', keepWindowVisible);
+  await startServer();
+  if (app.isQuitting || failureOpen) return;
+  createTray();
+  createWindow();
+}
+
+if (!app.requestSingleInstanceLock()) {
+  app.quit();
+} else {
+  app.on('second-instance', showWindow);
+  app.on('activate', showWindow);
+  app.whenReady().then(startApplication).catch(error => showFailure(true, error));
+}
 
 app.on('window-all-closed', () => {
   // Don't quit when window is closed, keep running in tray
   // Only quit when explicitly choosing Quit from tray menu
 });
 
-app.on('activate', () => {
-  if (BrowserWindow.getAllWindows().length === 0) {
-    createWindow();
-  }
-});
-
 app.on('before-quit', (event) => {
-  if (serverProcess) {
-    event.preventDefault();
-
-    console.log('Shutting down server...');
-    serverProcess.kill('SIGTERM');
-
-    setTimeout(() => {
-      if (serverProcess) {
-        serverProcess.kill('SIGKILL');
-      }
-      app.exit();
-    }, 5000);
-
-    serverProcess.on('close', () => {
-      serverProcess = null;
-      app.exit();
-    });
+  if (app.isQuitting) {
+    if (serverProcess) event.preventDefault();
+    return;
   }
+  app.isQuitting = true;
+  savePreferences();
+  if (!serverProcess) return;
+  event.preventDefault();
+  const child = serverProcess;
+  const forceExit = setTimeout(() => {
+    child.kill('SIGKILL');
+    app.exit();
+  }, 5000);
+  child.once('close', () => {
+    clearTimeout(forceExit);
+    app.exit();
+  });
+  child.kill('SIGTERM');
 });
