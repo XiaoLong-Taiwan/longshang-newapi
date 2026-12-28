@@ -201,6 +201,7 @@ func setupRelayRouterTestDB(t *testing.T) {
 		t.Cleanup(func() {
 			require.NoError(t, db.Migrator().DropTable(&model.UserAccessToken{}, &model.SubscriptionPreConsumeRecord{},
 				&model.UserSubscription{}, &model.QuotaData{}, &model.Task{}, &model.Option{}, &model.Log{},
+				&model.AuditLog{}, &model.PerfMetric{}, &model.CasbinRule{}, &model.AuthzRole{},
 				&model.Channel{}, &model.Ability{}, &model.Token{}, &model.User{}))
 		})
 	}

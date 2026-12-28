@@ -6,12 +6,70 @@ import (
 	"reflect"
 	"testing"
 
+	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/controller"
+	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/service/authz"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+func TestChannelListWithAndWithoutTrailingSlash(t *testing.T) {
+	setupRelayRouterTestDB(t)
+	require.NoError(t, model.DB.AutoMigrate(&model.UserAccessToken{}, &model.AuditLog{}, &model.Channel{}, &model.CasbinRule{}, &model.AuthzRole{}))
+	common.IsMasterNode = true
+	require.NoError(t, authz.Init(model.DB))
+	engine := gin.New()
+	SetApiRouter(engine)
+	SetRelayRouter(engine)
+	engine.NoRoute(controller.RelayNotFound)
+
+	for _, tc := range []struct {
+		name, scope string
+		role, want  int
+	}{
+		{"guest", "", 0, http.StatusUnauthorized},
+		{"member", "channel:read", common.RoleCommonUser, http.StatusForbidden},
+		{"admin-profile", "profile:read", common.RoleAdminUser, http.StatusForbidden},
+		{"admin-reader", "channel:read", common.RoleAdminUser, http.StatusOK},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var raw string
+			if tc.scope != "" {
+				user := model.User{Username: tc.name, AffCode: tc.name, Role: tc.role, Group: "default", Status: common.UserStatusEnabled}
+				require.NoError(t, model.DB.Create(&user).Error)
+				suffix, err := common.GenerateRandomCharsKey(43)
+				require.NoError(t, err)
+				raw = model.AccessTokenPrefix + suffix
+				token := model.UserAccessToken{Name: tc.name, TokenHash: model.AccessTokenFingerprint(raw), TokenHint: model.AccessTokenHint(raw)}
+				require.NoError(t, token.SetScopes([]string{tc.scope}))
+				require.NoError(t, model.CreateUserAccessToken(user.Id, &token, service.AccessTokenMaxPerUser))
+			}
+			for _, path := range []string{"/api/channel/", "/api/channel"} {
+				req := httptest.NewRequest(http.MethodGet, path+"?p=2&page_size=5&sort_by=priority&sort_order=desc", nil)
+				if raw != "" {
+					req.Header.Set("Authorization", "Bearer "+raw)
+				}
+				recorder := httptest.NewRecorder()
+				engine.ServeHTTP(recorder, req)
+				require.Equal(t, tc.want, recorder.Code, "%s: %s", path, recorder.Body.String())
+				if tc.want != http.StatusOK {
+					continue
+				}
+				var result struct {
+					Success bool            `json:"success"`
+					Data    common.PageInfo `json:"data"`
+				}
+				require.NoError(t, common.Unmarshal(recorder.Body.Bytes(), &result))
+				assert.True(t, result.Success)
+				assert.Equal(t, 2, result.Data.Page)
+				assert.Equal(t, 5, result.Data.PageSize)
+			}
+		})
+	}
+}
 
 func TestChannelDefaultBaseURLsRequireReadPermission(t *testing.T) {
 	assertChannelRoutePermission(t, http.MethodGet, "/default_base_urls", authz.ChannelRead, controller.GetChannelDefaultBaseURLs)
