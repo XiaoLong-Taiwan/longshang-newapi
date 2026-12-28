@@ -16,26 +16,49 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { useQuery } from '@tanstack/react-query'
-import { Fragment, lazy, Suspense, useMemo, type ReactNode } from 'react'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { Link } from '@tanstack/react-router'
+import {
+  Fragment,
+  lazy,
+  Suspense,
+  useMemo,
+  useState,
+  type ReactNode,
+} from 'react'
+import { useTranslation } from 'react-i18next'
 
+import { ErrorState } from '@/components/error-state'
+import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import { useUptimeStatus } from '@/features/dashboard/hooks/use-uptime-status'
 import { usePricingData } from '@/features/pricing/hooks/use-pricing-data'
 import { orderCatalogModels } from '@/features/pricing/lib/model-order'
+import type { PricingData, PricingModel } from '@/features/pricing/types'
+import { useSidebarConfig } from '@/hooks/use-sidebar-config'
+import {
+  hasPermission,
+  ADMIN_PERMISSION_RESOURCES,
+  ADMIN_PERMISSION_ACTIONS,
+} from '@/lib/admin-permissions'
+import { parseHeaderNavModulesFromStatus } from '@/lib/nav-modules'
+import { ROLE } from '@/lib/roles'
 import { statusQueryOptions } from '@/lib/status-query'
 import { cn } from '@/lib/utils'
+import { useAuthStore } from '@/stores/auth-store'
 
 import { getHomeAccess } from '../lib/home-access'
+import { homeExamples } from '../lib/home-examples'
 import {
   defaultHomeLayout,
+  localizedHomeLayout,
   type HomeLayout,
   type HomeSection,
 } from '../lib/home-layout'
 import { CTA } from './sections/cta'
 import { Features } from './sections/features'
 import { Hero } from './sections/hero'
-import { HowItWorks } from './sections/how-it-works'
+import { HowItWorks, type HomeGuideStep } from './sections/how-it-works'
 import { Stats } from './sections/stats'
 import { Updates } from './sections/updates'
 
@@ -48,12 +71,45 @@ const HeroTerminalDemo = lazy(() =>
   import('./hero-terminal-demo').then((m) => ({ default: m.HeroTerminalDemo }))
 )
 
+const previewModels: PricingModel[] = [
+  {
+    id: 1,
+    model_name: 'MODEL_ID',
+    quota_type: 0,
+    model_ratio: 1,
+    completion_ratio: 2,
+    enable_groups: ['default'],
+    supported_endpoint_types: ['openai'],
+  },
+]
+const homeNavigation = [
+  {
+    title: '',
+    items: [
+      '/dashboard',
+      '/channels',
+      '/keys',
+      '/usage-logs',
+      '/playground',
+    ].map((url) => ({ title: url, url })),
+  },
+]
+
 export function DefaultHome(props: {
   authenticated: boolean
   layout?: HomeLayout
   preview?: boolean
+  previewLanguage?: string
 }) {
-  const layout = props.layout ?? defaultHomeLayout
+  const { t, i18n } = useTranslation()
+  const [selected, setSelected] = useState('')
+  const [dismissed, setDismissed] = useState<number>()
+  const user = useAuthStore((state) => state.auth.user)
+  const client = useQueryClient()
+  const layout = localizedHomeLayout(
+    props.layout ?? defaultHomeLayout,
+    props.previewLanguage ?? i18n.resolvedLanguage ?? i18n.language
+  )
   const visible = layout.sections.filter(
     (section) => !layout.hidden.includes(section)
   )
@@ -65,19 +121,93 @@ export function DefaultHome(props: {
   const { data, isError } = useQuery(statusQueryOptions)
   const status = isError ? null : (data ?? null)
   const access = getHomeAccess(status, props.authenticated)
+  const modules = parseHeaderNavModulesFromStatus(status)
+  const sidebar = useSidebarConfig(homeNavigation)
+  const consoleEnabled = Boolean(
+    status && modules.console && props.authenticated
+  )
+  const links = new Set(
+    consoleEnabled
+      ? sidebar.flatMap((group) => group.items.map((item) => item.url))
+      : []
+  )
+  if (access.primary === '/dashboard' && !links.has('/dashboard')) {
+    access.primary = null
+  }
+  const steps: HomeGuideStep[] = []
+  const adminSteps: HomeGuideStep[] = []
+  if (access.pricing) steps.push({ label: t('Search models'), to: '/pricing' })
+  if (props.authenticated) {
+    if (links.has('/keys')) steps.push({ label: t('API Keys'), to: '/keys' })
+    if (links.has('/playground')) {
+      steps.push({ label: t('Playground'), to: '/playground' })
+    }
+  } else if (access.pricing) {
+    steps.push({ label: t('Compare models'), to: '/pricing' })
+  }
+  if (!props.authenticated && access.primary) {
+    steps.push({
+      label:
+        access.primary === '/sign-up' ? t('Sign up') : t('Continue to sign in'),
+      to: access.primary,
+    })
+  }
+  if (access.docs) steps.push({ label: t('Documentation'), href: access.docs })
+  if (visible.includes('examples')) {
+    steps.push({ label: t('Connect'), href: '#home-code-samples' })
+  }
+  if (visible.includes('stats') && status) {
+    steps.push({ label: t('Base URL'), href: '#home-api' })
+  }
+  if (
+    !props.preview &&
+    user &&
+    user.role >= ROLE.ADMIN &&
+    links.has('/channels') &&
+    hasPermission(
+      user,
+      ADMIN_PERMISSION_RESOURCES.CHANNEL,
+      ADMIN_PERMISSION_ACTIONS.READ
+    )
+  ) {
+    adminSteps.push({ label: t('Channels'), to: '/channels' })
+    if (modules.groupHealth) {
+      adminSteps.push({ label: t('Group status'), to: '/channel-health' })
+    }
+    if (links.has('/usage-logs')) {
+      adminSteps.push({ label: t('Usage Logs'), to: '/usage-logs' })
+    }
+  }
   const {
+    isLoading,
+    error,
+    refetch,
     hasCatalog,
     models,
     modelOrder,
     endpointMap,
     priceRate,
     usdExchangeRate,
-  } = usePricingData(access.pricing && needsCatalog)
-  const ordered = useMemo(
-    () =>
-      hasCatalog ? orderCatalogModels(models, modelOrder?.recommended) : [],
-    [hasCatalog, models, modelOrder]
-  )
+  } = usePricingData(access.pricing && needsCatalog && !props.preview, {
+    inlineErrors: true,
+  })
+  const previewCatalog =
+    props.preview && access.pricing
+      ? client.getQueryData<PricingData>(['pricing'])
+      : undefined
+  const ordered = useMemo(() => {
+    if (props.preview && access.pricing) {
+      return previewCatalog?.data?.length === 0 ? [] : previewModels
+    }
+    return hasCatalog ? orderCatalogModels(models, modelOrder?.recommended) : []
+  }, [
+    hasCatalog,
+    models,
+    modelOrder,
+    previewCatalog,
+    props.preview,
+    access.pricing,
+  ])
   const vendors = useMemo(
     () =>
       new Set(
@@ -98,39 +228,176 @@ export function DefaultHome(props: {
   const guided = visible.some(
     (section, index) => section === 'steps' && visible[index + 1] === 'examples'
   )
-  const examples = (
+  const supportedExamples = useMemo(
+    () => homeExamples(ordered, endpointMap),
+    [ordered, endpointMap]
+  )
+  const availableExamples = useMemo(
+    () => new Set(supportedExamples.map((example) => example.model_name)),
+    [supportedExamples]
+  )
+  const examples = isLoading ? (
+    fallback
+  ) : (
     <Suspense fallback={fallback}>
       <HeroTerminalDemo
         models={ordered}
         endpointMap={endpointMap}
         embedded={guided}
+        selected={selected}
+        onSelect={setSelected}
       />
     </Suspense>
   )
 
-  const sections: Record<HomeSection, ReactNode> = {
-    hero: <Hero access={access} layout={layout} />,
-    stats: (
-      <Stats
-        catalog={hasCatalog ? { models: ordered.length, vendors } : undefined}
-        monitors={monitors}
-        siteStatus={status}
+  const recent =
+    user &&
+    props.authenticated &&
+    access.pricing &&
+    !modules.pricing.requireAuth
+      ? client.getQueryData<string>(['recent-public-model', user.id])
+      : undefined
+  const showRecent =
+    recent && ordered.some((model) => model.model_name === recent)
+  const shortcuts = user &&
+    !props.preview &&
+    user.id !== dismissed &&
+    recent &&
+    showRecent && (
+      <div className='my-2 flex min-w-0 items-center gap-1 max-lg:px-2'>
+        <Button
+          className='min-h-11 min-w-0'
+          variant='secondary'
+          render={
+            <Link
+              to='/pricing/$modelId'
+              params={{ modelId: recent }}
+              state={{ fromModelCatalogLink: true }}
+            />
+          }
+        >
+          <span className='truncate'>{recent}</span>
+        </Button>
+        {links.has('/playground') && (
+          <Button
+            className='min-h-11'
+            variant='ghost'
+            render={<Link to='/playground' />}
+          >
+            {t('Playground')}
+          </Button>
+        )}
+        {links.has('/usage-logs') && (
+          <Button
+            className={cn(
+              'min-h-11',
+              links.has('/playground') && 'hidden md:inline-flex'
+            )}
+            variant='ghost'
+            render={<Link to='/usage-logs' />}
+          >
+            {t('Usage Logs')}
+          </Button>
+        )}
+        <Button
+          variant='ghost'
+          size='sm'
+          className='ms-auto min-h-11'
+          onClick={() => {
+            client.removeQueries({
+              queryKey: ['recent-public-model', user.id],
+              exact: true,
+            })
+            setDismissed(user.id)
+          }}
+        >
+          {t('Hide')}
+        </Button>
+      </div>
+    )
+  let catalog: ReactNode = null
+  if (access.pricing && isLoading) {
+    catalog = (
+      <div aria-busy='true' aria-label={t('Recommended models')}>
+        {fallback}
+      </div>
+    )
+  }
+  if (access.pricing && error) {
+    catalog = (
+      <ErrorState
+        title={t('Failed to load models')}
+        onRetry={() => void refetch()}
       />
-    ),
-    models: ordered.length > 0 && (
+    )
+  }
+  if (ordered.length) {
+    catalog = (
       <Suspense fallback={fallback}>
         <RecommendedModels
           models={ordered}
           priceRate={priceRate}
           usdExchangeRate={usdExchangeRate}
+          examples={availableExamples}
+          onExample={
+            visible.includes('examples')
+              ? (name) => {
+                  setSelected(name)
+                  const section =
+                    document.querySelector<HTMLElement>('#home-code-samples')
+                  section?.focus({ preventScroll: true })
+                  section?.scrollIntoView?.({ block: 'start' })
+                }
+              : undefined
+          }
         />
       </Suspense>
+    )
+  }
+  const sections: Record<HomeSection, ReactNode> = {
+    hero: (
+      <>
+        <Hero
+          access={access}
+          layout={layout}
+          language={props.previewLanguage}
+        />
+        {shortcuts}
+      </>
     ),
+    stats: (
+      <Stats
+        catalog={
+          hasCatalog || ordered.length
+            ? { models: ordered.length, vendors }
+            : undefined
+        }
+        monitors={monitors}
+        siteStatus={status}
+        showHealth={Boolean(status && modules.groupHealth && !props.preview)}
+        playground={links.has('/playground')}
+        showExamples={visible.includes('examples')}
+        protocols={
+          new Set(
+            supportedExamples.flatMap(
+              (model) => model.supported_endpoint_types ?? []
+            )
+          )
+        }
+      />
+    ),
+    models: catalog,
     examples: !guided && examples,
     features: <Features />,
-    steps: <HowItWorks>{guided && examples}</HowItWorks>,
+    steps: (
+      <HowItWorks steps={steps} adminSteps={adminSteps}>
+        {guided && examples}
+      </HowItWorks>
+    ),
     updates: <Updates showUptime={monitors.length > 0} />,
-    signup: <CTA access={access} layout={layout} />,
+    signup: (
+      <CTA access={access} layout={layout} language={props.previewLanguage} />
+    ),
   }
   const Container = props.preview ? 'div' : 'main'
 
@@ -139,7 +406,7 @@ export function DefaultHome(props: {
       className={cn(
         'relative isolate pb-6',
         props.preview
-          ? 'w-full min-w-0 px-3 pt-4 sm:px-6'
+          ? 'public-page-frame w-full min-w-0 pt-20 @min-[64rem]/preview:pt-24 [--public-gutter:clamp(0px,calc((100cqw-64rem)*0.18),min(4cqw,6rem))]!'
           : 'public-page-frame grow pt-20 lg:pt-24'
       )}
     >

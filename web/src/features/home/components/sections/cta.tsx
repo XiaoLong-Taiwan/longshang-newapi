@@ -22,8 +22,12 @@ import type { HomeAccess } from '../../lib/home-access'
 import type { HomeLayout } from '../../lib/home-layout'
 import { HeroButtons } from '../hero-buttons'
 
-export function CTA(props: { access: HomeAccess; layout: HomeLayout }) {
-  const { t } = useTranslation()
+export function CTA(props: {
+  access: HomeAccess
+  layout: HomeLayout
+  language?: string
+}) {
+  const { t } = useTranslation(undefined, { lng: props.language || undefined })
   if (
     props.access.primary !== '/sign-up' ||
     !props.layout.buttons.register.enabled
@@ -37,7 +41,11 @@ export function CTA(props: { access: HomeAccess; layout: HomeLayout }) {
         <h2 className='text-2xl font-semibold tracking-tight text-balance @4xl/cta:max-w-1/2 @4xl/cta:shrink-0 @4xl/cta:text-3xl'>
           {t('Ready to simplify')} {t('your AI integration?')}
         </h2>
-        <HeroButtons access={props.access} layout={props.layout} />
+        <HeroButtons
+          access={props.access}
+          layout={props.layout}
+          language={props.language}
+        />
       </div>
     </section>
   )

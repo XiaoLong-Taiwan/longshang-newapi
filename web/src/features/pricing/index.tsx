@@ -17,7 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { useCallback, useMemo, useState } from 'react'
+import { useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { EmptyState as EmptyCatalog } from '@/components/empty-state'
@@ -41,6 +41,7 @@ import { EXCLUDED_GROUPS, VIEW_MODES } from './constants'
 import { useFilters } from './hooks/use-filters'
 import { usePricingData } from './hooks/use-pricing-data'
 import type { CatalogSearch } from './lib/catalog-search'
+import { taskLabels } from './lib/catalog-tasks'
 import type { PricingModel } from './types'
 
 export function Pricing() {
@@ -95,6 +96,8 @@ export function Pricing() {
     availableTags,
     clearFilters,
     clearSearch,
+    clearTask,
+    clearAll,
   } = useFilters(models || [], modelOrder)
 
   const handleModelClick = (modelId: string, tab?: CatalogSearch['tab']) => {
@@ -130,11 +133,6 @@ export function Pricing() {
       ),
     [usableGroup]
   )
-
-  const handleClearAll = useCallback(() => {
-    clearFilters()
-    clearSearch()
-  }, [clearFilters, clearSearch])
 
   const [comparison, setComparison] = useState<string[]>([])
   const compared = models.filter((model) =>
@@ -177,7 +175,7 @@ export function Pricing() {
         <EmptyState
           searchQuery={searchInput}
           hasActiveFilters={hasActiveFilters}
-          onClearFilters={handleClearAll}
+          onClearFilters={clearAll}
         />
       )
     }
@@ -320,6 +318,15 @@ export function Pricing() {
                 onClearFilters={clearFilters}
               />
 
+              {catalog.task && (
+                <Button
+                  variant='outline'
+                  className='min-h-11'
+                  onClick={clearTask}
+                >
+                  {t(taskLabels[catalog.task])} · {t('Clear')}
+                </Button>
+              )}
               <ModelComparison
                 models={compared}
                 groups={availableGroups}
@@ -344,8 +351,9 @@ export function Pricing() {
                 if (
                   router.history.canGoBack() &&
                   router.state.location.maskedLocation
-                )
-                  {return router.history.back()}
+                ) {
+                  return router.history.back()
+                }
                 void navigate({
                   to: '/pricing',
                   search: { ...catalog, tab: undefined },

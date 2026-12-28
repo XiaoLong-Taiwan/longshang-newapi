@@ -204,16 +204,21 @@ export function useFilters(models: PricingModel[], modelOrder?: ModelOrder) {
     ]
   )
 
-  const clearFilters = useCallback(() => {
-    updateFilters({
-      task: undefined,
-      vendor: undefined,
-      group: undefined,
-      quotaType: undefined,
-      endpointType: undefined,
-      tag: undefined,
-    })
-  }, [updateFilters])
+  const clearFilters = useCallback(
+    (all = false) => {
+      if (all) setPending(undefined)
+      updateFilters({
+        ...(all ? { search: undefined } : {}),
+        task: undefined,
+        vendor: undefined,
+        group: undefined,
+        quotaType: undefined,
+        endpointType: undefined,
+        tag: undefined,
+      })
+    },
+    [updateFilters]
+  )
 
   const clearSearch = useCallback(() => {
     setPending(undefined)
@@ -257,7 +262,8 @@ export function useFilters(models: PricingModel[], modelOrder?: ModelOrder) {
     hasActiveFilters,
     activeFilterCount,
     availableTags,
-    clearFilters,
+    clearFilters: () => clearFilters(),
+    clearAll: () => clearFilters(true),
     clearSearch,
   }
 }

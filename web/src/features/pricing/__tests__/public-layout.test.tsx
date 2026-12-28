@@ -152,9 +152,9 @@ it('resets card pagination when a new search still has multiple pages', async ()
   fireEvent.change(screen.getByRole('searchbox', { name: 'Search models' }), {
     target: { value: 'target' },
   })
-  expect(
-    await screen.findByText('Page 1 of 2', {}, { timeout: 15_000 })
-  ).toBeVisible()
+  await waitFor(() => expect(screen.getByText('Page 1 of 2')).toBeVisible(), {
+    timeout: 15_000,
+  })
 })
 
 it('wraps long model names inside the public page without displacing the copy action', async () => {

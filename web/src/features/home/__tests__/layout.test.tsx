@@ -33,6 +33,8 @@ import {
 import userEvent from '@testing-library/user-event'
 import { afterAll, afterEach, beforeAll, expect, it, vi } from 'vitest'
 
+import { publicCatalogSearch } from '@/features/pricing/lib/catalog-search'
+import { filterByTask } from '@/features/pricing/lib/catalog-tasks'
 import { api } from '@/lib/api'
 import { getSystemName } from '@/stores/system-config-store'
 
@@ -43,6 +45,7 @@ import { Features } from '../components/sections/features'
 import { HowItWorks } from '../components/sections/how-it-works'
 import { useHomePageContent } from '../hooks'
 import { getHomeAccess } from '../lib/home-access'
+import { homeExamples } from '../lib/home-examples'
 import { defaultHomeLayout, serializeHomeLayout } from '../lib/home-layout'
 
 const getAnimationsDescriptor = Object.getOwnPropertyDescriptor(
@@ -209,7 +212,10 @@ it('hides registration and private catalog data, even when prices are cached', a
   client.setQueryData(['status'], {
     docs_link: 'https://docs.newapi.pro',
     register_enabled: false,
-    HeaderNavModules: { pricing: { enabled: true, requireAuth: true } },
+    HeaderNavModules: {
+      pricing: { enabled: true, requireAuth: true },
+      groupHealth: false,
+    },
     uptime_kuma_enabled: false,
   })
   client.setQueryData(['notice'], {
@@ -246,7 +252,7 @@ it('hides registration and private catalog data, even when prices are cached', a
       'rounded-md',
       'whitespace-normal'
     )
-    expect(docs).toHaveClass('bg-card', 'border-border', 'rounded-md', 'h-12')
+    expect(docs).toHaveClass('min-h-11', 'whitespace-normal')
     expect(docs).toHaveAttribute('href', 'https://docs.newapi.pro')
     expect(screen.getByRole('button', { name: 'Sign in' })).toHaveAttribute(
       'href',
@@ -291,7 +297,17 @@ it('shows models and providers only from the visible catalog in recommended orde
   const client = new QueryClient()
   client.setQueryData(['status'], {
     uptime_kuma_enabled: true,
+    HeaderNavModules: { groupHealth: true },
     server_address: 'https://gateway.example/relay/?ignored=true',
+  })
+  client.setQueryData(['group-health'], {
+    as_of: Math.floor(Date.now() / 1000),
+    groups: [
+      { name: 'slow', status: 'down' },
+      { name: 'paused', status: 'paused' },
+      { name: 'unknown', status: 'unknown' },
+      { name: 'ok', status: 'up', latency_ms: 200 },
+    ],
   })
   client.setQueryData(
     ['uptime', 'status'],
@@ -341,6 +357,9 @@ it('shows models and providers only from the visible catalog in recommended orde
     expect(
       await screen.findByRole('heading', { name: 'vision' })
     ).toBeInTheDocument()
+    expect(screen.getByText('Site API')).toBeInTheDocument()
+    expect(screen.getByText('Offline groups: 1')).toBeVisible()
+    expect(screen.getByText('Online groups: 1 / 4')).toBeVisible()
     expect(screen.getByText('Providers').nextElementSibling).toHaveTextContent(
       '2'
     )
@@ -355,7 +374,7 @@ it('shows models and providers only from the visible catalog in recommended orde
         .closest('section')
     ).toHaveClass(
       '[&_[data-slot=scroll-area]]:h-auto',
-      '[&_[data-slot=scroll-area-viewport]]:max-h-72'
+      'md:[&_[data-slot=scroll-area-viewport]]:max-h-72'
     )
     expect(
       screen.queryByRole('heading', { name: 'compact' })
@@ -407,6 +426,10 @@ it('shows models and providers only from the visible catalog in recommended orde
     await user.click(screen.getByRole('button', { name: 'Other Provider' }))
     expect(screen.getByRole('heading', { name: 'compact' })).toBeVisible()
     expect(screen.queryByRole('heading', { name: 'vision' })).toBeNull()
+    const allMatches = screen.getByRole('button', {
+      name: 'View all matching models',
+    })
+    expect(allMatches.getAttribute('href')).toContain('vendor=Other')
     expect(request).not.toHaveBeenCalledWith(
       '/api/perf-metrics/summary',
       expect.anything()
@@ -421,7 +444,7 @@ it('centers feature headings and setup steps without fixed model claims', () => 
   const { container } = render(
     <>
       <Features />
-      <HowItWorks />
+      <HowItWorks steps={[{ label: 'Configure', href: '#setup' }]} />
     </>
   )
   expect(container.querySelector('section')).toHaveClass('text-center')
@@ -429,8 +452,9 @@ it('centers feature headings and setup steps without fixed model claims', () => 
     screen.getByRole('heading', { name: 'Developer Friendly' })
   ).toBeVisible()
   expect(
-    screen.getByRole('heading', { name: 'Configure' }).parentElement
-  ).toHaveClass('items-center', 'text-center')
+    screen.getByRole('heading', { name: 'Configure' }).closest('ol')
+      ?.parentElement
+  ).toHaveClass('text-center')
 })
 
 it.each(['', '# Cached', 'https://home.example'])(
@@ -488,4 +512,34 @@ it('still shows refreshed content when browser storage is blocked', async () => 
     hook.unmount()
     client.clear()
   }
+})
+
+it('selects the seventh compatible model while keeping unrecognized input out of public URLs', async () => {
+  const examples = homeExamples(
+    Array.from({ length: 8 }, (_, i) => ({
+      model_name: `text-${i}`,
+      supported_endpoint_types: ['openai', 'wrong'],
+    })),
+    { openai: { path: '/v1/chat/completions' }, wrong: { path: '/v1/other' } }
+  )
+  expect(examples[6]).toEqual({
+    model_name: 'text-6',
+    supported_endpoint_types: ['openai'],
+  })
+  const models = examples.map((example, id) => ({
+    ...example,
+    id,
+    model_ratio: 1,
+    completion_ratio: 1,
+    quota_type: 0,
+    enable_groups: ['default'],
+    tags: id === 6 ? 'coding' : '',
+  }))
+  expect(filterByTask(models, 'code').map((m) => m.model_name)).toEqual([
+    'text-6',
+  ])
+  expect(filterByTask(models, 'image')).toEqual([])
+  expect(publicCatalogSearch('text-6', models)).toBe('text-6')
+  expect(publicCatalogSearch('sk-private-key', models)).toBeUndefined()
+  expect(publicCatalogSearch('not-a-model', models)).toBeUndefined()
 })

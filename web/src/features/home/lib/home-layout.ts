@@ -18,6 +18,11 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { z } from 'zod'
 
+import {
+  INTERFACE_LANGUAGE_OPTIONS,
+  normalizeInterfaceLanguage,
+  type InterfaceLanguageCode,
+} from '@/i18n/languages'
 import { isHttpUrl } from '@/lib/content-format'
 
 export const homeSections = [
@@ -52,6 +57,12 @@ export function isCommunityUrl(value: string) {
   return !url.username && !url.password
 }
 
+const localizedCopySchema = z.strictObject({
+  title: z.string().optional(),
+  description: z.string().optional(),
+  buttons: z.partialRecord(z.enum(homeButtons), z.string()).optional(),
+})
+export type LocalizedHomeCopy = z.infer<typeof localizedCopySchema>
 const homeLayoutSchema = z.strictObject({
   kind: z.literal('modular-home'),
   version: z.literal(1),
@@ -66,10 +77,37 @@ const homeLayoutSchema = z.strictObject({
     z.enum(homeButtons),
     z.strictObject({ label: z.string(), enabled: z.boolean() })
   ),
+  translations: z
+    .partialRecord(
+      z.enum(INTERFACE_LANGUAGE_OPTIONS.map((option) => option.code)),
+      localizedCopySchema
+    )
+    .optional(),
   communityUrl: z.string().refine((url) => !url || isCommunityUrl(url)),
 })
 
 export type HomeLayout = z.infer<typeof homeLayoutSchema>
+
+export function localizedHomeLayout(
+  layout: HomeLayout,
+  language: string
+): HomeLayout {
+  if (!language) return layout
+  const code = normalizeInterfaceLanguage(language) as InterfaceLanguageCode
+  const copy = layout.translations?.[code]
+  if (!copy) return layout
+  const buttons = { ...layout.buttons }
+  for (const name of homeButtons) {
+    const text = copy.buttons?.[name]?.trim()
+    if (text) buttons[name] = { ...buttons[name], label: text }
+  }
+  return {
+    ...layout,
+    title: copy.title?.trim() || layout.title,
+    description: copy.description?.trim() || layout.description,
+    buttons,
+  }
+}
 
 export const defaultHomeLayout: HomeLayout = {
   kind: 'modular-home',

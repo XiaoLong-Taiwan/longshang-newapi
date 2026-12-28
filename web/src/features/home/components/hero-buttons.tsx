@@ -26,8 +26,12 @@ import { cn } from '@/lib/utils'
 import type { HomeAccess } from '../lib/home-access'
 import { isCommunityUrl, type HomeLayout } from '../lib/home-layout'
 
-export function HeroButtons(props: { access: HomeAccess; layout: HomeLayout }) {
-  const { t } = useTranslation()
+export function HeroButtons(props: {
+  access: HomeAccess
+  layout: HomeLayout
+  language?: string
+}) {
+  const { t } = useTranslation(undefined, { lng: props.language || undefined })
   const { buttons, communityUrl } = props.layout
   const actions = {
     '/dashboard': { ...buttons.dashboard, fallback: t('Go to Dashboard') },
@@ -42,17 +46,17 @@ export function HeroButtons(props: { access: HomeAccess; layout: HomeLayout }) {
   if (!action?.enabled && !pricing && !docs && !community) return null
 
   const secondaryClass =
-    'bg-card max-w-full min-h-12 rounded-md px-4 py-2 whitespace-normal [overflow-wrap:anywhere] sm:px-6'
+    'bg-card max-w-full min-h-11 rounded-md px-2 py-2 whitespace-normal [overflow-wrap:anywhere] @sm/hero:px-5'
 
   return (
-    <div className='mt-6 flex flex-wrap items-center justify-center gap-2 sm:gap-3 @3xl/hero:mt-8 @3xl/hero:justify-start @4xl/cta:mt-0 @4xl/cta:min-w-0 @4xl/cta:justify-end'>
+    <div className='mt-3 flex flex-wrap items-center justify-center gap-x-2 gap-y-1 @sm/hero:mt-5 @3xl/hero:mt-8 @3xl/hero:justify-start @4xl/cta:mt-0 @4xl/cta:min-w-0 @4xl/cta:justify-end'>
       {primary && action?.enabled && (
         <Button
-          className='shadow-primary/15 h-auto min-h-12 max-w-full rounded-md px-4 py-2 [overflow-wrap:anywhere] whitespace-normal shadow-md sm:px-6'
+          className='shadow-primary/15 h-auto min-h-11 max-w-full rounded-md px-2 py-2 [overflow-wrap:anywhere] whitespace-normal shadow-md @sm/hero:px-5'
           render={<Link to={primary} />}
         >
           {action.label.trim() || action.fallback}
-          <ArrowRight aria-hidden className='size-4' />
+          <ArrowRight aria-hidden className='hidden size-4 @sm/hero:block' />
         </Button>
       )}
       {pricing && (
@@ -60,7 +64,7 @@ export function HeroButtons(props: { access: HomeAccess; layout: HomeLayout }) {
           variant='outline'
           className={cn(
             secondaryClass,
-            buttons.pricing.label.trim() ? 'h-auto' : 'h-12'
+            buttons.pricing.label.trim() ? 'h-auto' : 'h-11'
           )}
           render={<Link to='/pricing' />}
         >
@@ -69,11 +73,8 @@ export function HeroButtons(props: { access: HomeAccess; layout: HomeLayout }) {
       )}
       {docs && (
         <Button
-          variant='outline'
-          className={cn(
-            secondaryClass,
-            buttons.docs.label.trim() ? 'h-auto' : 'h-12'
-          )}
+          variant='link'
+          className='h-auto min-h-11 max-w-full gap-1 px-1 text-sm wrap-anywhere whitespace-normal'
           render={<a href={docs} target='_blank' rel='noopener noreferrer' />}
         >
           <BookOpen aria-hidden className='size-4' />
@@ -82,11 +83,8 @@ export function HeroButtons(props: { access: HomeAccess; layout: HomeLayout }) {
       )}
       {community && (
         <Button
-          variant='outline'
-          className={cn(
-            secondaryClass,
-            buttons.community.label.trim() ? 'h-auto' : 'h-12'
-          )}
+          variant='link'
+          className='h-auto min-h-11 max-w-full gap-1 px-1 text-sm wrap-anywhere whitespace-normal'
           render={
             <a href={communityUrl} target='_blank' rel='noopener noreferrer' />
           }

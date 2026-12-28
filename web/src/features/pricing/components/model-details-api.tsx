@@ -449,7 +449,10 @@ export function CodeSamplesSection(props: {
   const { t } = useTranslation()
   const { status } = useStatus()
 
-  const baseUrl = useMemo(() => getApiServerUrl(status), [status])
+  const baseUrl = useMemo(
+    () => getApiServerUrl(status).replace(/\/v1$/, ''),
+    [status]
+  )
 
   const endpoints = useMemo(() => {
     const types = props.model.supported_endpoint_types || []

@@ -16,11 +16,13 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Reorder } from 'motion/react'
 import { lazy, memo, Suspense, useDeferredValue, useId, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { AutoGroupOrderItem } from '@/components/auto-group-order-item'
+import { ConfirmDialog } from '@/components/confirm-dialog'
 import { Dialog } from '@/components/dialog'
 import { RichContent } from '@/components/rich-content'
 import { Button } from '@/components/ui/button'
@@ -33,10 +35,12 @@ import {
 } from '@/components/ui/form'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Switch } from '@/components/ui/switch'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Textarea } from '@/components/ui/textarea'
+import { getHomeAccess } from '@/features/home/lib/home-access'
 import {
   defaultHomeLayout,
   homeButtons,
@@ -44,10 +48,18 @@ import {
   parseHomePage,
   serializeHomeLayout,
   type HomeLayout,
+  type LocalizedHomeCopy,
   type HomePageSource,
   type HomeSection,
 } from '@/features/home/lib/home-layout'
+import type { PricingData } from '@/features/pricing/types'
+import {
+  INTERFACE_LANGUAGE_OPTIONS,
+  type InterfaceLanguageCode,
+} from '@/i18n/languages'
+import { loadLanguage } from '@/i18n/load-language'
 import { isHttpUrl, isLikelyHtml } from '@/lib/content-format'
+import { statusQueryOptions } from '@/lib/status-query'
 
 import { SettingsControlGroup } from '../components/settings-form-layout'
 
@@ -108,7 +120,7 @@ interface EditorProps {
 }
 
 export function HomePageEditor(props: EditorProps) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
   const id = useId()
   const [mode, setMode] = useState(props.source.mode)
   const [layout, setLayout] = useState(
@@ -117,6 +129,31 @@ export function HomePageEditor(props: EditorProps) {
   const [content, setContent] = useState(
     props.source.mode === 'custom' ? props.source.content : ''
   )
+  const [width, setWidth] = useState(390)
+  const [member, setMember] = useState(false)
+  const [language, setLanguage] = useState<InterfaceLanguageCode | ''>('')
+  const [restore, setRestore] = useState(false)
+  const translation = useQuery({
+    queryKey: ['home-preview-language', language],
+    enabled:
+      Boolean(language) && !i18n.hasResourceBundle(language, 'translation'),
+    queryFn: async () => {
+      const resource = await loadLanguage(language)
+      i18n.addResourceBundle(
+        language,
+        'translation',
+        resource.default.translation
+      )
+      return language
+    },
+    staleTime: Infinity,
+    meta: { errorRedirect: false, errorToast: false },
+  })
+  const client = useQueryClient()
+  const { data: status } = useQuery(statusQueryOptions)
+  const catalog = client.getQueryData<PricingData>(['pricing'])
+  const notice = client.getQueryData<{ data?: string }>(['notice'])
+  const copy = language ? layout.translations?.[language] : undefined
   const preview = useDeferredValue(layout)
   const previewContent = useDeferredValue(content)
   const linkInvalid =
@@ -144,6 +181,68 @@ export function HomePageEditor(props: EditorProps) {
 
   const update = (changes: Partial<HomeLayout>) =>
     setLayout((current) => ({ ...current, ...changes }))
+  const updateCopy = (changes: LocalizedHomeCopy) => {
+    if (!language) return
+    update({
+      translations: {
+        ...layout.translations,
+        [language]: { ...copy, ...changes },
+      },
+    })
+  }
+  const summaries = [false, true].map((signedIn) => {
+    const access = getHomeAccess(status ?? null, signedIn)
+    const buttons = layout.buttons
+    const primaryEnabled =
+      (access.primary === '/dashboard' && buttons.dashboard.enabled) ||
+      (access.primary === '/sign-up' && buttons.register.enabled) ||
+      (access.primary === '/sign-in' && buttons.signin.enabled)
+    const anyAction =
+      primaryEnabled ||
+      (access.pricing && buttons.pricing.enabled) ||
+      (access.docs && buttons.docs.enabled) ||
+      (buttons.community.enabled && isCommunityUrl(layout.communityUrl))
+    const visible: string[] = []
+    const skipped: string[] = []
+    for (const key of layout.sections) {
+      let reason = ''
+      if (layout.hidden.includes(key)) reason = t('Hidden')
+      else if (
+        key === 'signup' &&
+        (access.primary !== '/sign-up' || !buttons.register.enabled)
+      ) {
+        reason = t('Registration unavailable')
+      } else if (key === 'models' && !access.pricing) {
+        reason = t('Model catalog unavailable')
+      } else if (key === 'models' && catalog?.data?.length === 0) {
+        reason = t('No models available')
+      } else if (
+        key === 'updates' &&
+        !notice?.data &&
+        !status?.uptime_kuma_enabled &&
+        !(
+          Array.isArray(status?.faq) &&
+          status.faq.length &&
+          status.faq_enabled !== false
+        ) &&
+        !(
+          Array.isArray(status?.announcements) &&
+          status.announcements.length &&
+          status.announcements_enabled !== false
+        )
+      ) {
+        reason = t('No updates')
+      }
+      if (reason) skipped.push(`${sections[key]} (${reason})`)
+      else visible.push(sections[key])
+    }
+    return {
+      label: signedIn ? t('Signed in') : t('Visitor'),
+      visible,
+      skipped,
+      noAction: !anyAction,
+    }
+  })
   const moveSection = (index: number, direction: 'up' | 'down') => {
     const target = index + (direction === 'up' ? -1 : 1)
     if (target < 0 || target >= layout.sections.length) return
@@ -218,19 +317,51 @@ export function HomePageEditor(props: EditorProps) {
         ) : (
           <>
             <SettingsControlGroup>
+              <Label htmlFor={`${id}-language`}>{t('Content language')}</Label>
+              <NativeSelect
+                id={`${id}-language`}
+                value={language}
+                onChange={(event) =>
+                  setLanguage(
+                    event.currentTarget.value as InterfaceLanguageCode | ''
+                  )
+                }
+              >
+                <NativeSelectOption value=''>{t('Default')}</NativeSelectOption>
+                {INTERFACE_LANGUAGE_OPTIONS.map((item) => (
+                  <NativeSelectOption key={item.code} value={item.code}>
+                    {item.label}
+                  </NativeSelectOption>
+                ))}
+              </NativeSelect>
+              <p className='text-muted-foreground text-xs'>
+                {t(
+                  'Blank translations use the default custom text, then the built-in translation.'
+                )}
+              </p>
               <Label htmlFor={`${id}-title`}>{t('Title')}</Label>
               <Input
                 id={`${id}-title`}
-                value={layout.title}
-                placeholder={t('Default')}
-                onChange={(e) => update({ title: e.target.value })}
+                value={language ? (copy?.title ?? '') : layout.title}
+                placeholder={layout.title || t('Default')}
+                onChange={(e) =>
+                  language
+                    ? updateCopy({ title: e.target.value })
+                    : update({ title: e.target.value })
+                }
               />
               <Label htmlFor={`${id}-description`}>{t('Description')}</Label>
               <Textarea
                 id={`${id}-description`}
-                value={layout.description}
-                placeholder={t('Default')}
-                onChange={(e) => update({ description: e.target.value })}
+                value={
+                  language ? (copy?.description ?? '') : layout.description
+                }
+                placeholder={layout.description || t('Default')}
+                onChange={(e) =>
+                  language
+                    ? updateCopy({ description: e.target.value })
+                    : update({ description: e.target.value })
+                }
               />
             </SettingsControlGroup>
             <div className='space-y-2'>
@@ -295,11 +426,20 @@ export function HomePageEditor(props: EditorProps) {
                     <div className='flex min-w-0 items-center gap-3'>
                       <Input
                         id={`${id}-${key}`}
-                        value={button.label}
-                        placeholder={label}
+                        value={
+                          language ? (copy?.buttons?.[key] ?? '') : button.label
+                        }
+                        placeholder={button.label || label}
                         disabled={!button.enabled}
                         onChange={(e) =>
-                          changeButton({ label: e.target.value })
+                          language
+                            ? updateCopy({
+                                buttons: {
+                                  ...copy?.buttons,
+                                  [key]: e.target.value,
+                                },
+                              })
+                            : changeButton({ label: e.target.value })
                         }
                       />
                       <Switch
@@ -330,17 +470,90 @@ export function HomePageEditor(props: EditorProps) {
                 </p>
               )}
             </SettingsControlGroup>
+            <Button
+              type='button'
+              variant='outline'
+              onClick={() => setRestore(true)}
+            >
+              {t('Restore defaults')}
+            </Button>
+            <ConfirmDialog
+              open={restore}
+              onOpenChange={setRestore}
+              title={t('Restore defaults')}
+              desc={t('Replace this draft with the default home page?')}
+              handleConfirm={() => {
+                setLayout(defaultHomeLayout)
+                setLanguage('')
+                setRestore(false)
+              }}
+            />
           </>
         )}
       </div>
       <div className='flex min-h-0 min-w-0 flex-col gap-2'>
         <h3 className='text-sm font-semibold'>{t('Preview')}</h3>
         {mode === 'layout' && (
-          <p className='text-muted-foreground text-xs'>
-            {t(
-              'Preview shows visitor buttons. Models and prices reflect your account.'
-            )}
-          </p>
+          <>
+            <div className='flex flex-wrap items-center gap-2'>
+              <NativeSelect
+                aria-label={t('Preview width')}
+                value={width}
+                onChange={(event) =>
+                  setWidth(Number(event.currentTarget.value))
+                }
+              >
+                {[320, 390, 768, 1024, 1440].map((px) => (
+                  <NativeSelectOption key={px} value={px}>
+                    {px}px
+                  </NativeSelectOption>
+                ))}
+              </NativeSelect>
+              <NativeSelect
+                aria-label={t('Preview as')}
+                value={member ? 'member' : 'visitor'}
+                onChange={(event) =>
+                  setMember(event.currentTarget.value === 'member')
+                }
+              >
+                <NativeSelectOption value='visitor'>
+                  {t('Visitor')}
+                </NativeSelectOption>
+                <NativeSelectOption value='member'>
+                  {t('Signed in')}
+                </NativeSelectOption>
+              </NativeSelect>
+              <p className='text-muted-foreground text-xs'>
+                {t(
+                  'Draft preview with example data. Changes have not been applied.'
+                )}
+              </p>
+            </div>
+            {summaries.map((item) => (
+              <details key={item.label} className='text-xs wrap-anywhere'>
+                <summary className='cursor-pointer'>
+                  {item.label} · {item.visible.length} /{' '}
+                  {layout.sections.length}
+                  {!item.visible.length && (
+                    <span className='text-destructive'>
+                      {' '}
+                      · {t('This page will be blank.')}
+                    </span>
+                  )}
+                  {item.noAction && (
+                    <span className='text-warning'>
+                      {' '}
+                      · {t('No active home page buttons')}
+                    </span>
+                  )}
+                </summary>
+                <p className='my-1'>{item.visible.join(' · ')}</p>
+                <p className='text-muted-foreground'>
+                  {item.skipped.join(' · ')}
+                </p>
+              </details>
+            ))}
+          </>
         )}
         <div
           className='bg-background h-96 overflow-auto rounded-md border lg:h-auto lg:flex-1'
@@ -349,9 +562,14 @@ export function HomePageEditor(props: EditorProps) {
           tabIndex={0}
         >
           {mode === 'layout' ? (
-            <div inert>
+            <div inert className='@container/preview mx-auto' style={{ width }}>
               <Suspense fallback={<Skeleton className='h-96' />}>
-                <HomePreview layout={preview} authenticated={false} preview />
+                <HomePreview
+                  layout={preview}
+                  authenticated={member}
+                  preview
+                  previewLanguage={translation.isLoading ? '' : language}
+                />
               </Suspense>
             </div>
           ) : (

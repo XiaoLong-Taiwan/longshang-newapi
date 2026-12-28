@@ -22,11 +22,17 @@ import { useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button } from '@/components/ui/button'
+import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import { EmptyState } from '@/features/pricing/components/empty-state'
 import { ModelCardGrid } from '@/features/pricing/components/model-card-grid'
 import { SearchBar } from '@/features/pricing/components/search-bar'
 import { FILTER_ALL } from '@/features/pricing/constants'
+import {
+  publicCatalogSearch,
+  type CatalogSearch,
+} from '@/features/pricing/lib/catalog-search'
+import { filterByTask, taskLabels } from '@/features/pricing/lib/catalog-tasks'
 import { filterBySearch, filterByVendor } from '@/features/pricing/lib/filters'
 import type { PricingModel } from '@/features/pricing/types'
 import { getLobeIcon } from '@/lib/lobe-icon'
@@ -35,10 +41,14 @@ export function RecommendedModels(props: {
   models: PricingModel[]
   priceRate: number
   usdExchangeRate: number
+  examples?: Set<string>
+  onExample?: (model: string) => void
 }) {
   const { t } = useTranslation()
   const navigate = useNavigate()
   const [search, setSearch] = useState('')
+  const [expanded, setExpanded] = useState(false)
+  const [task, setTask] = useState<CatalogSearch['task']>()
   const [vendor, setVendor] = useState(FILTER_ALL)
   const vendors = useMemo(() => {
     const options = new Map<string, string | undefined>()
@@ -49,13 +59,38 @@ export function RecommendedModels(props: {
   }, [props.models])
   const activeVendor = vendors.has(vendor) ? vendor : FILTER_ALL
   const query = search.trim()
+  const tasks = (Object.keys(taskLabels) as (keyof typeof taskLabels)[]).filter(
+    (key) => filterByTask(props.models, key).length
+  )
+  const activeTask = task && tasks.includes(task) ? task : undefined
+  const publicSearch = publicCatalogSearch(search, props.models)
+  const catalogFilters = {
+    vendor: activeVendor === FILTER_ALL ? undefined : activeVendor,
+    search: publicSearch,
+    task: activeTask,
+  }
+  const showMatches = Boolean(
+    catalogFilters.vendor || publicSearch || activeTask
+  )
+  const shortList = [...vendors.keys()].slice(0, 4)
+  if (activeVendor !== FILTER_ALL && !shortList.includes(activeVendor)) {
+    shortList.push(activeVendor)
+  }
   const matches = useMemo(
-    () => filterBySearch(filterByVendor(props.models, activeVendor), query),
-    [props.models, activeVendor, query]
+    () =>
+      filterBySearch(
+        filterByVendor(filterByTask(props.models, activeTask), activeVendor),
+        query
+      ),
+    [props.models, activeTask, activeVendor, query]
   )
 
   const openDetails = (modelId: string) => {
-    void navigate({ to: '/pricing/$modelId', params: { modelId } })
+    void navigate({
+      to: '/pricing/$modelId',
+      params: { modelId },
+      state: { fromModelCatalogLink: true },
+    })
   }
 
   return (
@@ -74,11 +109,31 @@ export function RecommendedModels(props: {
         <Button
           variant='outline'
           className='text-primary min-h-10'
-          render={<Link to='/pricing' />}
+          render={<Link to='/pricing' search={catalogFilters} />}
         >
-          {t('Model Square')} <ArrowUpRight aria-hidden />
+          {showMatches ? t('View all matching models') : t('Model Square')}{' '}
+          <ArrowUpRight aria-hidden />
         </Button>
       </div>
+      {tasks.length > 0 && (
+        <NativeSelect
+          className='mx-3 max-w-[calc(100%-1.5rem)] [&_select]:min-h-11'
+          aria-label={t('Task type')}
+          value={activeTask ?? ''}
+          onChange={(event) =>
+            setTask(
+              (event.currentTarget.value || undefined) as CatalogSearch['task']
+            )
+          }
+        >
+          <NativeSelectOption value=''>{t('All tasks')}</NativeSelectOption>
+          {tasks.map((key) => (
+            <NativeSelectOption key={key} value={key}>
+              {t(taskLabels[key])}
+            </NativeSelectOption>
+          ))}
+        </NativeSelect>
+      )}
       {vendors.size > 0 && (
         <ToggleGroup
           aria-label={t('Providers')}
@@ -86,24 +141,43 @@ export function RecommendedModels(props: {
           spacing={2}
           value={[activeVendor]}
           onValueChange={([value]) => setVendor(value ?? FILTER_ALL)}
-          className='max-h-24 max-w-full flex-wrap overflow-y-auto p-1 max-lg:px-3'
+          className='max-w-full flex-wrap p-1 max-lg:px-3'
         >
-          {[FILTER_ALL, ...vendors.keys()].map((name) => {
-            const label = name === FILTER_ALL ? t('All Vendors') : name
-            const icon = vendors.get(name)
-            return (
-              <ToggleGroupItem
-                key={name}
-                value={name}
-                title={label}
-                className='bg-card border-border aria-pressed:border-primary/35 aria-pressed:bg-primary/10 aria-pressed:text-primary h-9 max-w-full gap-1.5'
-              >
-                {icon && <span aria-hidden>{getLobeIcon(icon, 16)}</span>}
-                <span className='truncate'>{label}</span>
-              </ToggleGroupItem>
-            )
-          })}
+          {[FILTER_ALL, ...(expanded ? vendors.keys() : shortList)].map(
+            (name) => {
+              const label = name === FILTER_ALL ? t('All Vendors') : name
+              const icon = vendors.get(name)
+              return (
+                <ToggleGroupItem
+                  key={name}
+                  value={name}
+                  title={label}
+                  className='bg-card border-border aria-pressed:border-primary/35 aria-pressed:bg-primary/10 aria-pressed:text-primary h-9 max-w-full gap-1.5'
+                >
+                  {icon && <span aria-hidden>{getLobeIcon(icon, 16)}</span>}
+                  <span className='truncate'>{label}</span>
+                </ToggleGroupItem>
+              )
+            }
+          )}
         </ToggleGroup>
+      )}
+      {vendors.size > 4 && (
+        <Button
+          size='sm'
+          variant='link'
+          aria-expanded={expanded}
+          onClick={(event) => {
+            setExpanded(!expanded)
+            if (expanded) {
+              event.currentTarget
+                .closest('section')
+                ?.scrollIntoView?.({ block: 'start' })
+            }
+          }}
+        >
+          {expanded ? t('Show less') : t('Show all')}
+        </Button>
       )}
       {matches.length ? (
         <ModelCardGrid
@@ -111,16 +185,30 @@ export function RecommendedModels(props: {
           compact
           models={matches}
           onModelClick={openDetails}
+          renderActions={(model) =>
+            props.examples?.has(model.model_name) && props.onExample ? (
+              <Button
+                variant='secondary'
+                size='sm'
+                className='h-auto min-h-11 whitespace-normal'
+                aria-label={`${t('View example')} ${model.model_name}`}
+                onClick={() => props.onExample?.(model.model_name)}
+              >
+                {t('View example')}
+              </Button>
+            ) : null
+          }
           priceRate={props.priceRate}
           usdExchangeRate={props.usdExchangeRate}
         />
       ) : (
         <EmptyState
           searchQuery={query}
-          hasActiveFilters={activeVendor !== FILTER_ALL}
+          hasActiveFilters={activeVendor !== FILTER_ALL || Boolean(activeTask)}
           onClearFilters={() => {
             setSearch('')
             setVendor(FILTER_ALL)
+            setTask(undefined)
           }}
         />
       )}

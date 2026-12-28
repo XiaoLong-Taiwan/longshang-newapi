@@ -1,3 +1,16 @@
+import { useState, useMemo } from 'react'
+import { useTranslation } from 'react-i18next'
+
+import {
+  Select,
+  SelectTrigger,
+  SelectValue,
+  SelectContent,
+  SelectItem,
+} from '@/components/ui/select'
+import { CodeSamplesSection } from '@/features/pricing/components/model-details-api'
+import type { PricingData, PricingModel } from '@/features/pricing/types'
+
 /*
 Copyright (C) 2023-2026 QuantumNous
 
@@ -16,18 +29,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { useState } from 'react'
-import { useTranslation } from 'react-i18next'
-
-import {
-  Select,
-  SelectTrigger,
-  SelectValue,
-  SelectContent,
-  SelectItem,
-} from '@/components/ui/select'
-import { CodeSamplesSection } from '@/features/pricing/components/model-details-api'
-import type { PricingData, PricingModel } from '@/features/pricing/types'
+import { homeExamples } from '../lib/home-examples'
 
 type ExampleModel = Pick<
   PricingModel,
@@ -35,14 +37,6 @@ type ExampleModel = Pick<
 >
 type Endpoints = PricingData['supported_endpoint']
 
-const exampleEndpoints = new Set([
-  'openai',
-  'openai-response',
-  'anthropic',
-  'gemini',
-  'image-generation',
-  'embeddings',
-])
 const fallback: ExampleModel = {
   model_name: 'MODEL_ID',
   supported_endpoint_types: ['openai'],
@@ -55,34 +49,28 @@ export function HeroTerminalDemo(props: {
   models: ExampleModel[]
   endpointMap: Endpoints
   embedded?: boolean
+  selected?: string
+  onSelect?: (name: string) => void
 }) {
   const { t } = useTranslation()
-  const [selected, setSelected] = useState('')
-  const examples: ExampleModel[] = []
-  for (const model of props.models) {
-    // Only generate runnable samples for supported POST protocols and simple identifiers.
-    if (!/^[\w./:-]+$/.test(model.model_name)) continue
-    const supported = model.supported_endpoint_types?.filter((type) => {
-      const info = props.endpointMap[type]
-      return (
-        exampleEndpoints.has(type) &&
-        (!info?.method || info.method === 'POST') &&
-        /^\/[\w./:{}-]+$/.test(info?.path || '')
-      )
-    })
-    if (supported?.length) {
-      examples.push({
-        model_name: model.model_name,
-        supported_endpoint_types: supported,
-      })
-    }
-    if (examples.length === 6) break
-  }
+  const [selection, setSelection] = useState('')
+  const selected = props.selected ?? selection
+  const examples = useMemo(
+    () => homeExamples(props.models, props.endpointMap),
+    [props.models, props.endpointMap]
+  )
   const active =
     examples.find((item) => item.model_name === selected) ?? examples[0]
+  const setSelected = props.onSelect ?? setSelection
 
   return (
-    <section className={props.embedded ? 'min-w-0' : 'py-8 sm:py-10'}>
+    <section
+      tabIndex={-1}
+      id='home-code-samples'
+      className={
+        props.embedded ? 'min-w-0 scroll-mt-24' : 'scroll-mt-24 py-8 sm:py-10'
+      }
+    >
       <div className='mb-5 flex flex-wrap items-center justify-between gap-3 max-lg:px-3'>
         <h2 className='text-2xl font-semibold tracking-tight sm:text-3xl'>
           {t('Code samples')}
@@ -110,6 +98,7 @@ export function HeroTerminalDemo(props: {
       </div>
       <div className='bg-card min-w-0 rounded-md border p-3 shadow-xs sm:p-5'>
         <CodeSamplesSection
+          key={active?.model_name ?? fallback.model_name}
           showToolbar
           showTitle={false}
           model={active ?? fallback}

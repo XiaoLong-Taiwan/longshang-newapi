@@ -16,7 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { useQuery } from '@tanstack/react-query'
+import { useQueryClient, useQuery } from '@tanstack/react-query'
 import {
   useNavigate,
   useParams,
@@ -36,7 +36,7 @@ import {
   Sparkles,
   Timer,
 } from 'lucide-react'
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { CopyButton } from '@/components/copy-button'
@@ -65,8 +65,11 @@ import {
 import type { PerformanceSummary } from '@/features/performance-metrics/types'
 import { PluginIcon } from '@/features/task-plugins/components/plugin-icon'
 import { getLobeIcon } from '@/lib/lobe-icon'
+import { getModuleAccessFromStatus } from '@/lib/nav-modules'
 import { requireServerSuccess } from '@/lib/server-error-message'
+import { statusQueryOptions } from '@/lib/status-query'
 import { cn } from '@/lib/utils'
+import { useAuthStore } from '@/stores/auth-store'
 import { useSystemConfigStore } from '@/stores/system-config-store'
 
 import { CAPABILITY_LABEL_KEYS, DEFAULT_TOKEN_UNIT } from '../constants'
@@ -275,13 +278,15 @@ function OverviewSummaryGrid(props: {
   const avgTpsText = avgTps === 0 ? '0 t/s' : formatThroughput(avgTps)
   const avgLatency = props.summary?.avg_latency_ms ?? Number.NaN
   const avgLatencyText = avgLatency === 0 ? '0ms' : formatLatency(avgLatency)
-  if (props.pending)
-    {return (
+  if (props.pending) {
+    return (
       <Skeleton
         className='h-11 w-full'
+        aria-busy='true'
         aria-label={t('Loading performance metrics')}
       />
-    )}
+    )
+  }
   if (![successRate, avgTps, avgLatency].some(Number.isFinite)) {
     return (
       <div className='text-muted-foreground bg-muted/20 flex items-center justify-between gap-1 rounded-lg border px-2 text-xs'>
@@ -1539,6 +1544,17 @@ export interface ModelDetailsContentProps {
 export function ModelDetailsContent(props: ModelDetailsContentProps) {
   const { t } = useTranslation()
   const showRechargePrice = props.showRechargePrice ?? false
+  const userId = useAuthStore((state) => state.auth.user?.id)
+  const client = useQueryClient()
+  const name = props.model.model_name
+  useEffect(() => {
+    if (!userId) return
+    const status = client.getQueryData(statusQueryOptions.queryKey)
+    const access = getModuleAccessFromStatus(status ?? null, 'pricing')
+    if (status && access.enabled && !access.requireAuth) {
+      client.setQueryData(['recent-public-model', userId], name)
+    }
+  }, [client, userId, name])
   const [localTab, setLocalTab] = useState<TabValue>('overview')
   const tab = props.tab ?? localTab
   const setTab = props.onTabChange ?? setLocalTab

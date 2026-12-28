@@ -32,6 +32,7 @@ import { api } from '@/lib/api'
 
 import {
   defaultHomeLayout,
+  localizedHomeLayout,
   parseHomePage,
   serializeHomeLayout,
 } from '../lib/home-layout'
@@ -105,6 +106,24 @@ it('previews edits in a visitor layout and applies a reversible draft without pu
     expect(
       await screen.findByRole('region', { name: 'My gateway' })
     ).toContainElement(screen.getByRole('heading', { name: 'My gateway' }))
+    await user.selectOptions(
+      screen.getByRole('combobox', { name: 'Preview width' }),
+      '320'
+    )
+    expect(
+      screen.getByRole('region', { name: 'Preview' }).firstElementChild
+    ).toHaveStyle({ width: '320px' })
+    await user.selectOptions(
+      screen.getByRole('combobox', { name: 'Preview as' }),
+      'member'
+    )
+    expect(
+      await screen.findByRole('button', { name: 'Go to Dashboard' })
+    ).toBeInTheDocument()
+    await user.selectOptions(
+      screen.getByRole('combobox', { name: 'Preview as' }),
+      'visitor'
+    )
     await user.click(screen.getByRole('button', { name: 'Move Statistics up' }))
     await user.click(screen.getByRole('switch', { name: 'Code samples' }))
     await waitFor(() =>
@@ -160,4 +179,29 @@ it('previews edits in a visitor layout and applies a reversible draft without pu
     request.mockRestore()
     client.clear()
   }
+})
+
+it('keeps language overrides through saving and falls back to original text in other languages', () => {
+  const layout = {
+    ...defaultHomeLayout,
+    title: 'Original',
+    translations: {
+      zhTW: { title: '閘道', buttons: { register: '建立帳號' } },
+      fr: { description: 'Bonjour' },
+    },
+  }
+  const source = parseHomePage(serializeHomeLayout(layout))
+  expect(source).toEqual({ mode: 'layout', layout })
+  expect(localizedHomeLayout(layout, 'zh-TW')).toMatchObject({
+    title: '閘道',
+    buttons: { register: { label: '建立帳號', enabled: true } },
+  })
+  expect(localizedHomeLayout(layout, 'fr')).toMatchObject({
+    title: 'Original',
+    description: 'Bonjour',
+  })
+  expect(localizedHomeLayout(layout, 'vi').title).toBe('Original')
+  expect(localizedHomeLayout(defaultHomeLayout, 'fr')).toEqual(
+    defaultHomeLayout
+  )
 })
