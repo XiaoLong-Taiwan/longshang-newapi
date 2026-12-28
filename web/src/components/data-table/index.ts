@@ -61,6 +61,7 @@ export {
   DATA_TABLE_VIEW_MODES,
   type DataTableViewMode,
 } from './hooks/use-data-table-view-mode'
+export { useTableSearch } from './hooks/use-table-search'
 export { useDebouncedColumnFilter } from './hooks/use-debounced-column-filter'
 
 export const DISABLED_ROW_DESKTOP =

@@ -27,6 +27,7 @@ import { Input } from '@/components/ui/input'
 import { useMediaQuery } from '@/hooks'
 import { cn } from '@/lib/utils'
 
+import { useTableSearch } from '../hooks/use-table-search'
 import { DataTableFacetedFilter } from './faceted-filter'
 import { DataTableMobileFilterPanel } from './mobile-filter-panel'
 import { DataTableViewOptions } from './view-options'
@@ -48,12 +49,6 @@ type FilterDef = {
    * (like "All Groups") already translated.
    */
   translateOptionLabels?: boolean
-}
-
-type SearchDraft = {
-  baseValue: string
-  value: string
-  submittedValue?: string
 }
 
 export type DataTableToolbarProps<TData> = {
@@ -166,7 +161,6 @@ export type DataTableToolbarProps<TData> = {
 export function DataTableToolbar<TData>(props: DataTableToolbarProps<TData>) {
   const { t } = useTranslation()
   const [expanded, setExpanded] = useState(false)
-  const [isSearchComposing, setIsSearchComposing] = useState(false)
   const isMobile = useMediaQuery('(max-width: 640px)')
   const compactActions = isMobile && props.collapsibleOnMobile === 'collapsed'
 
@@ -180,20 +174,18 @@ export function DataTableToolbar<TData>(props: DataTableToolbarProps<TData>) {
       '')
     : ((props.table.getState().globalFilter as string | undefined) ?? '')
 
-  const [searchDraft, setSearchDraft] = useState<SearchDraft | null>(null)
-  if (searchDraft && searchDraft.baseValue !== currentSearchValue) {
-    // A delayed table update can acknowledge an earlier keystroke while the
-    // user is still typing. Only unrelated changes should replace the draft.
-    const hasNewerInput =
-      searchDraft.submittedValue === currentSearchValue &&
-      searchDraft.value !== currentSearchValue
-    setSearchDraft(
-      isSearchComposing || hasNewerInput
-        ? { baseValue: currentSearchValue, value: searchDraft.value }
-        : null
-    )
-  }
-  const searchValue = searchDraft?.value ?? currentSearchValue
+  const search = useTableSearch(
+    currentSearchValue,
+    (value) => {
+      if (props.searchKey) {
+        props.table.getColumn(props.searchKey)?.setFilterValue(value)
+      } else {
+        props.table.setGlobalFilter(value)
+      }
+    },
+    props.searchDebounceMs ?? 0
+  )
+  const searchValue = search.inputValue
   const { columnFilters, globalFilter } = props.table.getState()
   const activeFilterCount =
     columnFilters.filter(({ id }) => id !== props.searchKey).length +
@@ -201,81 +193,15 @@ export function DataTableToolbar<TData>(props: DataTableToolbarProps<TData>) {
     Number(Boolean(props.searchKey && searchValue)) +
     Number(Boolean(props.hasAdditionalFilters))
   const isFiltered = activeFilterCount > 0
-  const searchDebounceMs = Math.max(0, props.searchDebounceMs ?? 0)
-
-  const commitSearchValue = React.useCallback(
-    (value: string) => {
-      if (value === currentSearchValue) {
-        return
-      }
-
-      if (props.searchKey) {
-        props.table.getColumn(props.searchKey)?.setFilterValue(value)
-        return
-      }
-
-      props.table.setGlobalFilter(value)
-    },
-    [currentSearchValue, props.searchKey, props.table]
-  )
-
-  React.useEffect(() => {
-    if (
-      searchDebounceMs <= 0 ||
-      isSearchComposing ||
-      searchValue === currentSearchValue
-    ) {
-      return
-    }
-    const timer = window.setTimeout(() => {
-      setSearchDraft(
-        (draft) => draft && { ...draft, submittedValue: searchValue }
-      )
-      commitSearchValue(searchValue)
-    }, searchDebounceMs)
-    return () => window.clearTimeout(timer)
-  }, [
-    commitSearchValue,
-    currentSearchValue,
-    isSearchComposing,
-    searchDebounceMs,
-    searchValue,
-  ])
-
-  const queueSearchValue = (value: string, composing: boolean) => {
-    setSearchDraft((draft) => ({
-      baseValue: currentSearchValue,
-      submittedValue: draft?.submittedValue,
-      value,
-    }))
-    if (!composing && searchDebounceMs <= 0) {
-      commitSearchValue(value)
-    }
-  }
-
-  const handleSearchChange = (event: React.ChangeEvent<HTMLInputElement>) => {
-    queueSearchValue(event.target.value, isSearchComposing)
-  }
-
-  const handleSearchCompositionStart = () => {
-    setIsSearchComposing(true)
-  }
-
-  const handleSearchCompositionEnd = (
-    event: React.CompositionEvent<HTMLInputElement>
-  ) => {
-    setIsSearchComposing(false)
-    queueSearchValue(event.currentTarget.value, false)
-  }
 
   const searchInput = (
     <Input
       placeholder={placeholder}
       aria-label={compactActions ? placeholder : undefined}
       value={searchValue}
-      onChange={handleSearchChange}
-      onCompositionStart={handleSearchCompositionStart}
-      onCompositionEnd={handleSearchCompositionEnd}
+      onChange={search.onChange}
+      onCompositionStart={search.onCompositionStart}
+      onCompositionEnd={search.onCompositionEnd}
       className='w-full sm:w-[200px] lg:w-[240px]'
     />
   )
@@ -301,8 +227,7 @@ export function DataTableToolbar<TData>(props: DataTableToolbarProps<TData>) {
   )
 
   const handleReset = () => {
-    setIsSearchComposing(false)
-    setSearchDraft(null)
+    search.resetInput()
     props.table.resetColumnFilters()
     props.table.setGlobalFilter('')
     props.onReset?.()

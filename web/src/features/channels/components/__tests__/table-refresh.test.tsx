@@ -24,7 +24,14 @@ import {
   createRouter,
   RouterProvider,
 } from '@tanstack/react-router'
-import { cleanup, render, screen, waitFor } from '@testing-library/react'
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { createInstance } from 'i18next'
 import { I18nextProvider } from 'react-i18next'
@@ -88,7 +95,7 @@ afterEach(() => {
 
 async function renderChannelsPage(searchGate: () => Promise<void>) {
   const get = vi.spyOn(api, 'get').mockImplementation(async (url) => {
-    if (url === '/api/channel/search') {
+    if (url === '/api/channel/search' || url === '/api/channel/') {
       await searchGate()
       return {
         data: {
@@ -129,7 +136,7 @@ async function renderChannelsPage(searchGate: () => Promise<void>) {
     </I18nextProvider>
   )
   expect((await screen.findAllByText('prod')).length).toBeGreaterThan(0)
-  return get
+  return { get, router }
 }
 
 it('uses the canonical list URL without a redirect and keeps search on its own route', async () => {
@@ -155,7 +162,7 @@ it('uses the canonical list URL without a redirect and keeps search on its own r
 
 it('refetches the channel list with the current filters and marks Refresh busy while it runs', async () => {
   let gate = Promise.resolve()
-  const get = await renderChannelsPage(() => gate)
+  const { get } = await renderChannelsPage(() => gate)
   const searchCalls = () =>
     get.mock.calls.filter(([url]) => url === '/api/channel/search')
   const refresh = screen.getByRole('button', { name: 'Refresh' })
@@ -192,4 +199,59 @@ it('shows Retry after a channel refresh fails and restores the list after retry'
     ).not.toBeInTheDocument()
   )
   expect(screen.getAllByText('prod').length).toBeGreaterThan(0)
+})
+
+it('clears channel filters, the URL and pending model input in one reset', async () => {
+  const { get, router } = await renderChannelsPage(async () => {})
+  const keyword = screen.getByPlaceholderText('Filter by name, ID, or key...')
+  const model = screen.getByLabelText('Filter by model...')
+  expect(model).toHaveValue('gpt-4o')
+  fireEvent.change(model, { target: { value: 'pending' } })
+  fireEvent.click(screen.getByLabelText('Reset'))
+  await waitFor(() => expect(router.state.location.searchStr).toBe(''))
+  expect(keyword).toHaveValue('')
+  expect(model).toHaveValue('')
+  const calls = get.mock.calls.filter(([url]) =>
+    url.startsWith('/api/channel/')
+  )
+  expect(calls.at(-1)?.[0]).toBe('/api/channel/')
+  expect(calls.at(-1)?.[1]?.params).toMatchObject({
+    status: undefined,
+    group: undefined,
+  })
+  expect(screen.queryByLabelText('Reset')).not.toBeInTheDocument()
+})
+
+it('restores the search inputs and request filters on history back and forward', async () => {
+  const { get, router } = await renderChannelsPage(async () => {})
+  const keyword = screen.getByPlaceholderText('Filter by name, ID, or key...')
+  const model = screen.getByLabelText('Filter by model...')
+  await act(async () =>
+    router.navigate({
+      to: '/channels',
+      search: { filter: 'beta', model: 'other' },
+    })
+  )
+  const latest = () => {
+    const calls = get.mock.calls.filter(
+      ([url]) => url === '/api/channel/search'
+    )
+    return calls.at(-1)?.[1]?.params
+  }
+  await waitFor(() => expect(keyword).toHaveValue('beta'))
+  expect(model).toHaveValue('other')
+  expect(latest()).toMatchObject({ keyword: 'beta', model: 'other' })
+  await act(async () => router.history.back())
+  await waitFor(() => expect(keyword).toHaveValue('prod'))
+  expect(model).toHaveValue('gpt-4o')
+  expect(latest()).toMatchObject({
+    keyword: 'prod',
+    model: 'gpt-4o',
+    status: 'enabled',
+    group: 'vip',
+  })
+  await act(async () => router.history.forward())
+  await waitFor(() => expect(keyword).toHaveValue('beta'))
+  expect(model).toHaveValue('other')
+  expect(latest()).toMatchObject({ keyword: 'beta', model: 'other' })
 })

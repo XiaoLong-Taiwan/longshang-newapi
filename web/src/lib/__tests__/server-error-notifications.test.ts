@@ -354,23 +354,23 @@ it.each([200, 401])(
       access_expires_at: 2_000_000_000,
     }
     const open = vi.spyOn(XMLHttpRequest.prototype, 'open')
-    vi.spyOn(XMLHttpRequest.prototype, 'send').mockImplementation(
-      function (this: XMLHttpRequest) {
-        Object.defineProperties(this, {
-          status: { value: refreshStatus, configurable: true },
-          statusText: { value: 'Refresh response', configurable: true },
-          responseText: {
-            value: JSON.stringify({
-              success: refreshStatus === 200,
-              data: fresh,
-            }),
-            configurable: true,
-          },
-          readyState: { value: 4, configurable: true },
-        })
-        this.onloadend?.(new ProgressEvent('loadend'))
-      }
-    )
+    vi.spyOn(XMLHttpRequest.prototype, 'send').mockImplementation(function (
+      this: XMLHttpRequest
+    ) {
+      Object.defineProperties(this, {
+        status: { value: refreshStatus, configurable: true },
+        statusText: { value: 'Refresh response', configurable: true },
+        responseText: {
+          value: JSON.stringify({
+            success: refreshStatus === 200,
+            data: fresh,
+          }),
+          configurable: true,
+        },
+        readyState: { value: 4, configurable: true },
+      })
+      this.onloadend?.(new ProgressEvent('loadend'))
+    })
     let requests = 0
     api.defaults.adapter = async (config) => {
       requests++
@@ -490,5 +490,34 @@ it('rejects an unsuccessful setting update so callers cannot proceed as if it sa
   ])
   expect(success).not.toHaveBeenCalled()
   unmount()
+  client.clear()
+})
+
+it('keeps a failed query on the page only when the page owns HTTP 500 recovery', async () => {
+  const redirect = vi.fn()
+  const client = createAppQueryClient(redirect)
+  const error = Object.assign(new Error('Temporarily unavailable'), {
+    status: 500,
+  })
+  const options = {
+    queryFn: () => Promise.reject(error),
+    retry: false,
+  }
+  await expect(
+    client.fetchQuery({
+      ...options,
+      queryKey: ['inline-retry'],
+      meta: { errorToast: false, errorRedirect: false },
+    })
+  ).rejects.toBe(error)
+  expect(redirect).not.toHaveBeenCalled()
+  await expect(
+    client.fetchQuery({
+      ...options,
+      queryKey: ['default-redirect'],
+      meta: { errorToast: false },
+    })
+  ).rejects.toBe(error)
+  expect(redirect).toHaveBeenCalledTimes(1)
   client.clear()
 })

@@ -235,6 +235,7 @@ export function ChannelsTable() {
   // Fetch channels data
   // eslint-disable-next-line @tanstack/query/exhaustive-deps
   const { data, isLoading, isFetching, isError, refetch } = useQuery({
+    meta: { errorToast: false, errorRedirect: false },
     queryKey: channelsQueryKeys.list({
       keyword: globalFilter,
       model: modelFilter,
@@ -563,9 +564,8 @@ export function ChannelsTable() {
             collapsibleOnMobile: 'collapsed',
             searchPlaceholder: t('Filter by name, ID, or key...'),
             searchDebounceMs: 500,
-            onReset: () => {
-              resetModelFilterInput()
-            },
+            hasAdditionalFilters: !modelFilter && Boolean(modelFilterInput),
+            onReset: resetModelFilterInput,
             additionalSearch: (
               <Input
                 aria-label={t('Filter by model...')}

@@ -55,6 +55,9 @@ import { CardRowContent } from './card-row-content'
 
 interface MobileCardListProps<TData> {
   table: Table<TData>
+  className?: string
+  /** Retain list selection and states for content that needs full-width fields. */
+  renderRowContent?: (row: Row<TData>) => React.ReactNode
   enableRowSelection?: boolean
   isLoading?: boolean
   emptyTitle?: string
@@ -118,6 +121,8 @@ function FallbackListSkeleton() {
 export function MobileCardList<TData>(props: MobileCardListProps<TData>) {
   const {
     table,
+    className,
+    renderRowContent,
     enableRowSelection = false,
     isLoading = false,
     emptyTitle,
@@ -160,10 +165,11 @@ export function MobileCardList<TData>(props: MobileCardListProps<TData>) {
   }
 
   return (
-    <div className='divide-y overflow-hidden rounded-lg border'>
+    <div className={cn('divide-y overflow-hidden rounded-lg border', className)}>
       {enableRowSelection && (
         <label className='flex items-center gap-2 px-3 py-2 text-xs'>
           <Checkbox
+            aria-label={t('Select all')}
             checked={table.getIsAllPageRowsSelected()}
             indeterminate={table.getIsSomePageRowsSelected()}
             onCheckedChange={(value) =>
@@ -197,7 +203,11 @@ export function MobileCardList<TData>(props: MobileCardListProps<TData>) {
                 />
               )}
               <div className='min-w-0 flex-1'>
-                <CardRowContent row={row} compact={hasCompactMeta} />
+                {renderRowContent ? (
+                  renderRowContent(row)
+                ) : (
+                  <CardRowContent row={row} compact={hasCompactMeta} />
+                )}
               </div>
             </div>
           </div>
