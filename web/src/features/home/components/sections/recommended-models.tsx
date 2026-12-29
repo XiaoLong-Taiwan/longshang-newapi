@@ -34,15 +34,16 @@ import {
 } from '@/features/pricing/lib/catalog-search'
 import { filterByTask, taskLabels } from '@/features/pricing/lib/catalog-tasks'
 import { filterBySearch, filterByVendor } from '@/features/pricing/lib/filters'
-import type { PricingModel } from '@/features/pricing/types'
+import type { PricingData, PricingModel } from '@/features/pricing/types'
 import { getLobeIcon } from '@/lib/lobe-icon'
+
+import { hasHomeExample } from '../../lib/home-examples'
 
 export function RecommendedModels(props: {
   models: PricingModel[]
   priceRate: number
   usdExchangeRate: number
-  examples?: Set<string>
-  onExample?: (model: string) => void
+  exampleEndpoints?: PricingData['supported_endpoint']
 }) {
   const { t } = useTranslation()
   const navigate = useNavigate()
@@ -186,13 +187,20 @@ export function RecommendedModels(props: {
           models={matches}
           onModelClick={openDetails}
           renderActions={(model) =>
-            props.examples?.has(model.model_name) && props.onExample ? (
+            hasHomeExample(model, props.exampleEndpoints) ? (
               <Button
                 variant='secondary'
                 size='sm'
                 className='h-auto min-h-11 whitespace-normal'
                 aria-label={`${t('View example')} ${model.model_name}`}
-                onClick={() => props.onExample?.(model.model_name)}
+                render={
+                  <Link
+                    to='/pricing/$modelId'
+                    params={{ modelId: model.model_name }}
+                    search={{ tab: 'api' }}
+                    state={{ fromModelCatalogLink: true }}
+                  />
+                }
               >
                 {t('View example')}
               </Button>

@@ -33,25 +33,17 @@ const exampleEndpoints = new Set([
   'embeddings',
 ])
 
-export function homeExamples(models: ExampleModel[], endpointMap: Endpoints) {
-  const examples: ExampleModel[] = []
-  for (const model of models) {
-    // Only generate runnable samples for supported POST protocols and simple identifiers.
-    if (!/^[\w./:-]+$/.test(model.model_name)) continue
-    const supported = model.supported_endpoint_types?.filter((type) => {
-      const info = endpointMap[type]
-      return (
-        exampleEndpoints.has(type) &&
-        (!info?.method || info.method === 'POST') &&
-        /^\/[\w./:{}-]+$/.test(info?.path || '')
-      )
-    })
-    if (supported?.length) {
-      examples.push({
-        model_name: model.model_name,
-        supported_endpoint_types: supported,
-      })
-    }
-  }
-  return examples
+export function hasHomeExample(
+  model: ExampleModel,
+  endpointMap?: Endpoints
+): boolean {
+  if (!endpointMap || !/^[\w./:-]+$/.test(model.model_name)) return false
+  return (model.supported_endpoint_types ?? []).some((type) => {
+    const info = endpointMap[type]
+    return (
+      exampleEndpoints.has(type) &&
+      (!info?.method || info.method === 'POST') &&
+      /^\/[\w./:{}-]+$/.test(info?.path || '')
+    )
+  })
 }

@@ -50,12 +50,11 @@ import { getSystemName } from '@/stores/system-config-store'
 
 import { Home } from '..'
 import { DefaultHome } from '../components/default-home'
-import { HeroTerminalDemo } from '../components/hero-terminal-demo'
 import { Features } from '../components/sections/features'
 import { HowItWorks } from '../components/sections/how-it-works'
 import { useHomePageContent } from '../hooks'
 import { getHomeAccess } from '../lib/home-access'
-import { homeExamples } from '../lib/home-examples'
+import { hasHomeExample } from '../lib/home-examples'
 import { defaultHomeLayout, serializeHomeLayout } from '../lib/home-layout'
 
 const getAnimationsDescriptor = Object.getOwnPropertyDescriptor(
@@ -91,7 +90,7 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-it('copies samples for the selected language, model and site URL', async () => {
+it('keeps the home sample on gpt-6.3-astra when switching languages and protocols', async () => {
   const user = userEvent.setup()
   const write = vi
     .spyOn(navigator.clipboard, 'writeText')
@@ -100,21 +99,32 @@ it('copies samples for the selected language, model and site URL', async () => {
   client.setQueryData(['status'], {
     server_address: 'https://gateway.example/api/',
   })
+  const request = vi.spyOn(api, 'get')
+  const layout = {
+    ...defaultHomeLayout,
+    hidden: defaultHomeLayout.sections.filter(
+      (section) => section !== 'examples'
+    ),
+  }
   const view = render(
     <QueryClientProvider client={client}>
-      <HeroTerminalDemo
-        models={[
-          { model_name: 'text-model', supported_endpoint_types: ['openai'] },
-        ]}
-        endpointMap={{ openai: { path: '/v1/chat/completions' } }}
-      />
+      <DefaultHome authenticated={false} layout={layout} />
     </QueryClientProvider>
   )
   try {
-    expect(screen.getByRole('button', { name: 'Download' })).toBeVisible()
+    expect(
+      await screen.findByText(
+        'gpt-6.3-astra',
+        { selector: 'code' },
+        { timeout: 45_000 }
+      )
+    ).toBeVisible()
+    expect(request).not.toHaveBeenCalledWith('/api/pricing')
+    expect(screen.queryByRole('combobox', { name: 'Model' })).toBeNull()
     for (const [name, snippet] of [
       ['cURL', 'curl https://gateway.example/api/v1/chat/completions'],
       ['Python', 'base_url="https://gateway.example/api/v1"'],
+      ['TypeScript', "baseURL: 'https://gateway.example/api/v1'"],
       ['JavaScript', "fetch('https://gateway.example/api/v1/chat/completions'"],
     ]) {
       const tab = screen.getByRole('tab', { name })
@@ -124,10 +134,40 @@ it('copies samples for the selected language, model and site URL', async () => {
         screen.getByRole('button', { name: /Copy code|Copied!/ })
       )
       expect(write).toHaveBeenLastCalledWith(expect.stringContaining(snippet))
-      expect(write).toHaveBeenLastCalledWith(
-        expect.stringContaining('text-model')
-      )
+      expect(write.mock.lastCall?.[0]).toContain('gpt-6.3-astra')
+      expect(write.mock.lastCall?.[0]).not.toContain('temperature')
     }
+    await user.selectOptions(
+      screen.getByRole('combobox', { name: 'API protocol' }),
+      'openai-response'
+    )
+    await user.selectOptions(
+      screen.getByRole('combobox', { name: 'Code language' }),
+      'curl'
+    )
+    await user.click(screen.getByRole('button', { name: /Copy code|Copied!/ }))
+    expect(write.mock.lastCall?.[0]).toContain(
+      'curl https://gateway.example/api/v1/responses'
+    )
+    expect(write.mock.lastCall?.[0]).toContain('"model": "gpt-6.3-astra"')
+    expect(write.mock.lastCall?.[0]).toContain('"input":')
+
+    const reader = new FileReader()
+    vi.stubGlobal(
+      'URL',
+      Object.assign(class extends URL {}, {
+        createObjectURL: (blob: Blob) => {
+          reader.readAsText(blob)
+          return 'blob:sample'
+        },
+        revokeObjectURL: vi.fn(),
+      })
+    )
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(
+      () => undefined
+    )
+    await user.click(screen.getByRole('button', { name: 'Download' }))
+    await waitFor(() => expect(reader.result).toBe(write.mock.lastCall?.[0]))
   } finally {
     view.unmount()
     client.clear()
@@ -277,9 +317,7 @@ it('hides registration and private catalog data, even when prices are cached', a
     expect(screen.queryByRole('searchbox')).not.toBeInTheDocument()
     expect(screen.getByText('Planned maintenance')).toBeInTheDocument()
     expect(
-      await screen.findByText(
-        'Replace MODEL_ID with a model available to your account.'
-      )
+      await screen.findByText('gpt-6.3-astra', { selector: 'code' })
     ).toBeInTheDocument()
     const guide = screen
       .getByRole('heading', {
@@ -344,7 +382,11 @@ it('shows models and providers only from the visible catalog in recommended orde
       completion_ratio: 2,
       enable_groups: ['default'],
       capabilities: index === 2 ? ['vision'] : [],
+      supported_endpoint_types: index === 2 ? ['openai'] : [],
     })),
+    supported_endpoint: {
+      openai: { path: '/v1/chat/completions', method: 'POST' },
+    },
     vendors: [
       { id: 1, name: 'public' },
       { id: 2, name: 'unused' },
@@ -394,6 +436,13 @@ it('shows models and providers only from the visible catalog in recommended orde
     ).not.toBeInTheDocument()
     expect(screen.getByText('Vision')).toBeVisible()
     expect(screen.getByRole('button', { name: 'Details vision' })).toBeVisible()
+    expect(
+      screen.getByRole('button', { name: 'View example vision' })
+    ).toHaveAttribute('href', '/pricing/vision?tab=api')
+    expect(screen.queryByRole('combobox', { name: 'Model' })).toBeNull()
+    expect(
+      await screen.findByText('gpt-6.3-astra', { selector: 'code' })
+    ).toBeVisible()
     expect(
       screen.getByRole('button', { name: 'Copy model name vision' })
     ).toBeVisible()
@@ -508,6 +557,11 @@ it('centers feature headings and setup steps without fixed model claims', () => 
   )
   expect(container.querySelector('section')).toHaveClass('text-center')
   expect(
+    screen.getByRole('heading', {
+      name: /^Built for developers\s*designed for scale$/,
+    })
+  ).toBeVisible()
+  expect(
     screen.getByRole('heading', { name: 'Developer Friendly' })
   ).toBeVisible()
   expect(
@@ -573,20 +627,14 @@ it('still shows refreshed content when browser storage is blocked', async () => 
   }
 })
 
-it('selects the seventh compatible model while keeping unrecognized input out of public URLs', async () => {
-  const examples = homeExamples(
-    Array.from({ length: 8 }, (_, i) => ({
-      model_name: `text-${i}`,
-      supported_endpoint_types: ['openai', 'wrong'],
-    })),
-    { openai: { path: '/v1/chat/completions' }, wrong: { path: '/v1/other' } }
-  )
-  expect(examples[6]).toEqual({
-    model_name: 'text-6',
-    supported_endpoint_types: ['openai'],
-  })
-  const models = examples.map((example, id) => ({
-    ...example,
+it('links only models with a supported example and keeps unrecognized input out of public URLs', () => {
+  const endpoints = {
+    openai: { path: '/v1/chat/completions' },
+    wrong: { path: '/v1/other' },
+  }
+  const models = Array.from({ length: 8 }, (_, id) => ({
+    model_name: `text-${id}`,
+    supported_endpoint_types: id === 6 ? ['wrong', 'openai'] : ['wrong'],
     id,
     model_ratio: 1,
     completion_ratio: 1,
@@ -594,6 +642,13 @@ it('selects the seventh compatible model while keeping unrecognized input out of
     enable_groups: ['default'],
     tags: id === 6 ? 'coding' : '',
   }))
+  expect(models.filter((model) => hasHomeExample(model, endpoints))).toEqual([
+    models[6],
+  ])
+  expect(hasHomeExample(models[6], undefined)).toBe(false)
+  expect(
+    hasHomeExample({ ...models[6], model_name: 'bad name' }, endpoints)
+  ).toBe(false)
   expect(filterByTask(models, 'code').map((m) => m.model_name)).toEqual([
     'text-6',
   ])

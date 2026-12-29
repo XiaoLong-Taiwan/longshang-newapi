@@ -59,7 +59,7 @@ export function Features() {
             {t('Core Features')}
           </p>
           <h2 className='text-3xl leading-tight font-semibold tracking-tight sm:text-4xl'>
-            {t('Built for developers,')}
+            {t('Built for developers')}
             <br />
             {t('designed for scale')}
           </h2>

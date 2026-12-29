@@ -18,7 +18,7 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { useQuery } from '@tanstack/react-query'
 import { ChevronLeft, ChevronRight } from 'lucide-react'
-import { memo, useMemo, useState } from 'react'
+import { memo, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button } from '@/components/ui/button'
@@ -47,11 +47,33 @@ export const ModelCardGrid = memo(function ModelCardGrid(
 ) {
   const { t } = useTranslation()
   const [page, setPage] = useState(1)
+  const gridRef = useRef<HTMLDivElement>(null)
+  const manualPageChange = useRef(false)
   const pageSize = props.compact ? 3 : DEFAULT_PRICING_PAGE_SIZE
   const tokenUnit = props.tokenUnit ?? DEFAULT_TOKEN_UNIT
   const totalPages = Math.max(1, Math.ceil(props.models.length / pageSize))
   const currentPage = Math.min(page, totalPages)
   if (page !== currentPage) setPage(currentPage)
+
+  const changePage = (nextPage: number) => {
+    if (nextPage < 1 || nextPage > totalPages) return
+    manualPageChange.current = true
+    setPage(nextPage)
+  }
+
+  useLayoutEffect(() => {
+    if (!manualPageChange.current) return
+    manualPageChange.current = false
+    const grid = gridRef.current
+    if (!grid) return
+
+    // Respect the fixed header without scrolling down when the first card is visible.
+    const { scrollPaddingTop } = getComputedStyle(document.documentElement)
+    const visibleTop = Number.parseFloat(scrollPaddingTop) || 0
+    if (grid.getBoundingClientRect().top >= visibleTop) return
+    grid.focus({ preventScroll: true })
+    grid.scrollIntoView({ block: 'start' })
+  }, [currentPage])
 
   const pagedModels = useMemo(() => {
     const start = (currentPage - 1) * pageSize
@@ -99,6 +121,10 @@ export const ModelCardGrid = memo(function ModelCardGrid(
   return (
     <div className='@container/model-list flex flex-col gap-4 sm:gap-5'>
       <div
+        ref={gridRef}
+        role='group'
+        aria-label={t('Models')}
+        tabIndex={-1}
         className={
           props.compact
             ? 'grid grid-cols-1 gap-3 @5xl/model-list:grid-cols-3'
@@ -123,7 +149,7 @@ export const ModelCardGrid = memo(function ModelCardGrid(
       </div>
 
       {totalPages > 1 && (
-        <div className='text-muted-foreground flex flex-col items-center justify-between gap-3 border-t px-4 py-3 text-sm @xl/model-list:flex-row'>
+        <div className='text-muted-foreground flex flex-col items-center justify-between gap-3 border-t px-4 py-3 text-sm [overflow-anchor:none] @xl/model-list:flex-row'>
           <p aria-live='polite'>
             {t('Page {{current}} of {{total}}', {
               current: currentPage,
@@ -135,7 +161,7 @@ export const ModelCardGrid = memo(function ModelCardGrid(
               type='button'
               variant='outline'
               size='sm'
-              onClick={() => setPage((current) => Math.max(1, current - 1))}
+              onClick={() => changePage(currentPage - 1)}
               disabled={currentPage <= 1}
               className='gap-1.5'
             >
@@ -146,9 +172,7 @@ export const ModelCardGrid = memo(function ModelCardGrid(
               type='button'
               variant='outline'
               size='sm'
-              onClick={() =>
-                setPage((current) => Math.min(totalPages, current + 1))
-              }
+              onClick={() => changePage(currentPage + 1)}
               disabled={currentPage >= totalPages}
               className='gap-1.5'
             >

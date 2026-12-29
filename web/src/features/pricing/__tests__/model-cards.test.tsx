@@ -781,7 +781,51 @@ describe('model cards', () => {
     expect(screen.getByRole('heading', { name: 'model-1' })).toBeVisible()
   })
 
-  it('normalizes the page after catalog shrinkage before Previous is clicked', async () => {
+  it('returns to the first model when paging with the grid above the viewport or behind the header', async ({
+    onTestFinished,
+  }) => {
+    const root = document.documentElement
+    const padding = root.style.scrollPaddingTop
+    root.style.scrollPaddingTop = '76px'
+    onTestFinished(() => {
+      root.style.scrollPaddingTop = padding
+    })
+    const models = Array.from({ length: 7 }, (_, index) =>
+      pricingModel({ id: index + 1, model_name: `model-${index + 1}` })
+    )
+    const user = userEvent.setup()
+    render(
+      <QueryClientProvider client={queryClient}>
+        <ModelCardGrid compact models={models} onModelClick={vi.fn()} />
+      </QueryClientProvider>
+    )
+    const grid = screen.getByRole('group', { name: 'Models' })
+    vi.spyOn(grid, 'getBoundingClientRect')
+      .mockReturnValueOnce(new DOMRect(0, -540, 390, 960))
+      .mockReturnValue(new DOMRect(0, 32, 390, 960))
+    const scroll = vi.spyOn(grid, 'scrollIntoView')
+    const next = screen.getByRole('button', { name: 'Next page' })
+    await user.click(next)
+    expect(scroll).toHaveBeenCalledWith(
+      expect.objectContaining({ block: 'start' })
+    )
+    expect(grid).toHaveFocus()
+    expect(within(grid).getAllByRole('heading')[0]).toHaveTextContent('model-4')
+
+    await user.click(next)
+    expect(scroll).toHaveBeenCalledTimes(2)
+    expect(grid).toHaveFocus()
+    expect(within(grid).getByRole('heading')).toHaveTextContent('model-7')
+    expect(next).toBeDisabled()
+
+    screen.getByRole('button', { name: 'Previous page' }).focus()
+    await user.keyboard('{Enter}')
+    expect(scroll).toHaveBeenCalledTimes(3)
+    expect(grid).toHaveFocus()
+    expect(within(grid).getAllByRole('heading')[0]).toHaveTextContent('model-4')
+  })
+
+  it('keeps visible cards in place and normalizes the page without scrolling when the catalog shrinks', async () => {
     const models = Array.from({ length: 7 }, (_, index) =>
       pricingModel({ id: index + 1, model_name: `model-${index + 1}` })
     )
@@ -796,11 +840,19 @@ describe('model cards', () => {
     )
     const user = userEvent.setup()
     const { rerender } = render(grid(7))
+    const cards = screen.getByRole('group', { name: 'Models' })
+    const scroll = vi.spyOn(cards, 'scrollIntoView')
+    const bounds = vi.spyOn(cards, 'getBoundingClientRect')
+    bounds.mockReturnValue(new DOMRect(0, 120, 1200, 360))
     await user.click(screen.getByText('Next page'))
     await user.click(screen.getByText('Next page'))
     expect(screen.getByText('Page 3 of 3')).toBeVisible()
+    expect(scroll).not.toHaveBeenCalled()
+    bounds.mockReturnValue(new DOMRect(0, -260, 390, 340))
     rerender(grid(4))
     expect(screen.getByText('Page 2 of 2')).toBeVisible()
+    expect(scroll).not.toHaveBeenCalled()
+    expect(cards).not.toHaveFocus()
     await user.click(screen.getByText('Previous page'))
     expect(screen.getByText('Page 1 of 2')).toBeVisible()
     expect(screen.getByText('model-1')).toBeVisible()

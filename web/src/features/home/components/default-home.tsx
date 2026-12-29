@@ -42,7 +42,6 @@ import { cn } from '@/lib/utils'
 import { useAuthStore } from '@/stores/auth-store'
 
 import { getHomeAccess } from '../lib/home-access'
-import { homeExamples } from '../lib/home-examples'
 import {
   defaultHomeLayout,
   localizedHomeLayout,
@@ -93,7 +92,6 @@ export function DefaultHome(props: {
   previewLanguage?: string
 }) {
   const { t, i18n } = useTranslation()
-  const [selected, setSelected] = useState('')
   const [dismissed, setDismissed] = useState<number>()
   const user = useAuthStore((state) => state.auth.user)
   const client = useQueryClient()
@@ -104,10 +102,7 @@ export function DefaultHome(props: {
   const visible = layout.sections.filter(
     (section) => !layout.hidden.includes(section)
   )
-  const needsCatalog =
-    visible.includes('stats') ||
-    visible.includes('models') ||
-    visible.includes('examples')
+  const needsCatalog = visible.includes('stats') || visible.includes('models')
   // Only a live status result can grant access, never the persisted placeholder.
   const { data, isError } = useQuery(statusQueryOptions)
   const status = isError ? null : (data ?? null)
@@ -199,25 +194,9 @@ export function DefaultHome(props: {
   const guided = visible.some(
     (section, index) => section === 'steps' && visible[index + 1] === 'examples'
   )
-  const supportedExamples = useMemo(
-    () => homeExamples(ordered, endpointMap),
-    [ordered, endpointMap]
-  )
-  const availableExamples = useMemo(
-    () => new Set(supportedExamples.map((example) => example.model_name)),
-    [supportedExamples]
-  )
-  const examples = isLoading ? (
-    fallback
-  ) : (
+  const examples = (
     <Suspense fallback={fallback}>
-      <HeroTerminalDemo
-        models={ordered}
-        endpointMap={endpointMap}
-        embedded={guided}
-        selected={selected}
-        onSelect={setSelected}
-      />
+      <HeroTerminalDemo embedded={guided} />
     </Suspense>
   )
 
@@ -309,17 +288,8 @@ export function DefaultHome(props: {
           models={ordered}
           priceRate={priceRate}
           usdExchangeRate={usdExchangeRate}
-          examples={availableExamples}
-          onExample={
-            visible.includes('examples')
-              ? (name) => {
-                  setSelected(name)
-                  const section =
-                    document.querySelector<HTMLElement>('#home-code-samples')
-                  section?.focus({ preventScroll: true })
-                  section?.scrollIntoView?.({ block: 'start' })
-                }
-              : undefined
+          exampleEndpoints={
+            visible.includes('examples') ? endpointMap : undefined
           }
         />
       </Suspense>
