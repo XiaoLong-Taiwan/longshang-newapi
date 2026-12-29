@@ -67,6 +67,7 @@ export type AuditDetailField = {
   label: string
   value: unknown
   copyable?: boolean
+  ip?: boolean
 }
 
 export type AuditDetailOptions = {
@@ -78,6 +79,16 @@ export function isAuditDetailObject(
   value: unknown
 ): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
+}
+
+export function auditMetadataField(
+  key: string,
+  value: unknown,
+  t: TFunction
+): AuditDetailField {
+  const field: AuditDetailField = { label: auditFieldLabel(key, t), value }
+  if (/(^|_)ip(s|_address)?$/i.test(key)) field.ip = true
+  return field
 }
 
 export function auditFieldLabel(key: string, t: TFunction): string {
@@ -581,7 +592,7 @@ export function buildAuditDetails(
     delete params.total
   }
   for (const [key, value] of Object.entries(params)) {
-    fields.push({ label: auditFieldLabel(key, t), value })
+    fields.push(auditMetadataField(key, value, t))
   }
   if (
     typeof metadata.login_method === 'string' &&

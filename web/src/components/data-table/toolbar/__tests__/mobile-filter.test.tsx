@@ -49,6 +49,7 @@ const filters: ToolbarFilters = [
 
 function Fixture(props: {
   collapsibleOnMobile?: boolean | 'collapsed'
+  hideRefresh?: boolean
   filters?: ToolbarFilters
   search?: { value: string; onChange: (value: string) => void }
 }) {
@@ -94,7 +95,7 @@ function Fixture(props: {
             }
           />
         }
-        preActions={<Button>Refresh</Button>}
+        preActions={!props.hideRefresh && <Button>Refresh</Button>}
         viewToggle={<Button>Card view</Button>}
       />
     </>
@@ -357,6 +358,25 @@ it('waits for composition to finish before applying a Chinese search', () => {
     vi.advanceTimersByTime(50)
   })
   expect(onChange).toHaveBeenCalledExactlyOnceWith('測試')
+})
+
+it('keeps the visible mobile search and filter rows spaced apart when toggling filters', async () => {
+  setMobileViewport(true)
+  const user = userEvent.setup()
+  render(<Fixture collapsibleOnMobile='collapsed' hideRefresh />)
+
+  const search = screen.getByRole('textbox', { name: 'Search channels' })
+  const filters = screen.getByRole('button', { name: 'Filters' })
+  const panel = search.closest('[data-slot=collapsible]')
+  expect(panel).toContainElement(filters)
+  expect(filters).toHaveAttribute('aria-expanded', 'false')
+  expect(panel).toHaveClass('flex-col', 'gap-2.5')
+  await user.click(filters)
+  expect(filters).toHaveAttribute('aria-expanded', 'true')
+  expect(panel).toHaveClass('gap-2.5')
+  await user.click(filters)
+  expect(search).toBeVisible()
+  expect(panel).toHaveClass('gap-2.5')
 })
 
 it('starts with one filter control, keeps actions available and preserves filters across keyboard toggles', async () => {

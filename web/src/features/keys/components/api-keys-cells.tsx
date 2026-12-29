@@ -21,6 +21,8 @@ import { useState, useCallback } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { BadgeCell } from '@/components/data-table'
+import { Dialog } from '@/components/dialog'
+import { IpAddress } from '@/components/ip-address'
 import { MaskedValueTrigger } from '@/components/masked-value-display'
 import { StatusBadge } from '@/components/status-badge'
 import { Button } from '@/components/ui/button'
@@ -148,6 +150,7 @@ export function ModelLimitsCell(props: ApiKeyRestrictionProps) {
 
   return (
     <ApiKeyRestrictionCell
+      kind='model'
       items={models}
       label={t('{{count}} models', { count: models.length })}
       title={t('Models')}
@@ -166,6 +169,7 @@ export function IpRestrictionsCell(props: ApiKeyRestrictionProps) {
 
   return (
     <ApiKeyRestrictionCell
+      kind='ip'
       items={ips}
       label={t('{{count}} IP(s)', { count: ips.length })}
       title={t('IP Restriction')}
@@ -176,6 +180,7 @@ export function IpRestrictionsCell(props: ApiKeyRestrictionProps) {
 }
 
 function ApiKeyRestrictionCell(props: {
+  kind: 'ip' | 'model'
   items: string[]
   label: string
   title: string
@@ -205,27 +210,37 @@ function ApiKeyRestrictionCell(props: {
     <div className='max-h-[200px] space-y-1 overflow-y-auto text-xs'>
       {props.items.map((item) => (
         <div key={item} className='font-mono break-all'>
-          {item}
+          {props.kind === 'ip' ? <IpAddress ip={item} /> : item}
         </div>
       ))}
     </div>
   )
 
-  if (props.detailsTrigger === 'click') {
+  if (props.kind === 'ip' || props.detailsTrigger === 'click') {
+    const trigger = (
+      <Button
+        variant='ghost'
+        size='sm'
+        aria-label={`${props.title}: ${props.label}`}
+        className='h-7 max-w-full justify-start px-0 text-xs font-normal underline decoration-dotted underline-offset-4'
+      >
+        {props.label}
+      </Button>
+    )
+    if (props.kind === 'ip') {
+      return (
+        <Dialog
+          title={props.title}
+          trigger={trigger}
+          contentClassName='sm:max-w-sm'
+        >
+          {details}
+        </Dialog>
+      )
+    }
     return (
       <Popover>
-        <PopoverTrigger
-          render={
-            <Button
-              variant='ghost'
-              size='sm'
-              aria-label={`${props.title}: ${props.label}`}
-              className='h-7 max-w-full justify-start px-0 text-xs font-normal underline decoration-dotted underline-offset-4'
-            />
-          }
-        >
-          {props.label}
-        </PopoverTrigger>
+        <PopoverTrigger render={trigger} />
         <PopoverContent align='start' className='max-w-[calc(100vw-2rem)]'>
           <PopoverTitle>{props.title}</PopoverTitle>
           {details}

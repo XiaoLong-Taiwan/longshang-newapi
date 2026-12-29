@@ -51,10 +51,12 @@ import {
   LogIn,
   Workflow,
 } from 'lucide-react'
+import type { ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { CopyButton } from '@/components/copy-button'
 import { Dialog } from '@/components/dialog'
+import { IpAddress } from '@/components/ip-address'
 import { StatusBadge, type StatusBadgeProps } from '@/components/status-badge'
 import { Button } from '@/components/ui/button'
 import { Label } from '@/components/ui/label'
@@ -614,11 +616,11 @@ export function DetailsDialog(props: DetailsDialogProps) {
           },
           adminInfo.caller_ip && {
             label: t('Callback Caller IP'),
-            value: adminInfo.caller_ip,
+            value: <IpAddress ip={adminInfo.caller_ip} />,
           },
           adminInfo.server_ip && {
             label: t('Server IP'),
-            value: adminInfo.server_ip,
+            value: <IpAddress ip={adminInfo.server_ip} />,
           },
           adminInfo.node_name && {
             label: t('Node Name'),
@@ -628,7 +630,7 @@ export function DetailsDialog(props: DetailsDialogProps) {
             label: t('System Version'),
             value: adminInfo.version,
           },
-        ].filter(Boolean) as Array<{ label: string; value: string }>)
+        ].filter(Boolean) as Array<{ label: string; value: ReactNode }>)
       : []
   const showLegacyTopupWarning = isTopup && props.isAdmin && !adminInfo
   const showTopupAuditSection =
@@ -693,13 +695,13 @@ export function DetailsDialog(props: DetailsDialogProps) {
         },
         props.log.ip && {
           label: t('IP Address'),
-          value: props.log.ip,
+          value: <IpAddress ip={props.log.ip} />,
         },
         other?.user_agent && {
           label: t('User Agent'),
           value: String(other.user_agent),
         },
-      ].filter(Boolean) as Array<{ label: string; value: string }>)
+      ].filter(Boolean) as Array<{ label: string; value: ReactNode }>)
     : []
 
   const conversionChain =
@@ -821,7 +823,7 @@ export function DetailsDialog(props: DetailsDialogProps) {
               value={
                 <span className='flex items-center gap-1'>
                   <Globe className='size-3 text-amber-500' aria-hidden='true' />
-                  {props.log.ip}
+                  <IpAddress ip={props.log.ip} />
                 </span>
               }
               mono

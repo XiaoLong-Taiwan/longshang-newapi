@@ -84,6 +84,39 @@ func IsHTTPRelayGatewayTimeout(err *types.NewAPIError) bool {
 	return err != nil && (err.StatusCode == http.StatusGatewayTimeout || err.UpstreamStatusCode == http.StatusGatewayTimeout)
 }
 
+// IsUpstreamModelUnavailable distinguishes a provider's model catalog from
+// invalid client input. Some gateways wrap a missing model in a generic 400.
+func IsUpstreamModelUnavailable(err *types.NewAPIError) bool {
+	if err == nil || RelayErrorSource(err) != "upstream" {
+		return false
+	}
+	code := err.GetErrorCode()
+	if detail, ok := err.RelayError.(types.OpenAIError); ok && (code == "" || code == "unknown_error") {
+		// Some providers only set error.type, including on HTTP 400.
+		code = types.ErrorCode(detail.Type)
+	}
+	switch code {
+	case types.ErrorCodeModelNotFound, "model_not_supported", "unsupported_model", "model_unavailable", "model_not_available":
+		return true
+	case "", "error", "unknown_error", "upstream_error", "server_error", "not_found_error", "upstream_unavailable",
+		"not_found", "bad_request", "invalid_request_error", "INVALID_ARGUMENT",
+		types.ErrorCodeInvalidRequest, types.ErrorCodeBadResponseStatusCode, "400", "404":
+		message := strings.ToLower(strings.TrimSpace(err.Error()))
+		if strings.HasPrefix(message, "model not found") || strings.Contains(message, "no available channel for model") {
+			return true
+		}
+		return strings.Contains(message, "model ") && (strings.Contains(message, "is not supported by any configured account") ||
+			strings.Contains(message, "does not exist or you do not have access to it"))
+	}
+	return false
+}
+
+// NewChannelCandidatesExhaustedError omits provider details from the response.
+func NewChannelCandidatesExhaustedError() *types.NewAPIError {
+	return types.NewErrorWithStatusCode(errors.New("No eligible upstream channel could complete the request"),
+		types.ErrorCodeChannelCandidatesExhausted, http.StatusServiceUnavailable, types.ErrOptionWithSkipRetry())
+}
+
 func IsFirstStreamOutputTimeout(err *types.NewAPIError) bool {
 	if err == nil {
 		return false
@@ -171,6 +204,9 @@ func DecideStreamFailover(c *gin.Context, err *types.NewAPIError) (PolicyDecisio
 	}
 	if _, pinned, _ := GetChannelConstraints(c).ResolvedPin(); pinned {
 		return PolicyDecision{}, false
+	}
+	if IsUpstreamModelUnavailable(err) {
+		return PolicyDecision{Action: "retry", Reason: "upstream_capability", Source: "upstream"}, true
 	}
 	if IsFirstStreamOutputTimeout(err) {
 		return PolicyDecision{Action: "retry", Reason: "first_output_timeout_next_channel", Source: "system"}, true

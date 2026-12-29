@@ -20,7 +20,7 @@ import { useTranslation } from 'react-i18next'
 
 import { DetailRow } from '../../components/dialogs/log-detail-layout'
 import {
-  auditFieldLabel,
+  auditMetadataField,
   isAuditDetailObject,
   type AuditDetailField,
 } from '../lib/audit-details'
@@ -43,10 +43,12 @@ export function AuditDetailFields(props: { fields: AuditDetailField[] }) {
           </div>
           <div className='space-y-1 border-l pl-2'>
             <AuditDetailFields
-              fields={entries.map(([key, item]) => ({
-                label: auditFieldLabel(key, t),
-                value: item,
-              }))}
+              fields={entries.map(([key, item]) => {
+                if (Array.isArray(value)) {
+                  return { label: key, value: item, ip: field.ip }
+                }
+                return auditMetadataField(key, item, t)
+              })}
             />
           </div>
         </div>
@@ -62,6 +64,7 @@ export function AuditDetailFields(props: { fields: AuditDetailField[] }) {
           <AuditDetailValue
             label={field.label}
             value={text}
+            ip={field.ip}
             copyable={field.copyable}
           />
         }

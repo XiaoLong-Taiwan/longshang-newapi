@@ -32,6 +32,7 @@ func SetApiRouter(router *gin.Engine) {
 		apiRouter.GET("/channel-health", controller.GetGroupHealth)
 		apiRouter.GET("/group-health", controller.GetGroupHealth)
 		apiRouter.GET("/models", middleware.UserAuth(), controller.DashboardListModels)
+		apiRouter.POST("/geoip/lookup", middleware.DisableCache(), middleware.UserAuth(), middleware.UserCriticalRateLimit("geoip"), controller.LookupGeoIP)
 		apiRouter.GET("/status/test", middleware.AdminAuth(), controller.TestStatus)
 		apiRouter.GET("/notice", controller.GetNotice)
 		apiRouter.GET("/user-agreement", controller.GetUserAgreement)

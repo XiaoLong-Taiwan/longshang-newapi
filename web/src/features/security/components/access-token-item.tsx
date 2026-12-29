@@ -20,6 +20,7 @@ import { History, Pencil, Trash2 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 
 import { DataTableRowActionMenu } from '@/components/data-table/core/row-action-menu'
+import { IpAddress } from '@/components/ip-address'
 import { Badge } from '@/components/ui/badge'
 import {
   DropdownMenuItem,
@@ -27,7 +28,7 @@ import {
   DropdownMenuShortcut,
 } from '@/components/ui/dropdown-menu'
 
-import type { AccessTokenItem as AccessToken } from '../api'
+import type { AccessTokenItem as AccessToken, LegacyAccessToken } from '../api'
 
 const VISIBLE_RESOURCE_BADGES = 3
 
@@ -43,6 +44,27 @@ interface AccessTokenItemProps {
   onEdit: (token: AccessToken) => void
   onShowRecords: (token: AccessToken) => void
   onRevoke: (token: AccessToken) => void
+}
+
+export function AccessTokenLastUse(props: {
+  token: Pick<LegacyAccessToken, 'last_used_at' | 'last_used_ip'>
+  formatTime: AccessTokenItemProps['formatTime']
+}) {
+  const { t } = useTranslation()
+  const token = props.token
+  if (!token.last_used_at) return <span>{t('Never used')}</span>
+
+  return (
+    <span className='min-w-0 wrap-anywhere'>
+      {t('Last used {{time}}', { time: props.formatTime(token.last_used_at) })}
+      {token.last_used_ip && (
+        <>
+          {' · '}
+          <IpAddress ip={token.last_used_ip} />
+        </>
+      )}
+    </span>
+  )
 }
 
 export function AccessTokenItem(props: AccessTokenItemProps) {
@@ -67,13 +89,6 @@ export function AccessTokenItem(props: AccessTokenItemProps) {
     expiry = <span className='text-warning'>{t('Never expires')}</span>
   } else if (token.expires_at * 1000 <= props.now) {
     expiry = <span className='text-destructive'>{t('Expired')}</span>
-  }
-  let lastUsed = t('Never used')
-  if (token.last_used_at) {
-    lastUsed = t('Last used {{time}}', {
-      time: props.formatTime(token.last_used_at),
-    })
-    if (token.last_used_ip) lastUsed += ` · ${token.last_used_ip}`
   }
 
   return (
@@ -100,7 +115,7 @@ export function AccessTokenItem(props: AccessTokenItemProps) {
             })}
           </span>
           {expiry}
-          <span className='break-all'>{lastUsed}</span>
+          <AccessTokenLastUse token={token} formatTime={props.formatTime} />
         </p>
       </div>
       <DataTableRowActionMenu ariaLabel={t('Open menu')}>

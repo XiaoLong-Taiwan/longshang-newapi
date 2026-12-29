@@ -30,6 +30,20 @@ const maxRelayCandidates = 64
 
 var relayRetryWaiters = make(chan struct{}, 64)
 
+// Selection and traffic accounting belong to the entire request, even when
+// an adapter can only run alone after the first-output race.
+type relayHTTPSelection struct {
+	c            *gin.Context
+	budget       *service.HTTPRelayBudget
+	storage      common.BodyStorage
+	headers      http.Header
+	requirements service.HTTPRelayRequirements
+	traffic      service.GroupTraffic
+	retry        *service.RetryParam
+	sources      map[[32]byte]bool
+	attempts     int
+}
+
 func relayHTTP(c *gin.Context, info *relaycommon.RelayInfo, budget *service.HTTPRelayBudget, pingInterval time.Duration, policy operation_setting.RelayFirstOutputPolicy) *types.NewAPIError {
 	storage, err := common.GetBodyStorage(c)
 	if err != nil {
@@ -48,31 +62,36 @@ func relayHTTP(c *gin.Context, info *relaycommon.RelayInfo, budget *service.HTTP
 	if policy.Enabled {
 		reason = relayHedgeExclusion(c, info, bound)
 	}
+	helper.StopStreamKeepAlive(c)
+	route := &relayHTTPSelection{
+		c: c, budget: budget, storage: storage, headers: c.Writer.Header().Clone(), requirements: requirements,
+		retry: &service.RetryParam{Ctx: c, TokenGroup: info.TokenGroup, ModelName: info.OriginModelName,
+			RequestPath: common.NormalizeRelayPath(c.Request.URL.Path), ExcludedChannelIDs: make([]int, 0, maxRelayCandidates)},
+		sources: make(map[[32]byte]bool),
+	}
+	defer route.traffic.Finish()
 	if reason == "" {
-		return relayHTTPHedged(c, info, budget, storage, requirements, pingInterval, policy)
+		return route.relayHTTPHedged(info, pingInterval, policy)
 	}
 	service.RequestPolicy(c).AddEvent(service.PolicyEvent{
 		Decision: service.PolicyDecision{Action: "skip", Reason: reason, Source: "routing"},
 	})
+	channel, setupErr := middleware.DistributedChannel(c)
+	return route.relayHTTPSequential(info, pingInterval, bound, channel, setupErr)
+}
+
+func (route *relayHTTPSelection) relayHTTPSequential(info *relaycommon.RelayInfo, pingInterval time.Duration, bound bool, channel *model.Channel, setupErr *types.NewAPIError) *types.NewAPIError {
+	c, retry := route.c, route.retry
 	baseRequest := c.Request
 	baseContext := baseRequest.Context()
-	var traffic service.GroupTraffic
-	defer traffic.Finish()
-	helper.StopStreamKeepAlive(c)
-	baseHeaders := c.Writer.Header().Clone()
 	initialStream := info.IsStream
 	initialPrice := info.PriceData
 	initialGroup := info.UsingGroup
 	initialRatios := initialPrice.OtherRatios()
 	initialImageCount, initialClamp := info.BillingImageCount, info.QuotaClamp
 
-	channel, setupErr := middleware.DistributedChannel(c)
 	pin, pinned, _ := service.GetChannelConstraints(c).ResolvedPin()
 	strict := pinned || bound || service.RequestPolicy(c).SessionMode == "strict" || service.ShouldSkipRetryAfterChannelAffinityFailure(c)
-	retry := &service.RetryParam{Ctx: c, TokenGroup: info.TokenGroup, ModelName: info.OriginModelName,
-		RequestPath: common.NormalizeRelayPath(c.Request.URL.Path), ExcludedChannelIDs: make([]int, 0, maxRelayCandidates)}
-	sources := make(map[[32]byte]struct{})
-	limit := min(max(common.RelayMaxUpstreamCalls, 1), maxRelayCandidates)
 	var lastErr *types.NewAPIError
 	var revisit *model.Channel
 	var revisitGroup string
@@ -84,7 +103,7 @@ func relayHTTP(c *gin.Context, info *relaycommon.RelayInfo, budget *service.HTTP
 	if auto := common.GetContextKeyString(c, constant.ContextKeyAutoGroup); auto != "" {
 		group = auto
 	}
-	for selection, executions := 0, 0; selection < maxRelayCandidates && executions < limit && budget.Calls() < limit; selection++ {
+	for selection := 0; selection < maxRelayCandidates && route.budget.CanAttempt(route.attempts); selection++ {
 		if baseContext.Err() != nil {
 			return types.NewError(baseContext.Err(), types.ErrorCodeDoRequestFailed)
 		}
@@ -147,7 +166,7 @@ func relayHTTP(c *gin.Context, info *relaycommon.RelayInfo, budget *service.HTTP
 				Decision: service.PolicyDecision{Action: "skip", Reason: reason, Source: "channel"}})
 			continue
 		}
-		if reason := service.HTTPRelayCapabilityMismatch(channel.Id, mappedModel, requirements); reason != "" {
+		if reason := service.HTTPRelayCapabilityMismatch(channel.Id, mappedModel, route.requirements); reason != "" {
 			service.RequestPolicy(c).AddEvent(service.PolicyEvent{ChannelID: channel.Id,
 				Decision: service.PolicyDecision{Action: "skip", Reason: reason, Source: "channel"}})
 			continue
@@ -155,7 +174,7 @@ func relayHTTP(c *gin.Context, info *relaycommon.RelayInfo, budget *service.HTTP
 		source := service.HTTPRelaySource(strings.TrimRight(channel.GetBaseURL(), "/"), mappedModel, key)
 		// A rotating key can point the revisited channel at a different
 		// source that has already failed on another channel.
-		if _, seen := sources[source]; seen && !(mayRepeatSource && source == revisitSource) {
+		if route.sources[source] && !(mayRepeatSource && source == revisitSource) {
 			service.RequestPolicy(c).AddEvent(service.PolicyEvent{ChannelID: channel.Id,
 				Decision: service.PolicyDecision{Action: "skip", Reason: "duplicate_upstream", Source: "routing"}})
 			continue
@@ -184,7 +203,7 @@ func relayHTTP(c *gin.Context, info *relaycommon.RelayInfo, budget *service.HTTP
 				c.Request = baseRequest
 			}()
 
-			body, err := storage.NewReader()
+			body, err := route.storage.NewReader()
 			if err != nil {
 				return types.NewErrorWithStatusCode(err, types.ErrorCodeReadRequestBodyFailed, http.StatusBadRequest, types.ErrOptionWithSkipRetry()), time.Time{}
 			}
@@ -192,8 +211,8 @@ func relayHTTP(c *gin.Context, info *relaycommon.RelayInfo, budget *service.HTTP
 			c.Request = baseRequest.Clone(attemptContext)
 			c.Request.Body = body
 
-			info.ResetHTTPAttempt(initialStream, executions)
-			info.HTTPFallback = selection > 0
+			info.ResetHTTPAttempt(initialStream, route.attempts)
+			info.HTTPFallback = len(retry.ExcludedChannelIDs) > 1 || route.attempts > 0
 			common.SetContextKey(c, constant.ContextKeyResponseStreamStatus, (*relaycommon.StreamStatus)(nil))
 			c.Set("http_relay_stream_error_pending", false)
 			c.Set("http_response_event_sequence", 0)
@@ -208,8 +227,8 @@ func relayHTTP(c *gin.Context, info *relaycommon.RelayInfo, budget *service.HTTP
 			}
 			service.RequestPolicy(c).BeginAttempt(channel, info.UsingGroup)
 			service.AppendUsedChannel(c, channel.Id)
-			executions++
-			sources[source] = struct{}{}
+			route.attempts++
+			route.sources[source] = true
 
 			if initialStream && !info.DisablePing {
 				helper.StartStreamKeepAlive(c, pingInterval)
@@ -222,9 +241,9 @@ func relayHTTP(c *gin.Context, info *relaycommon.RelayInfo, budget *service.HTTP
 				}
 				helper.StopStreamKeepAlive(c)
 			}()
-			defer func() { ready = budget.FinishAttempt() }()
+			defer func() { ready = route.budget.FinishAttempt() }()
 
-			traffic.Begin(baseContext, info)
+			route.traffic.Begin(baseContext, info)
 			attempted = true
 			var apiErr *types.NewAPIError
 			switch info.RelayFormat {
@@ -243,7 +262,7 @@ func relayHTTP(c *gin.Context, info *relaycommon.RelayInfo, budget *service.HTTP
 		// Inspect the original upstream/stream outcome before retry handling
 		// replaces it with a public error or resets the channel metadata.
 		if attempted {
-			traffic.Observe(baseContext, info, newAPIError)
+			route.traffic.Observe(baseContext, info, newAPIError)
 		}
 		if newAPIError == nil {
 			if err := helper.HTTPStreamFailure(c, info); err != nil {
@@ -299,22 +318,26 @@ func relayHTTP(c *gin.Context, info *relaycommon.RelayInfo, budget *service.HTTP
 		if !c.Writer.Written() {
 			headers := c.Writer.Header()
 			clear(headers)
-			maps.Copy(headers, baseHeaders)
+			maps.Copy(headers, route.headers)
 		}
 	}
 
+	return httpRelayExhaustedError(lastErr)
+}
+
+func httpRelayExhaustedError(lastErr *types.NewAPIError) *types.NewAPIError {
 	if errors.Is(lastErr, service.ErrHTTPRelayResponseLimit) {
 		return types.NewErrorWithStatusCode(errors.New("The upstream response exceeded the relay buffer limit"),
 			"relay_response_too_large", http.StatusBadGateway)
 	}
-	if lastErr != nil && lastErr.StatusCode == http.StatusBadRequest && !service.IsFirstStreamOutputTimeout(lastErr) {
-		return lastErr
-	}
 	if service.IsHTTPRelayGatewayTimeout(lastErr) {
 		return lastErr
 	}
-	return types.NewErrorWithStatusCode(errors.New("no eligible upstream channel could complete the request"),
-		types.ErrorCodeChannelCandidatesExhausted, http.StatusServiceUnavailable, types.ErrOptionWithSkipRetry())
+	if lastErr != nil && lastErr.StatusCode == http.StatusBadRequest &&
+		!service.IsFirstStreamOutputTimeout(lastErr) && !service.IsUpstreamModelUnavailable(lastErr) {
+		return lastErr
+	}
+	return service.NewChannelCandidatesExhaustedError()
 }
 
 func httpRelayFailureStatus(err *types.NewAPIError) int {
@@ -328,10 +351,10 @@ func httpRelayFailureStatus(err *types.NewAPIError) int {
 	return http.StatusBadGateway
 }
 
-// An upstream 499 can fail over to another channel, but a later pass must
-// not replay this request on the same channel, even with a different key.
+// A later pass must not replay these failures on the same channel, even
+// with a different key.
 func skipHTTPRelayRevisit(err *types.NewAPIError) bool {
-	return service.IsHTTPRelayGatewayTimeout(err) || httpRelayFailureStatus(err) == 499
+	return service.IsHTTPRelayGatewayTimeout(err) || httpRelayFailureStatus(err) == 499 || service.IsUpstreamModelUnavailable(err)
 }
 
 // classifyHTTPRelayFailure uses protocol codes before HTTP status, and never
@@ -343,11 +366,17 @@ func classifyHTTPRelayFailure(err *types.NewAPIError) (service.PolicyDecision, b
 	if errors.As(err, &loss) || err.GetErrorCode() == types.ErrorCodeChannelModelMappedError {
 		return service.PolicyDecision{Action: "retry", Reason: "channel_incompatible", Source: "channel"}, false
 	}
+	if service.IsUpstreamModelUnavailable(err) {
+		if types.IsSkipRetryError(err) {
+			return stop, false
+		}
+		return service.PolicyDecision{Action: "retry", Reason: "upstream_capability", Source: source}, false
+	}
 	switch err.GetErrorCode() {
 	case "content_policy_violation", "content_filter", "prompt_blocked", "safety", "responsible_ai_policy_violation",
 		"invalid_request", "invalid_request_error", "INVALID_ARGUMENT", "missing_required_parameter", "invalid_value", "invalid_json":
 		return stop, false
-	case "context_length_exceeded", "unsupported_value", "unsupported_parameter", "unsupported_tool", "model_not_found":
+	case "context_length_exceeded", "unsupported_value", "unsupported_parameter", "unsupported_tool":
 		if source != "local" {
 			return service.PolicyDecision{Action: "retry", Reason: "upstream_capability", Source: source}, false
 		}
@@ -491,6 +520,9 @@ func relayRequestBoundToSource(request *http.Request, body common.BodyStorage, f
 }
 
 func publicHTTPRelayError(err *types.NewAPIError) *types.NewAPIError {
+	if service.IsUpstreamModelUnavailable(err) {
+		return service.NewChannelCandidatesExhaustedError()
+	}
 	source := service.RelayErrorSource(err)
 	if source == "local" {
 		if err.StatusCode >= 500 && err.GetErrorCode() != types.ErrorCodeChannelCandidatesExhausted &&
@@ -521,7 +553,7 @@ func publicHTTPRelayError(err *types.NewAPIError) *types.NewAPIError {
 		case http.StatusRequestTimeout, http.StatusGatewayTimeout:
 			status, code, message = http.StatusGatewayTimeout, types.ErrorCodeChannelResponseTimeExceeded, "The upstream request timed out"
 		default:
-			status, code, message = http.StatusServiceUnavailable, types.ErrorCodeChannelCandidatesExhausted, "No eligible upstream channel could complete the request"
+			return service.NewChannelCandidatesExhaustedError()
 		}
 	}
 	return types.NewErrorWithStatusCode(errors.New(message), code, status)

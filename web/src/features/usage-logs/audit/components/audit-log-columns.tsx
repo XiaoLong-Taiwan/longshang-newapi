@@ -21,6 +21,7 @@ import { useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { TruncatedCell } from '@/components/data-table'
+import { IpAddress } from '@/components/ip-address'
 import { StatusBadge } from '@/components/status-badge'
 import dayjs from '@/lib/dayjs'
 
@@ -109,9 +110,12 @@ export function useAuditLogColumns(
         accessorKey: 'ip',
         header: 'IP',
         size: 120,
-        cell: ({ row }) => (
-          <span className='font-mono'>{row.original.ip || '—'}</span>
-        ),
+        cell: ({ row }) =>
+          row.original.ip ? (
+            <IpAddress ip={row.original.ip} className='font-mono' />
+          ) : (
+            '—'
+          ),
         meta: { label: 'IP' },
       },
       {

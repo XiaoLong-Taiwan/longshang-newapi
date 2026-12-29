@@ -754,6 +754,32 @@ it('keeps full mobile information without group or quota section headings', asyn
   }
 })
 
+it('opens a restricted IP from the desktop list and returns to the other addresses', async () => {
+  const user = userEvent.setup()
+  const { post } = await renderKeysPage(1, {
+    allow_ips: '192.0.2.1\n2001:db8::/32',
+  })
+  post.mockResolvedValueOnce({
+    data: {
+      success: true,
+      data: {
+        ip: '192.0.2.1',
+        version: 4,
+        status: 'non_public',
+        provider: 'disabled',
+      },
+    },
+  })
+  await user.click(screen.getByRole('button', { name: /IP Restriction: 2 IP/ }))
+  const list = await screen.findByRole('dialog', { name: 'IP Restriction' })
+  await user.click(within(list).getByRole('button', { name: '192.0.2.1' }))
+  expect(await screen.findByRole('dialog', { name: 'Source IP' })).toBeVisible()
+  await user.keyboard('{Escape}')
+  expect(
+    await screen.findByRole('button', { name: '2001:db8::/32' })
+  ).toBeVisible()
+})
+
 it('keeps mobile quota readable and opens complete model and IP restrictions by tapping', async () => {
   const matchMedia = window.matchMedia
   vi.spyOn(window, 'matchMedia').mockImplementation((query) => ({
@@ -797,8 +823,12 @@ it('keeps mobile quota readable and opens complete model and IP restrictions by 
     screen.getByRole('button', { name: /IP Restriction: 2 IP/ })
   )
   details = await screen.findByRole('dialog')
-  expect(within(details).getByText('192.0.2.1')).toBeVisible()
-  expect(within(details).getByText('2001:db8::1')).toBeVisible()
+  expect(
+    within(details).getByRole('button', { name: '192.0.2.1' })
+  ).toBeVisible()
+  expect(
+    within(details).getByRole('button', { name: '2001:db8::1' })
+  ).toBeVisible()
 })
 
 it('keeps a long key name and quota details inside the mobile card', async () => {

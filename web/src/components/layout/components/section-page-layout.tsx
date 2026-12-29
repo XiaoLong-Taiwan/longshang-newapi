@@ -56,6 +56,7 @@ export type SectionPageLayoutProps = {
   fixedContent?: boolean
   scrollWholePage?: boolean
   stackActionsOnMobile?: boolean
+  actionsClassName?: string
   flushOnDesktop?: boolean
 }
 
@@ -118,7 +119,12 @@ export function SectionPageLayout(props: SectionPageLayoutProps) {
               </h1>
             </div>
             {actions != null && (
-              <div className='flex max-w-full shrink-0 flex-wrap items-center justify-end gap-2 sm:gap-x-4'>
+              <div
+                className={cn(
+                  'flex max-w-full shrink-0 flex-wrap items-center justify-end gap-2 sm:gap-x-4',
+                  props.actionsClassName
+                )}
+              >
                 {actions}
               </div>
             )}

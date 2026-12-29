@@ -70,7 +70,12 @@ func RequestPolicy(c *gin.Context) *RequestPolicyState {
 }
 
 func (s *RequestPolicyState) AddEvent(event PolicyEvent) {
-	event.Attempt, event.ElapsedMS = s.Attempts, time.Since(s.StartedAt).Milliseconds()
+	// A hedged attempt may finish after a later one has already started.
+	// Keep the original attempt number when merging its recorded events.
+	if event.Attempt == 0 {
+		event.Attempt = s.Attempts
+	}
+	event.ElapsedMS = time.Since(s.StartedAt).Milliseconds()
 	if event.Group == "" {
 		event.Group = s.SelectedGroup
 	}

@@ -51,6 +51,12 @@ func HTTPRelayBudgetFromRequest(req *http.Request) *HTTPRelayBudget {
 
 func (b *HTTPRelayBudget) Calls() int { return int(b.calls.Load()) }
 
+// CanAttempt applies the request's original limit across relay modes. An
+// attempt can fail before making a call, or make several continuation calls.
+func (b *HTTPRelayBudget) CanAttempt(attempts int) bool {
+	return b.limit == 0 || attempts < b.limit && b.Calls() < b.limit
+}
+
 func (b *HTTPRelayBudget) StartCall(ctx context.Context) error {
 	if err := ctx.Err(); err != nil {
 		return err

@@ -16,9 +16,11 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import type { ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { CopyButton } from '@/components/copy-button'
+import { IpAddress } from '@/components/ip-address'
 import { cn } from '@/lib/utils'
 
 export function AuditDetailValue(props: {
@@ -26,8 +28,17 @@ export function AuditDetailValue(props: {
   value: string
   mono?: boolean
   copyable?: boolean
+  ip?: boolean
 }) {
   const { t } = useTranslation()
+  let content: ReactNode = props.value
+  if (props.ip) {
+    // Keep the original separators and copy payload for multi-address fields.
+    content = Array.from(props.value.matchAll(/([^,\s]+)|[,\s]+/g), (match) => {
+      if (!match[1]) return match[0]
+      return <IpAddress key={match.index} ip={match[1]} />
+    })
+  }
   return (
     <div className='flex min-w-0 items-start gap-1 text-xs'>
       <span
@@ -36,7 +47,7 @@ export function AuditDetailValue(props: {
           props.mono && 'font-mono'
         )}
       >
-        {props.value}
+        {content}
       </span>
       {(props.copyable || props.value.length > 48) && (
         <CopyButton

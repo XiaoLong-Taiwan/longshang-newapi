@@ -374,43 +374,20 @@ function GroupHealthReport({ publicPage }: { publicPage?: boolean }) {
         </SectionPageLayout.Actions>
         <SectionPageLayout.Content>
           <div className='flex min-w-0 flex-col gap-2 pt-2 sm:gap-4 sm:pt-3'>
-            <div className='text-muted-foreground flex flex-wrap items-baseline justify-between gap-x-6 gap-y-2'>
-              <details className='min-w-0 text-sm'>
-                <summary className='cursor-pointer'>
-                  {t('How monitoring works')}
-                </summary>
-                <p>
-                  {t('Availability takes priority over latency.')}{' '}
-                  {t('Each segment represents 30 minutes.')}{' '}
-                  {t('Availability (last 24h)')}
-                </p>
-                <p className='min-w-0 flex-[1_1_32rem] text-sm leading-relaxed wrap-anywhere'>
-                  {t(
-                    'Every {{minutes}} min, groups with no traffic during that interval send a check through an available channel. Each request counts once per group, including retries. Image models use real traffic only. Periods without data are excluded.',
-                    {
-                      minutes: formatNumber(
-                        report?.interval_minutes ?? 5,
-                        locale
-                      ),
-                    }
-                  )}
-                </p>
-              </details>
-              {report && (
-                <span className='text-xs tabular-nums'>
-                  {t('Last updated')}{' '}
-                  <span className='whitespace-nowrap'>
-                    {new Date(report.as_of * 1000).toLocaleString(locale, {
-                      month: 'short',
-                      day: 'numeric',
-                      hour: '2-digit',
-                      minute: '2-digit',
-                      second: '2-digit',
-                    })}
-                  </span>
+            {report && (
+              <span className='text-muted-foreground text-xs tabular-nums sm:self-end'>
+                {t('Last updated')}{' '}
+                <span className='whitespace-nowrap'>
+                  {new Date(report.as_of * 1000).toLocaleString(locale, {
+                    month: 'short',
+                    day: 'numeric',
+                    hour: '2-digit',
+                    minute: '2-digit',
+                    second: '2-digit',
+                  })}
                 </span>
-              )}
-            </div>
+              </span>
+            )}
             {health.isLoading && (
               <Skeleton className='h-72 w-full rounded-md' />
             )}

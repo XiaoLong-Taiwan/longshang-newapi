@@ -44,6 +44,7 @@ var accessTokenRouteRules = map[string]accessTokenRouteRule{
 	// router/api-router.go: top level
 	"GET /api/capabilities":               accessTokenAnyRule,
 	"GET /api/models":                     accessTokenScopeRule("profile:read"),
+	"POST /api/geoip/lookup":              accessTokenSessionRule,
 	"GET /api/status/test":                accessTokenScopeRule("log:read"),
 	"GET /api/pricing":                    accessTokenAnyRule,
 	"GET /api/perf-metrics/summary":       accessTokenAnyRule,

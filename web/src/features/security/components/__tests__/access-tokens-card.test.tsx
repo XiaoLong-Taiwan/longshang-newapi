@@ -242,6 +242,30 @@ describe('access tokens card', () => {
     ).toBeEnabled()
   })
 
+  it('only makes the last-used IP available for tokens that have been used', async () => {
+    list = {
+      items: [
+        tokenItem({ last_used_at: NOW - 60, last_used_ip: '2001:db8::5' }),
+        tokenItem({ id: 2, name: 'unused', last_used_ip: '192.0.2.9' }),
+      ],
+      legacy: {
+        token_hint: 'Zz99',
+        token_ref: 'b'.repeat(64),
+        created_at: null,
+        last_used_at: NOW - 45,
+        last_used_ip: '203.0.113.9',
+        retire_at: NOW + 86400,
+      },
+    }
+    renderCard()
+    expect(
+      await screen.findByRole('button', { name: '2001:db8::5' })
+    ).toBeVisible()
+    expect(screen.getByRole('button', { name: '203.0.113.9' })).toBeVisible()
+    expect(screen.getByText('Never used')).toBeVisible()
+    expect(screen.queryByText(/192\.0\.2\.9/)).toBeNull()
+  })
+
   it('disables Edit while the permission catalog is loading or failed to load', async () => {
     list = { items: [tokenItem({ id: 7 })], legacy: null }
     let failCatalog!: (error: Error) => void

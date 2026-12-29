@@ -21,6 +21,7 @@ import { SSRFSection } from '../request-limits/ssrf-section'
 import { TokenLimitSection } from '../request-limits/token-limit-section'
 import type { SecuritySettings } from '../types'
 import { createSectionRegistry } from '../utils/section-registry'
+import { GeoIpSection } from './geoip-section'
 
 const SECURITY_SECTIONS = [
   {
@@ -75,6 +76,14 @@ const SECURITY_SECTIONS = [
             settings['token_setting.max_user_tokens'],
         }}
       />
+    ),
+  },
+  {
+    id: 'geoip',
+    titleKey: 'GeoIP',
+    searchKeys: ['GeoIP source', 'Local MMDB'],
+    build: (settings: SecuritySettings) => (
+      <GeoIpSection provider={settings.GeoIPProvider} />
     ),
   },
 ] as const

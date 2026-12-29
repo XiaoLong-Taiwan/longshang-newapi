@@ -21,6 +21,7 @@ import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Dialog } from '@/components/dialog'
+import { IpAddress } from '@/components/ip-address'
 import { StatusBadge } from '@/components/status-badge'
 import { Button } from '@/components/ui/button'
 import { getAccessTokenScopes } from '@/features/security/api'
@@ -31,7 +32,7 @@ import {
   DetailSection,
 } from '../../components/dialogs/log-detail-layout'
 import type { AuditLog } from '../api'
-import { auditFieldLabel, buildAuditDetails } from '../lib/audit-details'
+import { auditMetadataField, buildAuditDetails } from '../lib/audit-details'
 import { AuditDetailFields } from './audit-detail-fields'
 import { AuditDetailValue } from './audit-detail-value'
 
@@ -152,7 +153,11 @@ export function AuditLogDetailsDialog(props: { entry: AuditLog }) {
             <DetailRow label='HTTP' value={props.entry.status} mono />
           )}
           {props.entry.ip && (
-            <DetailRow label='IP' value={props.entry.ip} mono />
+            <DetailRow
+              label='IP'
+              value={<IpAddress ip={props.entry.ip} />}
+              mono
+            />
           )}
           {props.entry.user_agent && (
             <DetailRow
@@ -186,10 +191,9 @@ export function AuditLogDetailsDialog(props: { entry: AuditLog }) {
       {!!Object.keys(detail.extra).length && (
         <DetailSection label={t('Additional information')}>
           <AuditDetailFields
-            fields={Object.entries(detail.extra).map(([key, value]) => ({
-              label: auditFieldLabel(key, t),
-              value,
-            }))}
+            fields={Object.entries(detail.extra).map(([key, value]) =>
+              auditMetadataField(key, value, t)
+            )}
           />
         </DetailSection>
       )}

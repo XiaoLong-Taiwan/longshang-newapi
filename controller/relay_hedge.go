@@ -87,26 +87,19 @@ type relayHedgeAttempt struct {
 }
 
 type relayHedgeSelection struct {
-	traffic          service.GroupTraffic
-	c                *gin.Context
+	*relayHTTPSelection
 	template         *gin.Context
 	info             *relaycommon.RelayInfo
-	budget           *service.HTTPRelayBudget
-	storage          common.BodyStorage
-	headers          http.Header
-	requirements     service.HTTPRelayRequirements
-	retry            *service.RetryParam
 	initial          *model.Channel
 	initialErr       *types.NewAPIError
-	sources          map[[32]byte]bool
+	sequential       *model.Channel
 	rejected         map[[32]byte]bool
 	rejectedChannels map[int]bool
 	lastRejection    *types.NewAPIError
-	attempts         int
 	retryable        bool
 }
 
-func (selection *relayHedgeSelection) next() (*relayHedgeAttempt, *types.NewAPIError) {
+func (selection *relayHedgeSelection) next(parallel bool) (*relayHedgeAttempt, *types.NewAPIError) {
 	for range maxRelayCandidates {
 		if err := selection.c.Request.Context().Err(); err != nil {
 			return nil, types.NewError(err, types.ErrorCodeDoRequestFailed)
@@ -122,20 +115,29 @@ func (selection *relayHedgeSelection) next() (*relayHedgeAttempt, *types.NewAPIE
 				return nil, nil
 			}
 		}
-		selection.retry.ExcludedChannelIDs = append(selection.retry.ExcludedChannelIDs, channel.Id)
-		if selection.rejectedChannels[channel.Id] {
+		if selection.rejectedChannels[channel.Id] || service.HTTPRelayChannelFormatMismatch(channel.Type, selection.info.RelayFormat) != "" {
+			selection.retry.ExcludedChannelIDs = append(selection.retry.ExcludedChannelIDs, channel.Id)
 			continue
 		}
+		// A serial-only adapter cannot race an active writer. Leave it eligible
+		// until the current round ends, before considering lower priorities.
 		if !relayHedgeChannel(channel.Type) {
-			continue
+			if !parallel {
+				selection.sequential = channel
+			}
+			return nil, nil
 		}
+		selection.retry.ExcludedChannelIDs = append(selection.retry.ExcludedChannelIDs, channel.Id)
 		attemptContext := selection.template.Copy()
 		attemptContext.Writer = &relayCandidateWriter{ResponseWriter: selection.c.Writer, headers: selection.headers.Clone()}
 		attemptContext.Request = selection.c.Request.Clone(selection.c.Request.Context())
 		common.SetContextKey(attemptContext, constant.ContextKeyResponseStreamStatus, (*relaycommon.StreamStatus)(nil))
 		attemptContext.Set("http_relay_stream_error_pending", false)
 		attemptContext.Set("http_response_event_sequence", 0)
-		attemptContext.Set("request_policy_state", &service.RequestPolicyState{StartedAt: service.RequestPolicy(selection.c).StartedAt, SessionMode: service.RequestPolicy(selection.c).SessionMode})
+		policy := service.RequestPolicy(selection.c)
+		attemptContext.Set("request_policy_state", &service.RequestPolicyState{
+			StartedAt: policy.StartedAt, SessionMode: policy.SessionMode, Attempts: selection.attempts,
+		})
 		setupErr := selection.initialErr
 		if !initial {
 			setupErr = middleware.SetupContextForSelectedChannel(attemptContext, channel, selection.info.OriginModelName)
@@ -161,7 +163,7 @@ func (selection *relayHedgeSelection) next() (*relayHedgeAttempt, *types.NewAPIE
 		if err := helper.ModelMappedHelper(attemptContext, info, nil); err != nil {
 			continue
 		}
-		if service.HTTPRelayChannelFormatMismatch(channel.Type, info.RelayFormat) != "" || service.HTTPRelayCapabilityMismatch(channel.Id, info.UpstreamModelName, selection.requirements) != "" {
+		if service.HTTPRelayCapabilityMismatch(channel.Id, info.UpstreamModelName, selection.requirements) != "" {
 			continue
 		}
 		source := service.HTTPRelaySource(strings.TrimRight(channel.GetBaseURL(), "/"), info.UpstreamModelName, info.ApiKey)
@@ -200,8 +202,8 @@ func (selection *relayHedgeSelection) next() (*relayHedgeAttempt, *types.NewAPIE
 		selection.attempts++
 		service.RequestPolicy(attemptContext).BeginAttempt(channel, group)
 		service.AppendUsedChannel(selection.c, channel.Id)
-		service.RequestPolicy(selection.c).Attempts = selection.attempts
-		service.RequestPolicy(selection.c).AddEvent(service.PolicyEvent{Attempt: selection.attempts, ChannelID: channel.Id, Group: group, Decision: service.PolicyDecision{Action: "attempt", Reason: "first_output_race", Source: "routing"}})
+		policy.Attempts = selection.attempts
+		policy.AddEvent(service.PolicyEvent{Attempt: selection.attempts, ChannelID: channel.Id, Group: group, Decision: service.PolicyDecision{Action: "attempt", Reason: "first_output_race", Source: "routing"}})
 		return &relayHedgeAttempt{c: attemptContext, info: info, channel: channel, source: source, lease: lease, budget: budget, cancel: cancel, permit: make(chan struct{}), done: make(chan struct{})}, nil
 	}
 	return nil, nil
@@ -298,9 +300,8 @@ func (selection *relayHedgeSelection) collectDiscarded(attempt *relayHedgeAttemp
 	}
 }
 
-func relayHTTPHedged(c *gin.Context, info *relaycommon.RelayInfo, budget *service.HTTPRelayBudget, storage common.BodyStorage, requirements service.HTTPRelayRequirements, pingInterval time.Duration, policy operation_setting.RelayFirstOutputPolicy) *types.NewAPIError {
-	helper.StopStreamKeepAlive(c)
-	baseHeaders := c.Writer.Header().Clone()
+func (route *relayHTTPSelection) relayHTTPHedged(info *relaycommon.RelayInfo, pingInterval time.Duration, policy operation_setting.RelayFirstOutputPolicy) *types.NewAPIError {
+	c := route.c
 	template := c.Copy()
 	if info.IsStream && !info.DisablePing {
 		helper.StartStreamKeepAlive(c, pingInterval)
@@ -308,8 +309,10 @@ func relayHTTPHedged(c *gin.Context, info *relaycommon.RelayInfo, budget *servic
 	defer helper.StopStreamKeepAlive(c)
 	primary, primaryErr := middleware.DistributedChannel(c)
 	frozenInfo := info.CloneHTTPAttempt(info.Request)
-	selection := &relayHedgeSelection{c: c, template: template, info: frozenInfo, budget: budget, storage: storage, headers: baseHeaders, requirements: requirements, initial: primary, initialErr: primaryErr, sources: make(map[[32]byte]bool), rejected: make(map[[32]byte]bool), retry: &service.RetryParam{Ctx: c, TokenGroup: info.TokenGroup, ModelName: info.OriginModelName, RequestPath: common.NormalizeRelayPath(c.Request.URL.Path), ExcludedChannelIDs: []int{}}}
-	defer selection.traffic.Finish()
+	selection := &relayHedgeSelection{
+		relayHTTPSelection: route, template: template, info: frozenInfo,
+		initial: primary, initialErr: primaryErr, rejected: make(map[[32]byte]bool),
+	}
 	ready := make(chan *relayHedgeAttempt, policy.MaxParallelAttempts)
 	finished := make(chan *relayHedgeAttempt, policy.MaxParallelAttempts)
 	active := make(map[*relayHedgeAttempt]bool, policy.MaxParallelAttempts)
@@ -320,7 +323,7 @@ func relayHTTPHedged(c *gin.Context, info *relaycommon.RelayInfo, budget *servic
 	}
 	fillBackups := func() *types.NewAPIError {
 		for len(active) < policy.MaxParallelAttempts {
-			backup, err := selection.next()
+			backup, err := selection.next(true)
 			info.Billing = frozenInfo.Billing
 			if err != nil || backup == nil {
 				return err
@@ -340,17 +343,29 @@ func relayHTTPHedged(c *gin.Context, info *relaycommon.RelayInfo, budget *servic
 		}
 	}()
 	for c.Request.Context().Err() == nil {
-		first, err := selection.next()
+		first, err := selection.next(false)
 		info.Billing = frozenInfo.Billing
 		if err != nil {
 			return err
 		}
 		if first == nil {
-			if !selection.retryable {
-				if last := selection.lastRejection; last != nil && (last.StatusCode == http.StatusBadRequest || service.IsHTTPRelayGatewayTimeout(last)) {
-					return last
+			if channel := selection.sequential; channel != nil {
+				// No contender remains. Continue on the ordinary relay with the
+				// same body, billing session, group, exclusions and call budget.
+				helper.StopStreamKeepAlive(c)
+				*info = *frozenInfo
+				service.AdoptHTTPRelayWinner(info)
+				maps.Copy(route.sources, selection.rejected)
+				for id := range selection.rejectedChannels {
+					if !slices.Contains(route.retry.ExcludedChannelIDs, id) {
+						route.retry.ExcludedChannelIDs = append(route.retry.ExcludedChannelIDs, id)
+					}
 				}
-				return types.NewErrorWithStatusCode(errors.New("no eligible upstream channel"), types.ErrorCodeChannelCandidatesExhausted, http.StatusServiceUnavailable)
+				setupErr := middleware.SetupContextForSelectedChannel(c, channel, info.OriginModelName)
+				return route.relayHTTPSequential(info, pingInterval, false, channel, setupErr)
+			}
+			if !selection.retryable {
+				return httpRelayExhaustedError(selection.lastRejection)
 			}
 			if !waitForRelaySource(c.Request.Context(), time.Now().Add(cycleDelay)) {
 				break
@@ -451,7 +466,7 @@ func relayHTTPHedged(c *gin.Context, info *relaycommon.RelayInfo, budget *servic
 				selection.recordRetry(winner, transient)
 				if !c.Writer.Written() {
 					clear(c.Writer.Header())
-					maps.Copy(c.Writer.Header(), baseHeaders)
+					maps.Copy(c.Writer.Header(), route.headers)
 				}
 				if info.IsStream && !info.DisablePing {
 					helper.StartStreamKeepAlive(c, pingInterval)

@@ -441,6 +441,28 @@ it.each([
   }
 )
 
+it('links IP fields in audit metadata while keeping masked values and identifiers as text', async () => {
+  const { dialog } = await openDetails({
+    ...entry,
+    request_id: '1.2.3.4',
+    other: {
+      admin_info: { server_ip: '10.0.0.7' },
+      audit_info: { caller_ip: '***.1.1.1' },
+      op: {
+        action: 'channel.update',
+        params: { allow_ips: '192.0.2.1\n2001:db8::/32' },
+      },
+    },
+  })
+  for (const ip of ['10.0.0.7', '192.0.2.1', '2001:db8::/32']) {
+    expect(within(dialog).getByRole('button', { name: ip })).toBeVisible()
+  }
+  for (const value of ['1.2.3.4', '***.1.1.1']) {
+    expect(within(dialog).getByText(value)).toBeVisible()
+    expect(within(dialog).queryByRole('button', { name: value })).toBeNull()
+  }
+})
+
 it('translates changed field names and shows unknown nested metadata as readable fields', async () => {
   const { dialog } = await openDetails({
     ...entry,

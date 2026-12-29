@@ -291,10 +291,19 @@ it('lets keyboard and touch users inspect zero, missing and legacy latencies fro
   fireEvent.pointerDown(slider, { pointerType: 'touch', clientX: 25 })
   fireEvent.pointerLeave(slider, { pointerType: 'touch' })
   const details = await screen.findByRole('region', { name: 'View details' })
+  const row = screen.getByRole('listitem')
+  expect(row).not.toContainElement(details)
+  expect(slider).toHaveAttribute('aria-controls', details.id)
+  expect(slider).toHaveFocus()
+  expect(within(row).getByText('24 hours ago')).toBeVisible()
+  expect(within(row).getByText('Current')).toBeVisible()
   expect(details).toHaveTextContent('No data')
   expect(details).toHaveClass(
     'bg-popover',
     'text-popover-foreground',
+    'max-w-(--available-width)',
+    'max-h-(--available-height)',
+    'overflow-y-auto',
     'wrap-anywhere'
   )
   expect(slider).toHaveAttribute(
@@ -305,7 +314,45 @@ it('lets keyboard and touch users inspect zero, missing and legacy latencies fro
     keys: '[TouchA]',
     target: screen.getByRole('heading', { level: 1 }),
   })
-  expect(await screen.findByText('24 hours ago')).toBeVisible()
+  expect(details).not.toBeInTheDocument()
+})
+
+it('keeps touch details floating while scrubbing and stepping, then returns focus on close', async () => {
+  const user = userEvent.setup()
+  renderPage([online])
+  const slider = screen.getByRole('slider')
+  vi.spyOn(slider, 'getBoundingClientRect').mockReturnValue(
+    new DOMRect(0, 0, 480, 36)
+  )
+  fireEvent.pointerDown(slider, { pointerType: 'touch', clientX: 5 })
+  const details = await screen.findByRole('region', { name: 'View details' })
+  const controls = within(details)
+  const previous = controls.getByRole('button', { name: 'Previous' })
+  const next = controls.getByRole('button', { name: 'Next' })
+  expect(previous).toBeDisabled()
+  expect(details).toHaveTextContent('1 / 48')
+  fireEvent.pointerMove(slider, { pointerType: 'touch', clientX: 465 })
+  expect(details).toHaveTextContent('42.50%')
+  expect(details).toHaveTextContent('47 / 48')
+  // Touch browsers can blur the range before a button receives the tap.
+  act(() => slider.focus())
+  act(() => slider.blur())
+  await user.click(next)
+  expect(details).toHaveTextContent('100.00%')
+  expect(next).toBeDisabled()
+  await user.click(previous)
+  expect(details).toHaveTextContent('47 / 48')
+  await user.click(controls.getByRole('button', { name: 'Close' }))
+  expect(details).not.toBeInTheDocument()
+  expect(slider).toHaveFocus()
+  expect(slider).not.toHaveAttribute('aria-controls')
+  expect(screen.queryByRole('tooltip')).not.toBeInTheDocument()
+  fireEvent.pointerDown(slider, { pointerType: 'pen', clientX: 145 })
+  const close = await screen.findByRole('button', { name: 'Close' })
+  act(() => close.focus())
+  await user.keyboard('{Escape}')
+  expect(screen.queryByRole('region', { name: 'View details' })).toBeNull()
+  expect(slider).toHaveFocus()
 })
 
 it('keeps slow groups online but distinguishes their latest latency in the summary and rows', () => {
@@ -422,7 +469,7 @@ it('distinguishes missing samples, paused monitoring and an outage, and filters 
   expect(screen.getAllByRole('listitem')).toHaveLength(5)
 })
 
-it('does not claim full uptime before publication and only fetches a snapshot on refresh', async () => {
+it('refreshes an empty group report without showing monitoring instructions', async () => {
   const user = userEvent.setup()
   const get = vi.spyOn(api, 'get').mockResolvedValue({
     data: {
@@ -435,8 +482,10 @@ it('does not claim full uptime before publication and only fetches a snapshot on
   expect(screen.queryByText('All systems operational')).not.toBeInTheDocument()
   await user.click(screen.getByRole('button', { name: 'Refresh' }))
   expect(await screen.findByText(online.name)).toBeVisible()
-  await user.click(screen.getByText('How monitoring works'))
-  expect(screen.getByText(/Every 12 min,/)).toBeVisible()
+  expect(screen.getByText(/Last updated/)).toBeVisible()
+  expect(screen.queryByText('How monitoring works')).not.toBeInTheDocument()
+  expect(screen.queryByText(/Each segment represents/)).not.toBeInTheDocument()
+  expect(screen.queryByText(/Every 12 min,/)).not.toBeInTheDocument()
   expect(get).toHaveBeenCalledWith('/api/group-health')
 })
 

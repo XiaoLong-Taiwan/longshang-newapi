@@ -17,10 +17,18 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { ChevronLeft, ChevronRight, X } from 'lucide-react'
-import { type PointerEvent, useEffect, useRef, useState } from 'react'
+import {
+  type PointerEvent,
+  useCallback,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+} from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button } from '@/components/ui/button'
+import { Popover, PopoverContent } from '@/components/ui/popover'
 import {
   Tooltip,
   TooltipContent,
@@ -42,27 +50,41 @@ export function HistoryStrip(props: MonitorProps) {
   const [touch, setTouch] = useState(false)
   const container = useRef<HTMLDivElement>(null)
   const slider = useRef<HTMLInputElement>(null)
-  const select = (value: number | null) => {
-    setActive(value)
-    if ((active === null) !== (value === null)) props.onInspect(value !== null)
-  }
+  const popup = useRef<HTMLDivElement>(null)
+  const detailsId = useId()
   const inspecting = active !== null
+  const showTooltip = inspecting && !touch
   const { onInspect } = props
+  const select = useCallback(
+    (value: number | null) => {
+      setActive(value)
+      if (value === null) setTouch(false)
+      const nextInspecting = value !== null
+      if (inspecting !== nextInspecting) onInspect(nextInspecting)
+    },
+    [inspecting, onInspect]
+  )
+
+  function closeDetails() {
+    slider.current?.focus({ preventScroll: true })
+    select(null)
+  }
+
   useEffect(() => {
     if (!inspecting) return
     function dismiss(event: Event) {
       if (
         event.target instanceof Node &&
-        container.current?.contains(event.target)
+        (container.current?.contains(event.target) ||
+          popup.current?.contains(event.target))
       ) {
         return
       }
-      setActive(null)
-      onInspect(false)
+      select(null)
     }
     document.addEventListener('pointerdown', dismiss, true)
     return () => document.removeEventListener('pointerdown', dismiss, true)
-  }, [inspecting, onInspect])
+  }, [inspecting, select])
   const history = monitor.history
   const last = history.length - 1
   const index = Math.min(active ?? last, last)
@@ -151,15 +173,21 @@ export function HistoryStrip(props: MonitorProps) {
   return (
     <div
       ref={container}
-      className='min-w-0 space-y-1'
+      className='flex min-w-0 flex-col gap-1'
       onBlur={(event) => {
+        // Safari can blur the range without focusing the tapped popup button.
+        if (
+          touch &&
+          (!event.relatedTarget || popup.current?.contains(event.relatedTarget))
+        ) {
+          return
+        }
         if (!event.currentTarget.contains(event.relatedTarget)) select(null)
       }}
       onKeyDown={(event) => {
         if (event.key === 'Escape') {
           event.stopPropagation()
-          slider.current?.focus({ preventScroll: true })
-          select(null)
+          closeDetails()
         }
       }}
     >
@@ -177,7 +205,7 @@ export function HistoryStrip(props: MonitorProps) {
           />
         ))}
         <Tooltip
-          open={active !== null && !touch}
+          open={showTooltip}
           trackCursorAxis='x'
           onOpenChange={(open, { reason }) => {
             if (
@@ -203,6 +231,7 @@ export function HistoryStrip(props: MonitorProps) {
                   name: monitor.name,
                 })}
                 aria-valuetext={description}
+                aria-controls={inspecting && touch ? detailsId : undefined}
                 onPointerEnter={inspectPointer}
                 onPointerDown={inspectPointer}
                 onPointerMove={inspectPointer}
@@ -230,62 +259,73 @@ export function HistoryStrip(props: MonitorProps) {
           </TooltipContent>
         </Tooltip>
       </div>
-      {active !== null && touch ? (
-        <div
-          role='region'
-          aria-label={t('View details')}
-          className='bg-popover text-popover-foreground flex flex-col gap-1.5 rounded-md border p-3 text-sm wrap-anywhere tabular-nums'
+      <div className='text-muted-foreground flex flex-wrap items-center justify-between gap-x-2 text-xs tabular-nums'>
+        <span>{showTooltip ? range : t('24 hours ago')}</span>
+        <span>{showTooltip ? detail : t('Current')}</span>
+      </div>
+      {inspecting && touch && (
+        <Popover
+          open
+          onOpenChange={(open, { reason }) => {
+            if (!open && reason === 'escape-key') closeDetails()
+          }}
         >
-          <div aria-live='polite' className='flex flex-col gap-1.5'>
-            {details}
-          </div>
-          <div className='flex justify-between gap-2'>
-            <Button
-              type='button'
-              variant='outline'
-              size='icon'
-              className='size-11'
-              aria-label={t('Previous')}
-              disabled={index <= 0}
-              onClick={() => select(index - 1)}
-            >
-              <ChevronLeft />
-            </Button>
-            <span className='self-center'>
-              {formatNumber(index + 1, locale)} /{' '}
-              {formatNumber(history.length, locale)}
-            </span>
-            <Button
-              type='button'
-              variant='outline'
-              size='icon'
-              className='size-11'
-              aria-label={t('Next')}
-              disabled={index >= last}
-              onClick={() => select(index + 1)}
-            >
-              <ChevronRight />
-            </Button>
-            <Button
-              type='button'
-              variant='ghost'
-              size='icon'
-              className='size-11'
-              aria-label={t('Close')}
-              onClick={() => {
-                slider.current?.focus({ preventScroll: true })
-                select(null)
-              }}
-            >
-              <X />
-            </Button>
-          </div>
-        </div>
-      ) : (
-        <div className='text-muted-foreground flex flex-wrap items-center justify-between gap-x-2 text-xs tabular-nums'>
-          <span>{active === null ? t('24 hours ago') : range}</span>
-          <span>{active === null ? t('Current') : detail}</span>
-        </div>
+          <PopoverContent
+            ref={popup}
+            id={detailsId}
+            anchor={slider}
+            side='top'
+            sideOffset={8}
+            collisionPadding={12}
+            initialFocus={false}
+            finalFocus={false}
+            role='region'
+            aria-label={t('View details')}
+            className='max-h-(--available-height) max-w-(--available-width) gap-1.5 overflow-y-auto overscroll-contain p-3 wrap-anywhere tabular-nums'
+          >
+            <div aria-live='polite' className='flex flex-col gap-1.5'>
+              {details}
+            </div>
+            <div className='flex flex-wrap justify-between gap-2'>
+              <Button
+                type='button'
+                variant='outline'
+                size='icon'
+                className='size-11'
+                aria-label={t('Previous')}
+                disabled={index <= 0}
+                onClick={() => select(index - 1)}
+              >
+                <ChevronLeft />
+              </Button>
+              <span className='self-center'>
+                {formatNumber(index + 1, locale)} /{' '}
+                {formatNumber(history.length, locale)}
+              </span>
+              <Button
+                type='button'
+                variant='outline'
+                size='icon'
+                className='size-11'
+                aria-label={t('Next')}
+                disabled={index >= last}
+                onClick={() => select(index + 1)}
+              >
+                <ChevronRight />
+              </Button>
+              <Button
+                type='button'
+                variant='ghost'
+                size='icon'
+                className='size-11'
+                aria-label={t('Close')}
+                onClick={closeDetails}
+              >
+                <X />
+              </Button>
+            </div>
+          </PopoverContent>
+        </Popover>
       )}
     </div>
   )

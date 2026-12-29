@@ -31,6 +31,7 @@ import { I18nextProvider } from 'react-i18next'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 
 import type { TaskPluginOption } from '@/features/channels/api'
+import { NODE_SYNC_QUERY_KEY } from '@/features/system-info/lib/node-sync'
 import type { RequestPluginInstance } from '@/features/task-plugins/types'
 import { api } from '@/lib/api'
 
@@ -238,6 +239,42 @@ test('the page shows its title and each instance in order with its scope and plu
     within(rows[1]).getByRole('switch', { name: 'Enable VIP filter' })
   ).not.toBeChecked()
 })
+
+test.each([1, 3])(
+  'keeps Dry run and Add together on the right when the online node count is %i',
+  async (count) => {
+    instances = []
+    client.setQueryData(NODE_SYNC_QUERY_KEY, {
+      topics: [{ topic: 'options' }],
+      nodes: Array.from({ length: count }, (_, index) => ({
+        node_name: `node-${index}`,
+        online: true,
+        topics: { options: { synced: true } },
+      })),
+    })
+    renderInstances()
+    await screen.findByText('No request processing yet')
+
+    const actions = screen.getByRole('group', { name: 'Actions' })
+    expect(actions.parentElement).toHaveClass(
+      'max-sm:grow',
+      'max-sm:justify-start',
+      'sm:ms-auto'
+    )
+    expect(actions).toHaveClass('ms-auto', 'justify-end', 'flex-wrap')
+    expect(
+      within(actions).getByRole('button', { name: 'Dry run' })
+    ).toBeEnabled()
+    expect(within(actions).getByRole('button', { name: 'Add' })).toBeEnabled()
+    const sync = screen.queryByRole('button', { name: /Up to date on/ })
+    if (count === 1) {
+      expect(sync).not.toBeInTheDocument()
+    } else {
+      expect(actions.parentElement).toContainElement(sync)
+      expect(actions).not.toContainElement(sync)
+    }
+  }
+)
 
 test('moving an instance down saves the whole list in the new order', async () => {
   const put = mockSave()

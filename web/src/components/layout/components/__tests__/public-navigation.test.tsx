@@ -26,9 +26,10 @@ import {
 } from '@tanstack/react-router'
 import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { afterEach, expect, it } from 'vitest'
+import { afterEach, expect, it, vi } from 'vitest'
 
-import { SidebarProvider } from '@/components/ui/sidebar'
+import { SidebarProvider, SidebarTrigger } from '@/components/ui/sidebar'
+import { LayoutProvider } from '@/context/layout-provider'
 import { SearchProvider } from '@/context/search-provider'
 import { ROLE } from '@/lib/roles'
 import { STATUS_QUERY_KEY } from '@/lib/status-query'
@@ -36,6 +37,7 @@ import { useAuthStore } from '@/stores/auth-store'
 import { useSystemConfigStore } from '@/stores/system-config-store'
 
 import { AppHeader } from '../app-header'
+import { AppSidebar } from '../app-sidebar'
 import { PublicHeader } from '../public-header'
 
 let client: QueryClient
@@ -181,6 +183,46 @@ it('keeps console controls compact around the logo and expands search on wider s
   expect(search).toHaveClass('[&>span]:hidden', 'sm:[&>span]:inline')
   expect(search.closest('header')).toHaveClass('@container/console-header')
   expect(search).toHaveClass('@max-2xl/console-header:max-w-9')
+})
+
+it('opens the mobile console sidebar without duplicating header navigation', async () => {
+  const user = userEvent.setup()
+  const matchMedia = window.matchMedia
+  vi.spyOn(window, 'matchMedia').mockImplementation((query) => {
+    const media = matchMedia(query)
+    if (query === '(max-width: 767px)') Object.assign(media, { matches: true })
+    return media
+  })
+  useAuthStore
+    .getState()
+    .auth.setUser({ id: 1, username: 'admin', role: ROLE.ADMIN })
+  await renderHeader(
+    <LayoutProvider>
+      <SidebarProvider>
+        <SidebarTrigger />
+        <AppSidebar />
+      </SidebarProvider>
+    </LayoutProvider>
+  )
+
+  await user.click(screen.getByRole('button', { name: 'Toggle Sidebar' }))
+  const sidebar = within(await screen.findByRole('dialog', { name: 'Sidebar' }))
+  expect(sidebar.getByRole('link', { name: 'Channels' })).toHaveAttribute(
+    'href',
+    '/channels'
+  )
+  for (const label of [
+    'Header navigation',
+    'Home',
+    'Model Square',
+    'Rankings',
+  ]) {
+    expect(sidebar.queryByText(label)).not.toBeInTheDocument()
+  }
+  expect(sidebar.getByRole('link', { name: 'Group status' })).toHaveAttribute(
+    'href',
+    '/channel-health'
+  )
 })
 
 it('offers group status in the console header for regular users', async () => {

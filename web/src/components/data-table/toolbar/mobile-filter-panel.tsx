@@ -117,7 +117,8 @@ export function DataTableMobileFilterPanel(
         props.defaultCollapsed
           ? '@container/filters max-h-full min-h-0'
           : 'bg-card/50 rounded-lg border p-2.5',
-        open && (props.compact ? 'gap-2.5' : 'gap-2'),
+        (open || props.primarySearch != null) &&
+          (props.compact ? 'gap-2.5' : 'gap-2'),
         props.className
       )}
     >

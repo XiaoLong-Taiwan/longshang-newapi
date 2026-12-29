@@ -221,6 +221,85 @@ func TestPublicGroupHealthRoutes(t *testing.T) {
 	assert.Equal(t, http.StatusUnauthorized, response.Code)
 }
 
+func TestGeoIPLookupUsesOnlyRootConfiguredSource(t *testing.T) {
+	setupRelayRouterTestDB(t)
+	require.NoError(t, model.DB.AutoMigrate(&model.UserSession{}, &model.AuditLog{}, &model.Option{}, &model.UserAccessToken{}))
+	t.Cleanup(func() { require.NoError(t, model.DB.Migrator().DropTable(&model.UserSession{})) })
+	t.Setenv("GEOIP_CITY_DB_PATH", "")
+	t.Setenv("GEOIP_ASN_DB_PATH", "")
+	common.OptionMapRWMutex.Lock()
+	oldOptions := common.OptionMap
+	common.OptionMap = make(map[string]string)
+	common.OptionMapRWMutex.Unlock()
+	t.Cleanup(func() {
+		common.OptionMapRWMutex.Lock()
+		common.OptionMap = oldOptions
+		common.OptionMapRWMutex.Unlock()
+	})
+
+	user := model.User{Username: "geo-user", AffCode: "geo-u", Role: common.RoleCommonUser, Status: common.UserStatusEnabled, Group: "default", AuthVersion: 1}
+	root := model.User{Username: "geo-root", AffCode: "geo-r", Role: common.RoleRootUser, Status: common.UserStatusEnabled, Group: "default", AuthVersion: 1}
+	require.NoError(t, model.DB.Create(&user).Error)
+	require.NoError(t, model.DB.Create(&root).Error)
+	member, err := service.CreateLoginSession(user.Id, "password", "127.0.0.1", "geoip-test")
+	require.NoError(t, err)
+	admin, err := service.CreateLoginSession(root.Id, "password", "127.0.0.1", "geoip-test")
+	require.NoError(t, err)
+	suffix, err := common.GenerateRandomCharsKey(43)
+	require.NoError(t, err)
+	raw := model.AccessTokenPrefix + suffix
+	token := model.UserAccessToken{Name: "logs", TokenHash: model.AccessTokenFingerprint(raw), TokenHint: model.AccessTokenHint(raw)}
+	require.NoError(t, token.SetScopes([]string{"log:read"}))
+	require.NoError(t, model.CreateUserAccessToken(user.Id, &token, service.AccessTokenMaxPerUser))
+
+	engine := gin.New()
+	SetApiRouter(engine)
+	const path = "/api/geoip/lookup"
+	const lookup = `{"ip":"8.8.8.8","provider":"ipapi"}`
+	const local = `{"key":"GeoIPProvider","value":"mmdb"}`
+	for _, tc := range []struct {
+		name, method, url, credential, body string
+		wantCode                            int
+		wantStatus                          string
+	}{
+		{"guest", http.MethodPost, path, "", lookup, http.StatusUnauthorized, ""},
+		{"personal token", http.MethodPost, path, raw, lookup, http.StatusForbidden, ""},
+		{"cannot override disabled", http.MethodPost, path, member.AccessToken, lookup, http.StatusOK, "disabled"},
+		{"invalid address", http.MethodPost, path, member.AccessToken, `{"ip":"https://example.org"}`, http.StatusBadRequest, ""},
+		{"multiple values", http.MethodPost, path, member.AccessToken, lookup + "{}", http.StatusBadRequest, ""},
+		{"oversized", http.MethodPost, path, member.AccessToken, lookup + strings.Repeat(" ", 1024), http.StatusBadRequest, ""},
+		{"member cannot enable", http.MethodPut, "/api/option/", member.AccessToken, local, http.StatusForbidden, ""},
+		{"arbitrary URL", http.MethodPut, "/api/option/", admin.AccessToken, `{"key":"GeoIPProvider","value":"https://example.org"}`, http.StatusBadRequest, ""},
+		{"root enables local", http.MethodPut, "/api/option/", admin.AccessToken, local, http.StatusOK, ""},
+		{"local never falls back", http.MethodPost, path, member.AccessToken, lookup, http.StatusOK, "not_configured"},
+		{"local address", http.MethodPost, path, member.AccessToken, `{"ip":"::1"}`, http.StatusOK, "non_public"},
+	} {
+		req := httptest.NewRequest(tc.method, tc.url, strings.NewReader(tc.body))
+		req.Header.Set("Content-Type", "application/json")
+		if tc.credential != "" {
+			req.Header.Set("Authorization", "Bearer "+tc.credential)
+		}
+		rec := httptest.NewRecorder()
+		engine.ServeHTTP(rec, req)
+		require.Equal(t, tc.wantCode, rec.Code, tc.name)
+		if tc.url == path {
+			assert.Contains(t, rec.Header().Get("Cache-Control"), "no-store", tc.name)
+		}
+		if tc.wantStatus == "" {
+			continue
+		}
+		var result struct {
+			Success bool `json:"success"`
+			Data    struct {
+				Status string `json:"status"`
+			} `json:"data"`
+		}
+		require.NoError(t, common.Unmarshal(rec.Body.Bytes(), &result), tc.name)
+		require.True(t, result.Success, tc.name)
+		assert.Equal(t, tc.wantStatus, result.Data.Status, tc.name)
+	}
+}
+
 func TestDashboardPerfMetricsRequiresAdminReadAccess(t *testing.T) {
 	setupRelayRouterTestDB(t)
 	require.NoError(t, model.DB.AutoMigrate(&model.UserAccessToken{}, &model.AuditLog{}, &model.PerfMetric{}))

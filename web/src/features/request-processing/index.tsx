@@ -341,27 +341,33 @@ export function RequestProcessing() {
 
   return (
     <>
-      <SectionPageLayout>
+      <SectionPageLayout actionsClassName='max-sm:grow max-sm:justify-start sm:ms-auto'>
         <SectionPageLayout.Title>
           {t('Request processing')}
         </SectionPageLayout.Title>
         <SectionPageLayout.Actions>
           <NodeSyncIndicator topics={['options']} />
-          <Button
-            variant='outline'
-            disabled={!instancesQuery.isSuccess}
-            onClick={() => setDryRunOpen(true)}
+          <div
+            role='group'
+            aria-label={t('Actions')}
+            className='ms-auto flex max-w-full flex-wrap items-center justify-end gap-2 sm:gap-x-4'
           >
-            <Play aria-hidden='true' />
-            {t('Dry run')}
-          </Button>
-          <Button
-            disabled={!instancesQuery.isSuccess || busy}
-            onClick={() => openEditor('new')}
-          >
-            <Plus aria-hidden='true' />
-            {t('Add')}
-          </Button>
+            <Button
+              variant='outline'
+              disabled={!instancesQuery.isSuccess}
+              onClick={() => setDryRunOpen(true)}
+            >
+              <Play aria-hidden='true' />
+              {t('Dry run')}
+            </Button>
+            <Button
+              disabled={!instancesQuery.isSuccess || busy}
+              onClick={() => openEditor('new')}
+            >
+              <Plus aria-hidden='true' />
+              {t('Add')}
+            </Button>
+          </div>
         </SectionPageLayout.Actions>
         <SectionPageLayout.Content>
           <div className='space-y-4'>

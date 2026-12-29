@@ -16,6 +16,8 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import type { GeoIpProvider } from '@/lib/geoip'
+
 export type SystemOption = {
   key: string
   value: string
@@ -413,6 +415,7 @@ export type OperationsSettings = {
 }
 
 export type SecuritySettings = {
+  GeoIPProvider: GeoIpProvider
   ModelRequestRateLimitEnabled: boolean
   ModelRequestRateLimitCount: number
   ModelRequestRateLimitSuccessCount: number

@@ -17,8 +17,9 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { Laptop } from 'lucide-react'
-import { useTranslation } from 'react-i18next'
+import { Trans, useTranslation } from 'react-i18next'
 
+import { IpAddress } from '@/components/ip-address'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { toIntlLocale } from '@/i18n/languages'
@@ -59,10 +60,18 @@ export function LoginSessionItem({ session, onRevoke }: LoginSessionItemProps) {
           {session.current && <Badge variant='secondary'>{t('Current')}</Badge>}
         </div>
         <p className='text-muted-foreground mt-1 text-xs'>
-          {t('IP: {{ip}} · Method: {{method}}', {
-            ip: session.ip || t('Unknown'),
-            method: loginMethodLabel(session.login_method, t),
-          })}
+          <Trans
+            t={t}
+            i18nKey='IP: <ip/> · Method: <method/>'
+            components={{
+              ip: session.ip ? (
+                <IpAddress ip={session.ip} />
+              ) : (
+                <>{t('Unknown')}</>
+              ),
+              method: <>{loginMethodLabel(session.login_method, t)}</>,
+            }}
+          />
         </p>
         <p className='text-muted-foreground mt-1 text-xs'>
           {t('Last active {{time}} · Expires {{expires}}', {

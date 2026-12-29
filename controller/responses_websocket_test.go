@@ -188,6 +188,7 @@ func TestResponsesWSRequestRunnerRefreshesBillingContextAndCleansBody(t *testing
 }
 
 func TestResponsesWSRequestRunnerRejectsRevokedCredentials(t *testing.T) {
+	require.NoError(t, i18n.Init())
 	for _, tc := range []struct {
 		name   string
 		status int
@@ -744,11 +745,18 @@ func TestResponsesWebSocketDialsNativeResponsesChannelTypes(t *testing.T) {
 
 func TestResponsesWebSocketFirstFrameFailover(t *testing.T) {
 	require.NoError(t, i18n.Init())
-	for _, scenario := range []string{"timeout", "missing frame", "upstream first token error", "upstream client gone", "upstream client gone type", "downstream disconnect", "rate limited", "candidates exhausted", "stateful override", "after first frame"} {
+	for _, scenario := range []string{
+		"timeout", "missing frame", "upstream first token error", "upstream client gone", "upstream client gone type",
+		"downstream disconnect", "rate limited", "candidates exhausted", "stateful override", "after first frame",
+		"upstream model unavailable", "upstream model not found", "model channels exhausted", "model handshake rejected",
+		"stateful model rejection", "model rejected after first frame",
+	} {
 		t.Run(scenario, func(t *testing.T) {
 			const payload = `{"type":"response.create","model":"ws-billing","input":"replayed payload","stream_id":"planner"}`
 			const created = `{"type":"response.created","stream_id":"planner","response":{"id":"fallback_1","status":"in_progress"}}`
 			const rateLimited = `{"type":"error","status":429,"stream_id":"planner","error":{"type":"rate_limit_error","code":"rate_limit_exceeded","message":"try later"}}`
+			const unavailable = `{"type":"error","status":404,"stream_id":"planner","error":{"param":"private-deployment","message":"Model ws-billing is not supported by any configured account in this group"}}`
+			const modelFailed = `{"type":"response.failed","stream_id":"planner","response":{"id":"fallback_1","status":"failed","error":{"code":"model_not_found","message":"private-deployment"}}}`
 			primaryReceived := make(chan struct{})
 			fixture := newResponsesWSBillingTest(t, `tier("request", fixed(0.002))`, func(ws *websocket.Conn, _ *http.Request) {
 				_, body, err := ws.ReadMessage()
@@ -762,6 +770,16 @@ func TestResponsesWebSocketFirstFrameFailover(t *testing.T) {
 					_, _, _ = ws.ReadMessage()
 				case "upstream first token error":
 					assert.NoError(t, ws.WriteMessage(websocket.TextMessage, []byte(`{"type":"response.failed","stream_id":"planner","response":{"error":{"message":"no first token in 30s"}}}`)))
+					_, _, _ = ws.ReadMessage()
+				case "upstream model unavailable", "model channels exhausted", "model handshake rejected", "stateful model rejection":
+					assert.NoError(t, ws.WriteMessage(websocket.TextMessage, []byte(unavailable)))
+					_, _, _ = ws.ReadMessage()
+				case "upstream model not found":
+					assert.NoError(t, ws.WriteMessage(websocket.TextMessage, []byte(modelFailed)))
+					_, _, _ = ws.ReadMessage()
+				case "model rejected after first frame":
+					assert.NoError(t, ws.WriteMessage(websocket.TextMessage, []byte(created)))
+					assert.NoError(t, ws.WriteMessage(websocket.TextMessage, []byte(modelFailed)))
 					_, _, _ = ws.ReadMessage()
 				case "upstream client gone":
 					assert.NoError(t, ws.WriteMessage(websocket.TextMessage, []byte(`{"type":"error","stream_id":"planner","error":{"code":"client_gone"}}`)))
@@ -788,7 +806,7 @@ func TestResponsesWebSocketFirstFrameFailover(t *testing.T) {
 			if scenario == "timeout" {
 				constant.StreamingTimeout = 1
 			}
-			if scenario == "stateful override" {
+			if scenario == "stateful override" || scenario == "stateful model rejection" {
 				require.NoError(t, model.DB.Model(fixture.channel).Update("param_override", `{"previous_response_id":"resp_remote"}`).Error)
 			}
 			var fallbackCalls atomic.Int32
@@ -796,6 +814,12 @@ func TestResponsesWebSocketFirstFrameFailover(t *testing.T) {
 			fallback := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if fallbackCalls.Add(1) == 1 {
 					defer close(fallbackDone)
+				}
+				if scenario == "model handshake rejected" {
+					w.Header().Set("Content-Type", "application/json")
+					w.WriteHeader(http.StatusNotFound)
+					_, _ = io.WriteString(w, unavailable)
+					return
 				}
 				ws, err := (&websocket.Upgrader{}).Upgrade(w, r, nil)
 				if !assert.NoError(t, err) {
@@ -809,6 +833,11 @@ func TestResponsesWebSocketFirstFrameFailover(t *testing.T) {
 					}
 					if scenario == "candidates exhausted" {
 						assert.NoError(t, ws.WriteMessage(websocket.TextMessage, []byte(rateLimited)))
+						_, _, _ = ws.ReadMessage()
+						return
+					}
+					if scenario == "model channels exhausted" {
+						assert.NoError(t, ws.WriteMessage(websocket.TextMessage, []byte(`{"type":"response.failed","stream_id":"planner","response":{"error":{"type":"server_error","param":"private-deployment","message":"Model ws-billing is not supported by any configured account in this group"}}}`)))
 						_, _, _ = ws.ReadMessage()
 						return
 					}
@@ -856,6 +885,21 @@ func TestResponsesWebSocketFirstFrameFailover(t *testing.T) {
 				assertResponsesWSAccounting(t, fixture, nil)
 				return
 			}
+			if scenario == "model channels exhausted" || scenario == "model handshake rejected" || scenario == "stateful model rejection" {
+				rejection := readResponsesWSTestEvent(t, fixture.client)
+				assert.Equal(t, float64(http.StatusServiceUnavailable), rejection["status"])
+				assert.Equal(t, "planner", rejection["stream_id"])
+				detail, _ := rejection["error"].(map[string]any)
+				assert.Equal(t, "channel_candidates_exhausted", detail["code"])
+				assert.NotContains(t, fmt.Sprint(rejection), "private-deployment")
+				if scenario == "stateful model rejection" {
+					assert.Zero(t, fallbackCalls.Load())
+				} else {
+					assert.Equal(t, int32(1), fallbackCalls.Load())
+				}
+				assertResponsesWSAccounting(t, fixture, nil)
+				return
+			}
 			if scenario == "stateful override" || scenario == "candidates exhausted" {
 				rejection := readResponsesWSTestEvent(t, fixture.client)
 				assert.Equal(t, float64(http.StatusTooManyRequests), rejection["status"])
@@ -868,6 +912,18 @@ func TestResponsesWebSocketFirstFrameFailover(t *testing.T) {
 				return
 			}
 			assert.Equal(t, "response.created", readResponsesWSTestEvent(t, fixture.client)["type"])
+			if scenario == "model rejected after first frame" {
+				terminal := readResponsesWSTestEvent(t, fixture.client)
+				assert.Equal(t, "response.failed", terminal["type"])
+				assert.Equal(t, "planner", terminal["stream_id"])
+				response, _ := terminal["response"].(map[string]any)
+				assert.Equal(t, "fallback_1", response["id"])
+				detail, _ := response["error"].(map[string]any)
+				assert.Equal(t, "channel_candidates_exhausted", detail["code"])
+				assert.NotContains(t, fmt.Sprint(terminal), "private-deployment")
+				assert.Zero(t, fallbackCalls.Load())
+				return
+			}
 			if scenario == "after first frame" {
 				_, _, err := fixture.client.ReadMessage()
 				assert.True(t, websocket.IsCloseError(err, websocket.CloseInternalServerErr), "interrupted response closed with %v", err)

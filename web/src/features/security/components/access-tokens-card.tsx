@@ -49,7 +49,7 @@ import { toIntlLocale } from '@/i18n/languages'
 
 import type { AccessTokenItem as AccessToken } from '../api'
 import { useAccessTokens } from '../hooks/use-access-tokens'
-import { AccessTokenItem } from './access-token-item'
+import { AccessTokenItem, AccessTokenLastUse } from './access-token-item'
 import { AccessTokenCreateDialog } from './dialogs/access-token-create-dialog'
 import { AccessTokenDialog } from './dialogs/access-token-dialog'
 import { AccessTokenEditDialog } from './dialogs/access-token-edit-dialog'
@@ -134,13 +134,7 @@ export function AccessTokensCard() {
                   })}
                 </span>
               ) : null}
-              <span>
-                {legacy.last_used_at
-                  ? t('Last used {{time}}', {
-                      time: formatTime(legacy.last_used_at),
-                    })
-                  : t('Never used')}
-              </span>
+              <AccessTokenLastUse token={legacy} formatTime={formatTime} />
             </p>
             <div className='flex flex-wrap items-center justify-between gap-2'>
               <p className='text-sm'>

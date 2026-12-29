@@ -428,7 +428,9 @@ func (s *responsesWSSession) runCall(c *gin.Context, state *responsesWSCallState
 				} else if !failover {
 					decision = service.PolicyDecision{Action: "stop", Reason: "startup_failed", Source: "system"}
 				}
-				if failover || first.kind == 0 {
+				// A rejected model never establishes a usable session, even when
+				// the request is bound to a single channel and cannot be replayed.
+				if failover || first.kind == 0 || service.IsUpstreamModelUnavailable(apiErr) {
 					if target != nil {
 						s.discardTarget(target, stopReader, readerDone, state.closeCode, state.closeReason)
 					}
@@ -492,18 +494,33 @@ func (s *responsesWSSession) runCall(c *gin.Context, state *responsesWSCallState
 	// reply check reads the rest of the text first, and a response it
 	// stopped ends with the error instead.
 	var responseID string
-	terminalOf := func(incoming responsesWSMessage) *responsesWSMessage {
+	terminalOf := func(incoming responsesWSMessage, eventType string) *responsesWSMessage {
 		if socket != nil && stopErr == nil && incoming.kind == websocket.TextMessage {
 			if body := socket.Terminal(incoming.body); body != nil {
 				incoming.body = body
 			}
 			stopErr = socket.Stopped()
 		}
-		if stopErr == nil {
+		terminalErr := stopErr
+		failure := eventType == "error" || eventType == "response.failed" || eventType == "response.incomplete"
+		if terminalErr == nil && failure && service.IsUpstreamModelUnavailable(service.HTTPRelayPayloadError(eventType, string(incoming.body))) {
+			// The client may already have seen output. Keep the response identity
+			// and terminal event, but do not expose an upstream account or model.
+			terminalErr = service.NewChannelCandidatesExhaustedError()
+			if ojson.GetBytesNoCopy(incoming.body, "response.error").Exists() {
+				doc := ojson.NewDoc(incoming.body)
+				detail, err := common.Marshal(terminalErr.ToOpenAIError())
+				if err == nil && doc.SetRawBytes("response.error", detail) == nil {
+					incoming.body = doc.Bytes()
+					return &incoming
+				}
+			}
+		}
+		if terminalErr == nil {
 			return &incoming
 		}
-		openAIErr := stopErr.ToOpenAIError(common.UpstreamAddresses(c)...)
-		body, _ := common.Marshal(&responsesWSErrorEvent{Type: "error", Status: stopErr.StatusCode, EventID: create.EventID, StreamID: create.StreamID, ResponseID: responseID, Error: &openAIErr})
+		openAIErr := terminalErr.ToOpenAIError(common.UpstreamAddresses(c)...)
+		body, _ := common.Marshal(&responsesWSErrorEvent{Type: "error", Status: terminalErr.StatusCode, EventID: create.EventID, StreamID: create.StreamID, ResponseID: responseID, Error: &openAIErr})
 		return &responsesWSMessage{kind: websocket.TextMessage, body: body}
 	}
 	// finishSocket ends the reply check of a response that ended without
@@ -600,7 +617,7 @@ func (s *responsesWSSession) runCall(c *gin.Context, state *responsesWSCallState
 						accumulator.Observe(&event.ResponsesStreamResponse, incoming.body)
 						info.StreamStatus.SetEndReason(relaycommon.StreamEndReasonDone, nil)
 						s.lastResponseID = responseID
-						state.terminal = terminalOf(incoming)
+						state.terminal = terminalOf(incoming, event.Type)
 						if ambiguous {
 							state.closeCode = websocket.CloseInternalServerErr
 						}
@@ -627,7 +644,7 @@ func (s *responsesWSSession) runCall(c *gin.Context, state *responsesWSCallState
 					s.lastResponseID = event.Response.ID
 				}
 				info.StreamStatus.SetEndReason(relaycommon.StreamEndReasonDone, nil)
-				state.terminal = terminalOf(incoming)
+				state.terminal = terminalOf(incoming, event.Type)
 				ConsumeResponsesQuota(c, info, accumulator.Finish())
 				return nil
 			}
@@ -744,6 +761,9 @@ func responsesWSInitialRejection(body []byte, streamID string) *types.NewAPIErro
 	}
 	if frame.Type == "error" {
 		return responsesWSRejectionError(frame.responsesWSErrorEvent, frame.Message, frame.Code)
+	}
+	if rejection := service.HTTPRelayPayloadError(frame.Type, string(body)); service.IsUpstreamModelUnavailable(rejection) {
+		return rejection
 	}
 	return nil
 }
@@ -1225,6 +1245,9 @@ func buildResponsesWSCreateEvent(jsonData []byte, generate common.RawMessage, st
 func buildResponsesWSErrorPayload(eventID, streamID string, apiErr *types.NewAPIError, upstreamURLs ...string) ([]byte, error) {
 	if apiErr == nil {
 		return nil, errors.New("api error is nil")
+	}
+	if service.IsUpstreamModelUnavailable(apiErr) {
+		apiErr = service.NewChannelCandidatesExhaustedError()
 	}
 	status := apiErr.StatusCode
 	if status == 0 {

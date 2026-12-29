@@ -36,6 +36,7 @@ import {
   useSystemConfigStore,
 } from '@/stores/system-config-store'
 
+import { LOG_TYPE_ENUM } from '../../constants'
 import type { UsageLog } from '../../data/schema'
 import type { LogOtherData } from '../../types'
 import { useCommonLogsColumns } from '../columns/common-logs-columns'
@@ -136,6 +137,48 @@ function renderPreview(other: LogOtherData, isAdmin = true, type?: number) {
   )
   return screen.getByRole('button', { name: /./ })
 }
+
+test.each([LOG_TYPE_ENUM.CONSUME, LOG_TYPE_ENUM.LOGIN])(
+  'offers an IP lookup in a user’s own log details for type %i',
+  async (type) => {
+    const log = makeLog({}, type)
+    log.ip = '203.0.113.7'
+    render(
+      <QueryClientProvider client={client}>
+        <DetailsDialog
+          log={log}
+          isAdmin={false}
+          isRoot={false}
+          open
+          onOpenChange={vi.fn()}
+        />
+      </QueryClientProvider>
+    )
+    expect(await screen.findByRole('button', { name: log.ip })).toBeEnabled()
+  }
+)
+
+test.each([true, false])(
+  'keeps callback and server IP lookups restricted to top-up audit viewers (admin=%s)',
+  async (isAdmin) => {
+    const caller = '198.51.100.9'
+    const server = '2001:db8::4'
+    const preview = renderPreview(
+      { admin_info: { caller_ip: caller, server_ip: server } },
+      isAdmin,
+      LOG_TYPE_ENUM.TOPUP
+    )
+    fireEvent.click(preview)
+    const dialog = within(await screen.findByRole('dialog'))
+    for (const ip of [caller, server]) {
+      if (isAdmin) {
+        expect(dialog.getByRole('button', { name: ip })).toBeEnabled()
+      } else {
+        expect(dialog.queryByText(ip)).not.toBeInTheDocument()
+      }
+    }
+  }
+)
 
 test('previews current routing for an error log without replaying the original request', async () => {
   const get = vi

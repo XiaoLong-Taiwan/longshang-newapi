@@ -516,7 +516,8 @@ func DoWssRequest(a Adaptor, c *gin.Context, info *common.RelayInfo, requestBody
 			if resp.Body != nil {
 				if info.RelayMode == constant.RelayModeResponses && upstreamStatus >= http.StatusBadRequest {
 					rejection := service.RelayErrorHandler(c.Request.Context(), resp, false)
-					if service.IsFirstStreamOutputTimeout(rejection) || rejection.GetErrorCode() == types.ErrorCodeFirstStreamOutputMissing || service.IsUpstreamStreamDisconnectCode(string(rejection.GetErrorCode())) {
+					if service.IsUpstreamModelUnavailable(rejection) || service.IsFirstStreamOutputTimeout(rejection) ||
+						rejection.GetErrorCode() == types.ErrorCodeFirstStreamOutputMissing || service.IsUpstreamStreamDisconnectCode(string(rejection.GetErrorCode())) {
 						return nil, rejection
 					}
 				} else {

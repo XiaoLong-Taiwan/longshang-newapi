@@ -62,7 +62,7 @@ test('renders the session device background and action with the shared theme rad
   )
 })
 
-test('keeps the device icon decorative and lets the keyboard select the listed session for revocation', async () => {
+test('lets the keyboard reach the IP and revoke actions separately for the listed session', async () => {
   const user = userEvent.setup()
   const onRevoke = vi.fn()
   const { container } = render(
@@ -70,9 +70,25 @@ test('keeps the device icon decorative and lets the keyboard select the listed s
   )
   expect(container.querySelector('svg')).toHaveAttribute('aria-hidden', 'true')
   await user.tab()
+  expect(screen.getByRole('button', { name: session.ip })).toHaveFocus()
+  expect(screen.getByText(/Method: Password/)).toHaveTextContent(
+    'IP: 1.1.1.1 · Method: Password'
+  )
+  await user.tab()
   expect(screen.getByRole('button', { name: 'Revoke' })).toHaveFocus()
   await user.keyboard('{Enter}')
   expect(onRevoke).toHaveBeenCalledExactlyOnceWith(session)
+})
+
+test('keeps a missing session IP as plain text with the login method', () => {
+  render(
+    <LoginSessionItem
+      session={{ ...session, ip: '', login_method: 'passkey' }}
+      onRevoke={() => undefined}
+    />
+  )
+  expect(screen.getByText('IP: Unknown · Method: Passkey')).toBeVisible()
+  expect(screen.queryByRole('button', { name: 'Unknown' })).toBeNull()
 })
 
 test('renders last-active relative time in zhCN and fr instead of English ago', async () => {

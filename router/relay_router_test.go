@@ -383,16 +383,112 @@ func TestHTTPRelayUpstream499(t *testing.T) {
 	}
 }
 
+func TestHTTPRelayModelUnavailableTriesNextChannel(t *testing.T) {
+	const unavailable = `{"error":{"message":"Model \"gpt-6-sol\" is not supported by any configured account in this group"}}`
+	previousLog := constant.ErrorLogEnabled
+	constant.ErrorLogEnabled = true
+	t.Cleanup(func() { constant.ErrorLogEnabled = previousLog })
+	for _, tc := range []struct {
+		name                           string
+		hedge, serialBackup, exhausted bool
+	}{
+		{name: "sequential"},
+		{name: "first output", hedge: true},
+		{name: "first output with serial backup", hedge: true, serialBackup: true},
+		{name: "sequential all channels rejected the model", exhausted: true},
+		{name: "all channels rejected the model", hedge: true, exhausted: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newRelayHarness(t)
+			if tc.hedge {
+				if tc.serialBackup {
+					previous := common.RelayMaxUpstreamCalls
+					common.RelayMaxUpstreamCalls = 1
+					t.Cleanup(func() { common.RelayMaxUpstreamCalls = previous })
+				}
+				common.OptionMapRWMutex.Lock()
+				common.OptionMap[operation_setting.RelayFirstOutputPolicyKey] = `{"enabled":true,"retry_until_client_disconnect":true}`
+				common.OptionMapRWMutex.Unlock()
+			}
+			primary := h.newChannel(constant.ChannelTypeOpenAI, "primary-key")
+			primary.Priority = common.GetPointer(int64(30))
+			primary.ModelMapping = common.GetPointer(`{"gpt-4o-mini":"gpt-6-sol"}`)
+			h.install(t, primary)
+			h.upstream.respond = respondWith(http.StatusNotFound, "application/json", unavailable)
+
+			backup := newFakeUpstream(t)
+			second := h.newChannel(constant.ChannelTypeOpenAI, "second-key")
+			second.BaseURL, second.Priority = &backup.URL, common.GetPointer(int64(20))
+			if tc.serialBackup {
+				second.Type = constant.ChannelTypeSiliconFlow
+			} else {
+				backup.respond = respondWith(http.StatusBadRequest, "application/json",
+					`{"error":{"code":"invalid_request_error","message":"Model \"gpt-4o-mini\" is not supported by any configured account in this group"}}`)
+			}
+			require.NoError(t, second.Insert())
+			last := newFakeUpstream(t)
+			third := h.newChannel(constant.ChannelTypeOpenAI, "third-key")
+			third.BaseURL = &last.URL
+			if tc.exhausted {
+				last.respond = respondWith(http.StatusBadRequest, "application/json",
+					`{"error":{"code":"invalid_request_error","message":"Model not found: private-deployment"}}`)
+			}
+			require.NoError(t, third.Insert())
+			model.InitChannelCache()
+
+			result := h.post(t, "/v1/chat/completions", relayTestBody)
+			assert.NotContains(t, result.body, "configured account")
+			assert.NotContains(t, result.body, "private-deployment")
+			require.Len(t, h.upstream.captured(), 1)
+			assert.Contains(t, h.upstream.captured()[0].Body, `"model":"gpt-6-sol"`)
+			require.Len(t, backup.captured(), 1)
+			assert.Contains(t, backup.captured()[0].Body, `"model":"gpt-4o-mini"`)
+			winner := third
+			if tc.serialBackup {
+				assert.Empty(t, last.captured())
+				winner = second
+			} else {
+				assert.Len(t, last.captured(), 1)
+				var failure model.Log
+				require.NoError(t, model.LOG_DB.Where("type = ? AND channel_id = ?", model.LogTypeError, second.Id).First(&failure).Error)
+				var details struct {
+					Admin struct {
+						Policy []service.PolicyEvent `json:"request_policy"`
+					} `json:"admin_info"`
+				}
+				require.NoError(t, common.UnmarshalJsonStr(failure.Other, &details))
+				require.NotEmpty(t, details.Admin.Policy)
+				decision := details.Admin.Policy[len(details.Admin.Policy)-1]
+				assert.Equal(t, 2, decision.Attempt)
+				assert.Equal(t, "retry", decision.Decision.Action)
+			}
+			if tc.exhausted {
+				assert.Equal(t, http.StatusServiceUnavailable, result.status, result.body)
+				assert.Contains(t, result.body, "channel_candidates_exhausted")
+				assert.Zero(t, result.quota)
+				return
+			}
+			require.Equal(t, http.StatusOK, result.status, result.body)
+			assert.Contains(t, result.body, "chatcmpl-1")
+			assert.Equal(t, winner.Id, result.log.ChannelId)
+			assert.Positive(t, result.quota)
+			assert.Equal(t, result.log.Quota, result.quota)
+		})
+	}
+}
+
 func TestHTTPRelayFailoverDelivery(t *testing.T) {
 	for _, test := range []struct {
 		name, primaryBody string
 		primaryStatus     int
 		stream, failBoth  bool
 		backupCalls       int
+		clientError       string
 	}{
 		{name: "body reconstructed", primaryStatus: http.StatusServiceUnavailable, primaryBody: `{"error":{"message":"secret-upstream-detail"}}`, backupCalls: 1},
 		{name: "upstream 499", primaryStatus: 499, primaryBody: `{"error":{"message":"secret-upstream-detail"}}`, backupCalls: 1},
 		{name: "upstream 499 before stream output", primaryStatus: http.StatusOK, stream: true, primaryBody: "data: {\"status\":499,\"error\":{\"message\":\"secret-upstream-detail\"}}\n\n", backupCalls: 1},
+		{name: "model unavailable before first output", primaryStatus: http.StatusOK, stream: true, primaryBody: "data: {\"error\":{\"type\":\"invalid_request_error\",\"message\":\"Model secret-upstream-detail is not supported by any configured account in this group\"}}\n\n", backupCalls: 1},
 		{name: "JSON error in 200", primaryStatus: http.StatusOK, primaryBody: `{"error":{"type":"overloaded_error","message":"secret-upstream-detail"}}`, backupCalls: 1},
 		{name: "empty JSON in 200", primaryStatus: http.StatusOK, primaryBody: `{}`, backupCalls: 1},
 		{name: "all unavailable", primaryStatus: http.StatusServiceUnavailable, failBoth: true, backupCalls: 1},
@@ -402,7 +498,9 @@ func TestHTTPRelayFailoverDelivery(t *testing.T) {
 			primaryBody: "data: {\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"call_unfinished\",\"type\":\"function\",\"function\":{\"name\":\"external_action\",\"arguments\":\"{\"}}]}}]}\n\n" +
 				"data: {\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"tool_calls\"}]}\n\ndata: [DONE]\n\n", backupCalls: 1},
 		{name: "already delivered before EOF", primaryStatus: http.StatusOK, stream: true, primaryBody: strings.Split(chatStream, "data: [DONE]")[0], backupCalls: 0},
-		{name: "policy failure", primaryStatus: http.StatusBadRequest, primaryBody: `{"error":{"code":"content_policy_violation","message":"secret-upstream-detail"}}`, backupCalls: 0},
+		{name: "model unavailable in error type", primaryStatus: http.StatusBadRequest, primaryBody: `{"error":{"type":"model_not_found","message":"secret-upstream-detail"}}`, backupCalls: 1},
+		{name: "policy failure", primaryStatus: http.StatusBadRequest, primaryBody: `{"error":{"code":"content_policy_violation","message":"secret-upstream-detail"}}`, clientError: "content_policy_violation"},
+		{name: "invalid parameter", primaryStatus: http.StatusBadRequest, primaryBody: `{"error":{"code":"invalid_request_error","message":"temperature is not supported with this model"}}`, clientError: "invalid_request_error"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			h := newRelayHarness(t)
@@ -438,9 +536,9 @@ func TestHTTPRelayFailoverDelivery(t *testing.T) {
 				assert.Equal(t, http.StatusServiceUnavailable, result.status)
 				assert.Contains(t, result.body, "channel_candidates_exhausted")
 				assert.Zero(t, result.quota)
-			case test.primaryStatus == http.StatusBadRequest:
+			case test.clientError != "":
 				assert.Equal(t, http.StatusBadRequest, result.status)
-				assert.Contains(t, result.body, "content_policy_violation")
+				assert.Contains(t, result.body, test.clientError)
 				assert.Zero(t, result.quota)
 			case test.backupCalls == 0:
 				assert.Equal(t, http.StatusOK, result.status)
@@ -1092,6 +1190,10 @@ func TestHTTPRelayFirstOutputRace(t *testing.T) {
 			first.Priority = common.GetPointer(int64(10))
 			first.ParamOverride = common.GetPointer(`{"temperature":0.5}`)
 			h.install(t, first)
+			// A Responses-only adapter must not block a compatible chat backup.
+			incompatible := h.newChannel(constant.ChannelTypeCodex, "incompatible-key")
+			incompatible.Priority = common.GetPointer(int64(5))
+			require.NoError(t, incompatible.Insert())
 			second := h.newChannel(constant.ChannelTypeOpenAI, "backup-key")
 			second.BaseURL = &backup.URL
 			second.ModelMapping = common.GetPointer(`{"gpt-4o-mini":"backup-model"}`)

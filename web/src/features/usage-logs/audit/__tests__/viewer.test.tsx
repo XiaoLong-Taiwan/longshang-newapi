@@ -197,6 +197,7 @@ it.each([false, true])(
               event_id: 'long-token-name',
               created_at: 1788600600,
               username: 'root',
+              ip: '2001:db8::7',
               actor_role: 100,
               category: 'security',
               action: 'token.status_update',
@@ -228,9 +229,13 @@ it.each([false, true])(
     expect(screen.getByText('Enabled → Disabled')).toBeVisible()
     if (mobile) expect(screen.queryByRole('table')).not.toBeInTheDocument()
     else expect(screen.getByRole('table')).toBeVisible()
+    expect(screen.getByRole('button', { name: '2001:db8::7' })).toBeEnabled()
     const user = userEvent.setup()
     await user.click(screen.getByRole('button', { name: 'Details' }))
     const dialog = await screen.findByRole('dialog', { name: 'Log Details' })
+    expect(
+      within(dialog).getByRole('button', { name: '2001:db8::7' })
+    ).toBeEnabled()
     expect(
       within(dialog).getByText(`Update API token “${name}” (ID: 11)`)
     ).toBeVisible()
