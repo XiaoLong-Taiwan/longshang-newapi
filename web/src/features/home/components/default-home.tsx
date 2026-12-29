@@ -36,13 +36,7 @@ import { usePricingData } from '@/features/pricing/hooks/use-pricing-data'
 import { orderCatalogModels } from '@/features/pricing/lib/model-order'
 import type { PricingData, PricingModel } from '@/features/pricing/types'
 import { useSidebarConfig } from '@/hooks/use-sidebar-config'
-import {
-  hasPermission,
-  ADMIN_PERMISSION_RESOURCES,
-  ADMIN_PERMISSION_ACTIONS,
-} from '@/lib/admin-permissions'
 import { parseHeaderNavModulesFromStatus } from '@/lib/nav-modules'
-import { ROLE } from '@/lib/roles'
 import { statusQueryOptions } from '@/lib/status-query'
 import { cn } from '@/lib/utils'
 import { useAuthStore } from '@/stores/auth-store'
@@ -85,13 +79,10 @@ const previewModels: PricingModel[] = [
 const homeNavigation = [
   {
     title: '',
-    items: [
-      '/dashboard',
-      '/channels',
-      '/keys',
-      '/usage-logs',
-      '/playground',
-    ].map((url) => ({ title: url, url })),
+    items: ['/dashboard', '/keys', '/usage-logs', '/playground'].map((url) => ({
+      title: url,
+      url,
+    })),
   },
 ]
 
@@ -135,7 +126,6 @@ export function DefaultHome(props: {
     access.primary = null
   }
   const steps: HomeGuideStep[] = []
-  const adminSteps: HomeGuideStep[] = []
   if (access.pricing) steps.push({ label: t('Search models'), to: '/pricing' })
   if (props.authenticated) {
     if (links.has('/keys')) steps.push({ label: t('API Keys'), to: '/keys' })
@@ -158,25 +148,6 @@ export function DefaultHome(props: {
   }
   if (visible.includes('stats') && status) {
     steps.push({ label: t('Base URL'), href: '#home-api' })
-  }
-  if (
-    !props.preview &&
-    user &&
-    user.role >= ROLE.ADMIN &&
-    links.has('/channels') &&
-    hasPermission(
-      user,
-      ADMIN_PERMISSION_RESOURCES.CHANNEL,
-      ADMIN_PERMISSION_ACTIONS.READ
-    )
-  ) {
-    adminSteps.push({ label: t('Channels'), to: '/channels' })
-    if (modules.groupHealth) {
-      adminSteps.push({ label: t('Group status'), to: '/channel-health' })
-    }
-    if (links.has('/usage-logs')) {
-      adminSteps.push({ label: t('Usage Logs'), to: '/usage-logs' })
-    }
   }
   const {
     isLoading,
@@ -374,26 +345,12 @@ export function DefaultHome(props: {
         }
         monitors={monitors}
         siteStatus={status}
-        showHealth={Boolean(status && modules.groupHealth && !props.preview)}
-        playground={links.has('/playground')}
-        showExamples={visible.includes('examples')}
-        protocols={
-          new Set(
-            supportedExamples.flatMap(
-              (model) => model.supported_endpoint_types ?? []
-            )
-          )
-        }
       />
     ),
     models: catalog,
     examples: !guided && examples,
     features: <Features />,
-    steps: (
-      <HowItWorks steps={steps} adminSteps={adminSteps}>
-        {guided && examples}
-      </HowItWorks>
-    ),
+    steps: <HowItWorks steps={steps}>{guided && examples}</HowItWorks>,
     updates: <Updates showUptime={monitors.length > 0} />,
     signup: (
       <CTA access={access} layout={layout} language={props.previewLanguage} />

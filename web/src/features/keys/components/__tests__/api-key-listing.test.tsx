@@ -39,12 +39,10 @@ import {
 } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { createInstance } from 'i18next'
-import { useState } from 'react'
 import { I18nextProvider } from 'react-i18next'
 import { Toaster, toast } from 'sonner'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
-import { PageFooterProvider } from '@/components/layout/components/page-footer'
 import zh from '@/i18n/locales/zh.json'
 import { api } from '@/lib/api'
 import {
@@ -52,11 +50,10 @@ import {
   useSystemConfigStore,
 } from '@/stores/system-config-store'
 
+import { ApiKeys } from '../../index'
 import { apiKeySchema, type ApiKey } from '../../types'
 import { ApiKeyQuotaCell } from '../api-key-quota-cell'
 import { useApiKeysColumns } from '../api-keys-columns'
-import { ApiKeysProvider } from '../api-keys-provider'
-import { ApiKeysTable } from '../api-keys-table'
 
 const now = 1_700_000_000_000
 const key = apiKeySchema.parse({
@@ -301,15 +298,11 @@ it('keeps a long amount within its column while showing the full amount in detai
 })
 
 function KeysPage() {
-  const [footer, setFooter] = useState<HTMLDivElement | null>(null)
   return (
-    <ApiKeysProvider>
-      <PageFooterProvider container={footer}>
-        <ApiKeysTable />
-      </PageFooterProvider>
-      <div ref={setFooter} />
+    <>
+      <ApiKeys />
       <Toaster />
-    </ApiKeysProvider>
+    </>
   )
 }
 
@@ -379,6 +372,18 @@ async function renderKeysPage(
   }
   return { post, put, client, router }
 }
+
+it('shows key actions and filters without a dashboard access-token prompt', async () => {
+  await renderKeysPage()
+  expect(screen.getByRole('button', { name: 'Create API Key' })).toBeVisible()
+  expect(screen.getByPlaceholderText('Filter by name...')).toBeVisible()
+  expect(screen.queryByText('Use an API key for model requests.')).toBeNull()
+  expect(
+    screen.queryByRole('link', {
+      name: 'Manage access tokens for the dashboard API',
+    })
+  ).toBeNull()
+})
 
 it('combines creation and last use while keeping expiry, models and IP restrictions separate', async () => {
   await renderKeysPage()

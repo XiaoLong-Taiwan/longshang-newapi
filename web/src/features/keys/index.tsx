@@ -16,7 +16,6 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { Link } from '@tanstack/react-router'
 import { useTranslation } from 'react-i18next'
 
 import { SectionPageLayout } from '@/components/layout'
@@ -36,21 +35,7 @@ export function ApiKeys() {
           <ApiKeysPrimaryButtons />
         </SectionPageLayout.Actions>
         <SectionPageLayout.Content>
-          <div className='flex h-full min-h-0 flex-col gap-2'>
-            <p className='text-muted-foreground text-xs leading-relaxed wrap-anywhere sm:text-sm'>
-              {t('Use an API key for model requests.')}{' '}
-              <Link
-                to='/security'
-                hash='access-tokens'
-                className='text-primary underline underline-offset-4'
-              >
-                {t('Manage access tokens for the dashboard API')}
-              </Link>
-            </p>
-            <div className='min-h-0 flex-1'>
-              <ApiKeysTable />
-            </div>
-          </div>
+          <ApiKeysTable />
         </SectionPageLayout.Content>
       </SectionPageLayout>
 

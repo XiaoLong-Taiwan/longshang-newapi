@@ -193,9 +193,6 @@ describe('security page migration', () => {
     const access = screen.getByRole('region', { name: 'Sessions & Access' })
     expect(within(access).getByText('Access tokens')).toBeVisible()
     expect(
-      within(access).getByRole('link', { name: 'Manage API keys' })
-    ).toHaveAttribute('href', '/keys')
-    expect(
       await within(access).findByText('No active login sessions')
     ).toBeVisible()
     expect(
@@ -211,6 +208,14 @@ describe('security page migration', () => {
     expect(deleteCard?.querySelector('svg')?.parentElement).toHaveClass(
       'rounded-md'
     )
+  })
+
+  it('focuses a bookmarked access-token card without showing a model key prompt', async () => {
+    await renderPage('/security#access-tokens')
+    const card = await screen.findByText('Access tokens')
+    expect(card.closest('#access-tokens')).toHaveFocus()
+    expect(screen.queryByText('Use an API key for model requests.')).toBeNull()
+    expect(screen.queryByRole('link', { name: 'Manage API keys' })).toBeNull()
   })
 
   it('built-in and custom bindings share one compact responsive grid', async () => {

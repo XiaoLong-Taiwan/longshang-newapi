@@ -17,7 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { useQueryClient } from '@tanstack/react-query'
-import { Link, useLocation } from '@tanstack/react-router'
+import { useLocation } from '@tanstack/react-router'
 import { Link2 } from 'lucide-react'
 import { useEffect, useRef, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -128,18 +128,9 @@ export function Security() {
               id='access-tokens'
               tabIndex={-1}
               ref={accessTokens}
-              className='space-y-2 rounded-md'
+              className='rounded-md'
             >
               <AccessTokensCard />
-              <p className='text-muted-foreground text-sm wrap-anywhere'>
-                {t('Use an API key for model requests.')}{' '}
-                <Link
-                  to='/keys'
-                  className='text-primary underline underline-offset-4'
-                >
-                  {t('Manage API keys')}
-                </Link>
-              </p>
             </div>
           </section>
           <section aria-labelledby='security-account' className='space-y-4'>

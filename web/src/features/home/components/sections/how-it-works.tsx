@@ -17,7 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { Link } from '@tanstack/react-router'
-import { useState, type ReactNode } from 'react'
+import type { ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button } from '@/components/ui/button'
@@ -32,23 +32,16 @@ export type HomeGuideStep =
         | '/sign-up'
         | '/keys'
         | '/playground'
-        | '/usage-logs'
-        | '/channels'
-        | '/channel-health'
         | '/dashboard'
     }
   | { label: string; href: string }
 
 export function HowItWorks(props: {
   steps: HomeGuideStep[]
-  adminSteps?: HomeGuideStep[]
   children?: ReactNode
 }) {
   const { t } = useTranslation()
-  const [admin, setAdmin] = useState(false)
-  const steps = (
-    admin && props.adminSteps?.length ? props.adminSteps : props.steps
-  ).slice(0, 3)
+  const steps = props.steps.slice(0, 3)
   if (!steps.length) return props.children ?? null
   const split = Boolean(props.children)
   return (
@@ -71,17 +64,6 @@ export function HowItWorks(props: {
               ? t('Three steps to get started')
               : t('Getting started')}
           </h2>
-          {Boolean(props.adminSteps?.length) && (
-            <Button
-              variant='outline'
-              size='sm'
-              className='mt-3 min-h-11'
-              aria-pressed={admin}
-              onClick={() => setAdmin(!admin)}
-            >
-              {admin ? t('Developer guide') : t('Administrator guide')}
-            </Button>
-          )}
           <ol
             className={cn(
               'mt-5 grid gap-3',

@@ -31,11 +31,21 @@ import {
   waitFor,
 } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { afterAll, afterEach, beforeAll, expect, it, vi } from 'vitest'
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  expect,
+  it,
+  vi,
+} from 'vitest'
 
 import { publicCatalogSearch } from '@/features/pricing/lib/catalog-search'
 import { filterByTask } from '@/features/pricing/lib/catalog-tasks'
 import { api } from '@/lib/api'
+import { ROLE } from '@/lib/roles'
+import { useAuthStore } from '@/stores/auth-store'
 import { getSystemName } from '@/stores/system-config-store'
 
 import { Home } from '..'
@@ -70,6 +80,10 @@ afterAll(() => {
   } else {
     Reflect.deleteProperty(HTMLElement.prototype, 'getAnimations')
   }
+})
+
+beforeEach(() => {
+  vi.spyOn(window, 'scrollTo').mockImplementation(() => undefined)
 })
 
 afterEach(() => {
@@ -301,11 +315,9 @@ it('shows models and providers only from the visible catalog in recommended orde
     server_address: 'https://gateway.example/relay/?ignored=true',
   })
   client.setQueryData(['group-health'], {
-    as_of: Math.floor(Date.now() / 1000),
+    as_of: 1_700_000_000,
     groups: [
-      { name: 'slow', status: 'down' },
-      { name: 'paused', status: 'paused' },
-      { name: 'unknown', status: 'unknown' },
+      { name: 'offline', status: 'down' },
       { name: 'ok', status: 'up', latency_ms: 200 },
     ],
   })
@@ -357,9 +369,10 @@ it('shows models and providers only from the visible catalog in recommended orde
     expect(
       await screen.findByText('vision', { selector: 'h3' }, { timeout: 45_000 })
     ).toBeInTheDocument()
-    expect(screen.getByText('Site API')).toBeInTheDocument()
-    expect(screen.getByText('Offline groups: 1')).toBeVisible()
-    expect(screen.getByText('Online groups: 1 / 4')).toBeVisible()
+    const stats = screen.getByText('Site API').closest('section')
+    expect(stats).not.toHaveTextContent(/Online groups:|Offline groups:/)
+    expect(stats).not.toHaveTextContent(/Last updated|Waiting for fresh checks/)
+    expect(screen.queryByText('How to connect')).toBeNull()
     expect(screen.getByText('Providers').nextElementSibling).toHaveTextContent(
       '2'
     )
@@ -436,6 +449,52 @@ it('shows models and providers only from the visible catalog in recommended orde
     )
   } finally {
     view.unmount()
+    client.clear()
+  }
+})
+
+it('keeps the standard getting-started steps for admins without a guide switch or group status requests', async () => {
+  const client = new QueryClient()
+  client.setQueryData(['status'], {
+    HeaderNavModules: { console: true, pricing: false, groupHealth: true },
+  })
+  const request = vi.spyOn(api, 'get').mockResolvedValue({
+    data: { success: true, data: { groups: [] } },
+  })
+  const layout = {
+    ...defaultHomeLayout,
+    hidden: defaultHomeLayout.sections.filter(
+      (section) => section !== 'stats' && section !== 'steps'
+    ),
+  }
+  const router = createRouter({
+    routeTree: createRootRoute({
+      component: () => <DefaultHome authenticated layout={layout} />,
+    }),
+    history: createMemoryHistory({ initialEntries: ['/'] }),
+  })
+  await router.load()
+  const previous = useAuthStore.getState()
+  previous.auth.setUser({ id: 1, username: 'admin', role: ROLE.SUPER_ADMIN })
+  const view = render(
+    <QueryClientProvider client={client}>
+      <RouterProvider router={router} />
+    </QueryClientProvider>
+  )
+  try {
+    expect(
+      await screen.findByRole('heading', { name: 'API Keys' })
+    ).toBeVisible()
+    expect(screen.getByRole('heading', { name: 'Playground' })).toBeVisible()
+    expect(
+      screen.queryByRole('button', {
+        name: /Administrator guide|Developer guide/,
+      })
+    ).toBeNull()
+    expect(request).not.toHaveBeenCalledWith('/api/group-health')
+  } finally {
+    view.unmount()
+    useAuthStore.setState(previous, true)
     client.clear()
   }
 })
