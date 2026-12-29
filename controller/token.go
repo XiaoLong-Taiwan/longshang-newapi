@@ -130,27 +130,42 @@ func setTokenAutoGroups(c *gin.Context, token *model.Token, groups []string) boo
 }
 
 func GetAllTokens(c *gin.Context) {
-	listUserTokens(c, "", "")
+	listUserTokens(c, model.TokenSearch{})
 }
 
 func SearchTokens(c *gin.Context) {
-	token := c.Query("token") // Older clients send the filter on GET.
+	// Older clients submit separate name and key filters. The combined
+	// search can contain a credential, so only accept it in the JSON body.
+	params := c.Request.URL.Query()
+	if params.Has("query") {
+		common.ApiErrorT(c, "Invalid parameters")
+		return
+	}
+	search := model.TokenSearch{Keyword: params.Get("keyword"), Token: params.Get("token")}
 	if c.Request.Method == http.MethodPost {
-		var search struct {
-			Token string `json:"token"`
+		var body struct {
+			Token *string `json:"token"`
+			Query *string `json:"query"`
 		}
-		if c.ContentType() != gin.MIMEJSON || c.Request.URL.Query().Has("token") ||
-			common.DecodeJsonBody(http.MaxBytesReader(c.Writer, c.Request.Body, 4096), &search) != nil ||
-			strings.TrimSpace(search.Token) == "" {
+		if c.ContentType() != gin.MIMEJSON || params.Has("token") ||
+			common.DecodeJsonBody(http.MaxBytesReader(c.Writer, c.Request.Body, 4096), &body) != nil {
 			common.ApiErrorT(c, "Invalid parameters")
 			return
 		}
-		token = search.Token
+		switch {
+		case body.Query != nil && body.Token == nil && !params.Has("keyword") && strings.TrimSpace(*body.Query) != "":
+			search.Query = strings.TrimSpace(*body.Query)
+		case body.Token != nil && body.Query == nil && strings.TrimSpace(*body.Token) != "":
+			search.Token = *body.Token
+		default:
+			common.ApiErrorT(c, "Invalid parameters")
+			return
+		}
 	}
-	listUserTokens(c, c.Query("keyword"), token)
+	listUserTokens(c, search)
 }
 
-func listUserTokens(c *gin.Context, keyword, token string) {
+func listUserTokens(c *gin.Context, search model.TokenSearch) {
 	status := 0
 	if raw := c.Query("status"); raw != "" {
 		value, err := strconv.Atoi(raw)
@@ -161,7 +176,7 @@ func listUserTokens(c *gin.Context, keyword, token string) {
 		status = value
 	}
 	pageInfo := common.GetPageQuery(c)
-	tokens, total, err := model.SearchUserTokens(c.GetInt("id"), keyword, token, status, pageInfo.GetStartIdx(), pageInfo.GetPageSize())
+	tokens, total, err := model.SearchUserTokens(c.GetInt("id"), search, status, pageInfo.GetStartIdx(), pageInfo.GetPageSize())
 	if err != nil {
 		common.ApiError(c, err)
 		return

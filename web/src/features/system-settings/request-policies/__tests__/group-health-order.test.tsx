@@ -29,6 +29,8 @@ import { useState } from 'react'
 import { expect, it, vi } from 'vitest'
 
 import { api } from '@/lib/api'
+import { ROLE } from '@/lib/roles'
+import { useAuthStore } from '@/stores/auth-store'
 
 import { SettingsPageProvider } from '../../components/settings-page-context'
 import { defaultRequestPolicySettings } from '../defaults'
@@ -71,6 +73,28 @@ function Fixture() {
     </QueryClientProvider>
   )
 }
+
+it('lets admins refresh the group list without channel or model shortcuts', async ({
+  onTestFinished,
+}) => {
+  const previous = useAuthStore.getState()
+  onTestFinished(() => useAuthStore.setState(previous, true))
+  previous.auth.setUser({ id: 1, username: 'admin', role: ROLE.ADMIN })
+  const user = userEvent.setup()
+  const get = vi.spyOn(api, 'get').mockResolvedValue({
+    data: { success: true, data: { standard: ['alpha'], premium: ['beta'] } },
+  })
+  render(<Fixture />)
+
+  const list = within(screen.getByRole('tabpanel', { name: 'List' }))
+  expect(list.queryByText('Channels')).not.toBeInTheDocument()
+  expect(list.queryByText('Models')).not.toBeInTheDocument()
+  await user.click(list.getByRole('button', { name: 'Refresh' }))
+  expect(get).toHaveBeenCalledWith(
+    '/api/option/group_health_targets',
+    expect.anything()
+  )
+})
 
 it('keeps edits and models with their groups when moving by keyboard and saving the public order', async () => {
   const user = userEvent.setup()

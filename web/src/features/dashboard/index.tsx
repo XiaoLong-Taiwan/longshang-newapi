@@ -33,7 +33,6 @@ import { useUsagePrivacy } from '@/stores/usage-privacy-store'
 import { ModelsChartPreferences } from './components/models/models-chart-preferences'
 import { ModelsFilter } from './components/models/models-filter-dialog'
 import { OverviewDashboard } from './components/overview/overview-dashboard'
-import { DEFAULT_TIME_GRANULARITY } from './constants'
 import {
   buildDefaultDashboardFilters,
   getDefaultDays,
@@ -83,12 +82,6 @@ const LazyLogStatCards = lazy(() =>
 const LazyModelCharts = lazy(() =>
   import('./components/models/model-charts').then((m) => ({
     default: m.ModelCharts,
-  }))
-)
-
-const LazyConsumptionDistributionChart = lazy(() =>
-  import('./components/models/consumption-distribution-chart').then((m) => ({
-    default: m.ConsumptionDistributionChart,
   }))
 )
 
@@ -191,6 +184,57 @@ const SECTION_META: Record<DashboardSectionId, { titleKey: string }> = {
   },
 }
 
+// Keep filters across dashboard tabs, but release the raw rows on leaving Models.
+function ModelAnalytics(props: {
+  filters: DashboardFilters
+  preferences: DashboardChartPreferences
+  isAdmin: boolean
+}) {
+  const [data, setData] = useState<QuotaDataItem[] | null>(null)
+  const handleDataUpdate = useCallback(
+    (rows: QuotaDataItem[], loading: boolean) => {
+      setData(loading ? null : rows)
+    },
+    []
+  )
+
+  return (
+    <>
+      <FadeIn>
+        <Suspense fallback={<LogStatCardsFallback />}>
+          <LazyLogStatCards
+            filters={props.filters}
+            onDataUpdate={handleDataUpdate}
+          />
+        </Suspense>
+      </FadeIn>
+      {props.isAdmin && (
+        <FadeIn delay={0.05}>
+          <Suspense fallback={<PerformanceOverviewFallback />}>
+            <LazyPerformanceOverview />
+          </Suspense>
+        </FadeIn>
+      )}
+      <Suspense
+        fallback={
+          <>
+            <ModelChartsFallback />
+            <ModelChartsFallback />
+          </>
+        }
+      >
+        <LazyModelCharts
+          data={data ?? []}
+          loading={data === null}
+          defaultChartType={props.preferences.consumptionDistributionChart}
+          defaultChartTab={props.preferences.modelAnalyticsChart}
+          timeGranularity={props.filters.time_granularity}
+        />
+      </Suspense>
+    </>
+  )
+}
+
 export function Dashboard() {
   const { t } = useTranslation()
   const navigate = useNavigate()
@@ -199,12 +243,10 @@ export function Dashboard() {
   const activeSection = (params.section ??
     DASHBOARD_DEFAULT_SECTION) as DashboardSectionId
 
-  const [modelData, setModelData] = useState<QuotaDataItem[]>([])
-  const [dataLoading, setDataLoading] = useState(false)
   const [chartPreferences, setChartPreferences] =
     useState<DashboardChartPreferences>(() => getSavedChartPreferences())
   const [modelFilters, setModelFilters] = useState<DashboardFilters>(() =>
-    buildDefaultDashboardFilters(getSavedChartPreferences())
+    buildDefaultDashboardFilters(chartPreferences)
   )
   const [userChartsFilters, setUserChartsFilters] = useState<UserChartsFilters>(
     () => {
@@ -227,14 +269,6 @@ export function Dashboard() {
   const handleResetFilters = useCallback(() => {
     setModelFilters(buildDefaultDashboardFilters(chartPreferences))
   }, [chartPreferences])
-
-  const handleDataUpdate = useCallback(
-    (data: QuotaDataItem[], loading: boolean) => {
-      setModelData(data)
-      setDataLoading(loading)
-    },
-    []
-  )
 
   const handleChartPreferencesChange = useCallback(
     (preferences: DashboardChartPreferences) => {
@@ -326,49 +360,11 @@ export function Dashboard() {
             )}
           </div>
           {activeSection === 'models' && (
-            <>
-              <FadeIn>
-                <Suspense fallback={<LogStatCardsFallback />}>
-                  <LazyLogStatCards
-                    filters={modelFilters}
-                    onDataUpdate={handleDataUpdate}
-                  />
-                </Suspense>
-              </FadeIn>
-              {isAdmin && (
-                <FadeIn delay={0.05}>
-                  <Suspense fallback={<PerformanceOverviewFallback />}>
-                    <LazyPerformanceOverview />
-                  </Suspense>
-                </FadeIn>
-              )}
-              <FadeIn delay={0.1}>
-                <Suspense fallback={<ModelChartsFallback />}>
-                  <LazyConsumptionDistributionChart
-                    data={modelData}
-                    loading={dataLoading}
-                    defaultChartType={
-                      chartPreferences.consumptionDistributionChart
-                    }
-                    timeGranularity={
-                      modelFilters.time_granularity || DEFAULT_TIME_GRANULARITY
-                    }
-                  />
-                </Suspense>
-              </FadeIn>
-              <FadeIn delay={0.15}>
-                <Suspense fallback={<ModelChartsFallback />}>
-                  <LazyModelCharts
-                    data={modelData}
-                    loading={dataLoading}
-                    defaultChartTab={chartPreferences.modelAnalyticsChart}
-                    timeGranularity={
-                      modelFilters.time_granularity || DEFAULT_TIME_GRANULARITY
-                    }
-                  />
-                </Suspense>
-              </FadeIn>
-            </>
+            <ModelAnalytics
+              filters={modelFilters}
+              preferences={chartPreferences}
+              isAdmin={isAdmin}
+            />
           )}
           {activeSection === 'users' && (
             <FadeIn>

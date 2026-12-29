@@ -32,6 +32,7 @@ import {
 import {
   act,
   cleanup,
+  fireEvent,
   render,
   screen,
   within,
@@ -331,8 +332,14 @@ async function renderKeysPage(
     }
     return { data: { success: true, data: { default: { ratio: 1 } } } }
   })
-  const post = vi.spyOn(api, 'post').mockResolvedValue({
-    data: { success: true, data: { key: 'fake-key-for-test-only' } },
+  const post = vi.spyOn(api, 'post').mockImplementation(async (url) => {
+    if (url.startsWith('/api/token/search?')) {
+      const item = url.includes('status=2')
+        ? { ...currentKey, name: 'standby', id: 99, status: 2 }
+        : currentKey
+      return { data: { success: true, data: { items: [item], total: 1 } } }
+    }
+    return { data: { success: true, data: { key: 'fake-key-for-test-only' } } }
   })
   const put = vi.spyOn(api, 'put').mockImplementation(async (_url, data) => {
     const update = data as { id: number; status: number }
@@ -376,7 +383,9 @@ async function renderKeysPage(
 it('shows key actions and filters without a dashboard access-token prompt', async () => {
   await renderKeysPage()
   expect(screen.getByRole('button', { name: 'Create API Key' })).toBeVisible()
-  expect(screen.getByPlaceholderText('Filter by name...')).toBeVisible()
+  expect(
+    screen.getByPlaceholderText('Filter by name, ID, or key...')
+  ).toBeVisible()
   expect(screen.queryByText('Use an API key for model requests.')).toBeNull()
   expect(
     screen.queryByRole('link', {
@@ -404,31 +413,47 @@ it('combines creation and last use while keeping expiry, models and IP restricti
   expect(quotaTrigger.closest('td')).not.toHaveClass('pr-8')
 })
 
-it('keeps the name and API key filters at the same responsive size', async () => {
-  await renderKeysPage()
-
-  const nameFilter = screen.getByPlaceholderText('Filter by name...')
+it('uses one search field for names and keys and keeps the status filter when restarting pagination', async () => {
+  vi.useFakeTimers()
+  const { post, router } = await renderKeysPage(
+    1,
+    {},
+    {},
+    {
+      initialEntry: '/keys/?page=2',
+      total: 21,
+    }
+  )
+  const input = screen.getByLabelText('Filter by name, ID, or key...')
+  expect(screen.queryByRole('button', { name: 'Search by API key' })).toBeNull()
   expect(screen.queryByPlaceholderText('Filter by API key...')).toBeNull()
-  await userEvent.click(
-    screen.getByRole('button', { name: 'Search by API key' })
+  expect(input).toHaveAttribute('autocomplete', 'off')
+  expect(input).toHaveAttribute('spellcheck', 'false')
+  fireEvent.compositionStart(input)
+  fireEvent.change(input, { target: { value: '測試' } })
+  await act(() => vi.advanceTimersByTimeAsync(500))
+  expect(post).not.toHaveBeenCalled()
+  fireEvent.compositionEnd(input)
+  await act(() => vi.advanceTimersByTimeAsync(500))
+  expect(post).toHaveBeenLastCalledWith('/api/token/search?p=1&size=20', {
+    query: '測試',
+  })
+  expect(router.state.location.searchStr).not.toContain('page=')
+  expect(router.state.location.searchStr).not.toContain('filter=')
+  await act(async () =>
+    router.navigate({ to: '/keys', search: { status: ['2'] } })
   )
-  const apiKeyFilter = screen.getByPlaceholderText('Filter by API key...')
-  expect(apiKeyFilter).toHaveAttribute('type', 'password')
-  expect(apiKeyFilter).toHaveAttribute('autocomplete', 'off')
-
-  expect(nameFilter).toHaveClass(
-    'h-8',
-    'w-full',
-    'sm:w-[200px]',
-    'lg:w-[240px]'
+  await act(() => vi.advanceTimersByTimeAsync(0))
+  expect(post).toHaveBeenLastCalledWith(
+    '/api/token/search?status=2&p=1&size=20',
+    {
+      query: '測試',
+    }
   )
-  expect(apiKeyFilter).toHaveClass(
-    'h-8',
-    'w-full',
-    'sm:w-[200px]',
-    'lg:w-[240px]'
-  )
-  expect(apiKeyFilter).not.toHaveClass('min-h-11')
+  fireEvent.change(input, { target: { value: 'A'.repeat(48) } })
+  expect(input).toHaveAttribute('type', 'password')
+  fireEvent.change(input, { target: { value: 'stand' } })
+  expect(input).toHaveAttribute('type', 'text')
 })
 
 it('restores dates hidden by the old default and preserves unrelated column preferences', async () => {
@@ -849,7 +874,7 @@ it('retrieves matching keys and total from all pages when filtering by status', 
 
 it('restores the visible name, status and results on browser navigation', async () => {
   const { router } = await renderKeysPage()
-  const name = screen.getByPlaceholderText('Filter by name...')
+  const name = screen.getByPlaceholderText('Filter by name, ID, or key...')
   const status = () => screen.getByRole('button', { name: /^Status/ })
   await act(async () =>
     router.navigate({
@@ -899,15 +924,14 @@ it('keeps key searches out of URLs and query identities and clears both pending 
   post.mockResolvedValue({
     data: { success: true, data: { items: [], total: 0 } },
   })
-  const toggle = screen.getByRole('button', { name: 'Search by API key' })
-  await user.click(toggle)
-  const input = screen.getByLabelText('Filter by API key...')
+  const input = screen.getByLabelText('Filter by name, ID, or key...')
   await user.click(input)
-  await user.paste('synthetic-test')
+  await user.paste('sk-synthetic-test')
+  expect(input).toHaveAttribute('type', 'password')
   await waitFor(
     () =>
       expect(post).toHaveBeenCalledWith('/api/token/search?p=1&size=20', {
-        token: 'synthetic-test',
+        query: 'sk-synthetic-test',
       }),
     { timeout: 3000 }
   )
@@ -921,24 +945,10 @@ it('keeps key searches out of URLs and query identities and clears both pending 
     )
   ).not.toContain('synthetic-test')
   expect(await screen.findByText('Try adjusting your search')).toBeVisible()
-  await user.click(toggle)
-  const confirm = await screen.findByRole('alertdialog')
-  expect(confirm).not.toHaveTextContent('synthetic-test')
-  await user.click(within(confirm).getByRole('button', { name: 'Cancel' }))
-  expect(input).toHaveValue('synthetic-test')
-  await user.click(input)
-  await user.paste('-pending')
+  fireEvent.change(input, { target: { value: 'sk-synthetic-pending' } })
   await user.click(screen.getByLabelText('Reset'))
   expect(input).toHaveValue('')
-  await user.click(input)
-  await user.paste('synthetic-filter')
-  await user.click(toggle)
-  await user.click(
-    within(await screen.findByRole('alertdialog')).getByRole('button', {
-      name: 'Clear',
-    })
-  )
-  expect(screen.queryByLabelText('Filter by API key...')).toBeNull()
+  expect(input).toHaveAttribute('type', 'text')
   expect(
     await screen.findByText('production', {}, { timeout: 5000 })
   ).toBeVisible()
@@ -953,6 +963,7 @@ it('lets mobile users select, copy and clear keys without offering desktop colum
   }))
   const user = userEvent.setup()
   const { post } = await renderKeysPage()
+  expect(screen.getByLabelText('Filter by name, ID, or key...')).toBeVisible()
   expect(screen.queryByLabelText('Show columns')).not.toBeInTheDocument()
   await user.click(screen.getByRole('checkbox', { name: 'Select all' }))
   expect(screen.getByRole('checkbox', { name: 'Select row 1' })).toBeChecked()

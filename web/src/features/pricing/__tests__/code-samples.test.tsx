@@ -23,9 +23,7 @@ import { expect, it, vi } from 'vitest'
 
 import { CodeSamplesSection } from '../components/model-details-api'
 
-it('distinguishes commands, options and JSON values in both themes while switching sample languages', async () => {
-  const user = userEvent.setup()
-  const copy = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue()
+function renderCodeSamples() {
   const client = new QueryClient()
   client.setQueryData(['status'], { server_address: 'https://gateway.example' })
   const view = render(
@@ -43,6 +41,34 @@ it('distinguishes commands, options and JSON values in both themes while switchi
       />
     </QueryClientProvider>
   )
+  return { client, view }
+}
+
+it('wraps protocol and language tabs without scrolling when space is limited', () => {
+  const { client, view } = renderCodeSamples()
+  try {
+    const lists = screen.getAllByRole('tablist')
+    expect(lists).toHaveLength(2)
+    for (const list of lists) {
+      expect(list.closest('[data-slot="tabs"]')).not.toHaveClass(
+        /^overflow(-[xy])?-(auto|scroll)$/
+      )
+      expect(list).toHaveClass(
+        'max-w-full',
+        'flex-wrap',
+        'group-data-horizontal/tabs:h-auto'
+      )
+    }
+  } finally {
+    view.unmount()
+    client.clear()
+  }
+})
+
+it('distinguishes commands, options and JSON values in both themes while switching sample languages', async () => {
+  const user = userEvent.setup()
+  const copy = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue()
+  const { client, view } = renderCodeSamples()
   try {
     for (const [name, tokens] of [
       [

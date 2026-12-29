@@ -22,8 +22,8 @@ import type { SystemStatus } from '@/features/auth/types'
 import { readCachedStatus, statusQueryOptions } from '@/lib/status-query'
 
 /** Seed value from the persisted snapshot, so the first render is not empty. */
-function getInitialStatus(): SystemStatus | undefined {
-  return (readCachedStatus() as SystemStatus | null) ?? undefined
+function getInitialStatus() {
+  return readCachedStatus() ?? undefined
 }
 
 /**
@@ -35,8 +35,8 @@ function getInitialStatus(): SystemStatus | undefined {
 export function useStatus() {
   const { data, isLoading, error } = useQuery({
     ...statusQueryOptions,
-    // Use localStorage data as initial data
-    placeholderData: getInitialStatus(),
+    // Read storage only while the shared query has no data.
+    placeholderData: getInitialStatus,
   })
 
   return {

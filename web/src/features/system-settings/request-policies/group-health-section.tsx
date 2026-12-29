@@ -26,9 +26,6 @@ import { LoadingState } from '@/components/loading-state'
 import { Button } from '@/components/ui/button'
 import { Form } from '@/components/ui/form'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
-import { useIsSidebarModuleVisible } from '@/hooks/use-sidebar-config'
-import { ROLE } from '@/lib/roles'
-import { useAuthStore } from '@/stores/auth-store'
 
 import { FormNavigationGuard } from '../components/form-navigation-guard'
 import { SettingsForm } from '../components/settings-form-layout'
@@ -45,11 +42,6 @@ export function GroupHealthSection(props: {
   defaultValues: GroupHealthSettings
 }) {
   const { t } = useTranslation()
-  const isAdmin = useAuthStore(
-    (state) => (state.auth.user?.role ?? 0) >= ROLE.ADMIN
-  )
-  const channels = useIsSidebarModuleVisible('/channels')
-  const models = useIsSidebarModuleVisible('/models')
   const [activeTab, setActiveTab] = useState('list')
   // Reset removal history with the draft, including after saving an empty list.
   const [listRevision, setListRevision] = useState(0)
@@ -177,49 +169,15 @@ export function GroupHealthSection(props: {
                   )}
                 </p>
               )}
-              <div className='flex flex-wrap gap-2'>
-                <Button
-                  type='button'
-                  variant='outline'
-                  size='sm'
-                  disabled={targets.isFetching}
-                  onClick={() => void targets.refetch()}
-                >
-                  {t('Refresh')}
-                </Button>
-                {isAdmin && channels && (
-                  <Button
-                    size='sm'
-                    variant='link'
-                    nativeButton={false}
-                    render={
-                      <a
-                        href='/channels'
-                        target='_blank'
-                        rel='noopener noreferrer'
-                      />
-                    }
-                  >
-                    {t('Channels')}
-                  </Button>
-                )}
-                {isAdmin && models && (
-                  <Button
-                    size='sm'
-                    variant='link'
-                    nativeButton={false}
-                    render={
-                      <a
-                        href='/models'
-                        target='_blank'
-                        rel='noopener noreferrer'
-                      />
-                    }
-                  >
-                    {t('Models')}
-                  </Button>
-                )}
-              </div>
+              <Button
+                type='button'
+                variant='outline'
+                size='sm'
+                disabled={targets.isFetching}
+                onClick={() => void targets.refetch()}
+              >
+                {t('Refresh')}
+              </Button>
               <GroupHealthList key={listRevision} routes={targets.data} />
             </TabsContent>
             <TabsContent keepMounted value='settings' className='mt-6 min-w-0'>

@@ -40,9 +40,17 @@ import { formatNumber } from '@/lib/format'
 import { cn, getPageNumbers } from '@/lib/utils'
 
 type DataTablePaginationProps<TData> = {
-  table: Table<TData>
   compact?: boolean
-}
+} & (
+  | { table: Table<TData> }
+  | {
+      table?: never
+      rowCount: number
+      pageCount: number
+      pageIndex: number
+      onPageIndexChange: (pageIndex: number) => void
+    }
+)
 
 const PAGE_SIZE_OPTIONS = [10, 20, 30, 40, 50, 100] as const
 const PAGE_SIZE_SELECT_ITEMS = PAGE_SIZE_OPTIONS.map((pageSize) => ({
@@ -50,31 +58,39 @@ const PAGE_SIZE_SELECT_ITEMS = PAGE_SIZE_OPTIONS.map((pageSize) => ({
   label: pageSize,
 }))
 
-export function DataTablePagination<TData>({
-  table,
-  compact = false,
-}: DataTablePaginationProps<TData>) {
+export function DataTablePagination<TData>(
+  props: DataTablePaginationProps<TData>
+) {
   const { t } = useTranslation()
   const navRef = useRef<HTMLElement>(null)
   const [narrow, setNarrow] = useState(false)
-  const isCompact = compact || narrow
-  const hasRows = table.getRowCount() > 0
+  const isCompact = props.compact || narrow
+  const table = props.table
+  const totalRows = props.table ? props.table.getRowCount() : props.rowCount
+  const totalPages = props.table ? props.table.getPageCount() : props.pageCount
+  const showPagination =
+    totalRows > 0 && (table !== undefined || totalPages > 1)
   useEffect(() => {
     const nav = navRef.current
-    if (compact || !nav || typeof ResizeObserver === 'undefined') return
+    if (props.compact || !nav || typeof ResizeObserver === 'undefined') return
     const observer = new ResizeObserver(([entry]) => {
       if (entry) setNarrow(entry.contentRect.width < 640)
     })
     observer.observe(nav)
     return () => observer.disconnect()
-  }, [compact, hasRows])
-  if (!hasRows) return null
+  }, [props.compact, showPagination])
+  if (!showPagination) return null
 
-  const pagination = table.getState().pagination
-  const currentPage = pagination.pageIndex + 1
-  const pageSize = pagination.pageSize
-  const totalPages = table.getPageCount()
-  const totalRows = table.getRowCount()
+  const pageIndex = props.table
+    ? props.table.getState().pagination.pageIndex
+    : props.pageIndex
+  const setPageIndex = props.table
+    ? props.table.setPageIndex
+    : props.onPageIndexChange
+  const currentPage = pageIndex + 1
+  const pageSize = table?.getState().pagination.pageSize
+  const canPreviousPage = table?.getCanPreviousPage() ?? pageIndex > 0
+  const canNextPage = table?.getCanNextPage() ?? currentPage < totalPages
   const pageNumbers = getPageNumbers(currentPage, totalPages)
   const pageItems = pageNumbers.map((page, index) => ({
     page,
@@ -97,47 +113,49 @@ export function DataTablePagination<TData>({
       <span className='text-muted-foreground min-w-0 text-sm [overflow-wrap:anywhere] tabular-nums'>
         {t('Total:')} {formatNumber(totalRows)}
       </span>
-      <div className='flex items-center gap-1.5'>
-        {!isCompact && (
-          <span className='text-muted-foreground hidden @3xl/pagination:inline'>
-            {t('Rows per page')}
-          </span>
-        )}
-        <Select
-          items={PAGE_SIZE_SELECT_ITEMS}
-          value={`${pageSize}`}
-          onValueChange={(value) => {
-            if (value) table.setPageSize(Number(value))
-          }}
-        >
-          <SelectTrigger
-            aria-label={t('Rows per page')}
-            className={cn(
-              'text-foreground w-[70px] font-medium tabular-nums',
-              isCompact ? 'h-11' : 'h-8'
-            )}
+      {table && (
+        <div className='flex items-center gap-1.5'>
+          {!isCompact && (
+            <span className='text-muted-foreground hidden @3xl/pagination:inline'>
+              {t('Rows per page')}
+            </span>
+          )}
+          <Select
+            items={PAGE_SIZE_SELECT_ITEMS}
+            value={`${pageSize}`}
+            onValueChange={(value) => {
+              if (value) table.setPageSize(Number(value))
+            }}
           >
-            <SelectValue placeholder={pageSize} />
-          </SelectTrigger>
-          <SelectContent side='top' alignItemWithTrigger={false}>
-            <SelectGroup>
-              {PAGE_SIZE_OPTIONS.map((pageSize) => (
-                <SelectItem key={pageSize} value={`${pageSize}`}>
-                  {pageSize}
-                </SelectItem>
-              ))}
-            </SelectGroup>
-          </SelectContent>
-        </Select>
-      </div>
+            <SelectTrigger
+              aria-label={t('Rows per page')}
+              className={cn(
+                'text-foreground w-[70px] font-medium tabular-nums',
+                isCompact ? 'h-11' : 'h-8'
+              )}
+            >
+              <SelectValue placeholder={pageSize} />
+            </SelectTrigger>
+            <SelectContent side='top' alignItemWithTrigger={false}>
+              <SelectGroup>
+                {PAGE_SIZE_OPTIONS.map((pageSize) => (
+                  <SelectItem key={pageSize} value={`${pageSize}`}>
+                    {pageSize}
+                  </SelectItem>
+                ))}
+              </SelectGroup>
+            </SelectContent>
+          </Select>
+        </div>
+      )}
       {totalPages > 1 && (
         <div className='flex max-w-full flex-wrap items-center justify-center gap-1.5'>
           {!isCompact && (
             <Button
               variant='outline'
               className={pageButtonClass}
-              onClick={() => table.setPageIndex(0)}
-              disabled={!table.getCanPreviousPage()}
+              onClick={() => setPageIndex(0)}
+              disabled={!canPreviousPage}
               aria-label={t('Go to first page')}
             >
               <DoubleArrowLeftIcon />
@@ -146,8 +164,10 @@ export function DataTablePagination<TData>({
           <Button
             variant='outline'
             className={pageButtonClass}
-            onClick={() => table.previousPage()}
-            disabled={!table.getCanPreviousPage()}
+            onClick={
+              table ? table.previousPage : () => setPageIndex(pageIndex - 1)
+            }
+            disabled={!canPreviousPage}
             aria-label={t('Go to previous page')}
           >
             <ChevronLeftIcon />
@@ -174,7 +194,7 @@ export function DataTablePagination<TData>({
                   )}
                   aria-current={currentPage === page ? 'page' : undefined}
                   aria-label={t('Go to page {{page}}', { page })}
-                  onClick={() => table.setPageIndex(page - 1)}
+                  onClick={() => setPageIndex(page - 1)}
                 >
                   {page}
                 </Button>
@@ -192,8 +212,8 @@ export function DataTablePagination<TData>({
           <Button
             variant='outline'
             className={pageButtonClass}
-            onClick={() => table.nextPage()}
-            disabled={!table.getCanNextPage()}
+            onClick={table ? table.nextPage : () => setPageIndex(pageIndex + 1)}
+            disabled={!canNextPage}
             aria-label={t('Go to next page')}
           >
             <ChevronRightIcon />
@@ -202,8 +222,8 @@ export function DataTablePagination<TData>({
             <Button
               variant='outline'
               className={pageButtonClass}
-              onClick={() => table.setPageIndex(totalPages - 1)}
-              disabled={!table.getCanNextPage()}
+              onClick={() => setPageIndex(totalPages - 1)}
+              disabled={!canNextPage}
               aria-label={t('Go to last page')}
             >
               <DoubleArrowRightIcon />
@@ -229,7 +249,7 @@ export function DataTablePagination<TData>({
             const input = event.currentTarget
             const page = Number(input.value)
             if (/^\d+$/.test(input.value) && page >= 1 && page <= totalPages) {
-              table.setPageIndex(page - 1)
+              setPageIndex(page - 1)
               input.value = ''
             } else {
               input.select()

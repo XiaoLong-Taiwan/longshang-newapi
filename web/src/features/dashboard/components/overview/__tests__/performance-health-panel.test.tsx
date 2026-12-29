@@ -111,6 +111,17 @@ function healthResponse(start: number) {
   }
 }
 
+function modelListResponse(count: number) {
+  const response = healthResponse(1700500000)
+  response.data.data.models = Array.from({ length: count }, (_, index) => ({
+    ...models[0],
+    model_name: `model-${index + 1}`,
+    request_count: 100 - index,
+    avg_latency_ms: 1000 + index,
+  }))
+  return response
+}
+
 it.each([true, false])(
   'gives long model names a full row above two columns of labeled metrics on narrow panels (logs visible: %s)',
   async (showLogs) => {
@@ -153,47 +164,147 @@ it.each([true, false])(
   }
 )
 
-it('shows the full shortlist in narrow panels and limits scrolling to the expanded list', async () => {
-  const response = healthResponse(1700500000)
-  response.data.data.models = Array.from({ length: 7 }, (_, index) => ({
-    ...models[0],
-    model_name: `model-${index + 1}`,
-  }))
-  vi.spyOn(api, 'get').mockResolvedValueOnce(response)
+it('pages through six models at a time without fetching the summary again', async () => {
+  const get = vi.spyOn(api, 'get').mockResolvedValueOnce(modelListResponse(7))
   const user = userEvent.setup()
   await renderHealth()
 
-  const expand = await screen.findByRole('button', {
-    name: 'Show all models',
-    expanded: false,
-  })
-  const viewport = screen.getByRole('table').closest('.overflow-auto')
-  expect(viewport).toHaveClass('@2xl/health:max-h-96')
-  expect(viewport).not.toHaveClass('max-h-96')
-  expect(viewport).not.toHaveClass('max-h-240')
+  expect(await screen.findByText('model-1')).toBeVisible()
+  const next = screen.getByRole('button', { name: 'Go to next page' })
+  const previous = screen.getByRole('button', { name: 'Go to previous page' })
+  const table = screen.getByRole('table', { name: 'Models' })
+  const scroll = vi.spyOn(table, 'scrollIntoView')
+  expect(previous).toBeDisabled()
+  expect(screen.getAllByRole('link')).toHaveLength(6)
   expect(screen.getByText('model-6')).toBeVisible()
   expect(screen.queryByText('model-7')).not.toBeInTheDocument()
 
-  await user.click(expand)
-  expect(viewport).toHaveClass('max-h-240')
-  expect(screen.getByText('model-7')).toBeVisible()
-  await user.click(
-    screen.getByRole('button', { name: 'Collapse', expanded: true })
+  vi.spyOn(table, 'getBoundingClientRect').mockReturnValueOnce(
+    new DOMRect(0, -100, 320, 900)
   )
-  expect(viewport).not.toHaveClass('max-h-240')
+  await user.click(next)
+  expect(scroll).toHaveBeenCalledWith({ block: 'start' })
+  expect(screen.getAllByRole('link')).toHaveLength(1)
+  expect(screen.getByText('model-7')).toBeVisible()
+  expect(next).toBeDisabled()
+  previous.focus()
+  await user.keyboard('{Enter}')
+  expect(scroll).toHaveBeenCalledTimes(1)
+  expect(screen.getByText('model-1')).toBeVisible()
   expect(screen.queryByText('model-7')).not.toBeInTheDocument()
+  expect(get).toHaveBeenCalledTimes(1)
 })
 
-it('keeps the filters evenly sized and the search on its own line in narrow panels', async () => {
-  vi.spyOn(api, 'get').mockResolvedValueOnce(healthResponse(1700500000))
+it('searches all pages, resets to the first match and hides paging for six or fewer matches', async () => {
+  const get = vi.spyOn(api, 'get').mockResolvedValueOnce(modelListResponse(15))
+  const user = userEvent.setup()
   await renderHealth()
   const search = await screen.findByRole('searchbox', { name: 'Search models' })
-  expect(search).toHaveClass('w-full', '@2xl/health:w-52')
-  for (const label of ['Time range', 'Sort']) {
-    const group = screen.getByRole('group', { name: label })
-    expect(group).toHaveClass('grid', 'grid-cols-3', 'w-full')
-    expect(within(group).getAllByRole('button')).toHaveLength(3)
-  }
+  await user.click(screen.getByRole('button', { name: 'Go to next page' }))
+  await user.type(search, 'model-1')
+  expect(screen.getByText('model-1')).toBeVisible()
+  expect(screen.getByText('model-14')).toBeVisible()
+  expect(
+    screen.getByRole('button', { name: 'Go to previous page' })
+  ).toBeDisabled()
+  await user.click(screen.getByRole('button', { name: 'Go to next page' }))
+  expect(screen.getByText('model-15')).toBeVisible()
+  await user.clear(search)
+  expect(screen.getByText('model-1')).toBeVisible()
+  await user.type(search, 'model-15')
+  expect(screen.getByText('model-15')).toBeVisible()
+  expect(screen.queryByRole('navigation')).not.toBeInTheDocument()
+  await user.type(search, '0')
+  expect(screen.getByText('No matching models')).toBeVisible()
+  expect(screen.queryByRole('navigation')).not.toBeInTheDocument()
+  expect(get).toHaveBeenCalledTimes(1)
+})
+
+it('returns to the first page when the ranking or time range changes', async () => {
+  const get = vi.spyOn(api, 'get').mockResolvedValue(modelListResponse(8))
+  const user = userEvent.setup()
+  await renderHealth()
+  expect(await screen.findByText('model-1')).toBeVisible()
+  await user.click(screen.getByRole('button', { name: 'Go to next page' }))
+  await user.selectOptions(
+    screen.getByRole('combobox', { name: 'Sort' }),
+    'Highest latency'
+  )
+  expect(
+    within(screen.getAllByRole('row')[1]).getByText('model-8')
+  ).toBeVisible()
+  await user.click(screen.getByRole('button', { name: 'Go to next page' }))
+  expect(screen.queryByText('model-8')).not.toBeInTheDocument()
+  await user.click(screen.getByRole('button', { name: '1 hour' }))
+  expect(await screen.findByText('model-8')).toBeVisible()
+  expect(get).toHaveBeenCalledTimes(2)
+})
+
+it('keeps a valid page when refreshed results shrink and then grow again', async () => {
+  vi.spyOn(api, 'get')
+    .mockResolvedValueOnce(modelListResponse(13))
+    .mockResolvedValueOnce(modelListResponse(8))
+    .mockResolvedValueOnce(modelListResponse(13))
+  const user = userEvent.setup()
+  await renderHealth()
+  expect(await screen.findByText('model-1')).toBeVisible()
+  await user.click(screen.getByRole('button', { name: 'Go to page 3' }))
+  expect(screen.getByText('model-13')).toBeVisible()
+  const refresh = screen.getByRole('button', { name: 'Refresh' })
+  await user.click(refresh)
+  expect(await screen.findByText('model-7')).toBeVisible()
+  expect(screen.getByRole('button', { name: 'Go to next page' })).toBeDisabled()
+  await user.click(refresh)
+  expect(await screen.findByText('model-12')).toBeVisible()
+  expect(screen.getByRole('button', { name: 'Go to next page' })).toBeEnabled()
+  expect(screen.getByText('model-7')).toBeVisible()
+})
+
+it('groups one sort selector with search and keeps time options evenly spaced on narrow panels', async () => {
+  vi.spyOn(api, 'get').mockResolvedValueOnce(modelListResponse(6))
+  await renderHealth()
+  const toolbar = await screen.findByRole('search', { name: 'Models' })
+  expect(toolbar).toHaveClass('flex-wrap')
+  expect(
+    within(toolbar).getByRole('searchbox', { name: 'Search models' })
+  ).toBeVisible()
+  const sort = within(toolbar).getByRole('combobox', { name: 'Sort' })
+  expect(sort).toHaveDisplayValue('Most requests')
+  expect(within(sort).getAllByRole('option')).toHaveLength(3)
+  expect(screen.queryByRole('navigation')).not.toBeInTheDocument()
+  expect(
+    screen.queryByText(/Success rate excludes business rejections/)
+  ).not.toBeInTheDocument()
+  const time = screen.getByRole('group', { name: 'Time range' })
+  expect(time).toHaveClass('grid', 'grid-cols-3', 'w-full')
+  expect(within(time).getAllByRole('button')).toHaveLength(3)
+})
+
+it('keeps the selected ranking and sample threshold while typing and clearing a filter', async () => {
+  const get = vi
+    .spyOn(api, 'get')
+    .mockResolvedValueOnce(healthResponse(1700500000))
+  const user = userEvent.setup()
+  await renderHealth()
+  const search = await screen.findByRole('searchbox', { name: 'Search models' })
+  const sort = screen.getByRole('combobox', { name: 'Sort' })
+  await user.selectOptions(sort, 'Lowest success rate')
+  expect(sort).toHaveDisplayValue('Lowest success rate')
+  expect(screen.queryByText(/Ranking includes models/)).not.toBeInTheDocument()
+  await user.type(search, ' A ')
+  expect(
+    within(screen.getAllByRole('row')[1]).getByText('bad/model')
+  ).toBeVisible()
+  expect(screen.queryByText('rare')).not.toBeInTheDocument()
+  await user.clear(search)
+  await user.type(search, 'pop')
+  expect(screen.getByText('popular')).toBeVisible()
+  expect(screen.queryByText('bad/model')).not.toBeInTheDocument()
+  await user.clear(search)
+  expect(
+    within(screen.getAllByRole('row')[1]).getByText('bad/model')
+  ).toBeVisible()
+  expect(get).toHaveBeenCalledTimes(1)
 })
 
 it('ranks only sufficient samples and scopes error links to the exact measured interval', async () => {
@@ -209,12 +320,13 @@ it('ranks only sufficient samples and scopes error links to the exact measured i
   expect(get).toHaveBeenCalledWith('/api/data/perf-metrics/summary', {
     params: { hours: 24 },
   })
-  await user.click(screen.getByRole('button', { name: 'Lowest success rate' }))
+  const sort = screen.getByRole('combobox', { name: 'Sort' })
+  await user.selectOptions(sort, 'Lowest success rate')
   expect(screen.queryByText('rare')).not.toBeInTheDocument()
   expect(
     within(screen.getAllByRole('row')[1]).getByText('bad/model')
   ).toBeVisible()
-  await user.click(screen.getByRole('button', { name: 'Highest latency' }))
+  await user.selectOptions(sort, 'Highest latency')
   expect(
     within(screen.getAllByRole('row')[1]).getByText('popular')
   ).toBeVisible()
@@ -243,7 +355,8 @@ it('retries a failed lookup and respects a hidden logs module', async () => {
     .mockRejectedValueOnce(new Error('Unavailable'))
     .mockResolvedValueOnce(healthResponse(1700500000))
   await renderHealth(false)
-  await user.click(await screen.findByRole('button', { name: 'Retry' }))
+  const error = await screen.findByRole('alert')
+  await user.click(within(error).getByRole('button', { name: 'Retry' }))
   expect(await screen.findByText('popular')).toBeVisible()
   expect(screen.queryByRole('link')).not.toBeInTheDocument()
   await user.type(
@@ -273,7 +386,8 @@ it('labels only a failed refresh of this account and time range as stale', async
       .getState()
       .auth.setUser({ id: 2, role: 10, username: 'new-admin' })
   )
-  expect(await screen.findByRole('button', { name: 'Retry' })).toBeEnabled()
+  const error = await screen.findByRole('alert')
+  expect(within(error).getByRole('button', { name: 'Retry' })).toBeEnabled()
   expect(screen.queryByText('popular')).toBeNull()
   expect(screen.queryByText(/Last updated/)).toBeNull()
 })

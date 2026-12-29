@@ -58,6 +58,45 @@ test('uses a distinct colored palette for model and user chart series', () => {
   ).toBe(true)
 })
 
+test('keeps the same per-model totals, ranking and overflow groups across charts', () => {
+  const created_at = 1767225600
+  const data = Array.from({ length: 22 }, (_, i) => ({
+    created_at,
+    model_name: `model-${i + 1}`,
+    count: i + 1,
+    quota: (i + 1) * 100,
+  }))
+  data.push({ created_at, model_name: 'model-22', count: 2, quota: 200 })
+  const result = processChartData(data, 'hour')
+  const bars = result.spec_line.data[0].values.slice(-22)
+  expect(bars[0]).toMatchObject({
+    Model: 'model-22',
+    rawQuota: 2400,
+    TimeSum: 25500,
+  })
+  expect(bars.at(-1)).toMatchObject({
+    Model: 'model-1',
+    rawQuota: 100,
+    TimeSum: 25500,
+  })
+  const areas = result.spec_area.data[0].values.slice(-16)
+  expect(areas).toContainEqual(
+    expect.objectContaining({ Model: 'Other', rawQuota: 2800, TimeSum: 25500 })
+  )
+  expect(result.spec_pie.data[0].values[0]).toEqual({
+    type: 'model-22',
+    value: 24,
+  })
+  const ranked = result.spec_rank_bar.data[0].values
+  expect(ranked).toHaveLength(21)
+  expect(ranked[0]).toEqual({ Model: 'model-22', Count: 24 })
+  expect(ranked.at(-1)).toEqual({ Model: 'Other', Count: 3 })
+  expect(result.spec_model_line.data[0].values.at(-1)).toMatchObject({
+    Model: 'Other',
+    Count: 3,
+  })
+})
+
 const cases: Array<{
   granularity: TimeGranularity
   start: string

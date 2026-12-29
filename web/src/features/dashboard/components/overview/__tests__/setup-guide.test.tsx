@@ -88,6 +88,7 @@ let keys: {
 }[]
 let models: string[]
 let monitors: number[] | null
+let usage: { created_at: number; count: number; quota: number }[]
 
 beforeEach(() => {
   window.localStorage.clear()
@@ -107,6 +108,7 @@ beforeEach(() => {
   keys = [{ id: 1, name: 'App key', key: 'masked', status: 1 }]
   models = ['gpt-4o-mini']
   monitors = null
+  usage = []
   vi.spyOn(api, 'get').mockImplementation(async (url) => {
     switch (url) {
       case '/api/token/?p=1&size=10':
@@ -152,7 +154,7 @@ beforeEach(() => {
           },
         }
       case '/api/data/self':
-        return { data: { success: true, data: [] } }
+        return { data: { success: true, data: usage } }
       default:
         throw new Error(`Unexpected dashboard request: ${url}`)
     }
@@ -162,6 +164,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup()
   client.clear()
+  vi.useRealTimers()
   useAuthStore.setState(useAuthStore.getInitialState(), true)
   useSystemConfigStore.setState(useSystemConfigStore.getInitialState(), true)
   window.localStorage.clear()
@@ -180,7 +183,76 @@ async function renderOverview() {
   )
 }
 
+describe('overview usage summary', () => {
+  it('reuses the same account’s recent trend and refreshes the time range after a minute', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(1_800_000_000_000)
+    usage = [{ created_at: 1_800_000_000, count: 2, quota: 250000 }]
+    const requests = () =>
+      vi.mocked(api.get).mock.calls.filter(([url]) => url === '/api/data/self')
+    const first = await renderOverview()
+    expect(await screen.findByText('~4 days')).toBeVisible()
+    first.unmount()
+
+    vi.setSystemTime(1_800_000_010_000)
+    const second = await renderOverview()
+    expect(await screen.findByText('~4 days')).toBeVisible()
+    expect(requests()).toHaveLength(1)
+    second.unmount()
+
+    vi.setSystemTime(1_800_000_061_000)
+    usage = [{ created_at: 1_800_000_061, count: 3, quota: 500000 }]
+    await renderOverview()
+    expect(await screen.findByText('~2 days')).toBeVisible()
+    expect(requests()).toHaveLength(2)
+    expect(requests()[1][1]).toMatchObject({
+      params: { start_timestamp: 1_799_917_261, end_timestamp: 1_800_003_661 },
+    })
+  })
+
+  it('loads a separate trend when switching accounts within a minute', async () => {
+    usage = [{ created_at: 1_800_000_000, count: 2, quota: 250000 }]
+    await renderOverview()
+    expect(await screen.findByText('~4 days')).toBeVisible()
+    usage = []
+    act(() => {
+      useAuthStore.getState().auth.setUser({
+        id: 2,
+        role: 1,
+        username: 'other',
+        quota: 1000000,
+      })
+    })
+    await waitFor(() => {
+      expect(
+        vi
+          .mocked(api.get)
+          .mock.calls.filter(([url]) => url === '/api/data/self')
+      ).toHaveLength(2)
+    })
+    expect(screen.getByText('No recent usage')).toBeVisible()
+  })
+})
+
 describe('overview setup guide', () => {
+  it('drops an expired key from the example at its deadline without waiting for a poll', async () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(1_800_000_000_000)
+    window.localStorage.setItem(storageKey, 'expanded')
+    keys = [{ ...keys[0], expired_time: 1_800_000_005 }]
+    await renderOverview()
+    await act(() => vi.advanceTimersByTimeAsync(4_999))
+    expect(
+      screen.getByRole('button', { name: 'Copy ready-to-run curl' })
+    ).toBeVisible()
+
+    await act(() => vi.advanceTimersByTimeAsync(1))
+    expect(screen.getByText('Needs API key')).toBeVisible()
+    expect(
+      screen.queryByRole('button', { name: 'Copy ready-to-run curl' })
+    ).not.toBeInTheDocument()
+  })
+
   it('shows the dashboard customization button at standard size on the overview', async () => {
     await renderOverview()
 

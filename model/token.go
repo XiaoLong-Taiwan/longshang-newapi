@@ -3,12 +3,14 @@ package model
 import (
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/bytedance/gopkg/util/gopool"
 	"gorm.io/gorm"
+	"gorm.io/gorm/logger"
 )
 
 type Token struct {
@@ -64,6 +66,8 @@ func (token *Token) Clean() {
 	token.Key = ""
 }
 
+const tokenKeyMask = "**********"
+
 func MaskTokenKey(key string) string {
 	if key == "" {
 		return ""
@@ -74,7 +78,7 @@ func MaskTokenKey(key string) string {
 	if len(key) <= 8 {
 		return key[:2] + "****" + key[len(key)-2:]
 	}
-	return key[:4] + "**********" + key[len(key)-4:]
+	return key[:4] + tokenKeyMask + key[len(key)-4:]
 }
 
 func (token *Token) GetFullKey() string {
@@ -160,7 +164,47 @@ func validateLikePattern(input string) error {
 
 const searchHardLimit = 100
 
-func SearchUserTokens(userId int, keyword, token string, status, offset, limit int) (tokens []*Token, total int64, err error) {
+type TokenSearch struct {
+	Query   string
+	Keyword string // Legacy name filter.
+	Token   string // Legacy key filter.
+}
+
+// Keep the alternatives grouped inside the account, status and soft-delete filters.
+func tokenSearchMatches(query string, exactOnly bool) *gorm.DB {
+	key := strings.TrimPrefix(query, "sk-")
+	var match *gorm.DB
+	if exactOnly {
+		match = DB.Where("name = ?", query).Or(commonGroupCol+" = ?", query)
+	} else {
+		// The unified field treats SQL wildcard characters as literal text.
+		escaped := strings.NewReplacer("!", "!!", "%", "!%", "_", "!_").Replace(strings.ToLower(query))
+		pattern := "%" + escaped + "%"
+		match = DB.Where("LOWER(name) LIKE ? ESCAPE '!'", pattern).
+			Or("LOWER("+commonGroupCol+") LIKE ? ESCAPE '!'", pattern).
+			Or("model_limits_enabled = ? AND LOWER(model_limits) LIKE ? ESCAPE '!'", true, pattern)
+
+		// Only match the fragments already visible in MaskTokenKey. A partial
+		// search must not let a read-only client probe the hidden characters.
+		length := "LENGTH(" + commonKeyCol + ")"
+		headMatch := "SUBSTR(" + commonKeyCol + ", 1, 4) = ?"
+		tailMatch := "SUBSTR(" + commonKeyCol + ", " + length + " - 3, 4) = ?"
+		if len(key) == 4 {
+			match = match.Or(length+" > 8 AND ("+headMatch+" OR "+tailMatch+")", key, key)
+		} else if head, tail, ok := strings.Cut(key, tokenKeyMask); ok && len(head) == 4 && len(tail) == 4 {
+			match = match.Or(length+" > 8 AND "+headMatch+" AND "+tailMatch, head, tail)
+		}
+	}
+	if key != "" {
+		match = match.Or(commonKeyCol+" = ?", key)
+	}
+	if id, err := strconv.Atoi(query); err == nil && id > 0 {
+		match = match.Or("id = ?", id)
+	}
+	return match
+}
+
+func SearchUserTokens(userId int, search TokenSearch, status, offset, limit int) (tokens []*Token, total int64, err error) {
 	// model 层强制截断
 	if limit <= 0 || limit > searchHardLimit {
 		limit = searchHardLimit
@@ -169,25 +213,30 @@ func SearchUserTokens(userId int, keyword, token string, status, offset, limit i
 		offset = 0
 	}
 
-	if token != "" {
-		token = strings.TrimPrefix(token, "sk-")
-	}
+	keyword, token := search.Keyword, strings.TrimPrefix(search.Token, "sk-")
 
 	// 超量用户（令牌数超过上限）只允许精确搜索，禁止模糊搜索
 	maxTokens := operation_setting.GetMaxUserTokens()
 	hasFuzzy := strings.Contains(keyword, "%") || strings.Contains(token, "%")
-	if hasFuzzy {
+	exactOnly := false
+	if hasFuzzy || search.Query != "" {
 		count, err := CountUserTokens(userId)
 		if err != nil {
 			common.SysLog(common.LogText("failed to count user tokens: %s", err.Error()))
 			return nil, 0, common.NewMessage("Failed to get the token count")
 		}
-		if int(count) > maxTokens {
+		exactOnly = count > int64(maxTokens)
+		if exactOnly && hasFuzzy {
 			return nil, 0, common.NewMessage("Token count exceeds the limit. Only exact search is allowed, do not use the % wildcard")
 		}
 	}
 
-	baseQuery := DB.Model(&Token{}).Where("user_id = ?", userId)
+	db := DB
+	if search.Query != "" || token != "" {
+		// Even debug SQL traces must not contain a pasted API key.
+		db = db.Session(&gorm.Session{Logger: logger.Discard})
+	}
+	baseQuery := db.Model(&Token{}).Where("user_id = ?", userId)
 
 	// The stored status may lag behind the expiry or quota. Filter before both
 	// count and pagination, keeping explicit administrative disables intact.
@@ -201,6 +250,9 @@ func SearchUserTokens(userId int, keyword, token string, status, offset, limit i
 			false, false, common.TokenStatusExhausted, status)
 	}
 
+	if search.Query != "" {
+		baseQuery = baseQuery.Where(tokenSearchMatches(search.Query, exactOnly))
+	}
 	// 非空才加 LIKE 条件，空则跳过（不过滤该字段）
 	if keyword != "" {
 		keywordPattern, err := sanitizeLikePattern(keyword)

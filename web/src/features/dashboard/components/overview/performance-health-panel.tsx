@@ -18,11 +18,19 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { useQuery } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
-import { ArrowUpRight, Gauge, HeartPulse, RefreshCw, Timer } from 'lucide-react'
-import { type ReactNode, useMemo, useState } from 'react'
+import {
+  ArrowUpRight,
+  Gauge,
+  HeartPulse,
+  RefreshCw,
+  Search,
+  Timer,
+} from 'lucide-react'
+import { type ReactNode, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import {
+  DataTablePagination,
   StaticDataTable,
   type StaticDataTableColumn,
 } from '@/components/data-table'
@@ -31,7 +39,12 @@ import { ErrorState } from '@/components/error-state'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { IconBadge, type IconBadgeTone } from '@/components/ui/icon-badge'
-import { Input } from '@/components/ui/input'
+import {
+  InputGroup,
+  InputGroupAddon,
+  InputGroupInput,
+} from '@/components/ui/input-group'
+import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select'
 import { Skeleton } from '@/components/ui/skeleton'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import { getDashboardPerfMetricsSummary } from '@/features/performance-metrics/api'
@@ -50,11 +63,11 @@ import { requireServerSuccess } from '@/lib/server-error-message'
 import { cn } from '@/lib/utils'
 import { useAuthStore } from '@/stores/auth-store'
 
-const TOP_MODEL_LIMIT = 6
+const MODELS_PER_PAGE = 6
 const MIN_RANKING_REQUESTS = 10
 const columnHeaderClassName =
   'py-1.5 wrap-anywhere whitespace-normal normal-case'
-const filterGroupClassName =
+const timeRangeClassName =
   'grid w-full grid-cols-3 items-stretch @2xl/health:flex @2xl/health:w-fit @2xl/health:flex-wrap @max-2xl/health:[&>button]:h-auto @max-2xl/health:[&>button]:min-h-9 @max-2xl/health:[&>button]:px-1 @max-2xl/health:[&>button]:py-1 @max-2xl/health:[&>button]:wrap-anywhere @max-2xl/health:[&>button]:whitespace-normal'
 
 type Ranking = 'requests' | 'success' | 'latency'
@@ -89,27 +102,28 @@ export function PerformanceHealthPanel({
   defaultRanking?: Ranking
 }) {
   const { t } = useTranslation()
-  const user = useAuthStore((state) => state.auth.user)
-  const isAdmin = (user?.role ?? ROLE.GUEST) >= ROLE.ADMIN
+  const userId = useAuthStore((state) => state.auth.user?.id)
+  const isAdmin = useAuthStore(
+    (state) => (state.auth.user?.role ?? ROLE.GUEST) >= ROLE.ADMIN
+  )
   const logsVisible = useIsSidebarModuleVisible('/usage-logs/common')
   const [hours, setHours] = useState(24)
   const [ranking, setRanking] = useState<Ranking>(defaultRanking)
   const [search, setSearch] = useState('')
-  const [expanded, setExpanded] = useState(false)
+  const [pageIndex, setPageIndex] = useState(0)
+  const tableRef = useRef<HTMLTableElement>(null)
   const metrics = useQuery({
-    queryKey: ['dashboard-perf-metrics-summary', user?.id, hours],
+    queryKey: ['dashboard-perf-metrics-summary', userId, hours],
     queryFn: async () =>
       requireServerSuccess(await getDashboardPerfMetricsSummary(hours)).data,
-    enabled: isAdmin && Boolean(user?.id),
+    enabled: isAdmin && Boolean(userId),
     meta: { errorToast: false, errorRedirect: false },
     staleTime: 60_000,
     retry: false,
   })
   const data = metrics.data
-  const models = useMemo(() => {
-    const query = search.trim().toLowerCase()
+  const rankedModels = useMemo(() => {
     const filtered = (data?.models ?? []).filter((model) => {
-      if (query && !model.model_name.toLowerCase().includes(query)) return false
       if (ranking === 'requests') return true
       if ((model.request_count ?? 0) < MIN_RANKING_REQUESTS) return false
       return ranking === 'success'
@@ -126,7 +140,18 @@ export function PerformanceHealthPanel({
       }
       return byVolume
     })
-  }, [data?.models, search, ranking])
+  }, [data?.models, ranking])
+  const query = search.trim().toLowerCase()
+  const models = useMemo(() => {
+    if (!query) return rankedModels
+    return rankedModels.filter((model) =>
+      model.model_name.toLowerCase().includes(query)
+    )
+  }, [rankedModels, query])
+  const pageCount = Math.max(1, Math.ceil(models.length / MODELS_PER_PAGE))
+  const currentPageIndex = Math.min(pageIndex, pageCount - 1)
+  if (pageIndex !== currentPageIndex) setPageIndex(currentPageIndex)
+  const offset = currentPageIndex * MODELS_PER_PAGE
 
   if (!isAdmin) return null
   const summary = data?.summary
@@ -157,7 +182,7 @@ export function PerformanceHealthPanel({
           </Button>
         </div>
         <ToggleGroup
-          className={filterGroupClassName}
+          className={timeRangeClassName}
           variant='outline'
           size='sm'
           aria-label={t('Time range')}
@@ -165,7 +190,7 @@ export function PerformanceHealthPanel({
           onValueChange={([value]) => {
             if (!value) return
             setHours(Number(value))
-            setExpanded(false)
+            setPageIndex(0)
           }}
         >
           <ToggleGroupItem value='1'>{t('1 hour')}</ToggleGroupItem>
@@ -236,66 +261,61 @@ export function PerformanceHealthPanel({
           )}
           {!!data?.models?.length && (
             <>
-              <div className='flex flex-wrap items-center justify-between gap-2'>
-                <ToggleGroup
-                  className={filterGroupClassName}
-                  spacing={1}
-                  variant='outline'
-                  size='sm'
+              <div
+                role='search'
+                aria-label={t('Models')}
+                className='flex flex-wrap items-center gap-2'
+              >
+                <InputGroup className='h-10 flex-[1_1_10rem] @2xl/health:h-8 @2xl/health:max-w-72'>
+                  <InputGroupInput
+                    type='search'
+                    value={search}
+                    onChange={(event) => {
+                      setSearch(event.target.value)
+                      setPageIndex(0)
+                    }}
+                    aria-label={t('Search models')}
+                    placeholder={t('Search models...')}
+                  />
+                  <InputGroupAddon>
+                    <Search aria-hidden />
+                  </InputGroupAddon>
+                </InputGroup>
+                <NativeSelect
+                  className='max-w-full min-w-0 grow @md/health:grow-0 @max-2xl/health:[&_select]:min-h-10'
                   aria-label={t('Sort')}
-                  value={[ranking]}
-                  onValueChange={([value]) => {
+                  value={ranking}
+                  onChange={(event) => {
+                    const value = event.currentTarget.value
                     if (
                       value === 'requests' ||
                       value === 'success' ||
                       value === 'latency'
                     ) {
                       setRanking(value)
-                      setExpanded(false)
+                      setPageIndex(0)
                     }
                   }}
                 >
-                  <ToggleGroupItem value='requests'>
+                  <NativeSelectOption value='requests'>
                     {t('Most requests')}
-                  </ToggleGroupItem>
-                  <ToggleGroupItem value='success'>
+                  </NativeSelectOption>
+                  <NativeSelectOption value='success'>
                     {t('Lowest success rate')}
-                  </ToggleGroupItem>
-                  <ToggleGroupItem value='latency'>
+                  </NativeSelectOption>
+                  <NativeSelectOption value='latency'>
                     {t('Highest latency')}
-                  </ToggleGroupItem>
-                </ToggleGroup>
-                <Input
-                  type='search'
-                  className='h-9 @2xl/health:h-8 @2xl/health:w-52'
-                  value={search}
-                  onChange={(event) => {
-                    setSearch(event.target.value)
-                    setExpanded(false)
-                  }}
-                  aria-label={t('Search models')}
-                  placeholder={t('Search models...')}
-                />
+                  </NativeSelectOption>
+                </NativeSelect>
               </div>
-              {ranking !== 'requests' && (
-                <p className='text-muted-foreground text-xs'>
-                  {t(
-                    'Ranking includes models with at least {{count}} requests.',
-                    { count: MIN_RANKING_REQUESTS }
-                  )}
-                </p>
-              )}
               <StaticDataTable
-                className={cn(
-                  'overflow-auto text-xs tabular-nums @2xl/health:max-h-96',
-                  expanded && 'max-h-240'
-                )}
+                tableProps={{ ref: tableRef, 'aria-label': t('Models') }}
                 tableClassName={cn(
-                  '@max-2xl/health:[&_thead]:sr-only',
+                  'scroll-mt-20 @max-2xl/health:[&_thead]:sr-only',
                   models.length > 0 &&
                     '@max-2xl/health:block @max-2xl/health:[&_tbody]:block @max-2xl/health:[&_tbody>tr]:h-auto'
                 )}
-                data={expanded ? models : models.slice(0, TOP_MODEL_LIMIT)}
+                data={models.slice(offset, offset + MODELS_PER_PAGE)}
                 getRowKey={(model) => model.model_name}
                 getRowClassName={() =>
                   '@max-2xl/health:grid @max-2xl/health:grid-cols-2 @max-2xl/health:gap-x-4 @max-2xl/health:gap-y-2 @max-2xl/health:p-3 @max-2xl/health:[&>td]:p-0 @max-2xl/health:[&>td]:wrap-anywhere @max-2xl/health:[&>td]:whitespace-normal'
@@ -366,21 +386,19 @@ export function PerformanceHealthPanel({
                   ),
                 ]}
               />
-              {models.length > TOP_MODEL_LIMIT && (
-                <Button
-                  variant='outline'
-                  size='sm'
-                  aria-expanded={expanded}
-                  onClick={() => setExpanded(!expanded)}
-                >
-                  {expanded ? t('Collapse') : t('Show all models')}
-                </Button>
-              )}
-              <p className='text-muted-foreground text-xs'>
-                {t(
-                  'Success rate excludes business rejections and includes the current partial hour.'
-                )}
-              </p>
+              <DataTablePagination
+                rowCount={models.length}
+                pageIndex={currentPageIndex}
+                pageCount={pageCount}
+                onPageIndexChange={(index) => {
+                  if (index === currentPageIndex) return
+                  setPageIndex(index)
+                  const table = tableRef.current
+                  if (table && table.getBoundingClientRect().top < 0) {
+                    table.scrollIntoView({ block: 'start' })
+                  }
+                }}
+              />
             </>
           )}
         </div>

@@ -5,7 +5,7 @@ import {
   createRouter,
   RouterProvider,
 } from '@tanstack/react-router'
-import { render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { useState } from 'react'
 import { expect, it, vi } from 'vitest'
@@ -25,9 +25,7 @@ function Fixture() {
         defaultValues={{
           SystemName: 'Example',
           TaskPublicAddress: '',
-          SignInIcon: 'login',
-          SignUpIcon: 'user',
-          ForgotPasswordIcon: 'unknown-legacy-icon',
+          Logo: 'https://example.org/logo.png',
           general_setting: { docs_link: '' },
           legal: {},
         }}
@@ -36,13 +34,18 @@ function Fixture() {
   )
 }
 
-it('previews, resets and saves only the chosen account page icon and refreshes public settings', async () => {
+it('keeps the site logo editable without exposing or overwriting account page icons', async () => {
   const user = userEvent.setup()
   const put = vi
     .spyOn(api, 'put')
     .mockResolvedValue({ data: { success: true } })
   const client = new QueryClient()
-  client.setQueryData(STATUS_QUERY_KEY, { SignInIcon: 'login' })
+  const savedIcons = {
+    SignInIcon: 'security',
+    SignUpIcon: 'user',
+    ForgotPasswordIcon: 'unknown-legacy-icon',
+  }
+  client.setQueryData(STATUS_QUERY_KEY, savedIcons)
   const router = createRouter({
     routeTree: createRootRoute({ component: Fixture }),
     history: createMemoryHistory({ initialEntries: ['/'] }),
@@ -52,29 +55,25 @@ it('previews, resets and saves only the chosen account page icon and refreshes p
       <RouterProvider router={router} />
     </QueryClientProvider>
   )
-  const field = await screen.findByRole('combobox', { name: 'Sign-in icon' })
-  expect(field).toHaveValue('Sign in')
-  expect(screen.getByRole('combobox', { name: 'Sign-up icon' })).toHaveValue(
-    'User'
-  )
+  const logo = await screen.findByRole('textbox', { name: 'Logo URL' })
+  for (const label of ['Sign-in icon', 'Sign-up icon', 'Password reset icon']) {
+    expect(screen.queryByText(label)).not.toBeInTheDocument()
+  }
   expect(
-    screen.getByRole('combobox', { name: 'Password reset icon' })
-  ).toHaveValue('Key')
-  await user.click(field)
-  await user.click(await screen.findByRole('option', { name: 'Email' }))
-  expect(field).toHaveValue('Email')
+    screen.getByRole('textbox', { name: 'Documentation Link' })
+  ).toBeVisible()
+  fireEvent.change(logo, { target: { value: '' } })
   await user.click(screen.getByRole('button', { name: 'Reset' }))
-  expect(field).toHaveValue('Sign in')
+  expect(logo).toHaveValue('https://example.org/logo.png')
   expect(put).not.toHaveBeenCalled()
-  await user.click(field)
-  await user.click(await screen.findByRole('option', { name: 'Security' }))
+  const nextLogo = 'https://example.org/new-logo.png'
+  fireEvent.change(logo, { target: { value: nextLogo } })
   await user.click(screen.getByRole('button', { name: 'Save Changes' }))
   await waitFor(() => expect(put).toHaveBeenCalledOnce())
   expect(put).toHaveBeenCalledWith('/api/option/', {
-    key: 'SignInIcon',
-    value: 'security',
+    key: 'Logo',
+    value: nextLogo,
   })
-  await waitFor(() =>
-    expect(client.getQueryState(STATUS_QUERY_KEY)?.isInvalidated).toBe(true)
-  )
+  expect(client.getQueryData(STATUS_QUERY_KEY)).toEqual(savedIcons)
+  client.clear()
 })

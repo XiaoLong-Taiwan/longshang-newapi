@@ -17,7 +17,6 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { zodResolver } from '@hookform/resolvers/zod'
-import { LockKeyhole } from 'lucide-react'
 import { useEffect, useMemo } from 'react'
 import { useForm, useWatch } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
@@ -32,8 +31,6 @@ import {
   FormMessage,
 } from '@/components/ui/form'
 import { Switch } from '@/components/ui/switch'
-import { useStatus } from '@/hooks/use-status'
-import { buildTopNavLinks } from '@/hooks/use-top-nav-links'
 
 import {
   SettingsControlChildren,
@@ -116,21 +113,7 @@ export function HeaderNavigationSection({
   })
 
   const visible = useWatch({ control: form.control })
-  const { status } = useStatus()
-  const previewStatus = {
-    ...status,
-    HeaderNavModules: {
-      ...visible,
-      pricing: {
-        enabled: visible.pricingEnabled,
-        requireAuth: visible.pricingRequireAuth,
-      },
-      rankings: {
-        enabled: visible.rankingsEnabled,
-        requireAuth: visible.rankingsRequireAuth,
-      },
-    },
-  }
+
   useEffect(() => {
     form.reset(formDefaults)
   }, [formDefaults, form])
@@ -246,33 +229,6 @@ export function HeaderNavigationSection({
             resetLabel='Reset to default'
             saveLabel='Save navigation'
           />
-          <details className='rounded-lg border p-3 text-sm'>
-            <summary className='cursor-pointer font-medium'>
-              {t('Preview')}
-            </summary>
-            {[t('Guest'), t('User'), t('Admin')].map((role, index) => (
-              <div
-                key={role}
-                className='mt-3 flex flex-wrap items-center gap-2'
-              >
-                <strong>{role}</strong>
-                {buildTopNavLinks(previewStatus, index !== 0, t).map((link) => (
-                  <span
-                    className='bg-muted inline-flex items-center gap-1 rounded-md px-2 py-1'
-                    key={`${link.title}-${link.href}`}
-                  >
-                    {link.title}
-                    {link.requiresAuth && (
-                      <LockKeyhole
-                        className='size-4'
-                        aria-label={t('Sign in required')}
-                      />
-                    )}
-                  </span>
-                ))}
-              </div>
-            ))}
-          </details>
           <div className='grid gap-4 md:grid-cols-2'>
             {simpleModules.map((module) => (
               <FormField

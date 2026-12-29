@@ -20,6 +20,7 @@ import (
 	"github.com/QuantumNous/new-api/middleware"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/service"
+	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/gin-gonic/gin"
 	"github.com/glebarez/sqlite"
 	"github.com/stretchr/testify/assert"
@@ -514,6 +515,9 @@ func TestTokenListFiltersBeforePagination(t *testing.T) {
 			var db *gorm.DB
 			if dialect == "sqlite" {
 				db = setupTokenControllerTestDB(t)
+				var version string
+				require.NoError(t, db.Raw("SELECT sqlite_version()").Scan(&version).Error)
+				t.Logf("SQLite %s", version)
 			} else {
 				env := "TEST_" + strings.ToUpper(dialect) + "_DSN"
 				dsn := os.Getenv(env)
@@ -586,6 +590,72 @@ func TestTokenListFiltersBeforePagination(t *testing.T) {
 				UpdateToken(ctx)
 				assert.False(t, decodeAPIResponse(t, recorder).Success)
 			}
+
+			byKey := seedToken(t, db, 1, "staging", "aBCD-hidden-value-wxyz")
+			byName := seedToken(t, db, 1, "Launch ABCD 50%_!", "second-test-secret")
+			seedToken(t, db, 2, "ABCD", "aBCD-other-account")
+			deleted := seedToken(t, db, 1, "ABCD removed", "aBCD-removed-key")
+			require.NoError(t, db.Delete(deleted).Error)
+			require.NoError(t, db.Model(byName).Updates(map[string]any{
+				"status": common.TokenStatusDisabled, "group": "Premium",
+				"model_limits_enabled": true, "model_limits": "gpt-4,claude-sonnet",
+			}).Error)
+			require.NoError(t, db.Model(byKey).Update("model_limits", "claude-opus").Error)
+			for _, tc := range []struct {
+				query, params string
+				total         int
+				want          *model.Token
+			}{
+				{" aBCD ", "&p=1", 2, byName},
+				{"aBCD", "&p=2", 2, byKey},
+				{"aBCD", "&status=1", 1, byKey},
+				{"aBCD", "&status=2", 1, byName},
+				{"sk-" + byKey.Key, "", 1, byKey},
+				{byKey.Key, "", 1, byKey},
+				{"sk-" + byKey.GetMaskedKey(), "", 1, byKey},
+				{"wxyz", "", 1, byKey},
+				{"hidden-value", "", 0, nil},
+				{"sk-aBCD-other-account", "", 0, nil},
+				{"launch", "", 1, byName},
+				{"%_!", "", 1, byName},
+				{"%", "", 1, byName},
+				{"_", "", 1, byName},
+				{"remi", "", 1, byName},
+				{"CLAUDE", "", 1, byName},
+				{strconv.Itoa(byKey.Id), "", 1, byKey},
+			} {
+				ctx, recorder := newAuthenticatedContext(t, http.MethodPost, "/api/token/search?size=1"+tc.params, gin.H{"query": tc.query}, 1)
+				SearchTokens(ctx)
+				result := decodeAPIResponse(t, recorder)
+				require.True(t, result.Success, tc.query)
+				var page tokenPageResponse
+				require.NoError(t, common.Unmarshal(result.Data, &page))
+				assert.Equal(t, tc.total, page.Total, tc.query)
+				assert.NotContains(t, recorder.Body.String(), byKey.Key)
+				if tc.want == nil {
+					assert.Empty(t, page.Items, tc.query)
+					continue
+				}
+				require.Len(t, page.Items, 1, tc.query)
+				assert.Equal(t, tc.want.Id, page.Items[0].ID, tc.query)
+				assert.Equal(t, tc.want.GetMaskedKey(), page.Items[0].Key, tc.query)
+			}
+
+			previous := operation_setting.GetMaxUserTokens()
+			t.Cleanup(func() { operation_setting.GetTokenSetting().MaxUserTokens = previous })
+			operation_setting.GetTokenSetting().MaxUserTokens = 1
+			first := seedToken(t, db, 1, "prod", "unique-first-key")
+			seedToken(t, db, 1, "prod two", "unique-second-key")
+			for _, query := range []string{"prod", "sk-" + first.Key} {
+				ctx, recorder := newAuthenticatedContext(t, http.MethodPost, "/api/token/search", gin.H{"query": query}, 1)
+				SearchTokens(ctx)
+				result := decodeAPIResponse(t, recorder)
+				require.True(t, result.Success)
+				var page tokenPageResponse
+				require.NoError(t, common.Unmarshal(result.Data, &page))
+				require.Len(t, page.Items, 1)
+				assert.Equal(t, first.Id, page.Items[0].ID)
+			}
 		})
 	}
 }
@@ -601,6 +671,11 @@ func TestTokenSearchRejectsInvalidFilters(t *testing.T) {
 		{http.MethodPost, "", nil},
 		{http.MethodPost, "", gin.H{"token": ""}},
 		{http.MethodPost, "?token=conflict", gin.H{"token": "test-value"}},
+		{http.MethodPost, "", gin.H{"query": "  "}},
+		{http.MethodPost, "", gin.H{"query": "name", "token": "test-value"}},
+		{http.MethodPost, "?keyword=conflict", gin.H{"query": "name"}},
+		{http.MethodPost, "?query=conflict", gin.H{"query": "name"}},
+		{http.MethodGet, "?query=conflict", nil},
 	} {
 		ctx, recorder := newAuthenticatedContext(t, tc.method, "/api/token/search"+tc.path, tc.body, 1)
 		SearchTokens(ctx)

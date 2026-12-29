@@ -191,7 +191,7 @@ function renderNode(
     return (
       <Checkbox
         checked={Boolean(node.checked)}
-        className='mr-2 inline-flex align-[-0.25em]'
+        className='mr-2'
         disabled
         key={key}
       />

@@ -16,7 +16,18 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { useSyncExternalStore } from 'react'
+import { useCallback, useSyncExternalStore } from 'react'
+
+type Listener = () => void
+type MediaSubscription = {
+  media: MediaQueryList
+  listeners: Set<Listener>
+  notify: Listener
+}
+
+// Keep only committed subscriptions. A discarded render must not retain a query.
+const activeQueries = new Map<string, MediaSubscription>()
+const getServerSnapshot = () => false
 
 /**
  * React hook for responsive media queries
@@ -24,27 +35,36 @@ import { useSyncExternalStore } from 'react'
  * @returns boolean indicating if the query matches
  */
 export function useMediaQuery(query: string): boolean {
-  return useSyncExternalStore(
-    (onStoreChange) => {
-      // Return early if window is not available (SSR)
-      if (typeof window === 'undefined') {
-        return () => {}
+  const subscribe = useCallback(
+    (onChange: Listener) => {
+      let entry = activeQueries.get(query)
+      if (!entry) {
+        const media = window.matchMedia(query)
+        const listeners = new Set<Listener>()
+        const notify = () => listeners.forEach((listener) => listener())
+        media.addEventListener('change', notify)
+        entry = { media, listeners, notify }
+        activeQueries.set(query, entry)
       }
 
-      const media = window.matchMedia(query)
-      media.addEventListener('change', onStoreChange)
-      return () => media.removeEventListener('change', onStoreChange)
-    },
-    () => {
-      // Client-side: return the current match state
-      if (typeof window !== 'undefined') {
-        return window.matchMedia(query).matches
+      const { media, listeners, notify } = entry
+      listeners.add(onChange)
+      return () => {
+        listeners.delete(onChange)
+        if (listeners.size) return
+        media.removeEventListener('change', notify)
+        activeQueries.delete(query)
       }
-      return false
     },
-    () => {
-      // Server-side: return false as fallback
-      return false
-    }
+    [query]
   )
+  const getSnapshot = useCallback(
+    () => (activeQueries.get(query)?.media ?? window.matchMedia(query)).matches,
+    [query]
+  )
+  return useSyncExternalStore(subscribe, getSnapshot, getServerSnapshot)
+}
+
+export function useIsMobile() {
+  return useMediaQuery('(max-width: 767px)')
 }

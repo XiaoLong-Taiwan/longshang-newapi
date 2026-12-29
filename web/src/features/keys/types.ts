@@ -78,8 +78,7 @@ export interface GetApiKeysResponse {
 }
 
 export interface SearchApiKeysParams {
-  keyword?: string
-  token?: string
+  query?: string
   status?: string
   p?: number
   size?: number

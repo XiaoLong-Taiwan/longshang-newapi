@@ -137,3 +137,54 @@ it('allows a keyboard jump in compact mode and rejects out-of-range pages', asyn
   await user.type(input, '12{Enter}')
   expect(screen.getByText('12 / 42')).toBeVisible()
 })
+
+it('only shows fixed-size pagination when the results span multiple pages', async () => {
+  const user = userEvent.setup()
+  const onPageIndexChange = vi.fn()
+  const props = { compact: true, pageIndex: 0, onPageIndexChange }
+  const { rerender } = render(
+    <DataTablePagination {...props} rowCount={0} pageCount={0} />
+  )
+  expect(screen.queryByRole('navigation')).toBeNull()
+  rerender(<DataTablePagination {...props} rowCount={10} pageCount={1} />)
+  expect(screen.queryByRole('navigation')).toBeNull()
+  rerender(<DataTablePagination {...props} rowCount={11} pageCount={2} />)
+  expect(screen.getByText(/\b11$/)).toBeVisible()
+  expect(screen.queryByRole('combobox')).toBeNull()
+  expect(
+    screen.getByRole('button', { name: 'Go to previous page' })
+  ).toBeDisabled()
+  await user.click(screen.getByRole('button', { name: 'Go to next page' }))
+  expect(onPageIndexChange).toHaveBeenCalledWith(1)
+  rerender(
+    <DataTablePagination {...props} rowCount={11} pageCount={2} pageIndex={1} />
+  )
+  expect(screen.getByText('2 / 2')).toBeVisible()
+  expect(screen.getByRole('button', { name: 'Go to next page' })).toBeDisabled()
+  await user.click(screen.getByRole('button', { name: 'Go to previous page' }))
+  expect(onPageIndexChange).toHaveBeenLastCalledWith(0)
+})
+
+it('uses zero-based indices for controlled page buttons and keyboard jumps', async () => {
+  const user = userEvent.setup()
+  const onPageIndexChange = vi.fn()
+  render(
+    <DataTablePagination
+      rowCount={50}
+      pageCount={5}
+      pageIndex={1}
+      onPageIndexChange={onPageIndexChange}
+    />
+  )
+  expect(screen.getByRole('button', { name: 'Go to page 2' })).toHaveAttribute(
+    'aria-current',
+    'page'
+  )
+  await user.click(screen.getByRole('button', { name: 'Go to page 5' }))
+  expect(onPageIndexChange).toHaveBeenCalledWith(4)
+  await user.type(
+    screen.getByRole('textbox', { name: 'Jump to page' }),
+    '3{Enter}'
+  )
+  expect(onPageIndexChange).toHaveBeenLastCalledWith(2)
+})

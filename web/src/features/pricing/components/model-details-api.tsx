@@ -440,6 +440,9 @@ function buildSample(
 // Code samples section
 // ---------------------------------------------------------------------------
 
+const sampleTabsListClassName =
+  'bg-muted/40 max-w-full flex-wrap justify-start rounded-md p-0.5 group-data-horizontal/tabs:h-auto'
+
 export function CodeSamplesSection(props: {
   showTitle?: boolean
   showToolbar?: boolean
@@ -524,14 +527,14 @@ export function CodeSamplesSection(props: {
           <Tabs
             value={activeEndpoint.type}
             onValueChange={setEndpointType}
-            className='hidden max-w-full min-w-0 overflow-x-auto @xl/sample:flex'
+            className='hidden max-w-full min-w-0 @xl/sample:flex'
           >
-            <TabsList className='bg-muted/40 h-8 w-max rounded-md p-0.5'>
+            <TabsList className={sampleTabsListClassName}>
               {endpoints.map((ep) => (
                 <TabsTrigger
                   key={ep.type}
                   value={ep.type}
-                  className='h-7 rounded-md px-2 text-xs'
+                  className='h-7 rounded-md px-2 text-xs after:hidden'
                 >
                   {ep.type}
                 </TabsTrigger>
@@ -543,14 +546,14 @@ export function CodeSamplesSection(props: {
         <Tabs
           value={lang}
           onValueChange={(v) => setLang(v as Lang)}
-          className='ml-auto hidden max-w-full min-w-0 overflow-x-auto @xl/sample:flex'
+          className='ml-auto hidden max-w-full min-w-0 @xl/sample:flex'
         >
-          <TabsList className='bg-muted/40 h-8 w-max rounded-md p-0.5'>
+          <TabsList className={sampleTabsListClassName}>
             {(Object.keys(LANG_LABELS) as Lang[]).map((l) => (
               <TabsTrigger
                 key={l}
                 value={l}
-                className='h-7 rounded-md px-2 text-xs'
+                className='h-7 rounded-md px-2 text-xs after:hidden'
               >
                 {LANG_LABELS[l]}
               </TabsTrigger>

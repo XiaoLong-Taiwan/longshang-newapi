@@ -77,7 +77,7 @@ afterEach(() => {
   window.localStorage.clear()
 })
 
-async function searchEntriesFor(role: number, sidebarModulesAdmin = '') {
+async function renderSearch(role: number, sidebarModulesAdmin = '') {
   useAuthStore.getState().auth.setUser({ id: 1, username: 'alice', role })
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
@@ -103,10 +103,30 @@ async function searchEntriesFor(role: number, sidebarModulesAdmin = '') {
     </QueryClientProvider>
   )
 
-  await userEvent.click(await screen.findByRole('button', { name: 'Search' }))
+  const button = await screen.findByRole('button', { name: 'Search' })
+  return { client, button }
+}
+
+async function searchEntriesFor(role: number, sidebarModulesAdmin = '') {
+  const { button } = await renderSearch(role, sidebarModulesAdmin)
+  await userEvent.click(button)
   const options = await screen.findAllByRole('option')
   return options.map((option) => option.textContent)
 }
+
+test('search subscribes to navigation settings only while open', async () => {
+  const { client, button } = await renderSearch(ROLE.USER)
+  const status = client.getQueryCache().find({ queryKey: STATUS_QUERY_KEY })
+  expect(status?.getObserversCount()).toBe(0)
+
+  await userEvent.click(button)
+  expect(await screen.findByRole('option', { name: 'Wallet' })).toBeVisible()
+  expect(status?.getObserversCount()).toBeGreaterThan(0)
+
+  await userEvent.keyboard('{Escape}')
+  await waitFor(() => expect(status?.getObserversCount()).toBe(0))
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+})
 
 test('regular users only find their own console pages in search', async () => {
   const entries = await searchEntriesFor(ROLE.USER)

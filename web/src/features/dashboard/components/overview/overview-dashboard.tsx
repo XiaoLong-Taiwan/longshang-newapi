@@ -37,7 +37,14 @@ import {
   type LucideIcon,
 } from 'lucide-react'
 import { motion, useReducedMotion } from 'motion/react'
-import { useEffect, useId, useMemo, useRef, useState } from 'react'
+import {
+  useCallback,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
@@ -152,16 +159,43 @@ function normalizeEndpoint(sourceUrl?: string): string {
   return `${withoutTrailingSlash}/v1/chat/completions`
 }
 
-function getPreferredKey(keys: ApiKey[], now: number): ApiKey | undefined {
-  return keys.find(
-    (key) =>
-      key.id > 0 &&
-      key.status === API_KEY_STATUS.ENABLED &&
-      (key.expired_time == null ||
-        key.expired_time === -1 ||
-        key.expired_time * 1000 > now) &&
-      (key.unlimited_quota || key.remain_quota == null || key.remain_quota > 0)
+function usePreferredKey(keys: ApiKey[] | undefined) {
+  const getSnapshot = useCallback(() => {
+    const now = Date.now()
+    return keys?.find(
+      (key) =>
+        key.id > 0 &&
+        key.status === API_KEY_STATUS.ENABLED &&
+        (key.expired_time == null ||
+          key.expired_time === -1 ||
+          key.expired_time * 1000 > now) &&
+        (key.unlimited_quota ||
+          key.remain_quota == null ||
+          key.remain_quota > 0)
+    )
+  }, [keys])
+
+  const subscribe = useCallback(
+    (onChange: () => void) => {
+      let timer: number | undefined
+      function scheduleExpiry() {
+        const expiry = getSnapshot()?.expired_time
+        if (!expiry || expiry <= 0) return
+        // Browsers accept delays up to a signed 32-bit integer. Recheck longer
+        // lifetimes without rerendering unless the selected key actually changes.
+        const delay = Math.min(expiry * 1000 - Date.now(), 2_147_483_647)
+        timer = window.setTimeout(() => {
+          onChange()
+          scheduleExpiry()
+        }, delay)
+      }
+      scheduleExpiry()
+      return () => window.clearTimeout(timer)
+    },
+    [getSnapshot]
   )
+
+  return useSyncExternalStore(subscribe, getSnapshot, () => undefined)
 }
 
 function formatDisplayKey(key?: string): string {
@@ -453,13 +487,7 @@ export function OverviewDashboard() {
   const usedQuota = Number(user?.used_quota ?? 0)
   const isAdmin = Boolean(user?.role && user.role >= ROLE.ADMIN)
 
-  const [now, setNow] = useState(() => Date.now())
   const lookupKeys = Boolean(user?.id && guide.visible && keysVisible)
-  useEffect(() => {
-    if (!lookupKeys) return
-    const timer = window.setInterval(() => setNow(Date.now()), 30_000)
-    return () => window.clearInterval(timer)
-  }, [lookupKeys])
 
   const apiKeysQuery = useQuery({
     enabled: lookupKeys,
@@ -471,10 +499,9 @@ export function OverviewDashboard() {
     staleTime: 60 * 1000,
   })
 
-  const preferredKey =
-    lookupKeys && !apiKeysQuery.isError
-      ? getPreferredKey(apiKeysQuery.data ?? [], now)
-      : undefined
+  const preferredKey = usePreferredKey(
+    lookupKeys && !apiKeysQuery.isError ? apiKeysQuery.data : undefined
+  )
   const group = preferredKey?.group || user?.group
   const modelsQuery = useQuery({
     enabled: lookupKeys && apiKeysQuery.isFetched,

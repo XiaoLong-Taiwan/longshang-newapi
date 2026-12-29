@@ -41,19 +41,18 @@ export async function getApiKeys(
   return res.data
 }
 
-// Search API keys by keyword or token (with pagination)
+// A unified search may contain an API key, even without the sk- prefix.
 export async function searchApiKeys(
   params: SearchApiKeysParams
 ): Promise<GetApiKeysResponse> {
-  const { keyword, token, status, p, size } = params
+  const { query, status, p, size } = params
   const queryParams = new URLSearchParams()
-  if (keyword) queryParams.set('keyword', keyword)
   if (status) queryParams.set('status', status)
   if (p != null) queryParams.set('p', String(p))
   if (size != null) queryParams.set('size', String(size))
   const url = `/api/token/search?${queryParams.toString()}`
   // Keep credentials out of request URLs and access logs.
-  const res = token ? await api.post(url, { token }) : await api.get(url)
+  const res = query ? await api.post(url, { query }) : await api.get(url)
   return res.data
 }
 

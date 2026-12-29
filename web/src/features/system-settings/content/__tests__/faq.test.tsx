@@ -18,6 +18,7 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { render, screen, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { expect, it } from 'vitest'
 
 import { SettingsPageProvider } from '../../components/settings-page-context'
@@ -38,4 +39,29 @@ it('keeps the empty prompt visible and the FAQ save action in the settings heade
     within(host).getByRole('button', { name: 'Save Settings' })
   ).toBeDisabled()
   expect(screen.queryByRole('button', { name: /Delete/ })).toBeNull()
+})
+
+it('keeps the FAQ header and row checkboxes square when selecting and clearing entries', async () => {
+  const user = userEvent.setup()
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <SettingsPageProvider actionsContainer={document.createElement('div')}>
+        <FAQSection
+          enabled
+          data='[{"question":"Where is the guide?","answer":"See Docs."}]'
+        />
+      </SettingsPageProvider>
+    </QueryClientProvider>
+  )
+
+  const table = within(screen.getByRole('table'))
+  const all = table.getByRole('checkbox', { name: 'Select all' })
+  const row = table.getByRole('checkbox', { name: 'Where is the guide?' })
+  expect(all).toHaveClass('size-[24px]', 'rounded-md')
+  expect(row).toHaveClass('size-[24px]', 'rounded-md')
+  await user.click(all)
+  expect(row).toBeChecked()
+  expect(row).toHaveClass('size-[24px]', 'rounded-md')
+  await user.click(row)
+  expect(all).not.toBeChecked()
 })

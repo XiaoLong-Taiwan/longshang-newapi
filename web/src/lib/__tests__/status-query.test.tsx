@@ -19,7 +19,7 @@ For commercial licensing, please contact support@quantumnous.com
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { cleanup, renderHook, waitFor } from '@testing-library/react'
 import type { ReactNode } from 'react'
-import { afterEach, beforeEach, describe, expect, test } from 'vitest'
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 
 import { useStatus } from '@/hooks/use-status'
 import { api } from '@/lib/api'
@@ -29,6 +29,7 @@ import {
 } from '@/lib/nav-modules'
 import {
   STATUS_QUERY_KEY,
+  STATUS_STORAGE_KEY,
   ensureStatus,
   statusQueryOptions,
 } from '@/lib/status-query'
@@ -83,6 +84,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup()
+  vi.restoreAllMocks()
   queryClients.splice(0).forEach((client) => client.clear())
   apiClient.get = originalGet
   window.localStorage.clear()
@@ -90,6 +92,34 @@ afterEach(() => {
 })
 
 describe('shared status query deduplication', () => {
+  test('uses the in-memory status on mount and rerender without reading storage', () => {
+    const client = createQueryClient()
+    client.setQueryData(STATUS_QUERY_KEY, { system_name: 'live' })
+    const read = vi.spyOn(Storage.prototype, 'getItem')
+    const hook = renderHook(() => useStatus(), { wrapper: wrapper(client) })
+    hook.rerender()
+
+    expect(hook.result.current.status?.system_name).toBe('live')
+    expect(read).not.toHaveBeenCalledWith(STATUS_STORAGE_KEY)
+  })
+
+  test('shows a persisted snapshot on cold start while fetching current status', async () => {
+    window.localStorage.setItem(
+      STATUS_STORAGE_KEY,
+      JSON.stringify({ system_name: 'snapshot' })
+    )
+    stubStatusEndpoint('live')
+    const hook = renderHook(() => useStatus(), {
+      wrapper: wrapper(createQueryClient()),
+    })
+
+    expect(hook.result.current.status?.system_name).toBe('snapshot')
+    await waitFor(() =>
+      expect(hook.result.current.status?.system_name).toBe('live')
+    )
+    expect(statusRequests).toEqual(['/api/status'])
+  })
+
   test.each(['cold', 'stale'] as const)(
     'deduplicates %s cache requests across guards and hook consumers',
     async (cacheState) => {

@@ -229,60 +229,55 @@ export function processChartData(
   const { config } = getCurrencyDisplay()
   const quotaPerUnit = config.quotaPerUnit
 
-  // Aggregate all metrics by time and model
-  const timeModelMap = new Map<
-    string,
-    Map<string, { quota: number; count: number; tokens: number }>
-  >()
-  const modelTotalsMap = new Map<
-    string,
-    { quota: number; count: number; tokens: number }
-  >()
+  type ModelTotals = { quota: number; count: number }
+  const timeModelMap = new Map<string, Map<string, ModelTotals>>()
+  const modelTotalsMap = new Map<string, ModelTotals>()
   const timeTimestamps = new Map<string, number>()
+  const timeLabels = new Map<number, string>()
+  let lastTime = -Infinity
 
-  data.forEach((item) => {
+  for (const item of data) {
     const timestamp = Number(item.created_at)
-    const timeKey = formatChartTime(timestamp, timeGranularity)
-    timeTimestamps.set(
-      timeKey,
-      Math.min(timeTimestamps.get(timeKey) ?? timestamp, timestamp)
-    )
+    lastTime = Math.max(lastTime, timestamp || 0)
+    let timeKey = timeLabels.get(timestamp)
+    if (timeKey === undefined) {
+      timeKey = formatChartTime(timestamp, timeGranularity)
+      timeLabels.set(timestamp, timeKey)
+      timeTimestamps.set(
+        timeKey,
+        Math.min(timeTimestamps.get(timeKey) ?? timestamp, timestamp)
+      )
+    }
     const model = item.model_name || 'Unknown'
     const quota = Number(item.quota) || 0
     const count = Number(item.count) || 0
-    const tokens = Number(item.token_used) || 0
 
-    // Aggregate by time and model
     let modelMap = timeModelMap.get(timeKey)
     if (!modelMap) {
       modelMap = new Map()
       timeModelMap.set(timeKey, modelMap)
     }
-    const existing = modelMap.get(model) || { quota: 0, count: 0, tokens: 0 }
-    modelMap.set(model, {
-      quota: existing.quota + quota,
-      count: existing.count + count,
-      tokens: existing.tokens + tokens,
-    })
-
-    // Calculate totals
-    const totalExisting = modelTotalsMap.get(model) || {
-      quota: 0,
-      count: 0,
-      tokens: 0,
+    const bucket = modelMap.get(model)
+    if (bucket) {
+      bucket.quota += quota
+      bucket.count += count
+    } else {
+      modelMap.set(model, { quota, count })
     }
-    modelTotalsMap.set(model, {
-      quota: totalExisting.quota + quota,
-      count: totalExisting.count + count,
-      tokens: totalExisting.tokens + tokens,
-    })
-  })
 
-  const allModels = [...modelTotalsMap.keys()]
+    const total = modelTotalsMap.get(model)
+    if (total) {
+      total.quota += quota
+      total.count += count
+    } else {
+      modelTotalsMap.set(model, { quota, count })
+    }
+  }
+
   const sortedTimes = [...timeTimestamps]
     .sort((a, b) => a[1] - b[1])
     .map(([time]) => time)
-  const sortedModels = [...allModels].sort()
+  const sortedModels = [...modelTotalsMap.keys()].sort()
   const modelColorDomain = [...new Set([...sortedModels, otherLabel])]
   const modelColorRange = getDashboardChartColors(modelColorDomain.length)
   const otherColor = modelColorRange[modelColorDomain.indexOf(otherLabel)]
@@ -298,9 +293,6 @@ export function processChartData(
   const MAX_TREND_POINTS = MAX_CHART_TREND_POINTS
   const fillTimePoints = (times: string[]) => {
     if (times.length >= MAX_TREND_POINTS) return times
-    const lastTime = Math.max(
-      ...data.map((item) => Number(item.created_at) || 0)
-    )
     let intervalSec = 3600
     if (timeGranularity === 'week') {
       intervalSec = 604800
@@ -317,24 +309,22 @@ export function processChartData(
   }
   const chartTimes = fillTimePoints(sortedTimes)
 
-  const totalTimes = [...modelTotalsMap.values()].reduce(
-    (sum, x) => sum + (Number(x.count) || 0),
-    0
-  )
-  const totalQuotaRaw = [...modelTotalsMap.values()].reduce(
-    (sum, x) => sum + (Number(x.quota) || 0),
-    0
-  )
+  // Pie, ranking and trend use the same count ordering.
+  const rankedModels: { Model: string; Count: number }[] = []
+  let totalTimes = 0
+  let totalQuotaRaw = 0
+  for (const [model, stats] of modelTotalsMap) {
+    totalTimes += stats.count
+    totalQuotaRaw += stats.quota
+    rankedModels.push({ Model: model, Count: stats.count })
+  }
+  rankedModels.sort((a, b) => b.Count - a.Count)
+  const pieValues = rankedModels.map(({ Model, Count }) => ({
+    type: Model,
+    value: Count,
+  }))
 
-  // Pie chart (model call count proportion)
-  const pieValues = [...modelTotalsMap.entries()]
-    .map(([model, stats]) => ({
-      type: model,
-      value: Number(stats.count) || 0,
-    }))
-    .sort((a, b) => b.value - a.value)
-
-  // Stacked bar: model quota distribution (quota -> USD)
+  // Bar and area charts share each model's rounded usage and time total.
   const lineValues: Array<{
     Time: string
     Model: string
@@ -343,29 +333,6 @@ export function processChartData(
     TimeSum: number
   }> = []
 
-  chartTimes.forEach((time) => {
-    let timeData = sortedModels.map((model) => {
-      const stats = timeModelMap.get(time)?.get(model)
-      const rawQuota = Number(stats?.quota) || 0
-      const usd = rawQuota ? rawQuota / quotaPerUnit : 0
-      // Match legacy frontend getQuotaWithUnit(..., 4)
-      const usage = usd ? Number(usd.toFixed(4)) : 0
-      return {
-        Time: time,
-        Model: model,
-        rawQuota,
-        Usage: usage,
-        TimeSum: 0,
-      }
-    })
-
-    const timeSum = timeData.reduce((sum, item) => sum + item.rawQuota, 0)
-    timeData.sort((a, b) => b.rawQuota - a.rawQuota)
-    timeData = timeData.map((item) => ({ ...item, TimeSum: timeSum }))
-    lineValues.push(...timeData)
-  })
-
-  // Area chart: top models by quota + "Other" bucket (too many series = unreadable)
   const MAX_AREA_MODELS = 15
   const rankedQuotaModels = [...modelTotalsMap.entries()]
     .map(([model, stats]) => ({
@@ -378,23 +345,30 @@ export function processChartData(
   )
 
   const areaValues: typeof lineValues = []
-  chartTimes.forEach((time) => {
+  for (const time of chartTimes) {
     const buckets = new Map<string, { rawQuota: number; usage: number }>()
     const modelMap = timeModelMap.get(time)
     let timeSum = 0
-    sortedModels.forEach((model) => {
-      const stats = modelMap?.get(model)
-      const rawQuota = Number(stats?.quota) || 0
+    const timeData = sortedModels.map((model) => {
+      const rawQuota = modelMap?.get(model)?.quota ?? 0
       const usd = rawQuota ? rawQuota / quotaPerUnit : 0
       const usage = usd ? Number(usd.toFixed(4)) : 0
       timeSum += rawQuota
       const key = topAreaModels.has(model) ? model : otherLabel
-      const prev = buckets.get(key) || { rawQuota: 0, usage: 0 }
-      buckets.set(key, {
-        rawQuota: prev.rawQuota + rawQuota,
-        usage: Number((prev.usage + usage).toFixed(4)),
-      })
+      const previous = buckets.get(key)
+      if (previous) {
+        previous.rawQuota += rawQuota
+        previous.usage = Number((previous.usage + usage).toFixed(4))
+      } else {
+        buckets.set(key, { rawQuota, usage })
+      }
+      return { Time: time, Model: model, rawQuota, Usage: usage, TimeSum: 0 }
     })
+    timeData.sort((a, b) => b.rawQuota - a.rawQuota)
+    for (const item of timeData) {
+      item.TimeSum = timeSum
+      lineValues.push(item)
+    }
     for (const [model, vals] of buckets) {
       areaValues.push({
         Time: time,
@@ -404,69 +378,42 @@ export function processChartData(
         TimeSum: timeSum,
       })
     }
-  })
+  }
 
-  // Line chart: model call trend (top models + "Other" bucket)
+  // Call trend and ranking both display the top 20 plus an overflow group.
   const MAX_TREND_MODELS = 20
-  const rankedTrendModels = [...modelTotalsMap.entries()]
-    .map(([model, stats]) => ({
-      Model: model,
-      Count: Number(stats.count) || 0,
-    }))
-    .sort((a, b) => b.Count - a.Count)
-  const topTrendModels = rankedTrendModels
-    .slice(0, MAX_TREND_MODELS)
-    .map((item) => item.Model)
-  const otherTrendModels = rankedTrendModels
-    .slice(MAX_TREND_MODELS)
-    .map((item) => item.Model)
-
+  const topModels = rankedModels.slice(0, MAX_TREND_MODELS)
+  const remainingModels = rankedModels.slice(MAX_TREND_MODELS)
   const modelLineValues: Array<{
     Time: string
     Model: string
     Count: number
   }> = []
-  chartTimes.forEach((time) => {
-    const timeData = topTrendModels.map((model) => {
-      const stats = timeModelMap.get(time)?.get(model)
-      return {
+  for (const time of chartTimes) {
+    const modelMap = timeModelMap.get(time)
+    for (const { Model } of topModels) {
+      modelLineValues.push({
         Time: time,
-        Model: model,
-        Count: Number(stats?.count) || 0,
-      }
-    })
-    if (otherTrendModels.length > 0) {
-      const otherCount = otherTrendModels.reduce((sum, model) => {
-        const stats = timeModelMap.get(time)?.get(model)
-        return sum + (Number(stats?.count) || 0)
-      }, 0)
-      timeData.push({
-        Time: time,
-        Model: otherLabel,
-        Count: otherCount,
+        Model,
+        Count: modelMap?.get(Model)?.count ?? 0,
       })
     }
-    modelLineValues.push(...timeData)
-  })
+    if (remainingModels.length) {
+      const otherCount = remainingModels.reduce(
+        (sum, { Model }) => sum + (modelMap?.get(Model)?.count ?? 0),
+        0
+      )
+      modelLineValues.push({ Time: time, Model: otherLabel, Count: otherCount })
+    }
+  }
 
-  // Rank bar: model call count ranking (top 20 + "Other" bucket)
-  const MAX_RANK_MODELS = 20
-  const allRankValues = [...modelTotalsMap.entries()]
-    .map(([model, stats]) => ({
-      Model: model,
-      Count: Number(stats.count) || 0,
-    }))
-    .sort((a, b) => b.Count - a.Count)
-
-  let rankValues: typeof allRankValues
-  if (allRankValues.length > MAX_RANK_MODELS) {
-    const topModels = allRankValues.slice(0, MAX_RANK_MODELS)
-    const otherCount = allRankValues
-      .slice(MAX_RANK_MODELS)
-      .reduce((sum, item) => sum + item.Count, 0)
-    rankValues = [...topModels, { Model: otherLabel, Count: otherCount }]
-  } else {
-    rankValues = allRankValues
+  const rankValues = topModels
+  if (remainingModels.length) {
+    const otherCount = remainingModels.reduce(
+      (sum, item) => sum + item.Count,
+      0
+    )
+    rankValues.push({ Model: otherLabel, Count: otherCount })
   }
 
   return {

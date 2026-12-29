@@ -248,6 +248,12 @@ export interface ProcessedChartData {
   totalCountDisplay: string
 }
 
+export interface ModelChartPanelProps {
+  chartData: ProcessedChartData
+  chartKey: string
+  theme?: 'dark' | 'light'
+}
+
 export interface ProcessedUserChartData {
   spec_user_rank: VChartSpec
   spec_user_trend: VChartSpec

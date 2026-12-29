@@ -40,7 +40,11 @@ import { StatCard } from '../ui/stat-card'
 
 const SUMMARY_SPARKLINE_BUCKETS = 12
 
-type SummarySparklineKey = 'balance' | 'usage' | 'requests'
+type SummaryTrend = {
+  usage: number[]
+  requests: number[]
+  recentUsage: number
+}
 
 function getBucketIndex(
   timestamp: number,
@@ -53,14 +57,14 @@ function getBucketIndex(
   return Math.min(bucketCount - 1, Math.max(0, Math.floor(ratio * bucketCount)))
 }
 
-function buildSummarySparklines(
+function buildSummaryTrend(
   data: QuotaDataItem[],
-  currentBalance: number,
   start: number,
   end: number
-): Record<SummarySparklineKey, number[]> {
+): SummaryTrend {
   const usage = Array.from({ length: SUMMARY_SPARKLINE_BUCKETS }, () => 0)
   const requests = Array.from({ length: SUMMARY_SPARKLINE_BUCKETS }, () => 0)
+  let recentUsage = 0
 
   for (const item of data) {
     const timestamp = Number(item.created_at) || start
@@ -70,33 +74,22 @@ function buildSummarySparklines(
       end,
       SUMMARY_SPARKLINE_BUCKETS
     )
-    usage[index] += Number(item.quota) || 0
+    const quota = Number(item.quota) || 0
+    recentUsage += quota
+    usage[index] += quota
     requests[index] += Number(item.count) || 0
   }
 
-  let balance = currentBalance
-  const balanceTrend = Array.from(
-    { length: SUMMARY_SPARKLINE_BUCKETS },
-    () => 0
-  )
-
-  for (let index = SUMMARY_SPARKLINE_BUCKETS - 1; index >= 0; index--) {
-    balanceTrend[index] = Math.max(0, balance)
-    balance += usage[index]
-  }
-
-  return {
-    balance: balanceTrend,
-    usage,
-    requests,
-  }
+  return { usage, requests, recentUsage }
 }
+
+const EMPTY_TREND = buildSummaryTrend([], 0, 0)
 
 function getSummarySparkline(
   key: string,
-  sparklineData: Record<SummarySparklineKey, number[]>
+  sparklineData: SummaryTrend
 ): number[] | undefined {
-  if (key === 'usage') return sparklineData.usage
+  if (key === 'usage' || key === 'todayUsage') return sparklineData.usage
   if (key === 'requests') return sparklineData.requests
   return undefined
 }
@@ -144,28 +137,25 @@ export function SummaryCards() {
   const { status, loading } = useStatus()
   const walletVisible = useIsSidebarModuleVisible('/wallet')
 
-  const summaryTimeRange = useMemo(() => computeTimeRange(1), [])
   const remainQuota = Number(user?.quota ?? 0)
   const usedQuota = Number(user?.used_quota ?? 0)
   const requestCount = Number(user?.request_count ?? 0)
 
-  const usageTrendQuery = useQuery({
-    queryKey: [
-      'dashboard',
-      'overview',
-      'summary-sparklines',
-      user?.id,
-      summaryTimeRange.start_timestamp,
-      summaryTimeRange.end_timestamp,
-    ],
-    queryFn: async () =>
-      requireServerSuccess(
-        await getUserQuotaDates({
-          start_timestamp: summaryTimeRange.start_timestamp,
-          end_timestamp: summaryTimeRange.end_timestamp,
-          default_time: 'hour',
-        })
-      ),
+  const { data: trend = EMPTY_TREND } = useQuery({
+    queryKey: ['dashboard', 'overview', 'summary-sparklines', user?.id],
+    enabled: Boolean(user?.id),
+    queryFn: async () => {
+      // Anchor the rolling window to the fetch and cache only the displayed buckets.
+      const range = computeTimeRange(1)
+      const result = requireServerSuccess(
+        await getUserQuotaDates({ ...range, default_time: 'hour' })
+      )
+      return buildSummaryTrend(
+        result.data ?? [],
+        range.start_timestamp,
+        range.end_timestamp
+      )
+    },
     staleTime: 60 * 1000,
   })
 
@@ -187,30 +177,7 @@ export function SummaryCards() {
       : currencyEnabledFromStore
   const currencyLabel = currencyEnabled ? getCurrencyLabel() : 'Tokens'
 
-  const sparklineData = useMemo(
-    () =>
-      buildSummarySparklines(
-        usageTrendQuery.data?.data ?? [],
-        remainQuota,
-        summaryTimeRange.start_timestamp,
-        summaryTimeRange.end_timestamp
-      ),
-    [
-      remainQuota,
-      summaryTimeRange.end_timestamp,
-      summaryTimeRange.start_timestamp,
-      usageTrendQuery.data?.data,
-    ]
-  )
-
-  const recentUsage = useMemo(
-    () =>
-      (usageTrendQuery.data?.data ?? []).reduce(
-        (total, item) => total + (Number(item.quota) || 0),
-        0
-      ),
-    [usageTrendQuery.data?.data]
-  )
+  const { recentUsage } = trend
 
   const healthLevel = getHealthLevel(remainQuota, recentUsage)
   const healthCfg = HEALTH_CONFIG[healthLevel]
@@ -247,10 +214,7 @@ export function SummaryCards() {
       desc: config.description,
       icon: config.icon,
       tone: tones[index] ?? 'accent-3',
-      sparkline:
-        config.key === 'todayUsage'
-          ? sparklineData.usage
-          : getSummarySparkline(config.key, sparklineData),
+      sparkline: getSummarySparkline(config.key, trend),
       sparklineVariant: 'line' as const,
     }
   })

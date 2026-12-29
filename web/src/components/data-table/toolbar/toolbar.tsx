@@ -62,6 +62,8 @@ export type DataTableToolbarProps<TData> = {
    * Delay committing the default search input. Defaults to immediate updates.
    */
   searchDebounceMs?: number
+  /** Mask sensitive input while typing, before the debounced search commits. */
+  maskSearchValue?: (value: string) => boolean
   /**
    * Column id to filter on. When provided, the search input filters
    * a specific column. When omitted, the search input updates the
@@ -201,7 +203,17 @@ export function DataTableToolbar<TData>(props: DataTableToolbarProps<TData>) {
   const searchInput = (
     <Input
       placeholder={placeholder}
-      aria-label={compactActions ? placeholder : undefined}
+      aria-label={
+        compactActions || props.maskSearchValue ? placeholder : undefined
+      }
+      {...(props.maskSearchValue && {
+        type: props.maskSearchValue(searchValue) ? 'password' : 'text',
+        autoComplete: 'off',
+        autoCapitalize: 'none',
+        spellCheck: false,
+        'data-1p-ignore': true,
+        'data-lpignore': 'true',
+      })}
       value={searchValue}
       onChange={search.onChange}
       onCompositionStart={search.onCompositionStart}

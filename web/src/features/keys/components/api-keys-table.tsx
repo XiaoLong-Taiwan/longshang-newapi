@@ -19,23 +19,19 @@ For commercial licensing, please contact support@quantumnous.com
 import { useQuery } from '@tanstack/react-query'
 import { getRouteApi } from '@tanstack/react-router'
 import { flexRender, type Row } from '@tanstack/react-table'
-import { KeyRound, X } from 'lucide-react'
 import { useEffect, useId, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { ConfirmDialog } from '@/components/confirm-dialog'
 import {
   DISABLED_ROW_DESKTOP,
   DISABLED_ROW_MOBILE,
   DataTablePage,
   MobileCardList,
   useDataTable,
-  useTableSearch,
 } from '@/components/data-table'
 import { ErrorState } from '@/components/error-state'
 import { StatusBadge } from '@/components/status-badge'
 import { Button } from '@/components/ui/button'
-import { Input } from '@/components/ui/input'
 import { useMediaQuery } from '@/hooks/use-media-query'
 import { useTableUrlState } from '@/hooks/use-table-url-state'
 import { COMPACT_CONTROLS_QUERY } from '@/lib/breakpoints'
@@ -139,8 +135,6 @@ export function ApiKeysTable() {
 function AccountKeysTable({ userId }: { userId?: number }) {
   const { t } = useTranslation()
   const { refreshTrigger } = useApiKeys()
-  const [searchByKey, setSearchByKey] = useState(false)
-  const [confirmClear, setConfirmClear] = useState(false)
   const isMobile = useMediaQuery(COMPACT_CONTROLS_QUERY)
   const [now, setNow] = useState(() => Date.now())
   const columns = useApiKeysColumns(now)
@@ -157,8 +151,6 @@ function AccountKeysTable({ userId }: { userId?: number }) {
   }, [navigate, search])
 
   const {
-    globalFilter,
-    onGlobalFilterChange,
     columnFilters,
     onColumnFiltersChange,
     pagination,
@@ -168,36 +160,22 @@ function AccountKeysTable({ userId }: { userId?: number }) {
     search,
     navigate,
     pagination: { defaultPage: 1, defaultPageSize: 20 },
-    globalFilter: { enabled: true, key: 'filter' },
+    globalFilter: { enabled: false },
     columnFilters: [{ columnId: 'status', searchKey: 'status', type: 'array' }],
   })
 
   const statusFilter = search.status?.[0]
-  // A revision identifies each private search without putting the credential
-  // in the router, browser storage, or React Query's cache keys.
+  // Old name bookmarks still work on Back/Forward. New searches stay in
+  // memory, with an opaque revision instead of the value in Query's cache.
   const instanceId = useId()
-  const [tokenFilter, setTokenFilter] = useState({ value: '', revision: 0 })
-  const tokenSearch = useTableSearch(
-    tokenFilter.value,
-    (value) => {
-      setTokenFilter((prev) => ({
-        value: value.trim(),
-        revision: prev.revision + 1,
-      }))
-      if (pagination.pageIndex > 0) {
-        onPaginationChange({ ...pagination, pageIndex: 0 })
-      }
-    },
-    500
-  )
-  const hasTokenSearch = Boolean(tokenSearch.inputValue || tokenFilter.value)
-  const resetTokenSearch = () => {
-    tokenSearch.resetInput()
-    setTokenFilter((prev) => ({ value: '', revision: prev.revision + 1 }))
+  const bookmark = search.filter ?? ''
+  const [filter, setFilter] = useState({ bookmark, value: '', revision: 0 })
+  if (filter.bookmark !== bookmark) {
+    setFilter({ ...filter, bookmark, revision: filter.revision + 1 })
   }
-  const shouldSearch = Boolean(
-    globalFilter?.trim() || tokenFilter.value || statusFilter
-  )
+  const globalFilter = bookmark || filter.value
+  const query = globalFilter.trim()
+  const shouldSearch = Boolean(query || statusFilter)
   const emptyDescription = shouldSearch
     ? t('Try adjusting your search')
     : t('No API keys available. Create your first API key to get started.')
@@ -210,16 +188,14 @@ function AccountKeysTable({ userId }: { userId?: number }) {
         userId,
         pagination.pageIndex + 1,
         pagination.pageSize,
-        globalFilter,
         statusFilter,
-        tokenFilter.value ? [instanceId, tokenFilter.revision] : null,
+        query ? [instanceId, filter.revision] : null,
         refreshTrigger,
       ],
       queryFn: async () => {
         const result = shouldSearch
           ? await searchApiKeys({
-              keyword: globalFilter,
-              token: tokenFilter.value,
+              query,
               status: statusFilter,
               p: pagination.pageIndex + 1,
               size: pagination.pageSize,
@@ -245,7 +221,7 @@ function AccountKeysTable({ userId }: { userId?: number }) {
           total: result.data?.total || 0,
         }
       },
-      gcTime: tokenFilter.value ? 0 : undefined,
+      gcTime: query ? 0 : undefined,
       meta: { errorToast: false, errorRedirect: false },
     })
 
@@ -295,7 +271,16 @@ function AccountKeysTable({ userId }: { userId?: number }) {
     globalFilter,
     pagination,
     onPaginationChange,
-    onGlobalFilterChange,
+    onGlobalFilterChange: (updater) => {
+      const value =
+        typeof updater === 'function' ? updater(globalFilter) : updater
+      setFilter((prev) => ({ ...prev, value, revision: prev.revision + 1 }))
+      if (bookmark || pagination.pageIndex > 0) {
+        void navigate({
+          search: (prev) => ({ ...prev, filter: undefined, page: undefined }),
+        })
+      }
+    },
     onColumnFiltersChange,
     manualPagination: true,
     manualFiltering: true,
@@ -312,7 +297,6 @@ function AccountKeysTable({ userId }: { userId?: number }) {
     pagination.pageSize,
     globalFilter,
     statusFilter,
-    tokenFilter.revision,
   ])
 
   const columnVisibility = table.getState().columnVisibility
@@ -348,7 +332,6 @@ function AccountKeysTable({ userId }: { userId?: number }) {
               onClick={() => {
                 table.resetColumnFilters()
                 table.setGlobalFilter('')
-                resetTokenSearch()
               }}
             >
               {t('Clear filters')}
@@ -382,7 +365,6 @@ function AccountKeysTable({ userId }: { userId?: number }) {
             onClick={() => {
               table.resetColumnFilters()
               table.setGlobalFilter('')
-              resetTokenSearch()
             }}
           >
             {t('Clear filters')}
@@ -395,76 +377,11 @@ function AccountKeysTable({ userId }: { userId?: number }) {
       toolbarProps={{
         collapsibleOnMobile: 'collapsed',
         className: 'bg-card rounded-xl border border-border/70 p-3 sm:p-4',
-        searchPlaceholder: t('Filter by name...'),
+        searchPlaceholder: t('Filter by name, ID, or key...'),
         searchDebounceMs: 500,
+        maskSearchValue: (value) =>
+          /^(?:sk-|[a-zA-Z0-9]{48,}$)/i.test(value.trim()),
         hideViewOptions: isMobile,
-        hasAdditionalFilters: hasTokenSearch,
-        onReset: resetTokenSearch,
-        additionalSearch: (
-          <>
-            <Button
-              type='button'
-              variant='outline'
-              aria-expanded={searchByKey}
-              className='h-auto min-h-8 max-w-full whitespace-normal'
-              onClick={() => {
-                if (searchByKey && hasTokenSearch) setConfirmClear(true)
-                else setSearchByKey(!searchByKey)
-              }}
-            >
-              <KeyRound aria-hidden='true' />
-              {t('Search by API key')}
-              {!!tokenFilter.value && (
-                <span className='text-primary text-xs'>{t('Active')}</span>
-              )}
-            </Button>
-            {searchByKey && (
-              <div className='relative w-full sm:w-auto'>
-                <Input
-                  type='password'
-                  autoCapitalize='none'
-                  data-1p-ignore
-                  data-lpignore='true'
-                  placeholder={t('Filter by API key...')}
-                  aria-label={t('Filter by API key...')}
-                  autoComplete='off'
-                  spellCheck={false}
-                  value={tokenSearch.inputValue}
-                  onChange={tokenSearch.onChange}
-                  onCompositionStart={tokenSearch.onCompositionStart}
-                  onCompositionEnd={tokenSearch.onCompositionEnd}
-                  className='w-full pe-9 sm:w-[200px] lg:w-[240px]'
-                />
-                {hasTokenSearch && (
-                  <Button
-                    type='button'
-                    size='icon'
-                    variant='ghost'
-                    className='absolute end-0 top-1/2 -translate-y-1/2'
-                    aria-label={t('Clear API key search')}
-                    onClick={resetTokenSearch}
-                  >
-                    <X aria-hidden='true' />
-                  </Button>
-                )}
-              </div>
-            )}
-            <ConfirmDialog
-              open={confirmClear}
-              onOpenChange={setConfirmClear}
-              title={t('Clear API key search')}
-              desc={t(
-                'Closing this filter clears the API key and its search results.'
-              )}
-              confirmText={t('Clear')}
-              handleConfirm={() => {
-                resetTokenSearch()
-                setSearchByKey(false)
-                setConfirmClear(false)
-              }}
-            />
-          </>
-        ),
         filters: [
           {
             columnId: 'status',

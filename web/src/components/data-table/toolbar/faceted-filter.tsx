@@ -24,6 +24,7 @@ import { useTranslation } from 'react-i18next'
 
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import { checkboxFrameClassName } from '@/components/ui/checkbox'
 import {
   Command,
   CommandEmpty,
@@ -223,13 +224,14 @@ function FacetedFilterOptionItem(props: FacetedFilterOptionItemProps) {
     >
       <div
         className={cn(
-          'border-primary flex size-5 shrink-0 items-center justify-center rounded-md border',
+          checkboxFrameClassName,
+          'border-primary',
           props.isSelected
             ? 'bg-primary text-primary-foreground'
             : 'opacity-50 [&_svg]:invisible'
         )}
       >
-        <CheckIcon className={cn('text-background h-4 w-4')} />
+        <CheckIcon className='size-4' />
       </div>
       {iconElement}
       <span className='min-w-0 flex-1 truncate' title={props.label}>
