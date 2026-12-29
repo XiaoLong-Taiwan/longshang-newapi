@@ -521,6 +521,17 @@ main:not(:has(> #home-details > :not(:empty))) .home-scroll-hint {
   display: none;
 }
 
+@keyframes home-scroll-float {
+  0%,
+  100% {
+    opacity: 0.75;
+  }
+  50% {
+    opacity: 1;
+    transform: translateY(0.3rem);
+  }
+}
+
 @media (prefers-reduced-motion: no-preference) {
   html:has(#home-details:target) {
     scroll-behavior: smooth;

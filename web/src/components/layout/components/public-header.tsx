@@ -220,8 +220,10 @@ export function PublicHeader(props: PublicHeaderProps) {
         >
           <nav
             className={cn(
-              'bg-card/95 border-border/70 flex min-h-16 items-center justify-between gap-2 border-b px-3 shadow-[var(--surface-shadow)] backdrop-blur-xl transition-shadow duration-200 sm:px-4 lg:rounded-xl lg:border',
-              scrolled && 'shadow-md'
+              'bg-card border-foreground/10 flex min-h-16 items-center justify-between gap-2 border-b px-3 shadow-[var(--surface-shadow)] backdrop-blur-md backdrop-saturate-125 motion-safe:transition-[background-color,box-shadow] motion-safe:duration-200 sm:px-4 lg:rounded-xl lg:border [@media(prefers-reduced-transparency:reduce)]:bg-card!',
+              scrolled
+                ? 'supports-backdrop-filter:bg-card/80 shadow-md'
+                : 'supports-backdrop-filter:bg-card/45'
             )}
           >
             {/* Logo */}

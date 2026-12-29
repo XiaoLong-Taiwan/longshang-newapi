@@ -278,6 +278,83 @@ it.each([
   }
 )
 
+it('identifies the fallback that returned the data without changing the configured source', async () => {
+  const post = vi.spyOn(api, 'post').mockResolvedValue({
+    data: {
+      success: true,
+      data: {
+        ...report,
+        provider: 'ipapi',
+        fallback_provider: 'ipquery',
+        attempted_providers: ['ipapi', 'ipwhois', 'ipquery'],
+      },
+    },
+  })
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <IpAddress ip={report.ip} />
+    </QueryClientProvider>
+  )
+  await userEvent.click(screen.getByRole('button', { name: report.ip }))
+  expect(await screen.findByText(report.city)).toBeVisible()
+  const notice = screen.getByRole('status')
+  expect(notice).toHaveTextContent('Fallback provider')
+  expect(notice).toHaveTextContent('ipquery.io')
+  expect(screen.getByText('Primary provider')).toBeVisible()
+  expect(screen.getByText('ipapi.co')).toBeVisible()
+  expect(screen.queryByRole('combobox')).not.toBeInTheDocument()
+  expect(post).toHaveBeenCalledTimes(1)
+})
+
+it.each([
+  ['not_found', 'No GeoIP data was found for this address.'],
+  ['rate_limited', 'All GeoIP providers have reached their lookup limits.'],
+  ['unavailable', 'GeoIP lookup failed'],
+])(
+  'lists the sources tried on %s and clears the message on a successful retry',
+  async (status, title) => {
+    const user = userEvent.setup()
+    const post = vi
+      .spyOn(api, 'post')
+      .mockResolvedValueOnce({
+        data: {
+          success: true,
+          data: {
+            ip: report.ip,
+            version: 4,
+            provider: 'ipguide',
+            status,
+            attempted_providers: [
+              'ipguide',
+              'ipwhois',
+              'ipapi',
+              'ipquery',
+              'freeipapi',
+            ],
+          },
+        },
+      })
+      .mockResolvedValueOnce({ data: { success: true, data: report } })
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <IpAddress ip={report.ip} />
+      </QueryClientProvider>
+    )
+    await user.click(screen.getByRole('button', { name: report.ip }))
+    const failure = await screen.findByRole('alert')
+    expect(failure).toHaveTextContent(title)
+    expect(failure).toHaveTextContent(
+      /ip\.guide.*ipwho\.is.*ipapi\.co.*ipquery\.io.*freeipapi\.com/
+    )
+    expect(post).toHaveBeenCalledTimes(1)
+    await user.click(within(failure).getByRole('button', { name: 'Retry' }))
+    expect(await screen.findByText(report.city)).toBeVisible()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(screen.queryByText('Fallback provider')).not.toBeInTheDocument()
+    expect(post).toHaveBeenCalledTimes(2)
+  }
+)
+
 it('offers manual retry after a failed lookup and shows partial ASN records without coordinates', async () => {
   const user = userEvent.setup()
   const redirect = vi.fn()

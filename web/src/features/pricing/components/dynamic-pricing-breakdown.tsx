@@ -531,7 +531,7 @@ export function DynamicPricingBreakdown({
                     {!usageSchema && (
                       <Badge
                         variant='secondary'
-                        className='bg-blue-100 text-blue-700 dark:bg-blue-500/20 dark:text-blue-300'
+                        className='h-auto max-w-full bg-blue-100 wrap-anywhere whitespace-normal text-blue-700 dark:bg-blue-500/20 dark:text-blue-300'
                       >
                         {tier.label || t('Default')}
                       </Badge>
@@ -546,7 +546,7 @@ export function DynamicPricingBreakdown({
                     )}
                   </div>
                   {condSummary && (
-                    <div className='text-muted-foreground mb-1.5 text-xs'>
+                    <div className='text-muted-foreground mb-1.5 text-xs wrap-anywhere'>
                       {condSummary}
                     </div>
                   )}

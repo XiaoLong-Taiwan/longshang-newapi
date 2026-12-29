@@ -16,177 +16,114 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { Activity, BarChart3, WalletCards } from 'lucide-react'
+import { Mail, UsersRound } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 
+import { AccountStats } from '@/components/account-stats'
+import { CopyButton } from '@/components/copy-button'
 import { StatusBadge } from '@/components/status-badge'
 import { Avatar, AvatarFallback } from '@/components/ui/avatar'
 import { Card, CardContent } from '@/components/ui/card'
-import { IconBadge, type IconBadgeTone } from '@/components/ui/icon-badge'
 import { Skeleton } from '@/components/ui/skeleton'
-import { toIntlLocale } from '@/i18n/languages'
 import { getUserAvatarFallback, getUserAvatarStyle } from '@/lib/avatar'
-import { formatNumber, formatQuota } from '@/lib/format'
 import { getRoleLabel } from '@/lib/roles'
 
 import { getDisplayName } from '../lib'
 import type { UserProfile } from '../types'
-
-// ============================================================================
-// Profile Header Component
-// ============================================================================
 
 interface ProfileHeaderProps {
   profile: UserProfile | null
   loading: boolean
 }
 
-export function ProfileHeader({ profile, loading }: ProfileHeaderProps) {
-  const { t, i18n } = useTranslation()
-  const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
+export function ProfileHeader(props: ProfileHeaderProps) {
+  const { t } = useTranslation()
+  const profile = props.loading ? null : props.profile
+  if (!props.loading && !profile) return null
 
-  if (loading) {
-    return (
-      <Card data-card-hover='false' className='gap-0 overflow-hidden py-0'>
-        <CardContent className='bg-accent/30 p-5 sm:p-7'>
-          <div className='flex flex-col items-center gap-4 text-center sm:flex-row sm:text-left'>
-            <Skeleton className='h-16 w-16 rounded-2xl' />
-            <div className='space-y-3'>
-              <div className='flex flex-col items-center gap-2 sm:flex-row sm:justify-start'>
-                <Skeleton className='h-8 w-48' />
-                <Skeleton className='h-5 w-16' />
-              </div>
-              <div className='flex flex-col items-center gap-1 sm:flex-row sm:justify-start sm:gap-4'>
-                <Skeleton className='h-4 w-24' />
-                <Skeleton className='h-4 w-40' />
-                <Skeleton className='h-4 w-20' />
-              </div>
-            </div>
-          </div>
-        </CardContent>
-        <div className='border-t'>
-          <div className='divide-border/60 grid grid-cols-1 divide-y sm:grid-cols-3 sm:divide-x sm:divide-y-0'>
-            {['balance', 'usage', 'requests'].map((key) => (
-              <div key={key} className='px-5 py-4 sm:px-7 sm:py-5'>
-                <Skeleton className='h-3.5 w-20' />
-                <Skeleton className='mt-2 h-7 w-28' />
-                <Skeleton className='mt-1.5 h-3.5 w-24' />
-              </div>
-            ))}
-          </div>
-        </div>
-      </Card>
-    )
-  }
-
-  if (!profile) return null
-
-  const displayName = getDisplayName(profile)
-  const avatarName = profile.username || displayName
-  const avatarFallback = getUserAvatarFallback(avatarName)
-  const avatarFallbackStyle = getUserAvatarStyle(avatarName)
-  const roleLabel = getRoleLabel(profile.role)
-  const stats: {
-    label: string
-    value: string
-    description: string
-    icon: typeof WalletCards
-    tone: IconBadgeTone
-  }[] = [
-    {
-      label: t('Current Balance'),
-      value: formatQuota(profile.quota),
-      description: t('Remaining quota'),
-      icon: WalletCards,
-      tone: 'success',
-    },
-    {
-      label: t('Total Usage'),
-      value: formatQuota(profile.used_quota),
-      description: t('Total consumed quota'),
-      icon: BarChart3,
-      tone: 'info',
-    },
-    {
-      label: t('API Requests'),
-      value: formatNumber(profile.request_count, locale),
-      description: t('Total requests made'),
-      icon: Activity,
-      tone: 'chart-4',
-    },
-  ]
+  const displayName = getDisplayName(profile ?? undefined)
+  const avatarName = profile?.username || displayName
 
   return (
-    <Card data-card-hover='false' className='gap-0 overflow-hidden py-0'>
-      <CardContent className='bg-accent/30 p-5 sm:p-7'>
-        <div className='flex items-center gap-3 text-left sm:gap-4'>
-          <Avatar className='ring-background h-12 w-12 text-sm ring-2 sm:h-16 sm:w-16 sm:text-lg sm:ring-4'>
-            <AvatarFallback
-              className='font-semibold text-white'
-              style={avatarFallbackStyle}
-            >
-              {avatarFallback}
-            </AvatarFallback>
-          </Avatar>
-
-          <div className='min-w-0 flex-1 space-y-1.5 sm:space-y-3'>
-            <div className='flex min-w-0 flex-wrap items-center gap-2'>
-              <h1 className='max-w-full text-xl font-semibold tracking-tight wrap-anywhere sm:text-2xl'>
+    <Card data-card-hover='false' className='gap-0 py-0'>
+      <CardContent
+        aria-busy={props.loading}
+        className='bg-accent/30 grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-3 p-4 sm:gap-x-4 sm:gap-y-2 sm:p-7'
+      >
+        {profile ? (
+          <>
+            <Avatar className='ring-background row-span-2 size-12 ring-2 sm:size-16 sm:ring-4'>
+              <AvatarFallback
+                className='font-semibold text-white sm:text-lg'
+                style={getUserAvatarStyle(avatarName)}
+              >
+                {getUserAvatarFallback(avatarName)}
+              </AvatarFallback>
+            </Avatar>
+            <div className='flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1'>
+              <h1 className='max-w-full text-lg font-semibold tracking-tight wrap-anywhere sm:text-2xl'>
                 {displayName}
               </h1>
               <StatusBadge
-                label={roleLabel}
+                label={getRoleLabel(profile.role)}
                 variant='neutral'
+                className='bg-muted h-auto py-0.5 text-xs'
                 copyable={false}
               />
-              <StatusBadge
-                label={`${t('User ID')} ${profile.id}`}
-                variant='info'
-                copyText={String(profile.id)}
-              />
             </div>
-
-            <div className='text-muted-foreground flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs sm:gap-x-4 sm:text-sm'>
-              <span className='min-w-0 wrap-anywhere'>@{profile.username}</span>
-              {profile.email && (
-                <>
-                  <span>•</span>
-                  <span className='min-w-0 wrap-anywhere'>{profile.email}</span>
-                </>
-              )}
-              {profile.group && (
-                <>
-                  <span>•</span>
-                  <span className='min-w-0 wrap-anywhere'>{profile.group}</span>
-                </>
-              )}
-            </div>
-          </div>
-        </div>
-      </CardContent>
-      <div className='border-t'>
-        <div className='divide-border/70 grid grid-cols-1 divide-y sm:grid-cols-3 sm:divide-x sm:divide-y-0'>
-          {stats.map((item) => (
-            <div key={item.label} className='min-w-0 px-5 py-4 sm:px-7 sm:py-5'>
-              <div className='flex items-center gap-2'>
-                <IconBadge tone={item.tone} size='stat'>
-                  <item.icon />
-                </IconBadge>
-                <div className='text-muted-foreground text-xs font-medium wrap-anywhere'>
-                  {item.label}
+            <div className='text-muted-foreground contents text-xs sm:flex sm:flex-wrap sm:items-center sm:gap-x-4 sm:gap-y-2 sm:text-sm'>
+              <div className='flex min-w-0 flex-wrap items-center gap-x-2'>
+                <span className='min-w-0 wrap-anywhere'>
+                  @{profile.username}
+                </span>
+                <CopyButton
+                  value={String(profile.id)}
+                  size='sm'
+                  aria-label={t('Copy {{field}}', {
+                    field: `${t('User ID')} ${profile.id}`,
+                  })}
+                  className='text-primary hover:bg-primary/10 hover:text-primary h-auto min-h-9 max-w-full gap-1 px-2 text-xs whitespace-normal sm:min-h-7'
+                  iconClassName='size-3.5'
+                >
+                  <span className='min-w-0 wrap-anywhere'>
+                    {t('User ID')} {profile.id}
+                  </span>
+                </CopyButton>
+              </div>
+              {(profile.email || profile.group) && (
+                <div className='col-span-full mt-2 flex min-w-0 flex-wrap items-center gap-x-4 gap-y-2 sm:contents'>
+                  {profile.email && (
+                    <div className='flex min-w-0 items-center gap-1.5'>
+                      <Mail aria-hidden className='size-3.5 shrink-0' />
+                      <span className='sr-only'>{t('Email')}</span>
+                      <span className='min-w-0 wrap-anywhere'>
+                        {profile.email}
+                      </span>
+                    </div>
+                  )}
+                  {profile.group && (
+                    <div className='flex min-w-0 items-center gap-1.5'>
+                      <UsersRound aria-hidden className='size-3.5 shrink-0' />
+                      <span className='sr-only'>{t('User group')}</span>
+                      <span className='min-w-0 wrap-anywhere'>
+                        {profile.group}
+                      </span>
+                    </div>
+                  )}
                 </div>
-              </div>
-
-              <div className='text-foreground mt-2 overflow-x-auto text-lg font-semibold tracking-tight whitespace-nowrap tabular-nums xl:text-2xl'>
-                {item.value}
-              </div>
-              <div className='text-muted-foreground mt-1 text-xs'>
-                {item.description}
-              </div>
+              )}
             </div>
-          ))}
-        </div>
-      </div>
+          </>
+        ) : (
+          <>
+            <Skeleton className='row-span-2 size-12 sm:size-16' />
+            <Skeleton className='h-7 w-44 max-w-full sm:h-8' />
+            <Skeleton className='my-2 h-5 w-40 max-w-full sm:my-1 sm:w-96' />
+            <Skeleton className='col-span-full mt-2 h-4 w-3/4 sm:hidden' />
+          </>
+        )}
+      </CardContent>
+      <AccountStats user={profile} embedded />
     </Card>
   )
 }

@@ -1,4 +1,4 @@
-// Package geoip looks up public IP addresses using one explicitly selected source.
+// Package geoip looks up public IP addresses with a preferred source and ordered fallbacks.
 package geoip
 
 import (
@@ -7,35 +7,34 @@ import (
 	"math"
 	"net/netip"
 	"strconv"
+	"strings"
 
 	"github.com/QuantumNous/new-api/common"
 )
 
 type Result struct {
-	IP           string   `json:"ip"`
-	Version      int      `json:"version"`
-	Provider     string   `json:"provider"`
-	Status       string   `json:"status"`
-	Country      string   `json:"country,omitempty"`
-	CountryCode  string   `json:"country_code,omitempty"`
-	Region       string   `json:"region,omitempty"`
-	City         string   `json:"city,omitempty"`
-	Latitude     *float64 `json:"latitude,omitempty"`
-	Longitude    *float64 `json:"longitude,omitempty"`
-	Timezone     string   `json:"timezone,omitempty"`
-	ASN          string   `json:"asn,omitempty"`
-	Organization string   `json:"organization,omitempty"`
-	ISP          string   `json:"isp,omitempty"`
-	Network      string   `json:"network,omitempty"`
+	IP      string `json:"ip"`
+	Version int    `json:"version"`
+	// Provider remains the site preference even when a fallback supplies the data.
+	Provider           string   `json:"provider"`
+	FallbackProvider   string   `json:"fallback_provider,omitempty"`
+	AttemptedProviders []string `json:"attempted_providers,omitempty"`
+	Status             string   `json:"status"`
+	Country            string   `json:"country,omitempty"`
+	CountryCode        string   `json:"country_code,omitempty"`
+	Region             string   `json:"region,omitempty"`
+	City               string   `json:"city,omitempty"`
+	Latitude           *float64 `json:"latitude,omitempty"`
+	Longitude          *float64 `json:"longitude,omitempty"`
+	Timezone           string   `json:"timezone,omitempty"`
+	ASN                string   `json:"asn,omitempty"`
+	Organization       string   `json:"organization,omitempty"`
+	ISP                string   `json:"isp,omitempty"`
+	Network            string   `json:"network,omitempty"`
 }
 
 func ValidProvider(provider string) bool {
-	switch provider {
-	case "disabled", "ipwhois", "ipapi":
-		return true
-	default:
-		return false
-	}
+	return provider == "disabled" || findProvider(provider) != nil
 }
 
 // EffectiveProvider never opts a site into sharing IPs when a saved source is retired.
@@ -60,7 +59,7 @@ func publicIP(ip netip.Addr) bool {
 		publicPolicy.IsIPAccessAllowed(ip.AsSlice())
 }
 
-// Lookup returns an error only for invalid input and never switches providers.
+// Lookup returns an error only for invalid input. Remote failures are reported as statuses.
 func Lookup(ctx context.Context, provider, rawIP string) (Result, error) {
 	ip, err := netip.ParseAddr(rawIP)
 	if err != nil || ip.Zone() != "" {
@@ -79,9 +78,44 @@ func Lookup(ctx context.Context, provider, rawIP string) (Result, error) {
 	case ctx.Err() != nil:
 		result.Status = "unavailable"
 	default:
-		result = lookupRemote(ctx, ip, result)
+		result = lookupWithFallback(ctx, ip, result)
 	}
 	return result, nil
+}
+
+func lookupWithFallback(ctx context.Context, ip netip.Addr, base Result) Result {
+	primary := findProvider(base.Provider)
+	result := primary.lookup(ctx, ip, base)
+	if result.Status == "ok" || ctx.Err() != nil {
+		return result
+	}
+
+	attempts := []string{base.Provider}
+	for i := range providers {
+		source := &providers[i]
+		if source == primary {
+			continue
+		}
+		if ctx.Err() != nil {
+			result.Status = "unavailable"
+			break
+		}
+		attempts = append(attempts, source.id)
+		next := source.lookup(ctx, ip, base)
+		if next.Status == "ok" {
+			// Only annotate this request's copy, never the cached provider response.
+			next.Provider = base.Provider
+			next.FallbackProvider = source.id
+			next.AttemptedProviders = attempts
+			return next
+		}
+		// Only report no records or rate limiting when all sources agree.
+		if next.Status != result.Status {
+			result.Status = "unavailable"
+		}
+	}
+	result.AttemptedProviders = attempts
+	return result
 }
 
 func (r *Result) setLocation(lat, lon *float64) {
@@ -93,5 +127,12 @@ func (r *Result) setLocation(lat, lon *float64) {
 func (r *Result) setASN(number uint32) {
 	if number != 0 {
 		r.ASN = "AS" + strconv.FormatUint(uint64(number), 10)
+	}
+}
+
+func (r *Result) setASNString(asn string) {
+	number, err := strconv.ParseUint(strings.TrimPrefix(strings.TrimSpace(asn), "AS"), 10, 32)
+	if err == nil {
+		r.setASN(uint32(number))
 	}
 }

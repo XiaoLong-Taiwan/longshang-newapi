@@ -18,7 +18,7 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { useQuery } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
-import { Globe, MapPin, Network, Settings2 } from 'lucide-react'
+import { Globe, MapPin, Network, Route, Settings2 } from 'lucide-react'
 import { useId, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -27,6 +27,7 @@ import { Dialog } from '@/components/dialog'
 import { ErrorState } from '@/components/error-state'
 import { GeoIpSourceSelect } from '@/components/geoip-source-select'
 import { LoadingState } from '@/components/loading-state'
+import { Alert, AlertTitle } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { IconBadge } from '@/components/ui/icon-badge'
@@ -136,6 +137,10 @@ function IpDetails(props: { ip: string }) {
   const source = current?.provider
   const ip = current?.ip ?? props.ip
   const version = current?.version ?? (ip.includes(':') ? 6 : 4)
+  const attempted = data?.attempted_providers?.filter((name) =>
+    geoIpProviders.includes(name)
+  )
+  const triedFallbacks = attempted && attempted.length > 1
   let content
   if (update.isPending || lookup.isPending || lookup.isFetching) {
     content = <LoadingState inline size='sm' message={t('Loading...')} />
@@ -143,7 +148,8 @@ function IpDetails(props: { ip: string }) {
     lookup.isError ||
     !data ||
     data.status === 'unavailable' ||
-    data.status === 'rate_limited'
+    data.status === 'rate_limited' ||
+    (data.status === 'not_found' && triedFallbacks)
   ) {
     let title = t('GeoIP lookup failed')
     let description
@@ -151,6 +157,17 @@ function IpDetails(props: { ip: string }) {
       title = t(
         'The selected GeoIP source is not active yet. Please try again.'
       )
+    } else if (!lookup.isError && triedFallbacks) {
+      if (data?.status === 'not_found') {
+        title = t('No GeoIP data was found for this address.')
+      } else if (data?.status === 'rate_limited') {
+        title = t('All GeoIP providers have reached their lookup limits.')
+      }
+      description = t('Tried {{providers}}', {
+        providers: attempted
+          .map((name) => geoIpProviderName(name, t))
+          .join(' → '),
+      })
     } else if (!lookup.isError && data?.status === 'rate_limited') {
       title = t('{{provider}} has reached its lookup limit', {
         provider: geoIpProviderName(data.provider, t),
@@ -168,7 +185,25 @@ function IpDetails(props: { ip: string }) {
       />
     )
   } else if (data.status === 'ok') {
-    content = <GeoIpFields data={data} />
+    const fallback = data.fallback_provider
+    content = (
+      <>
+        {fallback &&
+          fallback !== source &&
+          geoIpProviders.includes(fallback) && (
+            <Alert role='status' className='bg-primary/5 border-primary/20'>
+              <Route aria-hidden className='text-primary' />
+              <AlertTitle className='flex flex-wrap items-center justify-between gap-2'>
+                {t('Fallback provider')}
+                <Badge variant='outline' dir='ltr'>
+                  {geoIpProviderName(fallback, t)}
+                </Badge>
+              </AlertTitle>
+            </Alert>
+          )}
+        <GeoIpFields data={data} />
+      </>
+    )
   } else {
     const notes = {
       disabled: t('GeoIP lookups are disabled.'),
@@ -184,7 +219,7 @@ function IpDetails(props: { ip: string }) {
     )
   }
   return (
-    <div className='space-y-4'>
+    <div className='flex min-w-0 flex-col gap-4'>
       <div className='bg-muted/50 flex min-w-0 items-center gap-2 rounded-md border py-1.5 ps-3 pe-1.5'>
         <IconBadge tone='primary' className='hidden @2xs/ip:flex'>
           <Globe />
@@ -239,12 +274,19 @@ function IpDetails(props: { ip: string }) {
               >
                 {t(
                   'Changing the source updates the entire site and looks up this IP again.'
+                )}{' '}
+                {t(
+                  'If a lookup fails or returns no data, other providers may receive this IP.'
                 )}
               </p>
             </>
           ) : (
             <>
-              <span>{t('GeoIP source')}</span>
+              <span>
+                {data?.fallback_provider
+                  ? t('Primary provider')
+                  : t('GeoIP source')}
+              </span>
               <span className='min-w-0 wrap-anywhere'>
                 {geoIpProviderName(source, t)}
               </span>

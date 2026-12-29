@@ -66,55 +66,34 @@ function isDisabledApiKeyRow(apiKey: ApiKey) {
   return apiKey.status !== API_KEY_STATUS.ENABLED
 }
 
-function ApiKeyMobileContent({ row, now }: { row: Row<ApiKey>; now: number }) {
+function ApiKeyMobileDetails({ row, now }: { row: Row<ApiKey>; now: number }) {
   const { t } = useTranslation()
   const apiKey = row.original
-  const statusConfig = API_KEY_STATUSES[apiKey.status]
-  const groupCell = row.getAllCells().find((cell) => cell.column.id === 'group')
-  const expiryCell = row
-    .getAllCells()
-    .find((cell) => cell.column.id === 'expired_time')
+  const cells = row.getAllCells()
+  const groupCell = cells.find((cell) => cell.column.id === 'group')
+  const expiryCell = cells.find((cell) => cell.column.id === 'expired_time')
 
   return (
-    <div className='min-w-0 space-y-3 text-xs leading-4'>
-      <div className='flex min-w-0 items-start justify-between gap-3'>
-        <div className='min-w-0 text-sm leading-6 font-semibold break-words'>
-          {apiKey.name}
-        </div>
-        {statusConfig && (
-          <StatusBadge
-            label={t(statusConfig.label)}
-            variant={statusConfig.variant}
-            copyable={false}
-            className='shrink-0 px-0 text-xs font-normal'
-          />
-        )}
-      </div>
-      <div className='flex min-w-0 items-center justify-between gap-2'>
-        <div className='min-w-0 flex-1 [&_button:first-child]:max-w-full [&_button:first-child]:truncate [&_button:first-child]:px-0'>
-          <ApiKeyCell apiKey={apiKey} />
-        </div>
+    <div className='flex min-w-0 flex-col gap-2 text-xs leading-4'>
+      <div className='flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1'>
+        <ApiKeyCell apiKey={apiKey} />
         <DataTableRowActions row={row} />
       </div>
 
-      <div className='min-w-0 space-y-3 py-1'>
-        <div className='min-w-0'>
-          {groupCell &&
-            flexRender(groupCell.column.columnDef.cell, groupCell.getContext())}
-        </div>
-        <ApiKeyQuotaCell apiKey={apiKey} now={now} variant='card' />
-      </div>
+      {groupCell &&
+        flexRender(groupCell.column.columnDef.cell, groupCell.getContext())}
+      <ApiKeyQuotaCell apiKey={apiKey} now={now} variant='card' />
 
-      <div className='flex flex-wrap items-center gap-x-5 gap-y-1'>
+      <div className='flex min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-1 wrap-anywhere'>
         <ModelLimitsCell apiKey={apiKey} detailsTrigger='click' />
         <IpRestrictionsCell apiKey={apiKey} detailsTrigger='click' />
       </div>
 
-      <div className='border-border/70 grid grid-cols-1 items-start gap-3 border-t pt-3 min-[400px]:grid-cols-3'>
-        <div className='min-w-0 min-[400px]:col-span-2'>
+      <div className='border-border/70 grid grid-cols-3 items-start gap-x-3 border-t pt-2 wrap-anywhere [&_time]:whitespace-normal'>
+        <div className='col-span-2 min-w-0'>
           <ApiKeyActivityCell apiKey={apiKey} now={now} layout='columns' />
         </div>
-        <div className='min-w-0 space-y-1 [&_[data-slot=status-badge]]:text-xs [&_[data-slot=status-badge]]:font-normal'>
+        <div className='flex min-w-0 flex-col gap-1 [&_[data-slot=status-badge]]:text-xs [&_[data-slot=status-badge]]:font-normal'>
           <div className='text-muted-foreground'>{t('Expires')}</div>
           {expiryCell &&
             flexRender(
@@ -344,7 +323,7 @@ function AccountKeysTable({ userId }: { userId?: number }) {
 
   return (
     <DataTablePage
-      className='gap-4 sm:gap-4'
+      className='gap-2.5 sm:gap-4'
       tableClassName='bg-card rounded-xl border-border/80 shadow-[var(--surface-shadow)]'
       table={table}
       columns={columns}
@@ -376,7 +355,11 @@ function AccountKeysTable({ userId }: { userId?: number }) {
       applyHeaderSize
       toolbarProps={{
         collapsibleOnMobile: 'collapsed',
-        className: 'bg-card rounded-xl border border-border/70 p-3 sm:p-4',
+        className: cn(
+          'bg-card rounded-xl border border-border/70 p-2 sm:p-4',
+          isMobile &&
+            'grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2 [&>input]:h-9 [&>[data-slot=collapsible-content]]:col-span-full'
+        ),
         searchPlaceholder: t('Filter by name, ID, or key...'),
         searchDebounceMs: 500,
         maskSearchValue: (value) =>
@@ -401,16 +384,34 @@ function AccountKeysTable({ userId }: { userId?: number }) {
             shouldSearch ? t('No matching results') : t('No API Keys Found')
           }
           emptyDescription={emptyDescription}
-          className='min-w-0 space-y-3 divide-y-0 overflow-visible rounded-none border-0'
+          className='flex min-w-0 flex-col gap-2.5 divide-y-0 overflow-visible rounded-none border-0'
           getRowClassName={(row) =>
             cn(
-              'border-border/60 bg-card min-w-0 rounded-xl border p-4 shadow-[var(--surface-shadow)] sm:p-5',
+              'border-border/60 bg-card flex min-w-0 flex-col gap-2 rounded-xl border p-3 shadow-[var(--surface-shadow)]',
               row.getIsSelected() && 'ring-primary ring-1',
               isDisabledApiKeyRow(row.original) && DISABLED_ROW_MOBILE
             )
           }
-          renderRowContent={(row) => (
-            <ApiKeyMobileContent row={row} now={now} />
+          renderRowContent={(row) => {
+            const status = API_KEY_STATUSES[row.original.status]
+            return (
+              <div className='flex min-h-7 min-w-0 items-start justify-between gap-2'>
+                <span className='min-w-0 py-1 text-sm leading-5 font-semibold wrap-anywhere'>
+                  {row.original.name}
+                </span>
+                {status && (
+                  <StatusBadge
+                    label={t(status.label)}
+                    variant={status.variant}
+                    copyable={false}
+                    className='mt-1 max-w-[45%] shrink-0 px-0 text-xs font-normal'
+                  />
+                )}
+              </div>
+            )
+          }}
+          renderRowDetails={(row) => (
+            <ApiKeyMobileDetails row={row} now={now} />
           )}
         />
       }

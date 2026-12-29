@@ -56,8 +56,10 @@ import { CardRowContent } from './card-row-content'
 interface MobileCardListProps<TData> {
   table: Table<TData>
   className?: string
-  /** Retain list selection and states for content that needs full-width fields. */
+  /** Content alongside the optional row checkbox. */
   renderRowContent?: (row: Row<TData>) => React.ReactNode
+  /** Full-width fields below the selection row. */
+  renderRowDetails?: (row: Row<TData>) => React.ReactNode
   enableRowSelection?: boolean
   isLoading?: boolean
   emptyTitle?: string
@@ -211,6 +213,7 @@ export function MobileCardList<TData>(props: MobileCardListProps<TData>) {
                 )}
               </div>
             </div>
+            {props.renderRowDetails?.(row)}
           </div>
         )
       })}

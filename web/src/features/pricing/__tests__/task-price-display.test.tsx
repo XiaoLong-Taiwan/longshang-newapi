@@ -56,6 +56,23 @@ it('shows an explicit free request price alongside token prices with distinct un
   expect(screen.getAllByText('Price per request').length).toBeGreaterThan(0)
 })
 
+it('wraps an unbroken tier name within the mobile price breakdown', () => {
+  const name = 'extended_context_with_priority_processing_and_cache_writes'
+  render(
+    <DynamicPricingBreakdown billingExpr={`tier("${name}", p * 2 + c * 8)`} />
+  )
+
+  const mobileName = screen
+    .getAllByText(name)
+    .find((el) => !el.closest('table'))
+  expect(mobileName).toHaveClass(
+    'max-w-full',
+    'h-auto',
+    'wrap-anywhere',
+    'whitespace-normal'
+  )
+})
+
 it('renders weekday and hour conditions as time windows instead of expression source', () => {
   const condition =
     'weekday("Asia/Shanghai") >= 1 && weekday("Asia/Shanghai") <= 5 && ((hour("Asia/Shanghai") >= 9 && hour("Asia/Shanghai") < 12) || (hour("Asia/Shanghai") >= 14 && hour("Asia/Shanghai") < 18))'
@@ -260,6 +277,7 @@ afterEach(async () => {
   cleanup()
   clients.forEach((client) => client.clear())
   clients.length = 0
+  vi.unstubAllGlobals()
   vi.restoreAllMocks()
   await i18next.changeLanguage('en')
 })
@@ -642,6 +660,101 @@ function renderModelDetails(target: PricingModel) {
     </QueryClientProvider>
   )
 }
+
+it.each([
+  {
+    kind: 'tiered token',
+    pricing: {
+      model_name: 'claude-test',
+      billing_expr:
+        'tier("standard", p * 10 + c * 50 + cr * 1 + cc * 12.5 + cc1h * 20)',
+    },
+    title: 'standard',
+    labels: [
+      'Input',
+      'Output',
+      'Cache Read',
+      'Cache Write (5m)',
+      'Cache Write (1h)',
+    ],
+    prices: ['$20', '$100', '$2', '$25', '$40'],
+  },
+  {
+    kind: 'token',
+    pricing: {
+      billing_mode: 'ratio',
+      billing_expr: undefined,
+      completion_ratio: 3,
+      cache_ratio: 0,
+    },
+    title: 'default',
+    labels: ['Input', 'Output', 'Cache'],
+    prices: ['$4', '$12', '$0'],
+  },
+  {
+    kind: 'per-request',
+    pricing: {
+      billing_mode: 'ratio',
+      billing_expr: undefined,
+      quota_type: 1,
+      model_price: 0.25,
+    },
+    title: 'default',
+    labels: ['Price'],
+    prices: ['$0.5'],
+  },
+])(
+  'pairs every $kind group price with its label when the panel narrows',
+  ({ pricing, title, labels, prices }) => {
+    let resize = (_width: number) => {}
+    vi.stubGlobal(
+      'ResizeObserver',
+      class extends ResizeObserver {
+        constructor(callback: ResizeObserverCallback) {
+          super(callback)
+          this.observe = (target) => {
+            if (target.getAttribute('data-slot') !== 'static-table-body') return
+            resize = (width) =>
+              callback(
+                [{ target, contentRect: { width } } as ResizeObserverEntry],
+                this
+              )
+          }
+        }
+      }
+    )
+    renderModelDetails({
+      ...model,
+      billing_usage_schema: undefined,
+      ...pricing,
+    })
+    const section = screen
+      .getByRole('heading', { name: 'Pricing by Group' })
+      .closest('section')
+    if (!section) throw new Error('Missing group pricing section')
+    const group = within(section)
+
+    act(() => resize(320))
+    const card = within(group.getByRole('listitem'))
+    expect(card.getByText(title)).toBeVisible()
+    expect(group.getByText('2x')).toBeVisible()
+    expect(card.getByText(labels[0]).closest('dl')).toHaveClass(
+      '*:grid-cols-[minmax(0,1fr)_auto]',
+      '[&_dd]:text-right'
+    )
+    expect(card.getAllByRole('term').map((term) => term.textContent)).toEqual(
+      labels
+    )
+    expect(
+      card.getAllByRole('definition').map((price) => price.textContent)
+    ).toEqual(prices)
+    expect(group.queryByRole('table')).toBeNull()
+
+    act(() => resize(960))
+    expect(group.getByRole('columnheader', { name: labels[0] })).toBeVisible()
+    expect(group.queryByRole('list')).toBeNull()
+  }
+)
 
 it('shows the chat token price beside a plugin that cannot use it when ordinary requests still pay it', async () => {
   renderModelDetails({

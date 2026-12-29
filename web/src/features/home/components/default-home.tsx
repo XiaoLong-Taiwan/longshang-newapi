@@ -105,28 +105,67 @@ export function DefaultHome(props: {
     access.primary = null
   }
   const steps: HomeGuideStep[] = []
-  if (access.pricing) steps.push({ label: t('Search models'), to: '/pricing' })
+  if (access.pricing) {
+    steps.push({
+      label: t('Search models'),
+      description: t('Find a model by name, provider or task.'),
+      to: '/pricing',
+    })
+  }
   if (props.authenticated) {
-    if (links.has('/keys')) steps.push({ label: t('API Keys'), to: '/keys' })
+    if (links.has('/keys')) {
+      steps.push({
+        label: t('API Keys'),
+        description: t('Create an API key and set its usage limit.'),
+        to: '/keys',
+      })
+    }
     if (links.has('/playground')) {
-      steps.push({ label: t('Playground'), to: '/playground' })
+      steps.push({
+        label: t('Playground'),
+        description: t('Try a prompt and see how the model responds.'),
+        to: '/playground',
+      })
     }
   } else if (access.pricing) {
-    steps.push({ label: t('Compare models'), to: '/pricing' })
+    steps.push({
+      label: t('Compare models'),
+      description: t('Compare prices and supported API formats.'),
+      to: '/pricing',
+    })
   }
   if (!props.authenticated && access.primary) {
+    const register = access.primary === '/sign-up'
     steps.push({
-      label:
-        access.primary === '/sign-up' ? t('Sign up') : t('Continue to sign in'),
+      label: register ? t('Sign up') : t('Continue to sign in'),
+      description: register
+        ? t('Create an account to start using the API.')
+        : t('Sign in to manage your API access.'),
       to: access.primary,
     })
   }
-  if (access.docs) steps.push({ label: t('Documentation'), href: access.docs })
+  if (access.docs) {
+    steps.push({
+      label: t('Documentation'),
+      description: t('Look up API endpoints and request parameters.'),
+      href: access.docs,
+    })
+  }
   if (visible.includes('examples')) {
-    steps.push({ label: t('Connect'), href: '#home-code-samples' })
+    steps.push({
+      label: t('Connect'),
+      description: t(
+        'Choose a language and run the sample to send your first request.'
+      ),
+      href: '#home-code-samples',
+    })
   }
   if (visible.includes('stats') && status) {
-    steps.push({ label: t('Base URL'), href: '#home-api' })
+    steps.push({
+      label: t('Base URL'),
+      description: t('Copy the API base URL into your client.'),
+      href: '#home-api',
+    })
   }
   const {
     isLoading,

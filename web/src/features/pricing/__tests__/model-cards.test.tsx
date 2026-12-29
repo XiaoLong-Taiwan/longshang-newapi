@@ -165,7 +165,7 @@ describe('model cards', () => {
     )
 
     const card = screen.getByRole('heading').closest('[data-slot=card]')
-    expect(card).toHaveClass('@container/model-card', 'py-5')
+    expect(card).toHaveClass('py-5')
     for (const slot of ['card-header', 'card-content', 'card-footer']) {
       expect(card?.querySelector(`[data-slot=${slot}]`)).toHaveClass('px-5')
     }
@@ -185,18 +185,13 @@ describe('model cards', () => {
       'Performance metrics for the last 24 hours'
     )
     expect(metrics).toHaveClass('w-full')
-    expect(metrics).not.toHaveClass(
-      '@min-[22rem]/model-card:grid-cols-[minmax(0,1fr)_auto]'
-    )
     expect(metrics.querySelector('dl')).toHaveClass('grid', 'text-center')
     const details = screen.getByRole('button', { name: 'Details' })
     expect(details).toHaveClass('w-full')
     expect(metrics).not.toContainElement(details)
-    expect(card?.querySelector('[data-slot=card-footer]')).toHaveClass(
-      'flex-col',
-      'gap-4',
-      'py-4'
-    )
+    const footer = card?.querySelector('[data-slot=card-footer]')
+    expect(footer).toHaveClass('flex-wrap', 'py-3')
+    expect(footer).not.toHaveClass('flex-col')
   })
 
   it('shows separate generic and image cache prices including a free image cache', () => {

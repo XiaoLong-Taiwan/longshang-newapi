@@ -89,7 +89,9 @@ export function ApiKeyCell({ apiKey }: { apiKey: ApiKey }) {
   return (
     <div className='flex max-w-full min-w-0 items-center'>
       <Popover open={popoverOpen} onOpenChange={handlePopoverOpen}>
-        <PopoverTrigger render={<MaskedValueTrigger />}>
+        <PopoverTrigger
+          render={<MaskedValueTrigger className='max-sm:h-9 max-sm:shrink' />}
+        >
           <span className='truncate'>{maskedKey}</span>
         </PopoverTrigger>
         <PopoverContent
@@ -123,7 +125,8 @@ export function ApiKeyCell({ apiKey }: { apiKey: ApiKey }) {
             <Button
               variant='ghost'
               size='icon'
-              className='size-7 shrink-0'
+              className='size-7 shrink-0 max-sm:size-9'
+              aria-label={copyTooltip}
               onClick={handleCopy}
               disabled={isLoading}
             />

@@ -97,6 +97,27 @@ describe('user settings saves across profile and security', () => {
     ).toBe('expanded')
   })
 
+  it.each([true, false])(
+    'keeps compact phone spacing around preferences (loading %s)',
+    (loading) => {
+      const { container } = render(
+        <ProfileSettingsCard
+          profile={profile}
+          loading={loading}
+          onProfileUpdate={vi.fn()}
+          quotaRemindEnabled={false}
+          quotaRemindThreshold={0}
+        />
+      )
+      for (const slot of ['card-header', 'card-content']) {
+        expect(container.querySelector(`[data-slot="${slot}"]`)).toHaveClass(
+          'p-3',
+          'sm:p-6'
+        )
+      }
+    }
+  )
+
   it('uses the current account when the guide is changed in a different tab or the profile switches', () => {
     const props = {
       loading: false,

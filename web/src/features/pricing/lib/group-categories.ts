@@ -24,7 +24,12 @@ export type GroupCategory = {
 
 // Only suggest categories until the site owner saves an explicit layout.
 const presets = [
-  { name: 'GPT / Codex', icon: 'OpenAI', match: /gpt|codex|openai/i },
+  {
+    name: 'GPT / Codex',
+    shortName: 'GPT',
+    icon: 'OpenAI',
+    match: /gpt|codex|openai/i,
+  },
   {
     name: 'Claude',
     icon: 'Claude.Color',
@@ -40,6 +45,15 @@ const presets = [
   { name: 'Grok', icon: 'Grok', match: /grok|x-?ai/i },
 ]
 
+function groupPresetIndex(group: string) {
+  return presets.findIndex((preset) => preset.match.test(group))
+}
+
+export function suggestedGroupProvider(group: string): string | undefined {
+  const preset = presets[groupPresetIndex(group)]
+  return preset?.shortName ?? preset?.name
+}
+
 export function defaultGroupCategories(groups: string[]): GroupCategory[] {
   const categories: GroupCategory[] = presets.map(({ name, icon }) => ({
     name,
@@ -47,8 +61,7 @@ export function defaultGroupCategories(groups: string[]): GroupCategory[] {
     groups: [],
   }))
   for (const group of groups) {
-    const index = presets.findIndex((preset) => preset.match.test(group))
-    if (index !== -1) categories[index].groups.push(group)
+    categories[groupPresetIndex(group)]?.groups.push(group)
   }
   return categories
 }

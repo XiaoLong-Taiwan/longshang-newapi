@@ -261,3 +261,13 @@ For commercial licensing, please contact support@quantumnous.com
     var(--background)
   );
 }
+
+/* Keep the health chart, badges and portaled details on the same four hues. */
+.group-health-colors {
+  --warning: #786300;
+}
+
+.dark .group-health-colors {
+  --warning: #facc15;
+  --destructive: #ff7575;
+}

@@ -35,3 +35,12 @@ export const SYSTEM_TASK_TYPE_LABEL: Record<string, string> = {
   sync_models: 'Model sync',
   sync_subscription_plans: 'Subscription plan sync',
 }
+
+export const SYSTEM_SUMMARY_CLASS =
+  'flex flex-wrap items-center gap-2 py-0 [&_dt]:sr-only'
+
+export const SYSTEM_TIME_CLASS =
+  'flex flex-wrap items-baseline gap-x-1.5 gap-y-0.5 text-xs [&>dd]:contents'
+
+export const SYSTEM_CONFIRM_CLASS =
+  'w-[calc(100%-2rem)] wrap-anywhere max-sm:[&_button]:min-h-11'

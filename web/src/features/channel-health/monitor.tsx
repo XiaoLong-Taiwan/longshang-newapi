@@ -29,7 +29,6 @@ import { useTranslation } from 'react-i18next'
 import { StatusBadge } from '@/components/status-badge'
 import { formatUptimePct } from '@/features/performance-metrics/lib/format'
 import { formatNumber } from '@/lib/format'
-import { cn } from '@/lib/utils'
 
 import { HistoryStrip } from './history-strip'
 import {
@@ -69,18 +68,9 @@ function CheckStatus({
       variant: 'neutral',
       icon: CircleDashed,
     },
-    stale: { label: t('No recent checks'), variant: 'warning', icon: Clock3 },
+    stale: { label: t('No recent checks'), variant: 'neutral', icon: Clock3 },
   } as const
-  return (
-    <StatusBadge
-      {...states[status]}
-      copyable={false}
-      className={cn(
-        'max-w-full',
-        status === 'verySlow' && 'text-orange-700 dark:text-orange-400'
-      )}
-    />
-  )
+  return <StatusBadge {...states[status]} copyable={false} />
 }
 
 export type MonitorProps = {

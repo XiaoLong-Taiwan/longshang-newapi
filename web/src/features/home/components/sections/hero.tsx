@@ -65,7 +65,7 @@ function TypewriterTitle(props: { title: string; accent: string }) {
     <span
       aria-hidden
       className={cn(
-        'pointer-events-none absolute font-mono select-none',
+        'pointer-events-none absolute origin-bottom-left scale-75 font-mono font-medium select-none',
         end === text.length && 'terminal-demo-blink'
       )}
     >
@@ -120,9 +120,9 @@ export function Hero(props: {
         id={headingId}
         aria-label={heading}
         className={cn(
-          'relative font-serif font-semibold text-balance [overflow-wrap:anywhere]',
+          'font-public-sans relative font-bold tracking-tight text-balance [overflow-wrap:anywhere] in-data-[theme-font=serif]:font-serif',
           props.fullScreen
-            ? 'text-[clamp(2rem,min(9.6cqw,8dvh),4rem)] leading-[1.18] @3xl/hero:text-[clamp(2.25rem,min(5.15cqw,10dvh),5.5rem)]'
+            ? 'text-[clamp(2rem,min(9.2cqw,8dvh),4rem)] leading-[1.22] @3xl/hero:text-[clamp(2.25rem,min(4.8cqw,9dvh),5rem)]'
             : 'text-[clamp(1.8rem,8.5cqw,3rem)] leading-[1.25] @3xl/hero:text-[clamp(2.25rem,4.85cqw,4.5rem)]'
         )}
       >
@@ -173,13 +173,13 @@ export function Hero(props: {
         </div>
         {props.detailsId && (
           <Button
-            variant='ghost'
-            className='home-scroll-hint border-foreground/15 bg-card/60 text-foreground/90 hover:bg-card/90 mb-[max(1rem,env(safe-area-inset-bottom))] h-auto min-h-11 max-w-[calc(100%-2rem)] gap-2 self-center px-4 py-2 whitespace-normal shadow-sm backdrop-blur-md'
+            variant='link'
+            className='home-scroll-hint text-foreground/85 hover:text-primary focus-visible:text-primary mb-[max(1rem,env(safe-area-inset-bottom))] h-auto min-h-11 max-w-[calc(100%-2rem)] flex-col gap-0.5 self-center border-0 bg-transparent px-3 py-1 tracking-wider whitespace-normal hover:no-underline'
             render={<a href={`#${props.detailsId}`} />}
           >
             {t('Scroll down')}
             <ChevronsDown
-              className='text-primary size-4.5 motion-safe:animate-bounce motion-safe:[animation-iteration-count:3]'
+              className='text-primary size-5 motion-safe:animate-[home-scroll-float_1.8s_ease-in-out_infinite]'
               aria-hidden
             />
           </Button>

@@ -267,7 +267,7 @@ export function DataTableRowActions<TData>({
   }
 
   return (
-    <div className='-ml-1.5 flex items-center gap-1'>
+    <div className='flex items-center gap-1 max-sm:ms-auto max-sm:shrink-0 sm:-ml-1.5 max-sm:[&>button]:size-9'>
       <Tooltip>
         <TooltipTrigger
           render={

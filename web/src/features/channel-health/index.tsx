@@ -41,23 +41,29 @@ import { IconBadge, type IconBadgeTone } from '@/components/ui/icon-badge'
 import { Input } from '@/components/ui/input'
 import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select'
 import { Skeleton } from '@/components/ui/skeleton'
+import { suggestedGroupProvider } from '@/features/pricing/lib/group-categories'
 import { toIntlLocale } from '@/i18n/languages'
 import { formatNumber } from '@/lib/format'
+import { resolveModelProvider } from '@/lib/model-provider'
 import { cn } from '@/lib/utils'
 import { useAuthStore } from '@/stores/auth-store'
 
 import { groupHealthQueryOptions, type Report } from './api'
-import {
-  fastMs,
-  regularMs,
-  responseStatus,
-  segmentColors,
-  segmentLabels,
-  segmentStatus,
-  slowMs,
-  verySlowMs,
-} from './latency'
-import { MonitorRow } from './monitor'
+import { responseStatus, segmentColors, segmentLabels, slowMs } from './latency'
+import { MonitorRow, type GroupMonitor } from './monitor'
+
+function monitorProvider(monitor: GroupMonitor): string {
+  // Public reports expose the check model and display name, not vendor IDs.
+  for (const value of [monitor.model, monitor.name]) {
+    const provider = resolveModelProvider(value)
+    if (provider?.name === 'OpenAI') return 'GPT'
+    if (provider?.name === 'Zhipu') return 'GLM'
+    if (provider) return provider.label ?? provider.name
+    const alias = suggestedGroupProvider(value)
+    if (alias) return alias
+  }
+  return 'Other'
+}
 
 function MonitorList({ report: live }: { report: Report }) {
   const [snapshot, setSnapshot] = useState<Report | null>(null)
@@ -67,8 +73,8 @@ function MonitorList({ report: live }: { report: Report }) {
       setSnapshot((current) => (inspect ? (current ?? live) : null)),
     [live]
   )
-  const [filter, setFilter] = useState('all')
-  const [sortSlow, setSortSlow] = useState(false)
+  const [statusFilter, setStatusFilter] = useState('all')
+  const [provider, setProvider] = useState('all')
   const { t, i18n } = useTranslation()
   const [search, setSearch] = useState('')
   const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
@@ -84,6 +90,16 @@ function MonitorList({ report: live }: { report: Report }) {
     [locale]
   )
   const rows = report.groups
+  const byProvider = useMemo(() => {
+    const groups = new Map<string, GroupMonitor[]>()
+    for (const row of rows) {
+      const name = monitorProvider(row)
+      const matches = groups.get(name)
+      if (matches) matches.push(row)
+      else groups.set(name, [row])
+    }
+    return groups
+  }, [rows])
   if (!rows.length) {
     return (
       <EmptyState
@@ -95,31 +111,38 @@ function MonitorList({ report: live }: { report: Report }) {
     )
   }
   const query = search.trim().toLowerCase()
-  const slowGroup = (row: Report['groups'][number]) =>
+  const hasFilters = provider !== 'all' || statusFilter !== 'all' || !!query
+  const providerNames = [...byProvider.keys()]
+  // Keep a selected provider visible if a refresh removes its last monitor.
+  if (provider !== 'all' && !byProvider.has(provider)) {
+    providerNames.push(provider)
+  }
+  providerNames.sort((a, b) => {
+    if (a === b) return 0
+    if (a === 'Other') return 1
+    if (b === 'Other') return -1
+    return a.localeCompare(b, locale)
+  })
+  const slowGroup = (row: GroupMonitor) =>
     row.status === 'up' && responseStatus(row.latency_ms) !== 'up'
-  const issue = (row: Report['groups'][number]) =>
+  const issue = (row: GroupMonitor) =>
     row.status === 'down' || row.status === 'stale' || slowGroup(row)
-  const filtered = rows.filter((row) => {
+  const providerRows =
+    provider === 'all' ? rows : (byProvider.get(provider) ?? [])
+  const filtered = providerRows.filter((row) => {
     if (
       !row.name.toLowerCase().includes(query) &&
       !row.model.toLowerCase().includes(query)
     ) {
       return false
     }
-    if (filter === 'issues') return issue(row)
-    if (filter === 'slow') return slowGroup(row)
-    return filter === 'all' || row.status === filter
+    if (statusFilter === 'issues') return issue(row)
+    if (statusFilter === 'slow') return slowGroup(row)
+    return statusFilter === 'all' || row.status === statusFilter
   })
-  if (sortSlow) {
-    filtered.sort(
-      (a, b) =>
-        (b.status === 'up' ? b.latency_ms : -1) -
-        (a.status === 'up' ? a.latency_ms : -1)
-    )
-  }
   const reset = () => {
-    setFilter('all')
-    setSortSlow(false)
+    setStatusFilter('all')
+    setProvider('all')
     setSearch('')
     setSnapshot(null)
   }
@@ -132,7 +155,7 @@ function MonitorList({ report: live }: { report: Report }) {
   const delayed = rows.filter(slowGroup).length
   const pending = count('pending')
   let summary = t('Waiting for fresh checks')
-  let tone: IconBadgeTone = 'info'
+  let tone: IconBadgeTone = 'neutral'
   if (failed) {
     summary = t('Some groups are offline')
     tone = 'destructive'
@@ -141,10 +164,8 @@ function MonitorList({ report: live }: { report: Report }) {
     tone = 'warning'
   } else if (stale) {
     summary = [t('No recent checks'), formatNumber(stale, locale)].join(' · ')
-    tone = 'warning'
   } else if (rows.length === paused) {
     summary = t('Monitoring paused')
-    tone = 'neutral'
   } else if (online === rows.length - paused) {
     summary = paused
       ? [
@@ -156,38 +177,18 @@ function MonitorList({ report: live }: { report: Report }) {
     tone = 'success'
   }
   const labels = segmentLabels(t)
-  const [fast, regular, slow, verySlow] = [
-    fastMs,
-    regularMs,
-    slowMs,
-    verySlowMs,
-  ].map((ms) => t('{{value}}s', { value: formatNumber(ms / 1000, locale) }))
-  const latencyLegend = [
-    [`≤${fast}`, segmentColors.fast],
-    [`>${fast}–≤${regular}`, segmentColors.regular],
-    [`>${regular}–≤${slow}`, segmentColors.up],
-    [`>${slow}–≤${verySlow}`, segmentColors.slow],
-    [`>${verySlow}`, segmentColors.verySlow],
-  ]
-  const statusLegend = [
-    [labels.partial, segmentColors.partial],
+  const threshold = t('{{value}}s', {
+    value: formatNumber(slowMs / 1000, locale),
+  })
+  const legend = [
+    [`${labels.up} (≤${threshold})`, segmentColors.up],
+    [`${labels.slow} (>${threshold}) / ${labels.partial}`, segmentColors.slow],
     [labels.down, segmentColors.down],
     [labels.missing, segmentColors.missing],
   ]
-  if (
-    filtered.some((row) =>
-      row.history.some((item) => segmentStatus(item) === 'untimed')
-    )
-  ) {
-    statusLegend.push([t('No latency data available'), segmentColors.untimed])
-  }
-  const legends = [
-    { title: t('Peak latency'), items: latencyLegend },
-    { title: t('Status'), items: statusLegend },
-  ]
   return (
     <Card
-      className='@container/monitors w-full min-w-0 gap-0 py-0'
+      className='group-health-colors @container/monitors w-full min-w-0 gap-0 py-0'
       data-card-hover='false'
     >
       <div className='bg-muted/20 flex flex-wrap items-center justify-between gap-2 border-b px-4 py-2 sm:gap-4 sm:py-4 @xl/monitors:px-6'>
@@ -221,37 +222,51 @@ function MonitorList({ report: live }: { report: Report }) {
         </div>
       </div>
       <div className='flex flex-wrap items-center gap-2 border-b px-4 py-2 @xl/monitors:px-6'>
-        <NativeSelect
-          className='max-w-full min-w-0 flex-1 sm:flex-none'
-          aria-label={t('Status')}
-          value={filter}
-          onChange={(event) => setFilter(event.currentTarget.value)}
+        <div
+          role='group'
+          aria-label={t('Filters')}
+          className='flex w-full min-w-0 flex-wrap gap-2 @xl/monitors:w-auto'
         >
-          <NativeSelectOption value='all'>
-            {t('All')} · {formatNumber(rows.length, locale)}
-          </NativeSelectOption>
-          {[
-            ['issues', t('Needs attention'), failed + stale + delayed],
-            ['down', labels.down, failed],
-            ['slow', labels.slow, delayed],
-            ['stale', t('No recent checks'), stale],
-            ['paused', t('Monitoring paused'), paused],
-            ['pending', t('Awaiting first check'), pending],
-          ].map(([value, label, n]) => (
-            <NativeSelectOption value={value} key={value}>
-              {label} · {formatNumber(Number(n), locale)}
+          <NativeSelect
+            className='max-w-full min-w-0 flex-auto'
+            aria-label={t('Status')}
+            value={statusFilter}
+            onChange={(event) => setStatusFilter(event.currentTarget.value)}
+          >
+            <NativeSelectOption value='all'>
+              {t('All')} · {formatNumber(rows.length, locale)}
             </NativeSelectOption>
-          ))}
-        </NativeSelect>
-        <Button
-          size='sm'
-          variant={sortSlow ? 'secondary' : 'outline'}
-          aria-pressed={sortSlow}
-          onClick={() => setSortSlow(!sortSlow)}
-        >
-          {t('Latency')} ↓
-        </Button>
-        {(sortSlow || query || filter !== 'all') && (
+            {[
+              ['issues', t('Needs attention'), failed + stale + delayed],
+              ['down', labels.down, failed],
+              ['slow', labels.slow, delayed],
+              ['stale', t('No recent checks'), stale],
+              ['paused', t('Monitoring paused'), paused],
+              ['pending', t('Awaiting first check'), pending],
+            ].map(([value, label, n]) => (
+              <NativeSelectOption value={value} key={value}>
+                {label} · {formatNumber(Number(n), locale)}
+              </NativeSelectOption>
+            ))}
+          </NativeSelect>
+          <NativeSelect
+            className='max-w-full min-w-0 flex-auto'
+            aria-label={t('Provider')}
+            value={provider}
+            onChange={(event) => setProvider(event.currentTarget.value)}
+          >
+            <NativeSelectOption value='all'>
+              {t('All Vendors')} · {formatNumber(rows.length, locale)}
+            </NativeSelectOption>
+            {providerNames.map((name) => (
+              <NativeSelectOption key={name} value={name}>
+                {name === 'Other' ? t('Other') : name} ·{' '}
+                {formatNumber(byProvider.get(name)?.length ?? 0, locale)}
+              </NativeSelectOption>
+            ))}
+          </NativeSelect>
+        </div>
+        {hasFilters && (
           <Button variant='ghost' size='sm' onClick={reset}>
             {t('Reset')}
           </Button>
@@ -259,7 +274,7 @@ function MonitorList({ report: live }: { report: Report }) {
         <small className='text-muted-foreground text-xs'>
           {t('Monitoring {{count}} groups', { count: rows.length - paused })}
         </small>
-        {(query || filter !== 'all') && (
+        {hasFilters && (
           <span role='status' className='text-sm'>
             {t('{{total}} matching groups · {{issues}} need attention', {
               total: formatNumber(filtered.length, locale),
@@ -303,26 +318,23 @@ function MonitorList({ report: live }: { report: Report }) {
         />
       )}
       <div className='text-muted-foreground flex flex-wrap items-center justify-between gap-x-6 gap-y-3 border-t px-4 py-4 text-xs tabular-nums @xl/monitors:px-6'>
-        {legends.map(({ title, items }) => (
-          <div
-            key={title}
-            className='flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2'
-          >
-            <span className='text-foreground font-medium'>{title}</span>
-            {items.map(([label, color]) => (
+        <div className='flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2'>
+          <span className='text-foreground font-medium'>
+            {t('Peak latency')}
+          </span>
+          {legend.map(([label, color]) => (
+            <span
+              key={label}
+              className='flex min-w-0 items-center gap-1.5 wrap-anywhere'
+            >
               <span
-                key={label}
-                className='flex min-w-0 items-center gap-1.5 wrap-anywhere'
-              >
-                <span
-                  className={cn('size-2.5 shrink-0 rounded-[3px]', color)}
-                  aria-hidden
-                />
-                {label}
-              </span>
-            ))}
-          </div>
-        ))}
+                className={cn('size-2.5 shrink-0 rounded-[3px]', color)}
+                aria-hidden
+              />
+              {label}
+            </span>
+          ))}
+        </div>
         <span>{t('Availability takes priority over latency.')}</span>
       </div>
     </Card>

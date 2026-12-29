@@ -304,14 +304,33 @@ async function renderHomeSections(visible: HomeSection[], preview = false) {
   })
 }
 
-it('shows a labeled scroll button linking to the focusable content below the banner', async () => {
+it('keeps the hero headline balanced and respects the site font preference', async () => {
+  await renderHomeSections(['hero', 'stats'])
+  const heading = screen.getByRole('heading', {
+    level: 1,
+    name: 'One API gateway for your AI models',
+  })
+  expect(heading).toHaveClass(
+    'font-public-sans',
+    'in-data-[theme-font=serif]:font-serif'
+  )
+  expect(heading).toHaveClass('font-bold', 'tracking-tight', 'text-balance')
+})
+
+it('shows a borderless scroll hint linking to the focusable content below the banner', async () => {
   const hero = await renderHomeSections(['hero', 'stats'])
   const more = screen.getByRole('button', { name: 'Scroll down' })
   expect(hero).toContainElement(more)
   expect(more).toHaveTextContent('Scroll down')
   expect(more).toHaveAttribute('href', '#home-details')
-  expect(more).toHaveClass('min-h-11', 'whitespace-normal')
-  expect(more.querySelector('svg')).toHaveAttribute('aria-hidden', 'true')
+  expect(more).toHaveClass('min-h-11', 'whitespace-normal', 'flex-col')
+  expect(more).toHaveClass('border-0', 'bg-transparent')
+  const arrow = more.querySelector('svg')
+  expect(arrow).toHaveAttribute('aria-hidden', 'true')
+  expect(arrow).toHaveClass(
+    /^motion-safe:animate-\[home-scroll-float_.*_infinite\]$/
+  )
+  expect(more).not.toHaveClass(/animate-/)
   const details = screen
     .getByText('Site API')
     .closest<HTMLElement>('.public-page-frame')
@@ -639,11 +658,72 @@ it('keeps the standard getting-started steps for admins without a guide switch o
   }
 })
 
+it('fills the desktop column beside code samples with three keyboard-accessible steps', async () => {
+  const user = userEvent.setup()
+  const steps = [
+    { label: 'Search models', description: 'Pick a model', href: '#models' },
+    { label: 'API Keys', description: 'Create a key', href: '#keys' },
+    { label: 'Connect', description: 'Run the sample', href: '#sample' },
+  ]
+  render(
+    <HowItWorks steps={steps}>
+      <pre id='sample'>curl</pre>
+    </HowItWorks>
+  )
+
+  const list = screen.getByRole('list')
+  expect(list).toHaveClass('@4xl/guide:flex-1', '@4xl/guide:auto-rows-fr')
+  expect(list.closest('section')?.firstElementChild).toHaveClass(
+    'grid-cols-1',
+    'items-stretch',
+    /^@4xl\/guide:grid-cols-/
+  )
+  for (const step of steps) {
+    const link = screen.getByRole('link', { name: step.label })
+    expect(link).toHaveAttribute('href', step.href)
+    expect(link).toHaveClass('w-full', 'h-full')
+    expect(link).toHaveAccessibleDescription(step.description)
+    const description = screen.getByText(step.description)
+    expect(link).toContainElement(description)
+    expect(description).toHaveClass('line-clamp-none', 'text-balance')
+    await user.tab()
+    expect(link).toHaveFocus()
+  }
+})
+
+it('places a shorter guide above the sample without reserving a third column', () => {
+  render(
+    <HowItWorks
+      steps={[
+        { label: 'Read', description: 'Read the docs', href: '#docs' },
+        { label: 'Connect', description: 'Run the sample', href: '#sample' },
+      ]}
+    >
+      <pre id='sample'>curl</pre>
+    </HowItWorks>
+  )
+  const list = screen.getByRole('list')
+  expect(list.closest('section')).toHaveClass('@container/steps')
+  expect(list).toHaveClass(
+    '@3xl/steps:grid-flow-col',
+    '@3xl/steps:auto-cols-fr'
+  )
+  expect(list).toAppearBefore(screen.getByText('curl'))
+})
+
 it('centers feature headings and setup steps without fixed model claims', () => {
   const { container } = render(
     <>
       <Features />
-      <HowItWorks steps={[{ label: 'Configure', href: '#setup' }]} />
+      <HowItWorks
+        steps={[
+          {
+            label: 'Configure',
+            description: 'Set up the client',
+            href: '#setup',
+          },
+        ]}
+      />
     </>
   )
   expect(container.querySelector('section')).toHaveClass('text-center')
@@ -659,6 +739,7 @@ it('centers feature headings and setup steps without fixed model claims', () => 
     screen.getByRole('heading', { name: 'Configure' }).closest('ol')
       ?.parentElement
   ).toHaveClass('text-center')
+  expect(screen.getByRole('list')).not.toHaveClass('@4xl/guide:flex-1')
 })
 
 it.each(['', '# Cached', 'https://home.example'])(

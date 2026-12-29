@@ -339,12 +339,20 @@ export function Dashboard() {
       <SectionPageLayout.Title>{t(meta.titleKey)}</SectionPageLayout.Title>
       <SectionPageLayout.Content>
         <div className='min-w-0 space-y-5 sm:space-y-6'>
-          <div className='bg-card border-border/70 flex flex-wrap items-center justify-between gap-3 rounded-xl border p-3 sm:p-4'>
+          <div className='bg-card border-border/70 grid grid-cols-[minmax(0,1fr)_auto] items-center gap-1 rounded-xl border p-1.5 sm:flex sm:flex-wrap sm:justify-between sm:gap-3 sm:p-4'>
             {showSectionTabs ? (
-              <Tabs value={activeSection} onValueChange={handleSectionChange}>
-                <TabsList className='max-w-full flex-wrap justify-start group-data-horizontal/tabs:h-auto'>
+              <Tabs
+                className='min-w-0'
+                value={activeSection}
+                onValueChange={handleSectionChange}
+              >
+                <TabsList className='max-sm:no-scrollbar max-w-full justify-start group-data-horizontal/tabs:h-auto max-sm:overflow-x-auto sm:flex-wrap'>
                   {visibleSections.map((section) => (
-                    <TabsTrigger key={section} value={section}>
+                    <TabsTrigger
+                      key={section}
+                      value={section}
+                      className='max-sm:h-9 max-sm:flex-none max-sm:px-1'
+                    >
                       {t(SECTION_META[section].titleKey)}
                     </TabsTrigger>
                   ))}
@@ -354,7 +362,7 @@ export function Dashboard() {
               <div />
             )}
             {sectionActions != null && (
-              <div className='flex shrink-0 flex-wrap items-center gap-1.5 sm:gap-2'>
+              <div className='flex shrink-0 items-center gap-1 sm:gap-2'>
                 {sectionActions}
               </div>
             )}

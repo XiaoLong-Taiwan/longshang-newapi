@@ -25,11 +25,14 @@ import type {
   SystemTask,
   SystemTaskStatus,
 } from '@/features/system-settings/types'
-import { toIntlLocale } from '@/i18n/languages'
-import { formatTimestampRelative, formatTimestampToDate } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
-import { SYSTEM_TASK_TYPE_LABEL } from '../constants'
+import {
+  SYSTEM_SUMMARY_CLASS,
+  SYSTEM_TASK_TYPE_LABEL,
+  SYSTEM_TIME_CLASS,
+} from '../constants'
+import { SystemInfoTimestamp } from './system-info-panel'
 
 const STATUS_VARIANT: Record<SystemTaskStatus, 'secondary' | 'destructive'> = {
   pending: 'secondary',
@@ -77,7 +80,7 @@ type SystemTasksTableProps = {
 }
 
 export function SystemTasksTable(props: SystemTasksTableProps) {
-  const { t, i18n } = useTranslation()
+  const { t } = useTranslation()
 
   return (
     <StaticDataTable
@@ -87,7 +90,10 @@ export function SystemTasksTable(props: SystemTasksTableProps) {
       compact={{
         minWidth: 900,
         title: 'type',
-        summary: ['status', 'progress', 'updated'],
+        summary: ['status', 'progress'],
+        summaryClassName: SYSTEM_SUMMARY_CLASS,
+        footer: 'updated',
+        detailsClassName: 'mt-2 gap-3 border-t pt-3 text-xs sm:grid-cols-2',
         priority: (task) => Number(task.status === 'failed'),
       }}
       headerRowClassName='bg-muted/40 hover:bg-muted/40'
@@ -132,6 +138,7 @@ export function SystemTasksTable(props: SystemTasksTableProps) {
         },
         {
           id: 'progress',
+          compactClassName: 'flex-[1_1_7rem]',
           header: t('Progress'),
           className: 'h-9 w-[180px] text-xs',
           cellClassName: 'py-3 align-middle',
@@ -140,10 +147,14 @@ export function SystemTasksTable(props: SystemTasksTableProps) {
             return (
               <div className='flex items-center gap-2'>
                 <Progress
+                  aria-label={t('Progress')}
                   value={progress ?? 0}
-                  className={cn('w-24', PROGRESS_BAR_CLASS_NAME[task.status])}
+                  className={cn(
+                    'min-w-0 flex-1 in-[td]:w-24 in-[td]:flex-none',
+                    PROGRESS_BAR_CLASS_NAME[task.status]
+                  )}
                 />
-                <span className='text-muted-foreground w-10 text-right text-xs tabular-nums'>
+                <span className='text-muted-foreground shrink-0 text-right text-xs tabular-nums in-[td]:w-10'>
                   {progress === null ? '-' : `${progress}%`}
                 </span>
               </div>
@@ -152,6 +163,7 @@ export function SystemTasksTable(props: SystemTasksTableProps) {
         },
         {
           id: 'executor',
+          compactClassName: '[&>dd]:mt-1 [&>dd]:font-mono',
           header: t('Executor'),
           className: 'h-9 min-w-[260px] text-xs',
           cellClassName:
@@ -164,26 +176,22 @@ export function SystemTasksTable(props: SystemTasksTableProps) {
           className: 'h-9 w-[190px] text-xs',
           cellClassName:
             'text-muted-foreground py-3 align-middle text-xs whitespace-nowrap',
-          cell: (task) => (
-            <span title={formatTimestampToDate(task.updated_at)}>
-              {formatTimestampRelative(
-                task.updated_at,
-                'seconds',
-                toIntlLocale(i18n.language)
-              )}
-              <span className='mt-0.5 block font-mono text-xs in-[td]:hidden'>
-                {formatTimestampToDate(task.updated_at)}
-              </span>
-            </span>
-          ),
+          compactClassName: SYSTEM_TIME_CLASS,
+          cell: (task) => <SystemInfoTimestamp timestamp={task.updated_at} />,
         },
         {
           id: 'detail',
+          compactClassName: '[&>dd]:mt-1',
           header: t('Detail'),
           className: 'h-9 w-[220px] pr-4 text-xs',
           cellClassName:
             'text-destructive max-w-[220px] truncate py-3 pr-4 align-middle text-xs',
-          cell: (task) => task.error || '-',
+          cell: (task) =>
+            task.error ? (
+              <span className='text-destructive'>{task.error}</span>
+            ) : (
+              '-'
+            ),
         },
       ]}
     />

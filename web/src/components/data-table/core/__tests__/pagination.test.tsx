@@ -38,12 +38,14 @@ function Fixture(props: {
 }) {
   const table = useReactTable({
     data: props.empty ? emptyRows : rows,
-    pageCount: props.many ? 42 : undefined,
+    rowCount: props.many ? 5699 : undefined,
     manualPagination: props.many,
     columns: [{ accessorKey: 'id' }],
     getCoreRowModel: getCoreRowModel(),
     getPaginationRowModel: getPaginationRowModel(),
-    initialState: { pagination: { pageIndex: 0, pageSize: 2 } },
+    initialState: {
+      pagination: { pageIndex: 0, pageSize: props.many ? 20 : 2 },
+    },
   })
   return <DataTablePagination table={table} compact={props.compact} />
 }
@@ -112,30 +114,75 @@ it('switches to compact navigation in a narrow footer without losing the current
   onTestFinished(() => {
     vi.unstubAllGlobals()
   })
-  render(<Fixture />)
+  render(<Fixture many />)
+  expect(screen.getByPlaceholderText('Page')).toBeVisible()
   await user.click(screen.getByRole('button', { name: 'Go to next page' }))
-  act(() => resize(315))
-  expect(screen.getByText('2 / 2')).toBeVisible()
-  expect(screen.getByRole('combobox', { name: 'Rows per page' })).toBeVisible()
+  act(() => resize(358))
+  const nav = screen.getByRole('navigation', { name: 'Page' })
+  expect(nav).not.toHaveClass('flex-wrap')
+  expect(nav).toHaveTextContent('5,699')
+  expect(
+    screen.getByRole('combobox', { name: 'Rows per page' })
+  ).toHaveTextContent('20')
+  const input = screen.getByRole('textbox', { name: 'Jump to page' })
+  expect(input).toHaveValue('2')
+  expect(input).toHaveAccessibleDescription('Page 2 of 285')
+  expect(screen.queryByPlaceholderText('Page')).toBeNull()
   expect(
     screen.queryByRole('button', { name: 'Go to page 2' })
   ).not.toBeInTheDocument()
+  act(() => resize(288))
+  screen.getByRole('button', { name: 'Go to previous page' }).focus()
+  await user.tab()
+  expect(screen.getByRole('textbox', { name: 'Jump to page' })).toHaveFocus()
+  await user.keyboard('285{Enter}')
   act(() => resize(825))
-  expect(screen.getByRole('button', { name: 'Go to page 2' })).toHaveAttribute(
-    'aria-current',
-    'page'
-  )
+  expect(
+    screen.getByRole('button', { name: 'Go to page 285' })
+  ).toHaveAttribute('aria-current', 'page')
+  expect(screen.getByPlaceholderText('Page')).toHaveValue('')
 })
 
-it('allows a keyboard jump in compact mode and rejects out-of-range pages', async () => {
+it('edits the compact page number in place and rejects out-of-range pages', async () => {
   const user = userEvent.setup()
   render(<Fixture many compact />)
   const input = screen.getByRole('textbox', { name: 'Jump to page' })
-  await user.type(input, '99{Enter}')
-  expect(screen.getByText('1 / 42')).toBeVisible()
+  expect(input).toHaveValue('1')
+  expect(input).toHaveAttribute('inputmode', 'numeric')
+  expect(screen.getByText('/ 285')).toBeVisible()
+  await user.type(input, '286{Enter}')
+  expect(input).toHaveValue('286')
+  expect(input).toHaveAccessibleDescription('Page 1 of 285')
+  await user.keyboard('12{Enter}')
+  expect(screen.getByRole('textbox', { name: 'Jump to page' })).toHaveValue(
+    '12'
+  )
+})
+
+it('restores the current page after cancelling or leaving a compact jump without submitting', async () => {
+  const user = userEvent.setup()
+  const change = vi.fn()
+  render(
+    <DataTablePagination
+      compact
+      rowCount={200000}
+      pageCount={10000}
+      pageIndex={1233}
+      onPageIndexChange={change}
+    />
+  )
+  const input = screen.getByRole('textbox', { name: 'Jump to page' })
+  expect(input).toHaveValue('1234')
+  await user.type(input, '56{Escape}')
+  expect(input).toHaveValue('1234')
   await user.clear(input)
-  await user.type(input, '12{Enter}')
-  expect(screen.getByText('12 / 42')).toBeVisible()
+  await user.keyboard('99')
+  await user.tab()
+  expect(screen.getByRole('button', { name: 'Go to next page' })).toHaveFocus()
+  expect(input).toHaveValue('1234')
+  expect(change).not.toHaveBeenCalled()
+  await user.type(input, '10000{Enter}')
+  expect(change).toHaveBeenCalledWith(9999)
 })
 
 it('only shows fixed-size pagination when the results span multiple pages', async () => {

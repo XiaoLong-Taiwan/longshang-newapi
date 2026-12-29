@@ -17,16 +17,20 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { Link } from '@tanstack/react-router'
-import type { ReactNode } from 'react'
+import { ArrowRight } from 'lucide-react'
+import { useId, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { AnimateInView } from '@/components/animate-in-view'
-import { Button } from '@/components/ui/button'
+import { IconBadge } from '@/components/ui/icon-badge'
+import { Item, ItemContent, ItemDescription } from '@/components/ui/item'
 import { cn } from '@/lib/utils'
 
-export type HomeGuideStep =
+export type HomeGuideStep = {
+  label: string
+  description: string
+} & (
   | {
-      label: string
       to:
         | '/pricing'
         | '/sign-in'
@@ -35,16 +39,18 @@ export type HomeGuideStep =
         | '/playground'
         | '/dashboard'
     }
-  | { label: string; href: string }
+  | { href: string }
+)
 
 export function HowItWorks(props: {
   steps: HomeGuideStep[]
   children?: ReactNode
 }) {
   const { t } = useTranslation()
+  const id = useId()
   const steps = props.steps.slice(0, 3)
   if (!steps.length) return props.children ?? null
-  const split = Boolean(props.children)
+  const split = Boolean(props.children) && steps.length === 3
   return (
     <section
       className={cn(
@@ -54,15 +60,20 @@ export function HowItWorks(props: {
     >
       <div
         className={cn(
-          'grid min-w-0 items-center gap-7',
+          'grid min-w-0 grid-cols-1 items-stretch gap-7',
           split &&
-            '@4xl/guide:grid-cols-[minmax(0,2fr)_minmax(0,3fr)] @4xl/guide:gap-12'
+            '@4xl/guide:grid-cols-[minmax(0,3fr)_minmax(0,5fr)] @4xl/guide:gap-6 @6xl/guide:gap-8'
         )}
       >
-        <div className={cn('min-w-0 max-lg:px-3', !split && 'text-center')}>
+        <div
+          className={cn(
+            'flex min-w-0 flex-col max-lg:px-3',
+            !split && 'text-center'
+          )}
+        >
           <AnimateInView
             as='h2'
-            className='text-2xl font-semibold tracking-tight sm:text-3xl'
+            className='text-2xl font-semibold tracking-tight text-balance wrap-anywhere sm:text-3xl'
           >
             {steps.length === 3
               ? t('Three steps to get started')
@@ -71,7 +82,10 @@ export function HowItWorks(props: {
           <ol
             className={cn(
               'mt-5 grid gap-3',
-              !split && '@3xl/steps:grid-cols-3'
+              split
+                ? '@4xl/guide:flex-1 @4xl/guide:auto-rows-fr'
+                : '@3xl/steps:auto-cols-fr @3xl/steps:grid-flow-col',
+              steps.length === 1 && 'mx-auto w-full max-w-lg'
             )}
           >
             {steps.map((step, index) => (
@@ -81,32 +95,47 @@ export function HowItWorks(props: {
                 className='min-w-0'
                 delay={(index + 1) * 80}
               >
-                <h3 className='flex min-w-0 items-center gap-2'>
-                  <span
-                    className='bg-primary/10 text-primary grid size-9 shrink-0 place-items-center rounded-md font-mono text-sm font-semibold'
-                    aria-hidden
+                <Item
+                  variant='outline'
+                  render={
+                    'href' in step ? (
+                      <a href={step.href} />
+                    ) : (
+                      <Link to={step.to} />
+                    )
+                  }
+                  aria-label={step.label}
+                  aria-describedby={`${id}-step-${index}`}
+                  className='bg-card text-card-foreground hover:border-primary/50 focus-visible:border-primary h-full flex-nowrap gap-3 p-3 text-left shadow-xs @5xl/guide:gap-4 @5xl/guide:p-4 @7xl/guide:gap-5 @7xl/guide:p-5'
+                >
+                  <IconBadge
+                    size='lg'
+                    tone='primary'
+                    className='font-mono font-semibold @5xl/guide:size-12 @5xl/guide:text-lg'
                   >
                     0{index + 1}
-                  </span>
-                  <Button
-                    className='h-auto min-h-11 justify-start px-1 text-left wrap-anywhere whitespace-normal'
-                    variant='link'
-                    render={
-                      'href' in step ? (
-                        <a href={step.href} />
-                      ) : (
-                        <Link to={step.to} />
-                      )
-                    }
-                  >
-                    {step.label}
-                  </Button>
-                </h3>
+                  </IconBadge>
+                  <ItemContent className='min-w-0 wrap-anywhere @5xl/guide:gap-2'>
+                    <h3 className='group-hover/item:text-primary group-focus-visible/item:text-primary text-base font-semibold transition-colors @5xl/guide:text-lg'>
+                      {step.label}
+                    </h3>
+                    <ItemDescription
+                      id={`${id}-step-${index}`}
+                      className='line-clamp-none text-balance @6xl/guide:text-base'
+                    >
+                      {step.description}
+                    </ItemDescription>
+                  </ItemContent>
+                  <ArrowRight
+                    aria-hidden
+                    className='text-primary size-4 shrink-0 motion-safe:transition-transform motion-safe:group-hover/item:translate-x-0.5 @5xl/guide:size-5'
+                  />
+                </Item>
               </AnimateInView>
             ))}
           </ol>
         </div>
-        {split && (
+        {props.children && (
           <AnimateInView className='min-w-0' threshold={0} delay={120}>
             {props.children}
           </AnimateInView>

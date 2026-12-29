@@ -41,11 +41,13 @@ import { handleServerError } from '@/lib/handle-server-error'
 import { createServerError } from '@/lib/server-error-message'
 
 import { deleteSystemTaskHistory } from '../api'
-import { SYSTEM_TASK_TYPE_LABEL } from '../constants'
+import { SYSTEM_CONFIRM_CLASS, SYSTEM_TASK_TYPE_LABEL } from '../constants'
 import { SystemTasksTable } from './system-tasks-table'
 
 const EMPTY_TASKS: SystemTask[] = []
 const HISTORY_QUERY_KEY = ['system-info', 'system-tasks', 'history']
+const HISTORY_FILTER_CLASS =
+  'max-w-full min-w-0 @max-xl/history:flex-1 @max-xl/history:[&_select]:min-h-11 [&_select]:truncate'
 
 export function SystemTaskHistory(props: { activeRefreshAt: number }) {
   const { t } = useTranslation()
@@ -119,7 +121,7 @@ export function SystemTaskHistory(props: { activeRefreshAt: number }) {
   })
 
   return (
-    <div className='space-y-3'>
+    <div className='@container/history min-w-0 space-y-3'>
       <div>
         <h4 className='text-sm font-medium'>{t('Task History')}</h4>
         <p className='text-muted-foreground mt-0.5 text-xs'>
@@ -128,6 +130,7 @@ export function SystemTaskHistory(props: { activeRefreshAt: number }) {
       </div>
       <DataTableToolbar
         table={table}
+        className='@max-xl/history:[&_button]:min-h-11 @max-xl/history:[&>div:last-child]:w-full @max-xl/history:[&>div:last-child]:justify-end'
         hideViewOptions
         hasAdditionalFilters={!!filters.type || !!filters.status}
         onReset={() => {
@@ -138,7 +141,7 @@ export function SystemTaskHistory(props: { activeRefreshAt: number }) {
           <>
             <NativeSelect
               aria-label={t('Type')}
-              className='max-w-full'
+              className={HISTORY_FILTER_CLASS}
               value={filters.type}
               onChange={(event) => {
                 setFilters((previous) => ({
@@ -157,7 +160,7 @@ export function SystemTaskHistory(props: { activeRefreshAt: number }) {
             </NativeSelect>
             <NativeSelect
               aria-label={t('Status')}
-              className='max-w-full'
+              className={HISTORY_FILTER_CLASS}
               value={filters.status}
               onChange={(event) => {
                 setFilters((previous) => ({
@@ -183,6 +186,7 @@ export function SystemTaskHistory(props: { activeRefreshAt: number }) {
           <Button
             variant='destructive'
             size='sm'
+            className='@max-xl/history:h-auto @max-xl/history:min-w-0 @max-xl/history:shrink @max-xl/history:py-1 @max-xl/history:whitespace-normal'
             disabled={
               historyQuery.isFetching ||
               historyQuery.isError ||
@@ -215,13 +219,14 @@ export function SystemTaskHistory(props: { activeRefreshAt: number }) {
                 bordered
               />
             )}
-            <div className='mt-3'>
+            <div className='mt-3 @max-xl/history:[&>nav]:flex-wrap @max-xl/history:[&>nav>:last-child]:ms-auto'>
               <DataTablePagination table={table} compact />
             </div>
           </>
         )}
       </div>
       <ConfirmDialog
+        className={SYSTEM_CONFIRM_CLASS}
         open={cleanupOpen}
         onOpenChange={(open) => {
           if (!cleanupMutation.isPending) setCleanupOpen(open)

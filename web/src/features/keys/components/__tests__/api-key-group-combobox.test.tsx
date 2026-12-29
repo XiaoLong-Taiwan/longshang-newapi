@@ -96,6 +96,26 @@ function getCommandItem(label: string): HTMLElement {
   return item
 }
 
+test('keeps long group names and descriptions inside the available form width', () => {
+  const group = {
+    value: 'long',
+    label: 'International-Production-Group-With-A-Long-Name',
+    desc: 'Priority access to a shared pool with multiple models and providers',
+  }
+  render(
+    <ApiKeyGroupCombobox
+      options={[group]}
+      value={group.value}
+      onValueChange={() => undefined}
+    />
+  )
+
+  const trigger = getTrigger()
+  expect(trigger).toHaveClass('w-full', 'min-w-0')
+  expect(within(trigger).getByText(group.label)).toHaveClass('truncate')
+  expect(within(trigger).getByText(group.desc)).toHaveClass('truncate')
+})
+
 describe('API key group combobox Auto effect', () => {
   test('uses the compact table capsules in the selected group and dropdown options', () => {
     setReducedMotion(false)

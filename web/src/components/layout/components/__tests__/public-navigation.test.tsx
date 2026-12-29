@@ -24,9 +24,15 @@ import {
   createRouter,
   RouterProvider,
 } from '@tanstack/react-router'
-import { render, screen, waitFor, within } from '@testing-library/react'
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { afterEach, expect, it, vi } from 'vitest'
+import { afterEach, expect, it, onTestFinished, vi } from 'vitest'
 
 import { SidebarProvider, SidebarTrigger } from '@/components/ui/sidebar'
 import { LayoutProvider } from '@/context/layout-provider'
@@ -93,6 +99,31 @@ it('shares the public page width and keeps the mobile toolbar flush with the vie
   expect(
     within(nav).getByRole('button', { name: 'Toggle navigation menu' })
   ).toHaveClass('size-11')
+})
+
+it('blurs the backdrop and increases the public navigation contrast when scrolling over content', async () => {
+  vi.stubGlobal('scrollY', 0)
+  onTestFinished(() => {
+    vi.unstubAllGlobals()
+  })
+  await renderHeader(publicHeader)
+  const nav = within(await screen.findByRole('banner')).getByRole('navigation')
+  expect(nav).toHaveClass(
+    'bg-card',
+    'backdrop-blur-md',
+    '[@media(prefers-reduced-transparency:reduce)]:bg-card!',
+    'supports-backdrop-filter:bg-card/45'
+  )
+
+  vi.stubGlobal('scrollY', 150)
+  fireEvent.scroll(window)
+  expect(nav).toHaveClass(
+    'backdrop-blur-md',
+    'supports-backdrop-filter:bg-card/80'
+  )
+  vi.stubGlobal('scrollY', 0)
+  fireEvent.scroll(window)
+  expect(nav).toHaveClass('supports-backdrop-filter:bg-card/45')
 })
 
 it('keeps the public home link named when the title is hidden on phones and narrow tablets', async () => {

@@ -21,22 +21,12 @@ import { Plus, Trash2 } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { useForm } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
-import { toast } from 'sonner'
 import * as z from 'zod'
 
+import { ConfirmDialog } from '@/components/confirm-dialog'
 import { StaticDataTable } from '@/components/data-table/static/static-data-table'
 import { StaticRowActions } from '@/components/data-table/static/static-row-actions'
 import { Dialog } from '@/components/dialog'
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from '@/components/ui/alert-dialog'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import {
@@ -50,10 +40,9 @@ import {
 } from '@/components/ui/form'
 import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
-import { handleServerError } from '@/lib/handle-server-error'
+import { formatNumber } from '@/lib/format'
 
 import { SettingsSwitchField } from '../components/settings-form-layout'
-import { SettingsPageFormActions } from '../components/settings-page-context'
 import { SettingsSection } from '../components/settings-section'
 import { useUpdateOption } from '../hooks/use-update-option'
 
@@ -83,31 +72,46 @@ type FAQFormValues = z.infer<typeof faqSchema>
 
 const FAQ_FORM_ID = 'faq-form'
 
-export function FAQSection({ enabled, data }: FAQSectionProps) {
+export function FAQSection(props: FAQSectionProps) {
   const { t } = useTranslation()
   const updateOption = useUpdateOption()
-  const [draft, setDraft] = useState<FAQ[] | null>(null)
-  const savedFAQs = useMemo<FAQ[]>(() => {
+  const [savedFAQs, setSavedFAQs] = useState<{
+    source: string
+    items: FAQ[]
+  } | null>(null)
+  const [savedEnabled, setSavedEnabled] = useState<boolean | null>(null)
+  const [selectedIds, setSelectedIds] = useState<number[]>([])
+  const [showDialog, setShowDialog] = useState(false)
+  const [editingFaq, setEditingFaq] = useState<FAQ | null>(null)
+  const [deleteTarget, setDeleteTarget] = useState<number | 'batch' | null>(
+    null
+  )
+
+  // Keep successful writes visible until the settings query catches up.
+  if (savedFAQs && savedFAQs.source !== props.data) setSavedFAQs(null)
+  if (savedEnabled === props.enabled) setSavedEnabled(null)
+
+  const faqList = useMemo<FAQ[]>(() => {
+    if (savedFAQs?.source === props.data) return savedFAQs.items
     try {
-      const parsed: unknown = JSON.parse(data || '[]')
-      if (Array.isArray(parsed)) {
-        return parsed.map((item, index) => ({
-          ...item,
-          id: item.id || index + 1,
-        }))
-      }
+      const parsed: FAQ[] = JSON.parse(props.data || '[]')
+      if (!Array.isArray(parsed)) return []
+      // Legacy entries may have no ID. Never let one deletion match two rows.
+      const reserved = new Set(parsed.map((item) => item.id))
+      const seen = new Set<number>()
+      return parsed.map((item, index) => {
+        let id = item.id
+        if (!Number.isSafeInteger(id) || id <= 0 || seen.has(id)) {
+          id = index + 1
+          while (reserved.has(id) || seen.has(id)) id++
+        }
+        seen.add(id)
+        return { ...item, id }
+      })
     } catch {
       return []
     }
-    return []
-  }, [data])
-  const faqList = draft ?? savedFAQs
-  const hasChanges = draft !== null
-  const [selectedIds, setSelectedIds] = useState<number[]>([])
-  const [showDialog, setShowDialog] = useState(false)
-  const [showDeleteDialog, setShowDeleteDialog] = useState(false)
-  const [editingFaq, setEditingFaq] = useState<FAQ | null>(null)
-  const [deleteTarget, setDeleteTarget] = useState<'single' | 'batch'>('single')
+  }, [props.data, savedFAQs])
 
   const form = useForm<FAQFormValues>({
     resolver: zodResolver(faqSchema),
@@ -117,100 +121,57 @@ export function FAQSection({ enabled, data }: FAQSectionProps) {
     },
   })
 
-  const handleToggleEnabled = async (checked: boolean) => {
-    try {
-      await updateOption.mutateAsync({
-        key: 'console_setting.faq_enabled',
-        value: checked,
-      })
-      toast.success(t('Setting saved'))
-    } catch (error) {
-      handleServerError(error, t('Failed to update setting'))
-    }
+  const handleToggleEnabled = (checked: boolean) => {
+    updateOption.mutate(
+      { key: 'console_setting.faq_enabled', value: checked },
+      { onSuccess: () => setSavedEnabled(checked) }
+    )
   }
 
-  const handleAdd = () => {
-    setEditingFaq(null)
+  const openEditor = (faq: FAQ | null) => {
+    setEditingFaq(faq)
     form.reset({
-      question: '',
-      answer: '',
+      question: faq?.question ?? '',
+      answer: faq?.answer ?? '',
     })
     setShowDialog(true)
   }
 
-  const handleEdit = (faq: FAQ) => {
-    setEditingFaq(faq)
-    form.reset({
-      question: faq.question,
-      answer: faq.answer,
-    })
-    setShowDialog(true)
-  }
-
-  const handleDelete = (faq: FAQ) => {
-    setEditingFaq(faq)
-    setDeleteTarget('single')
-    setShowDeleteDialog(true)
-  }
-
-  const handleBatchDelete = () => {
-    if (selectedIds.length === 0) {
-      toast.error(t('Please select items to delete'))
-      return
-    }
-    setDeleteTarget('batch')
-    setShowDeleteDialog(true)
+  const persistFAQs = (items: FAQ[]) => {
+    if (updateOption.isPending) return
+    updateOption.mutate(
+      { key: 'console_setting.faq', value: JSON.stringify(items) },
+      {
+        onSuccess: () => {
+          setSavedFAQs({ source: props.data, items })
+          setSelectedIds((ids) =>
+            ids.filter((id) => items.some((item) => item.id === id))
+          )
+          setDeleteTarget(null)
+          setShowDialog(false)
+          setEditingFaq(null)
+        },
+      }
+    )
   }
 
   const confirmDelete = () => {
-    if (deleteTarget === 'single' && editingFaq) {
-      setDraft(faqList.filter((item) => item.id !== editingFaq.id))
-      setSelectedIds((prev) => prev.filter((id) => id !== editingFaq.id))
-
-      toast.success(t('FAQ deleted. Click "Save Settings" to apply.'))
-    } else if (deleteTarget === 'batch') {
-      setDraft(faqList.filter((item) => !selectedIds.includes(item.id)))
-      setSelectedIds([])
-
-      toast.success(
-        t('{{count}} FAQs deleted. Click "Save Settings" to apply.', {
-          count: selectedIds.length,
-        })
-      )
-    }
-    setShowDeleteDialog(false)
-    setEditingFaq(null)
+    if (deleteTarget === null) return
+    const ids = deleteTarget === 'batch' ? selectedIds : [deleteTarget]
+    persistFAQs(faqList.filter((item) => !ids.includes(item.id)))
   }
 
   const handleSubmitForm = (values: FAQFormValues) => {
     if (editingFaq) {
-      setDraft(
+      persistFAQs(
         faqList.map((item) =>
           item.id === editingFaq.id ? { ...item, ...values } : item
         )
       )
-      toast.success(t('FAQ updated. Click "Save Settings" to apply.'))
-    } else {
-      const newId = Math.max(...faqList.map((item) => item.id), 0) + 1
-      setDraft([...faqList, { id: newId, ...values }])
-      toast.success(t('FAQ added. Click "Save Settings" to apply.'))
+      return
     }
-
-    setShowDialog(false)
-  }
-
-  const handleSaveAll = async () => {
-    if (!draft || updateOption.isPending) return
-    try {
-      await updateOption.mutateAsync({
-        key: 'console_setting.faq',
-        value: JSON.stringify(faqList),
-      })
-      setDraft((current) => (current === draft ? null : current))
-      toast.success(t('FAQ saved successfully'))
-    } catch (error) {
-      handleServerError(error, t('Failed to save FAQ'))
-    }
+    const newId = Math.max(...faqList.map((item) => item.id), 0) + 1
+    persistFAQs([...faqList, { id: newId, ...values }])
   }
 
   const toggleSelectAll = (checked: boolean) => {
@@ -225,38 +186,31 @@ export function FAQSection({ enabled, data }: FAQSectionProps) {
 
   return (
     <SettingsSection title={t('FAQ')}>
-      <SettingsPageFormActions
-        onSave={handleSaveAll}
-        isSaving={updateOption.isPending}
-        isSaveDisabled={!hasChanges}
-        saveLabel='Save Settings'
-      />
       <div className='min-w-0 space-y-4'>
-        {hasChanges && (
-          <p role='status' className='text-muted-foreground text-sm'>
-            {t('Unsaved changes')}
-          </p>
-        )}
         <div className='flex flex-wrap items-center justify-between gap-2'>
           <div className='flex flex-wrap items-center gap-2'>
-            <Button onClick={handleAdd} size='sm'>
-              <Plus className='mr-2 h-4 w-4' />
+            <Button
+              onClick={() => openEditor(null)}
+              size='sm'
+              disabled={updateOption.isPending}
+            >
+              <Plus aria-hidden className='mr-2 size-4' />
               {t('Add FAQ')}
             </Button>
-            {selectedIds.length > 0 && (
-              <Button
-                onClick={handleBatchDelete}
-                size='sm'
-                variant='destructive'
-                disabled={updateOption.isPending}
-              >
-                <Trash2 aria-hidden='true' />
-                {t('Delete')} ({selectedIds.length})
-              </Button>
-            )}
+            <Button
+              onClick={() => setDeleteTarget('batch')}
+              size='sm'
+              variant='destructive'
+              disabled={selectedIds.length === 0 || updateOption.isPending}
+            >
+              <Trash2 aria-hidden className='mr-2 size-4' />
+              {t('Delete (')}
+              {formatNumber(selectedIds.length)})
+            </Button>
           </div>
           <SettingsSwitchField
-            checked={enabled}
+            controlId='faq-enabled'
+            checked={savedEnabled ?? props.enabled}
             disabled={updateOption.isPending}
             onCheckedChange={handleToggleEnabled}
             label={t('Enabled')}
@@ -280,6 +234,7 @@ export function FAQSection({ enabled, data }: FAQSectionProps) {
               header: (
                 <Checkbox
                   aria-label={t('Select all')}
+                  disabled={updateOption.isPending}
                   checked={
                     selectedIds.length === faqList.length && faqList.length > 0
                   }
@@ -290,6 +245,7 @@ export function FAQSection({ enabled, data }: FAQSectionProps) {
               cell: (faq) => (
                 <Checkbox
                   aria-label={faq.question}
+                  disabled={updateOption.isPending}
                   checked={selectedIds.includes(faq.id)}
                   onCheckedChange={(checked) =>
                     toggleSelectOne(faq.id, checked as boolean)
@@ -317,8 +273,10 @@ export function FAQSection({ enabled, data }: FAQSectionProps) {
                   editLabel={t('Edit')}
                   deleteLabel={t('Delete')}
                   menuLabel={t('Open menu')}
-                  onEdit={() => handleEdit(faq)}
-                  onDelete={() => handleDelete(faq)}
+                  onEdit={() => openEditor(faq)}
+                  onDelete={() => setDeleteTarget(faq.id)}
+                  editDisabled={updateOption.isPending}
+                  deleteDisabled={updateOption.isPending}
                 />
               ),
             },
@@ -328,7 +286,10 @@ export function FAQSection({ enabled, data }: FAQSectionProps) {
 
       <Dialog
         open={showDialog}
-        onOpenChange={setShowDialog}
+        onOpenChange={(open) => {
+          if (!updateOption.isPending) setShowDialog(open)
+        }}
+        showCloseButton={!updateOption.isPending}
         title={editingFaq ? t('Edit FAQ') : t('Add FAQ')}
         description={t('Create or update frequently asked questions for users')}
         contentClassName='max-w-2xl'
@@ -339,11 +300,16 @@ export function FAQSection({ enabled, data }: FAQSectionProps) {
             <Button
               type='button'
               variant='outline'
+              disabled={updateOption.isPending}
               onClick={() => setShowDialog(false)}
             >
               {t('Cancel')}
             </Button>
-            <Button type='submit' form={FAQ_FORM_ID}>
+            <Button
+              type='submit'
+              form={FAQ_FORM_ID}
+              disabled={updateOption.isPending}
+            >
               {editingFaq ? t('Update') : t('Add')}
             </Button>
           </>
@@ -363,6 +329,7 @@ export function FAQSection({ enabled, data }: FAQSectionProps) {
                   <FormLabel>{t('Question')}</FormLabel>
                   <FormControl>
                     <Input
+                      readOnly={updateOption.isPending}
                       placeholder={t('How to reset my quota?')}
                       {...field}
                     />
@@ -382,6 +349,7 @@ export function FAQSection({ enabled, data }: FAQSectionProps) {
                   <FormLabel>{t('Answer')}</FormLabel>
                   <FormControl>
                     <Textarea
+                      readOnly={updateOption.isPending}
                       placeholder={t(
                         'Visit Settings → General and adjust quota options...'
                       )}
@@ -400,26 +368,24 @@ export function FAQSection({ enabled, data }: FAQSectionProps) {
         </Form>
       </Dialog>
 
-      <AlertDialog open={showDeleteDialog} onOpenChange={setShowDeleteDialog}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>{t('Are you sure?')}</AlertDialogTitle>
-            <AlertDialogDescription>
-              {deleteTarget === 'single'
-                ? t('This FAQ entry will be removed from the list.')
-                : t('{{count}} FAQ entries will be removed from the list.', {
-                    count: selectedIds.length,
-                  })}
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>{t('Cancel')}</AlertDialogCancel>
-            <AlertDialogAction variant='destructive' onClick={confirmDelete}>
-              {t('Delete')}
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+      <ConfirmDialog
+        open={deleteTarget !== null}
+        onOpenChange={(open) => {
+          if (!open && !updateOption.isPending) setDeleteTarget(null)
+        }}
+        title={t('Are you sure?')}
+        desc={
+          deleteTarget === 'batch'
+            ? t('{{count}} FAQ entries will be removed from the list.', {
+                count: selectedIds.length,
+              })
+            : t('This FAQ entry will be removed from the list.')
+        }
+        confirmText={t('Delete')}
+        destructive
+        isLoading={updateOption.isPending}
+        handleConfirm={confirmDelete}
+      />
     </SettingsSection>
   )
 }

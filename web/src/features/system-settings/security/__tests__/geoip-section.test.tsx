@@ -90,6 +90,53 @@ const limited = {
   status: 'rate_limited',
 }
 
+test('shows the fallback provider without changing the site source until root selects it', async () => {
+  const post = vi
+    .spyOn(api, 'post')
+    .mockResolvedValueOnce({
+      data: {
+        success: true,
+        data: {
+          ...limited,
+          status: 'ok',
+          fallback_provider: 'ipquery',
+          asn: 'AS15169',
+        },
+      },
+    })
+    .mockResolvedValueOnce({
+      data: {
+        success: true,
+        data: { ...limited, provider: 'ipquery', status: 'ok', city: 'Town' },
+      },
+    })
+  const put = vi
+    .spyOn(api, 'put')
+    .mockResolvedValue({ data: { success: true } })
+  await renderGeoIpPage(ROLE.SUPER_ADMIN)
+  const dialog = within(
+    await screen.findByRole('dialog', { name: 'Source IP' })
+  )
+  expect(await dialog.findByText('AS15169')).toBeVisible()
+  expect(dialog.getByRole('status')).toHaveTextContent('ipquery.io')
+  const source = dialog.getByRole('combobox', { name: 'GeoIP source' })
+  expect(source).toHaveDisplayValue('ipapi.co')
+  expect(put).not.toHaveBeenCalled()
+  await userEvent.selectOptions(source, 'ipquery.io')
+  expect(await dialog.findByText('Town')).toBeVisible()
+  expect(dialog.queryByRole('status')).not.toBeInTheDocument()
+  expect(source).toHaveDisplayValue('ipquery.io')
+  expect(put).toHaveBeenCalledWith('/api/option/', {
+    key: 'GeoIPProvider',
+    value: 'ipquery',
+  })
+  expect(post).toHaveBeenLastCalledWith(
+    '/api/geoip/lookup',
+    { ip: limited.ip, expected_provider: 'ipquery' },
+    expect.anything()
+  )
+})
+
 test('lets root switch a rate-limited source in the dialog and looks up the same IP after saving', async () => {
   const user = userEvent.setup()
   const post = vi
@@ -256,9 +303,19 @@ test('lets a root user open the disabled source from an IP and review each optio
   await renderGeoIpPage(ROLE.SUPER_ADMIN)
   const link = await screen.findByRole('link', { name: 'GeoIP source' })
   expect(link).toHaveAttribute('href', '/system-settings/security/geoip')
-  const providers = ['Disabled', 'ipwho.is', 'ipapi.co']
+  const providers = [
+    'Disabled',
+    'ipwho.is',
+    'ipapi.co',
+    'ipquery.io',
+    'freeipapi.com',
+    'ip.guide',
+  ]
   const dialogSource = screen.getByRole('combobox', { name: 'GeoIP source' })
   expect(dialogSource).toHaveValue('disabled')
+  expect(dialogSource).toHaveAccessibleDescription(
+    /other providers may receive this IP/
+  )
   expect(
     within(dialogSource)
       .getAllByRole('option')
@@ -275,13 +332,29 @@ test('lets a root user open the disabled source from an IP and review each optio
       .map((option) => option.textContent)
   ).toEqual(providers)
   expect(screen.getByRole('button', { name: 'Save Changes' })).toBeDisabled()
+  const order = { name: 'Automatic fallback' }
+  expect(screen.queryByRole('list', order)).not.toBeInTheDocument()
 
   await user.selectOptions(source, 'ipwho.is')
   expect(source).toHaveAccessibleDescription(
     /public IP address only when someone clicks/
   )
+  const fallbacks = screen.getByRole('list', order)
+  expect(fallbacks).toHaveClass('flex-wrap')
+  expect(
+    within(fallbacks)
+      .getAllByRole('listitem')
+      .map((item) => item.textContent)
+  ).toEqual(['ipapi.co', 'ipquery.io', 'freeipapi.com', 'ip.guide'])
+  await user.selectOptions(source, 'freeipapi.com')
+  expect(
+    within(fallbacks)
+      .getAllByRole('listitem')
+      .map((item) => item.textContent)
+  ).toEqual(['ipwho.is', 'ipapi.co', 'ipquery.io', 'ip.guide'])
   await user.click(screen.getByRole('button', { name: 'Reset' }))
   expect(source).toHaveValue('disabled')
+  expect(screen.queryByRole('list', order)).not.toBeInTheDocument()
   expect(put).not.toHaveBeenCalled()
 })
 

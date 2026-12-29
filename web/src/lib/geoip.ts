@@ -19,7 +19,15 @@ For commercial licensing, please contact support@quantumnous.com
 import type { TFunction } from 'i18next'
 import { z } from 'zod'
 
-export const geoIpProviders = ['disabled', 'ipwhois', 'ipapi'] as const
+// The server tries the selected source first, then the other providers in this order.
+export const geoIpProviders = [
+  'disabled',
+  'ipwhois',
+  'ipapi',
+  'ipquery',
+  'freeipapi',
+  'ipguide',
+] as const
 export type GeoIpProvider = (typeof geoIpProviders)[number]
 
 export function geoIpProviderName(
@@ -31,6 +39,12 @@ export function geoIpProviderName(
       return 'ipwho.is'
     case 'ipapi':
       return 'ipapi.co'
+    case 'ipquery':
+      return 'ipquery.io'
+    case 'freeipapi':
+      return 'freeipapi.com'
+    case 'ipguide':
+      return 'ip.guide'
     default:
       return t('Disabled')
   }
@@ -40,6 +54,8 @@ export type GeoIpResult = {
   ip: string
   version: 4 | 6
   provider: GeoIpProvider
+  fallback_provider?: Exclude<GeoIpProvider, 'disabled'>
+  attempted_providers?: Exclude<GeoIpProvider, 'disabled'>[]
   status:
     | 'ok'
     | 'non_public'

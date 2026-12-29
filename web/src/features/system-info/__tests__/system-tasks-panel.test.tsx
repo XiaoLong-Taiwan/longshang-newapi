@@ -29,8 +29,10 @@ import { Toaster } from 'sonner'
 import { afterEach, expect, it, vi } from 'vitest'
 
 import { api, type ApiRequestConfig } from '@/lib/api'
+import { formatTimestampToDate } from '@/lib/format'
 
 import { SystemTasksPanel } from '../components/system-tasks-panel'
+import { mockNarrowTable } from './narrow-table'
 
 const task = {
   id: 1,
@@ -58,6 +60,7 @@ function renderPanel() {
 afterEach(() => {
   cleanup()
   vi.restoreAllMocks()
+  vi.unstubAllGlobals()
 })
 
 it('filters history on the server and resets pagination without hiding active tasks', async () => {
@@ -120,6 +123,44 @@ it('filters history on the server and resets pagination without hiding active ta
   client.clear()
 })
 
+it('keeps both filters, reset and pagination usable in a narrow history panel', async () => {
+  vi.spyOn(api, 'get').mockImplementation(
+    async (_url, config?: ApiRequestConfig) => ({
+      data: {
+        success: true,
+        data: config?.params?.scope === 'active' ? [] : [task],
+        total: 1234,
+      },
+    })
+  )
+  const client = renderPanel()
+  const type = await screen.findByRole('combobox', { name: 'Type' })
+  const status = screen.getByRole('combobox', { name: 'Status' })
+  for (const filter of [type, status]) {
+    expect(filter.parentElement).toHaveClass(
+      'min-w-0',
+      '@max-xl/history:flex-1',
+      '@max-xl/history:[&_select]:min-h-11'
+    )
+  }
+  await userEvent.selectOptions(type, 'model_update')
+  await userEvent.selectOptions(status, 'failed')
+  const reset = screen.getByRole('button', { name: 'Reset' })
+  const cleanup = screen.getByRole('button', { name: 'Clean task history' })
+  expect(cleanup.parentElement).toContainElement(reset)
+  expect(cleanup).toHaveClass('@max-xl/history:whitespace-normal')
+  const pagination = await screen.findByRole('navigation', { name: 'Page' })
+  expect(pagination.parentElement).toHaveClass(
+    '@max-xl/history:[&>nav]:flex-wrap'
+  )
+  await userEvent.click(reset)
+  expect(type).toHaveValue('')
+  expect(status).toHaveValue('')
+  expect(reset).not.toBeInTheDocument()
+  expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
+  client.clear()
+})
+
 it('keeps filters available and disables cleanup when history is empty', async () => {
   vi.spyOn(api, 'get').mockResolvedValue({
     data: { success: true, data: [], total: 0 },
@@ -160,6 +201,10 @@ it('requires confirmation and cleans all matching history pages using the select
     screen.getByRole('button', { name: 'Clean task history' })
   )
   const dialog = screen.getByRole('alertdialog')
+  expect(dialog).toHaveClass(
+    'w-[calc(100%-2rem)]',
+    'max-sm:[&_button]:min-h-11'
+  )
   expect(within(dialog).getByText(/latest run of each task type/)).toBeVisible()
   expect(remove).not.toHaveBeenCalled()
   await userEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }))
@@ -280,5 +325,44 @@ it('refreshes history when the last running task finishes', async () => {
     ).not.toBeInTheDocument()
   )
   expect(screen.getByText('history-runner')).toBeVisible()
+  client.clear()
+})
+
+it('shows progress and update time on narrow task cards and expands the right failure', async () => {
+  mockNarrowTable()
+  const failure = {
+    ...task,
+    task_id: 'failed-task',
+    status: 'failed',
+    locked_by: 'maintenance-worker-01',
+    error: 'Upstream unavailable',
+    state: { progress: 37 },
+  }
+  vi.spyOn(api, 'get').mockImplementation(
+    async (_url, config?: ApiRequestConfig) => ({
+      data: {
+        success: true,
+        data: config?.params?.scope === 'active' ? [] : [task, failure],
+        total: 2,
+      },
+    })
+  )
+  const client = renderPanel()
+  await screen.findByText('37%')
+  const failed = within(screen.getAllByRole('listitem')[0])
+  expect(failed.getByText('37%').closest('dl')).toContainElement(
+    failed.getByText('failed')
+  )
+  expect(failed.getByText('failed')).toBeVisible()
+  expect(failed.getByRole('progressbar', { name: 'Progress' })).toHaveAttribute(
+    'aria-valuenow',
+    '37'
+  )
+  expect(failed.getByText(formatTimestampToDate(task.updated_at))).toBeVisible()
+  expect(failed.queryByText(failure.error)).not.toBeInTheDocument()
+  await userEvent.click(failed.getByRole('button', { name: 'Details' }))
+  expect(failed.getByText(failure.locked_by)).toBeVisible()
+  expect(failed.getByText(failure.error)).toBeVisible()
+  expect(screen.queryByText(task.locked_by)).not.toBeInTheDocument()
   client.clear()
 })

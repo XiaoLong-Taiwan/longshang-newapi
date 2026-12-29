@@ -174,23 +174,23 @@ it('shows the reported group availability and lets users inspect each interval w
   expect(screen.getByText('24 hours ago')).toBeVisible()
 })
 
-it('uses one solid color per peak latency band, distinct from incidents and unknown timings', () => {
+it('matches the four history colors to the legend and reserves red for zero availability', () => {
   renderPage([
     {
       ...online,
       history: [
         { availability: 100, latency_ms: 0 },
-        { availability: 100, latency_ms: 500, max_latency_ms: 1000 },
-        { availability: 100, latency_ms: 500, max_latency_ms: 1001 },
-        { availability: 100, latency_ms: 3000, max_latency_ms: null },
-        { availability: 100, max_latency_ms: 3001 },
+        { availability: 100, latency_ms: 500, max_latency_ms: 2500 },
         { availability: 100, max_latency_ms: 10000 },
-        { availability: 100, max_latency_ms: 10001 },
-        { availability: 100, max_latency_ms: 30000 },
+        { availability: 100, latency_ms: 500, max_latency_ms: 10001 },
+        { availability: 100, latency_ms: 30000, max_latency_ms: null },
         { availability: 100, max_latency_ms: 30001 },
-        { availability: 100 },
+        { availability: 99.9, max_latency_ms: 300 },
         { availability: 50, max_latency_ms: 36000 },
+        { availability: 0.01 },
+        { availability: 0, max_latency_ms: 300 },
         { availability: 0, max_latency_ms: 36000 },
+        { availability: 100 },
         { availability: null, max_latency_ms: null },
       ],
     },
@@ -199,30 +199,20 @@ it('uses one solid color per peak latency band, distinct from incidents and unkn
     .getByRole('listitem')
     .querySelectorAll('span[aria-hidden="true"]')
   const entries = [
-    ['≤1s', 0, 1],
-    ['>1s–≤3s', 2, 3],
-    ['>3s–≤10s', 4, 5],
-    ['>10s–≤30s', 6, 7],
-    ['>30s', 8, 8],
-    ['No latency data available', 9, 9],
-    ['Partial outage', 10, 10],
-    ['Offline', 11, 11],
-    ['No data', 12, 12],
+    ['Online (≤10s)', 'bg-success', 0, 2],
+    ['Slow response (>10s) / Partial outage', 'bg-warning', 3, 8],
+    ['Offline', 'bg-destructive', 9, 10],
+    ['No data', 'bg-muted-foreground', 11, 12],
   ] as const
-  const colors = new Set<string>()
-  for (const [label, first, last] of entries) {
+  expect(cells).toHaveLength(13)
+  for (const [label, color, first, last] of entries) {
     const swatch = screen.getByText(label).querySelector('[aria-hidden="true"]')
-    const color = [...(swatch?.classList ?? [])].find((name) =>
-      name.startsWith('bg-')
-    )
-    if (!color) throw new Error(`Missing color for ${label}`)
-    colors.add(color)
+    expect(swatch).toHaveClass(color)
     for (let i = first; i <= last; i++) {
       expect(cells[i]).toHaveClass(color)
       expect(cells[i].className).not.toMatch(/gradient|linear-|from-|to-/)
     }
   }
-  expect(colors.size).toBe(entries.length)
 })
 
 it('shows the selected interval and peak timing on hover and resets the strip on pointer leave', async () => {
@@ -253,9 +243,15 @@ it('shows the selected interval and peak timing on hover and resets the strip on
   fireEvent.pointerMove(slider, { pointerType: 'mouse', clientX: 369 })
   expect(tooltip).toHaveTextContent('Very slow response')
   expect(tooltip).toHaveTextContent('30,001ms')
+  expect(tooltip.querySelector('[aria-hidden="true"]')).toHaveClass(
+    'bg-warning'
+  )
   fireEvent.pointerMove(slider, { pointerType: 'mouse', clientX: 145 })
   expect(tooltip).toHaveTextContent('Partial outage')
   expect(tooltip).toHaveTextContent('50.00%')
+  expect(tooltip.querySelector('[aria-hidden="true"]')).toHaveClass(
+    'bg-warning'
+  )
   fireEvent.pointerLeave(slider, { pointerType: 'mouse' })
   expect(screen.getByText('24 hours ago')).toBeVisible()
 })
@@ -364,9 +360,11 @@ it('keeps slow groups online but distinguishes their latest latency in the summa
   expect(screen.getByText('3 of 3 groups online')).toBeVisible()
   expect(screen.getByText('Some groups are responding slowly')).toBeVisible()
   const [fast, slow, verySlow] = screen.getAllByRole('listitem')
-  expect(within(fast).getByText('Online')).toBeVisible()
-  expect(within(slow).getByText('Slow response')).toBeVisible()
-  expect(within(verySlow).getByText('Very slow response')).toBeVisible()
+  expect(within(fast).getByTitle('Online')).toHaveClass('text-success')
+  expect(within(slow).getByTitle('Slow response')).toHaveClass('text-warning')
+  expect(within(verySlow).getByTitle('Very slow response')).toHaveClass(
+    'text-warning'
+  )
 })
 
 it('keeps selected availability and latency when switching languages or falling back from an invalid locale', async () => {
@@ -383,6 +381,11 @@ it('keeps selected availability and latency when switching languages or falling 
     })
     expect(screen.getByText(instance.t('Actual request'))).toBeVisible()
     const locale = toIntlLocale(instance.resolvedLanguage || instance.language)
+    expect(
+      screen.getByRole('combobox', { name: instance.t('Provider') })
+    ).toHaveDisplayValue(
+      `${instance.t('All Vendors')} · ${formatNumber(1, locale)}`
+    )
     const percent = new Intl.NumberFormat(locale, {
       style: 'percent',
       minimumFractionDigits: 2,
@@ -396,7 +399,7 @@ it('keeps selected availability and latency when switching languages or falling 
     ).toBeVisible()
     expect(
       screen.getByText(
-        `≤${instance.t('{{value}}s', { value: formatNumber(1, locale) })}`
+        `${instance.t('Online')} (≤${instance.t('{{value}}s', { value: formatNumber(10, locale) })})`
       )
     ).toBeVisible()
     expect(slider).toHaveAttribute(
@@ -429,6 +432,10 @@ it('distinguishes a failed idle check from a group with no observations', () => 
     },
   ])
   const [offline, pending] = screen.getAllByRole('listitem')
+  expect(within(offline).getByTitle('Offline')).toHaveClass('text-destructive')
+  expect(within(pending).getByTitle('Awaiting first check')).toHaveClass(
+    'text-muted-foreground'
+  )
   expect(within(offline).getByText('Idle check')).toBeVisible()
   expect(within(offline).getByText('0.00%')).toBeVisible()
   expect(within(pending).queryByText('Idle check')).not.toBeInTheDocument()
@@ -456,7 +463,9 @@ it('distinguishes missing samples, paused monitoring and an outage, and filters 
   expect(screen.getByText('Some groups are offline')).toBeVisible()
   expect(screen.getByText('1 of 5 groups online')).toBeVisible()
   expect(screen.getByText('Monitoring paused')).toBeVisible()
-  expect(screen.getByText('No recent checks')).toBeVisible()
+  expect(screen.getByTitle('No recent checks')).toHaveClass(
+    'text-muted-foreground'
+  )
   expect(screen.getByText('Awaiting first check')).toBeVisible()
   expect(screen.queryByText('0.00%')).not.toBeInTheDocument()
   const search = screen.getByRole('searchbox')
@@ -548,19 +557,107 @@ it('keeps a rolling window stable during inspection then restores live data', as
     expect.stringContaining('0.00%')
   )
 })
-it('intersects status and text filters without changing the global summary', () => {
+
+it('offers the monitored providers with group counts in place of latency sorting', async () => {
+  const user = userEvent.setup()
+  renderPage([
+    { ...online, model: 'openai/gpt-4o' },
+    { ...online, name: 'Reserve', model: 'o3-mini', latency_ms: 1200 },
+    { ...online, name: 'Writing', model: 'anthropic/claude-sonnet-4' },
+    { ...online, name: 'Vision', model: 'Gemini-2.5-pro' },
+    { ...online, name: 'Chat', model: 'zai-org/GLM-4.5' },
+    { ...online, name: 'Search', model: 'x-ai/grok-4' },
+    { ...online, name: 'Code', model: 'qwen3-coder' },
+    { ...online, name: 'Reasoning', model: 'deepseek-reasoner' },
+  ])
+  expect(screen.queryByRole('button', { name: /Latency/ })).toBeNull()
+  const provider = screen.getByRole('combobox', { name: 'Provider' })
+  expect(provider).toHaveDisplayValue('All Vendors · 8')
+  const controls = screen.getByRole('group', { name: 'Filters' })
+  expect(controls).toContainElement(
+    screen.getByRole('combobox', { name: 'Status' })
+  )
+  expect(controls).toContainElement(provider)
+  expect(controls).toHaveClass('w-full', 'flex-wrap', '@xl/monitors:w-auto')
+  const choices = within(provider)
+  for (const name of ['Claude', 'Gemini', 'GLM', 'Grok', 'Qwen', 'DeepSeek']) {
+    expect(
+      choices.getByRole('option', { name: `${name} · 1` })
+    ).toBeInTheDocument()
+  }
+  expect(choices.queryByRole('option', { name: /Other/ })).toBeNull()
+  await user.selectOptions(provider, 'GPT · 2')
+  expect(
+    screen.getAllByRole('heading', { level: 3 }).map((h) => h.textContent)
+  ).toEqual(['Primary', 'Reserve'])
+  expect(screen.getByText('2 matching groups · 0 need attention')).toBeVisible()
+  expect(screen.getByText('123ms')).toBeVisible()
+  await user.selectOptions(provider, 'All Vendors · 8')
+  expect(screen.getAllByRole('listitem')).toHaveLength(8)
+  expect(screen.queryByRole('button', { name: 'Reset' })).toBeNull()
+})
+
+it('prefers the monitored model, falls back to public group aliases and keeps unknown groups selectable', async () => {
+  const user = userEvent.setup()
+  renderPage([
+    { ...online, name: 'GPT-Pro', model: 'claude-haiku-4' },
+    { ...online, name: 'CC福利' },
+    { ...online, name: '智譜' },
+    { ...online, name: 'Custom' },
+  ])
+  const provider = screen.getByRole('combobox', { name: 'Provider' })
+  await user.selectOptions(provider, 'Claude · 2')
+  expect(screen.getByText('GPT-Pro')).toBeVisible()
+  expect(screen.getByText('CC福利')).toBeVisible()
+  await user.selectOptions(provider, 'GLM · 1')
+  expect(within(screen.getByRole('listitem')).getByText('智譜')).toBeVisible()
+  await user.selectOptions(provider, 'Other · 1')
+  expect(within(screen.getByRole('listitem')).getByText('Custom')).toBeVisible()
+})
+
+it('intersects provider, status and text filters without changing the global summary and resets all three', async () => {
+  const user = userEvent.setup()
   renderPage([
     online,
-    { ...online, name: 'Backup', status: 'stale' },
-    { ...online, name: 'Slow', latency_ms: 15000 },
+    { ...online, name: 'Backup', model: 'gpt-4o', status: 'stale' },
+    { ...online, name: 'Slow', model: 'gpt-5', latency_ms: 15000 },
+    { ...online, name: 'Backup B', model: 'grok-4', status: 'down' },
+    { ...online, name: 'Backup C', model: 'gpt-4.1' },
   ])
-  fireEvent.change(screen.getByRole('combobox', { name: 'Status' }), {
-    target: { value: 'issues' },
-  })
+  const status = screen.getByRole('combobox', { name: 'Status' })
+  const provider = screen.getByRole('combobox', { name: 'Provider' })
+  const search = screen.getByRole('searchbox')
+  await user.selectOptions(status, 'issues')
+  await user.tab()
+  expect(provider).toHaveFocus()
+  await user.selectOptions(provider, 'GPT · 3')
   expect(screen.getAllByRole('listitem')).toHaveLength(2)
-  fireEvent.change(screen.getByRole('searchbox'), {
-    target: { value: 'backup' },
-  })
+  fireEvent.change(search, { target: { value: 'backup' } })
   expect(screen.getByText('1 matching groups · 1 need attention')).toBeVisible()
-  expect(screen.getByText('2 of 3 groups online')).toBeVisible()
+  expect(screen.getByText('3 of 5 groups online')).toBeVisible()
+  expect(within(screen.getByRole('listitem')).getByText('Backup')).toBeVisible()
+  await user.click(screen.getByRole('button', { name: 'Reset' }))
+  expect(search).toHaveValue('')
+  expect(status).toHaveValue('all')
+  expect(provider).toHaveDisplayValue('All Vendors · 5')
+  expect(screen.getAllByRole('listitem')).toHaveLength(5)
+})
+
+it('keeps a missing provider selected with zero matches on refresh until filters are cleared', async () => {
+  const user = userEvent.setup()
+  renderPage([{ ...online, name: 'Codex福利' }])
+  const provider = screen.getByRole('combobox', { name: 'Provider' })
+  await user.selectOptions(provider, 'GPT · 1')
+  await act(async () => {
+    client.setQueryData(['group-health'], {
+      as_of: asOf + 60,
+      groups: [{ ...online, model: 'grok-4' }],
+    })
+  })
+  expect(await screen.findByText('No matching groups')).toBeVisible()
+  expect(provider).toHaveDisplayValue('GPT · 0')
+  await user.click(screen.getByRole('button', { name: 'Clear search' }))
+  expect(provider).toHaveDisplayValue('All Vendors · 1')
+  expect(within(provider).queryByRole('option', { name: /GPT/ })).toBeNull()
+  expect(screen.getByText('grok-4')).toBeVisible()
 })

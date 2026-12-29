@@ -57,6 +57,10 @@ type CompactColumns<TData> = {
   actions?: string
   /** Column identifiers to keep above the details disclosure. */
   summary?: string[]
+  /** Column to display next to the details button on compact cards. */
+  footer?: string
+  summaryClassName?: string
+  detailsClassName?: string
   /** Show critical rows first in the summary, preserving the original row indices. */
   priority?: (row: TData) => number
 }
@@ -89,6 +93,8 @@ export type StaticDataTableColumn<TData = unknown> = {
   header: React.ReactNode
   className?: string
   cellClassName?: string | ((row: TData, index: number) => string | undefined)
+  /** Layout of the label and value together in compact cards. */
+  compactClassName?: string
   cell?: (row: TData, index: number) => React.ReactNode
 }
 
@@ -129,8 +135,11 @@ function ResponsiveStaticTable<TData>(
   const fields = columns.filter(
     (c) => c !== select && c !== title && c !== actions
   )
-  const summary = fields.filter((c) => layout.summary?.includes(c.id))
-  const details = fields.filter((c) => !summary.includes(c))
+  const footer = fields.find((c) => c.id === layout.footer)
+  const summary = fields.filter(
+    (c) => c !== footer && layout.summary?.includes(c.id)
+  )
+  const details = fields.filter((c) => c !== footer && !summary.includes(c))
   let content: React.ReactNode
   if (props.empty ?? !data.length) {
     content = (
@@ -185,27 +194,55 @@ function ResponsiveStaticTable<TData>(
                 )}
               </div>
               {summary.length > 0 && (
-                <StaticCardFields columns={summary} row={row} index={index} />
+                <StaticCardFields
+                  columns={summary}
+                  row={row}
+                  index={index}
+                  className={layout.summaryClassName}
+                />
+              )}
+              {footer && !details.length && (
+                <StaticCardFields columns={[footer]} row={row} index={index} />
               )}
               {details.length > 0 && (
-                <Collapsible>
+                <Collapsible
+                  className={
+                    footer ? 'flex flex-wrap items-center gap-x-2' : undefined
+                  }
+                >
+                  {footer && (
+                    <StaticCardFields
+                      columns={[footer]}
+                      row={row}
+                      index={index}
+                      className='flex-[1_1_9rem] py-0'
+                    />
+                  )}
                   <CollapsibleTrigger
                     render={
                       <Button
                         type='button'
                         variant='ghost'
-                        className='w-full justify-between aria-expanded:[&_svg]:rotate-180'
+                        className={cn(
+                          'aria-expanded:[&_svg]:rotate-180',
+                          footer
+                            ? 'ms-auto h-auto min-h-10 max-w-full gap-1 px-2 text-xs whitespace-normal'
+                            : 'w-full justify-between'
+                        )}
                       />
                     }
                   >
                     {t('Details')}
                     <ChevronDown aria-hidden='true' />
                   </CollapsibleTrigger>
-                  <CollapsibleContent>
+                  <CollapsibleContent
+                    className={footer ? 'min-w-0 basis-full' : undefined}
+                  >
                     <StaticCardFields
                       columns={details}
                       row={row}
                       index={index}
+                      className={layout.detailsClassName}
                     />
                   </CollapsibleContent>
                 </Collapsible>
@@ -236,11 +273,12 @@ function StaticCardFields<TData>(props: {
   columns: StaticDataTableColumn<TData>[]
   row: TData
   index: number
+  className?: string
 }) {
   return (
-    <dl className='grid min-w-0 gap-2 py-1'>
+    <dl className={cn('grid min-w-0 gap-2 py-1', props.className)}>
       {props.columns.map((column) => (
-        <div key={column.id} className='min-w-0'>
+        <div key={column.id} className={cn('min-w-0', column.compactClassName)}>
           <dt className='text-muted-foreground text-xs'>{column.header}</dt>
           <dd className='min-w-0 whitespace-pre-wrap'>
             {column.cell?.(props.row, props.index)}

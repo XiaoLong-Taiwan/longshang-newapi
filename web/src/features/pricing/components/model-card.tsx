@@ -298,7 +298,7 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
   return (
     <Card
       className={cn(
-        'hover:ring-foreground/20 @container/model-card h-full min-w-0 gap-4 py-5 transition-colors',
+        'hover:ring-foreground/20 h-full min-w-0 gap-4 py-5 transition-colors',
         props.compact &&
           'gap-3 p-4 has-data-[slot=card-footer]:pb-4 @xl/model-list:@max-5xl/model-list:grid @xl/model-list:@max-5xl/model-list:grid-cols-[minmax(0,1fr)_minmax(0,1.3fr)_auto] @xl/model-list:@max-5xl/model-list:items-center'
       )}
@@ -462,9 +462,10 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
       </CardContent>
       <CardFooter
         className={cn(
-          'border-border/60 mt-auto flex-col items-stretch gap-4 bg-transparent px-5 py-4',
-          props.compact &&
-            'flex-row flex-wrap gap-2 border-0 p-0 [&_button]:flex-1 @xl/model-list:@max-5xl/model-list:my-auto @xl/model-list:@max-5xl/model-list:max-w-28'
+          'border-border/60 mt-auto flex-wrap items-stretch bg-transparent',
+          props.compact
+            ? 'gap-2 border-0 p-0 [&_button]:flex-1 @xl/model-list:@max-5xl/model-list:my-auto @xl/model-list:@max-5xl/model-list:max-w-28'
+            : 'gap-x-2 gap-y-3 px-5 py-3 wrap-anywhere [&>button]:flex-[1_1_7rem]'
         )}
       >
         {!props.compact && <ModelPerfBadge perf={props.perf} />}
@@ -477,16 +478,12 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
               : undefined
           }
           className={cn(
-            'w-full min-h-11 min-w-11 rounded-md',
+            'h-auto w-full min-h-11 min-w-11 rounded-md',
             props.compact && 'text-primary px-2'
           )}
           onClick={() => props.onClick(props.model.model_name || '')}
         >
-          <span
-            className={
-              props.compact ? 'wrap-anywhere whitespace-normal' : undefined
-            }
-          >
+          <span className='wrap-anywhere whitespace-normal'>
             {t('Details')}
           </span>
           <ChevronRight aria-hidden className='size-3.5' />

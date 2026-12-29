@@ -23,11 +23,16 @@ import {
   ChevronsLeft as DoubleArrowLeftIcon,
   ChevronsRight as DoubleArrowRightIcon,
 } from 'lucide-react'
-import { useEffect, useRef, useState } from 'react'
+import { useId, type ComponentProps } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
+import {
+  InputGroup,
+  InputGroupAddon,
+  InputGroupInput,
+} from '@/components/ui/input-group'
 import {
   Select,
   SelectContent,
@@ -36,6 +41,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
+import { useCompactContainer } from '@/hooks/use-compact-container'
 import { formatNumber } from '@/lib/format'
 import { cn, getPageNumbers } from '@/lib/utils'
 
@@ -62,23 +68,19 @@ export function DataTablePagination<TData>(
   props: DataTablePaginationProps<TData>
 ) {
   const { t } = useTranslation()
-  const navRef = useRef<HTMLElement>(null)
-  const [narrow, setNarrow] = useState(false)
-  const isCompact = props.compact || narrow
+  const pageDescriptionId = useId()
   const table = props.table
   const totalRows = props.table ? props.table.getRowCount() : props.rowCount
   const totalPages = props.table ? props.table.getPageCount() : props.pageCount
+  const pageDigits = String(totalPages).length
+  // Allow room for both the current and last page buttons on very long lists.
+  const fullWidth = pageDigits > 4 ? 768 : 640
+  const { ref, compact } = useCompactContainer<HTMLElement>(
+    props.compact ? 0 : fullWidth
+  )
+  const isCompact = props.compact || compact
   const showPagination =
     totalRows > 0 && (table !== undefined || totalPages > 1)
-  useEffect(() => {
-    const nav = navRef.current
-    if (props.compact || !nav || typeof ResizeObserver === 'undefined') return
-    const observer = new ResizeObserver(([entry]) => {
-      if (entry) setNarrow(entry.contentRect.width < 640)
-    })
-    observer.observe(nav)
-    return () => observer.disconnect()
-  }, [props.compact, showPagination])
   if (!showPagination) return null
 
   const pageIndex = props.table
@@ -101,55 +103,109 @@ export function DataTablePagination<TData>(
     'text-muted-foreground hover:text-foreground disabled:text-muted-foreground/50 p-0',
     isCompact ? 'size-11' : 'size-8'
   )
+  const canJump = totalPages > 4
+  const compactSummary = isCompact && table && totalPages > 1
+  const totalLabel = t('Total:')
+  const jumpProps: ComponentProps<'input'> = {
+    inputMode: 'numeric',
+    enterKeyHint: 'go',
+    'aria-label': t('Jump to page'),
+    onBlur: (event) => {
+      event.currentTarget.value = event.currentTarget.defaultValue
+    },
+    onKeyDown: (event) => {
+      if (event.nativeEvent.isComposing) return
+      const input = event.currentTarget
+      if (event.key === 'Escape') {
+        input.value = input.defaultValue
+        input.select()
+        return
+      }
+      if (event.key !== 'Enter') return
+      event.preventDefault()
+      const page = Number(input.value)
+      if (/^\d+$/.test(input.value) && page >= 1 && page <= totalPages) {
+        setPageIndex(page - 1)
+        input.value = input.defaultValue
+      } else {
+        input.select()
+      }
+    },
+  }
   return (
     <nav
-      ref={navRef}
+      ref={ref}
       aria-label={t('Page')}
       className={cn(
-        '@container/pagination flex w-full min-w-0 flex-wrap items-center gap-2 text-sm',
-        isCompact ? 'justify-between' : 'justify-end'
+        '@container/pagination flex w-full min-w-0 items-center text-sm',
+        isCompact ? 'justify-between gap-1' : 'justify-end gap-2'
       )}
     >
-      <span className='text-muted-foreground min-w-0 text-sm [overflow-wrap:anywhere] tabular-nums'>
-        {t('Total:')} {formatNumber(totalRows)}
-      </span>
-      {table && (
-        <div className='flex items-center gap-1.5'>
-          {!isCompact && (
-            <span className='text-muted-foreground hidden @3xl/pagination:inline'>
-              {t('Rows per page')}
-            </span>
+      <div
+        className={
+          compactSummary
+            ? '@container/summary flex min-w-20 flex-1 flex-wrap items-center justify-between gap-x-1'
+            : 'contents'
+        }
+      >
+        <span
+          className={cn(
+            'text-muted-foreground flex flex-wrap gap-x-1 leading-tight tabular-nums @max-[10rem]/summary:text-xs',
+            compactSummary && 'flex-1 whitespace-nowrap'
           )}
-          <Select
-            items={PAGE_SIZE_SELECT_ITEMS}
-            value={`${pageSize}`}
-            onValueChange={(value) => {
-              if (value) table.setPageSize(Number(value))
-            }}
-          >
-            <SelectTrigger
-              aria-label={t('Rows per page')}
-              className={cn(
-                'text-foreground w-[70px] font-medium tabular-nums',
-                isCompact ? 'h-11' : 'h-8'
-              )}
+        >
+          {compactSummary ? (
+            <span className='@max-[6.25rem]/summary:sr-only'>{totalLabel}</span>
+          ) : (
+            totalLabel
+          )}{' '}
+          {formatNumber(totalRows)}
+        </span>
+        {table && (
+          <div className='flex items-center gap-1.5'>
+            {!isCompact && (
+              <span className='text-muted-foreground hidden @4xl/pagination:inline'>
+                {t('Rows per page')}
+              </span>
+            )}
+            <Select
+              items={PAGE_SIZE_SELECT_ITEMS}
+              value={`${pageSize}`}
+              onValueChange={(value) => {
+                if (value) table.setPageSize(Number(value))
+              }}
             >
-              <SelectValue placeholder={pageSize} />
-            </SelectTrigger>
-            <SelectContent side='top' alignItemWithTrigger={false}>
-              <SelectGroup>
-                {PAGE_SIZE_OPTIONS.map((pageSize) => (
-                  <SelectItem key={pageSize} value={`${pageSize}`}>
-                    {pageSize}
-                  </SelectItem>
-                ))}
-              </SelectGroup>
-            </SelectContent>
-          </Select>
-        </div>
-      )}
+              <SelectTrigger
+                aria-label={t('Rows per page')}
+                className={cn(
+                  'text-foreground font-medium tabular-nums',
+                  isCompact
+                    ? 'w-15 gap-1 px-1 data-[size=default]:h-11 @max-[6.25rem]/summary:data-[size=default]:h-8'
+                    : 'w-[70px]'
+                )}
+              >
+                <SelectValue placeholder={pageSize} />
+              </SelectTrigger>
+              <SelectContent side='top' alignItemWithTrigger={false}>
+                <SelectGroup>
+                  {PAGE_SIZE_OPTIONS.map((pageSize) => (
+                    <SelectItem key={pageSize} value={`${pageSize}`}>
+                      {pageSize}
+                    </SelectItem>
+                  ))}
+                </SelectGroup>
+              </SelectContent>
+            </Select>
+          </div>
+        )}
+      </div>
       {totalPages > 1 && (
-        <div className='flex max-w-full flex-wrap items-center justify-center gap-1.5'>
+        <div
+          className={cn(
+            'flex min-w-0 items-center justify-center',
+            isCompact ? 'gap-1' : 'gap-1.5'
+          )}
+        >
           {!isCompact && (
             <Button
               variant='outline'
@@ -172,7 +228,38 @@ export function DataTablePagination<TData>(
           >
             <ChevronLeftIcon />
           </Button>
-          {isCompact ? (
+          {isCompact && canJump && (
+            <InputGroup className='h-11 w-auto max-w-[max(6rem,30cqw)] flex-wrap justify-center tabular-nums'>
+              <InputGroupInput
+                key={currentPage}
+                {...jumpProps}
+                defaultValue={currentPage}
+                size={pageDigits > 4 ? pageDigits + 1 : pageDigits}
+                className='h-auto w-auto min-w-8 flex-auto self-stretch px-1 py-0 text-center'
+                aria-describedby={pageDescriptionId}
+                onFocus={(event) => event.currentTarget.select()}
+              />
+              <InputGroupAddon
+                align='inline-end'
+                aria-hidden='true'
+                className='py-0 pr-1.5 whitespace-nowrap @max-xs/pagination:pr-1 @max-xs/pagination:text-xs'
+              >
+                / {totalPages}
+              </InputGroupAddon>
+              <span
+                id={pageDescriptionId}
+                className='sr-only'
+                aria-live='polite'
+                aria-current='page'
+              >
+                {t('Page {{current}} of {{total}}', {
+                  current: currentPage,
+                  total: totalPages,
+                })}
+              </span>
+            </InputGroup>
+          )}
+          {isCompact && !canJump && (
             <span
               className='tabular-nums'
               aria-live='polite'
@@ -180,7 +267,8 @@ export function DataTablePagination<TData>(
             >
               {currentPage} / {Math.max(1, totalPages)}
             </span>
-          ) : (
+          )}
+          {!isCompact &&
             pageItems.map(({ page, key }) =>
               typeof page === 'number' ? (
                 <Button
@@ -207,8 +295,7 @@ export function DataTablePagination<TData>(
                   …
                 </span>
               )
-            )
-          )}
+            )}
           <Button
             variant='outline'
             className={pageButtonClass}
@@ -229,33 +316,15 @@ export function DataTablePagination<TData>(
               <DoubleArrowRightIcon />
             </Button>
           )}
+          {!isCompact && canJump && (
+            <Input
+              key={currentPage}
+              {...jumpProps}
+              placeholder={t('Page')}
+              className='w-20 text-center tabular-nums'
+            />
+          )}
         </div>
-      )}
-      {totalPages > 4 && (
-        <Input
-          key={currentPage}
-          inputMode='numeric'
-          enterKeyHint='go'
-          aria-label={t('Jump to page')}
-          placeholder={t('Page')}
-          className={cn('w-20 text-center tabular-nums', isCompact && 'h-11')}
-          onBlur={(event) => {
-            event.currentTarget.value = ''
-          }}
-          onKeyDown={(event) => {
-            if (event.key === 'Escape') event.currentTarget.value = ''
-            if (event.key !== 'Enter' || event.nativeEvent.isComposing) return
-            event.preventDefault()
-            const input = event.currentTarget
-            const page = Number(input.value)
-            if (/^\d+$/.test(input.value) && page >= 1 && page <= totalPages) {
-              setPageIndex(page - 1)
-              input.value = ''
-            } else {
-              input.select()
-            }
-          }}
-        />
       )}
     </nav>
   )

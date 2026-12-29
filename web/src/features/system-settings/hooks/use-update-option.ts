@@ -35,6 +35,8 @@ const STATUS_RELATED_KEYS = new Set([
   'SignUpIcon',
   'ForgotPasswordIcon',
   'console_setting.announcements',
+  'console_setting.faq',
+  'console_setting.faq_enabled',
   'Notice',
   'LogConsumeEnabled',
   'log_setting.user_export_enabled',

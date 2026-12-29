@@ -976,7 +976,7 @@ function AutoGroupChain(props: { model: PricingModel; autoGroups: string[] }) {
       <span className='font-medium'>{t('Auto Group Chain')}</span>
       <span className='text-muted-foreground'>→</span>
       {autoChain.map((g, idx) => (
-        <span key={g} className='flex items-center gap-1'>
+        <span key={g} className='flex max-w-full min-w-0 items-center gap-1'>
           <GroupBadge group={g} size='sm' />
           {idx < autoChain.length - 1 && (
             <span className='text-muted-foreground'>→</span>
@@ -1047,6 +1047,12 @@ type GroupPricingSectionProps = {
 
 // Plugin keys cannot start with an underscore, so this tab value is free.
 const ORDINARY_PRICING_TAB = '__model__'
+
+const COMPACT_GROUP_PRICES = {
+  minWidth: 640,
+  summaryClassName:
+    'gap-1.5 py-0 *:grid *:grid-cols-[minmax(0,1fr)_auto] *:items-baseline *:gap-x-3 [&_dt]:text-pretty [&_dd]:text-right [&_dd]:font-mono [&_dd]:tabular-nums',
+}
 
 function GroupPricingSection(props: GroupPricingSectionProps) {
   const { t } = useTranslation()
@@ -1134,8 +1140,11 @@ function ProviderGroupPricingSection(
   const isTokenBased = isTokenBasedModel(props.model)
   const tokenUnitLabel = props.tokenUnit === 'K' ? '1K' : '1M'
 
-  const extraPriceTypes = useMemo(() => {
-    const types: { label: string; type: PriceType }[] = []
+  const tokenPriceTypes = useMemo(() => {
+    const types: { label: string; type: PriceType }[] = [
+      { label: t('Input'), type: 'input' },
+      { label: t('Output'), type: 'output' },
+    ]
     if (props.model.cache_ratio != null) {
       types.push({ label: t('Cache'), type: 'cache' })
     }
@@ -1235,6 +1244,14 @@ function ProviderGroupPricingSection(
       groupRatioMultiplier: 1,
       usageSchema: props.model.billing_usage_schema,
     })
+    const simpleTaskPricing = hasSimpleTaskPricing(props.model)
+    const compactPricing = simpleTaskPricing
+      ? undefined
+      : {
+          ...COMPACT_GROUP_PRICES,
+          title: 'tier',
+          summary: priceFields.map((entry) => entry.field),
+        }
     const formattedPricesByGroup = new Map(
       availableGroups.map((group) => {
         const ratio = props.groupRatio[group] || 1
@@ -1270,7 +1287,7 @@ function ProviderGroupPricingSection(
               <div key={group} className='overflow-hidden rounded-lg border'>
                 <div className='bg-muted/20 flex items-center justify-between gap-3 border-b px-3 py-2'>
                   <GroupBadge group={group} size='sm' />
-                  <span className='text-muted-foreground font-mono text-xs'>
+                  <span className='text-muted-foreground shrink-0 font-mono text-xs'>
                     {ratio}x
                   </span>
                 </div>
@@ -1279,11 +1296,12 @@ function ProviderGroupPricingSection(
                   tableClassName='text-sm'
                   headerRowClassName='hover:bg-transparent'
                   data={dynamicTiers}
+                  compact={compactPricing}
                   getRowKey={(tier, tierIndex) =>
                     `${group}-${tier.label}-${tierIndex}`
                   }
                   columns={[
-                    ...(hasSimpleTaskPricing(props.model)
+                    ...(simpleTaskPricing
                       ? []
                       : [
                           {
@@ -1449,10 +1467,18 @@ function ProviderGroupPricingSection(
       {!props.hideTitle && <SectionTitle>{t('Pricing by Group')}</SectionTitle>}
       <AutoGroupChain model={props.model} autoGroups={props.autoGroups} />
       <StaticDataTable
-        className='-mx-4 rounded-none border-0 sm:mx-0'
+        className='has-[table]:rounded-none has-[table]:border-0'
         tableClassName='text-sm'
         headerRowClassName='hover:bg-transparent'
         data={availableGroups}
+        compact={{
+          ...COMPACT_GROUP_PRICES,
+          title: 'group',
+          actions: 'ratio',
+          summary: isTokenBased
+            ? tokenPriceTypes.map((entry) => entry.type)
+            : ['price'],
+        }}
         getRowKey={(group) => group}
         columns={[
           {
@@ -1467,32 +1493,20 @@ function ProviderGroupPricingSection(
             header: t('Ratio'),
             className: thClass,
             cellClassName: 'text-muted-foreground py-2.5 font-mono',
-            cell: (group) => `${props.groupRatio[group] || 1}x`,
+            cell: (group) => (
+              <span className='text-muted-foreground font-mono text-xs'>
+                {props.groupRatio[group] || 1}x
+              </span>
+            ),
           },
           ...(isTokenBased
-            ? [
-                {
-                  id: 'input',
-                  header: t('Input'),
-                  className: `${thClass} text-right`,
-                  cellClassName: 'py-2.5 text-right font-mono',
-                  cell: (group: string) => renderGroupPrice(group, 'input'),
-                },
-                {
-                  id: 'output',
-                  header: t('Output'),
-                  className: `${thClass} text-right`,
-                  cellClassName: 'py-2.5 text-right font-mono',
-                  cell: (group: string) => renderGroupPrice(group, 'output'),
-                },
-                ...extraPriceTypes.map((ep) => ({
-                  id: ep.type,
-                  header: ep.label,
-                  className: `${thClass} text-right`,
-                  cellClassName: 'py-2.5 text-right font-mono',
-                  cell: (group: string) => renderGroupPrice(group, ep.type),
-                })),
-              ]
+            ? tokenPriceTypes.map((entry) => ({
+                id: entry.type,
+                header: entry.label,
+                className: `${thClass} text-right`,
+                cellClassName: 'py-2.5 text-right font-mono',
+                cell: (group: string) => renderGroupPrice(group, entry.type),
+              }))
             : [
                 {
                   id: 'price',
@@ -1742,13 +1756,11 @@ export function ModelDetails() {
   if (isLoading) {
     content = (
       <>
-        <div className='max-lg:px-3'>
-          <Skeleton className='mb-4 h-5 w-16' />
-          <div className='space-y-2'>
-            <Skeleton className='h-7 w-64 max-w-full' />
-            <Skeleton className='h-4 w-40 max-w-full' />
-            <Skeleton className='h-4 w-full max-w-md' />
-          </div>
+        <Skeleton className='mb-4 h-5 w-16' />
+        <div className='space-y-2'>
+          <Skeleton className='h-7 w-64 max-w-full' />
+          <Skeleton className='h-4 w-40 max-w-full' />
+          <Skeleton className='h-4 w-full max-w-md' />
         </div>
         <div className='mt-6 grid grid-cols-2 gap-2 sm:grid-cols-4'>
           {MODEL_DETAILS_SKELETON_KEYS.map((key) => (
@@ -1776,7 +1788,7 @@ export function ModelDetails() {
     )
   } else if (!model) {
     content = (
-      <div className='mx-auto max-w-2xl text-center max-lg:px-3'>
+      <div className='mx-auto max-w-2xl text-center'>
         <h2 className='mb-1 text-base font-semibold'>{t('Model not found')}</h2>
         <p className='text-muted-foreground mb-4 text-sm'>
           {t("The model you're looking for doesn't exist.")}
@@ -1793,7 +1805,7 @@ export function ModelDetails() {
           variant='ghost'
           size='sm'
           onClick={handleBack}
-          className='text-muted-foreground hover:text-foreground mb-4 h-auto gap-1 px-0 py-1 text-xs max-lg:mx-3'
+          className='text-muted-foreground hover:text-foreground mb-4 h-auto gap-1 px-0 py-1 text-xs'
         >
           <ArrowLeft className='size-3.5' />
           {hasOrigin ? t('Back') : t('Back to Models')}
@@ -1829,7 +1841,7 @@ export function ModelDetails() {
     <PublicLayout showMainContainer={false}>
       <main
         aria-busy={isLoading}
-        className='public-page-frame pt-20 pb-8 sm:pb-10 lg:pt-24 max-lg:[&_header]:px-3'
+        className='public-page-frame pt-20 pb-8 max-lg:[--model-tabs-top:var(--public-header-height)] max-lg:[--public-gutter:1rem] sm:pb-10 lg:pt-24'
       >
         {content}
       </main>

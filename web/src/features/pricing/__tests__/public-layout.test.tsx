@@ -253,7 +253,7 @@ it('keeps the return action in the public frame when the model is missing', asyn
     'lg:pt-24'
   )
 })
-function seedPerformanceModel() {
+function seedPerformanceModel(group = 'default') {
   client.setQueryData(['pricing'], {
     success: true,
     data: [
@@ -263,11 +263,47 @@ function seedPerformanceModel() {
         quota_type: 0,
         model_ratio: 1,
         completion_ratio: 3,
-        enable_groups: ['default'],
+        enable_groups: [group],
       },
     ],
   })
 }
+
+it('aligns the model header, tabs, expanded API parameters and rate limits inside one mobile gutter', async () => {
+  const group = `CLAUDE-${'enterprise'.repeat(8)}`
+  seedPerformanceModel(group)
+  await renderPricing('/pricing/sample?tab=api')
+
+  const apiTab = await screen.findByRole('tab', { name: 'API', selected: true })
+  const frame = screen.getByRole('main')
+  expect(frame).toHaveClass(
+    'public-page-frame',
+    'max-lg:[--public-gutter:1rem]'
+  )
+  expect(frame).not.toHaveClass('max-lg:[&_header]:px-3')
+  expect(
+    screen.getByRole('button', { name: 'Back to Models' })
+  ).not.toHaveClass('max-lg:mx-3')
+  expect(frame).toContainElement(apiTab)
+  const parameter = screen.getByRole('button', { name: /response_format/ })
+  fireEvent.click(parameter)
+  expect(parameter).toHaveAttribute('aria-expanded', 'true')
+  expect(frame).toContainElement(
+    screen.getByText('Force JSON object or schema-conforming output', {
+      selector: 'p',
+    })
+  )
+  expect(frame).toContainElement(
+    screen.getByRole('columnheader', { name: 'RPD' })
+  )
+  expect(screen.getByText(group)).toHaveClass(
+    'max-lg:wrap-anywhere',
+    'max-lg:whitespace-normal'
+  )
+  expect(frame).toHaveClass(
+    'max-lg:[--model-tabs-top:var(--public-header-height)]'
+  )
+})
 
 it('keeps the selected model and performance tab on a slow request, local retry and an empty result', async () => {
   seedPerformanceModel()
@@ -371,6 +407,46 @@ it('preserves public filters through model navigation while omitting unknown tex
   expect(JSON.stringify(router.history.location.state)).not.toContain(
     'sk-private-string'
   )
+})
+
+it('keeps both card actions on a shared, wrapping row when comparison is toggled', async () => {
+  seedPerformanceModel()
+  client.setQueryData(['perf-metrics-summary', 24, ['sample']], {
+    success: true,
+    data: { models: [] },
+  })
+  const user = userEvent.setup()
+  await renderPricing('/pricing')
+  const details = await screen.findByRole('button', { name: 'Details' })
+  const footer = details.closest('[data-slot=card-footer]')
+  expect(footer).toHaveClass(
+    'flex',
+    'flex-wrap',
+    'items-stretch',
+    'gap-x-2',
+    '[&>button]:flex-[1_1_7rem]'
+  )
+  expect(footer).not.toHaveClass('flex-col')
+  const metrics = screen.getByLabelText(
+    'Performance metrics for the last 24 hours'
+  )
+  expect(metrics).toHaveClass('w-full')
+  expect(metrics).toAppearBefore(details)
+  expect(details).toHaveClass('h-auto', 'min-h-11')
+
+  const add = screen.getByRole('button', {
+    name: 'Add to comparison sample',
+    pressed: false,
+  })
+  expect(footer).toContainElement(add)
+  expect(details).toAppearBefore(add)
+  await user.click(add)
+  const remove = screen.getByRole('button', {
+    name: 'Remove from comparison sample',
+    pressed: true,
+  })
+  expect(footer).toContainElement(remove)
+  expect(remove).toHaveClass('h-auto', 'min-h-11', 'whitespace-normal')
 })
 
 it('keeps comparison prices in a shared group, with a matching 24 hour metric and unavailable notice', async () => {

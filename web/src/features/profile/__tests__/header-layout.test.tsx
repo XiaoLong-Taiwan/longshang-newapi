@@ -17,7 +17,8 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { render, screen } from '@testing-library/react'
-import { describe, expect, it } from 'vitest'
+import userEvent from '@testing-library/user-event'
+import { describe, expect, it, vi } from 'vitest'
 
 import { ProfileHeader } from '../components/profile-header'
 import type { UserProfile } from '../types'
@@ -40,7 +41,7 @@ const profile: UserProfile = {
 }
 
 describe('profile header responsive layout', () => {
-  it('stacks statistics on mobile and wraps badges around a long display name', () => {
+  it('keeps long account details readable without detached separators on mobile', () => {
     render(<ProfileHeader profile={profile} loading={false} />)
     const heading = screen.getByRole('heading', {
       name: profile.display_name.trim(),
@@ -52,23 +53,78 @@ describe('profile header responsive layout', () => {
       'wrap-anywhere'
     )
     expect(heading.parentElement).toHaveClass('flex-wrap', 'min-w-0')
-    const balance = screen.getByText('Current Balance')
-    expect(balance.parentElement?.parentElement?.parentElement).toHaveClass(
-      'grid-cols-1',
-      'sm:grid-cols-3'
-    )
-    expect(screen.getByText('API Requests')).toBeInTheDocument()
-    expect(screen.getByText('Total Usage')).toBeInTheDocument()
-    expect(screen.getByText('alice@example.com')).toBeInTheDocument()
+    expect(screen.getByText('@alice')).toHaveClass('wrap-anywhere')
+    expect(screen.getByText('alice@example.com')).toHaveClass('wrap-anywhere')
+    expect(screen.queryByText('•')).not.toBeInTheDocument()
   })
 
-  it('uses the same responsive statistics arrangement while loading', () => {
-    const { container } = render(<ProfileHeader profile={null} loading />)
-    expect(container.querySelector('.grid')).toHaveClass(
-      'grid-cols-1',
-      'sm:grid-cols-3'
+  it('keeps the ID easy to copy when email and group are absent', async () => {
+    const user = userEvent.setup()
+    const write = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue()
+    try {
+      render(
+        <ProfileHeader
+          profile={{ ...profile, display_name: '', email: '', group: '' }}
+          loading={false}
+        />
+      )
+      expect(screen.getByRole('heading', { name: 'alice' })).toBeVisible()
+      const copy = screen.getByRole('button', { name: /Copy User ID/ })
+      expect(copy).toHaveTextContent('7')
+      await user.tab()
+      expect(copy).toHaveFocus()
+      await user.keyboard('{Enter}')
+      expect(write).toHaveBeenCalledWith('7')
+    } finally {
+      write.mockRestore()
+    }
+  })
+
+  it.each([true, false])(
+    'gives the balance a full row above two mobile metrics and restores three desktop columns (loading %s)',
+    (loading) => {
+      const { container } = render(
+        <ProfileHeader
+          profile={{ ...profile, request_count: 88243 }}
+          loading={loading}
+        />
+      )
+      const stats = container.querySelector('dl')
+      expect(stats).toHaveClass(
+        'flex-wrap',
+        '@xl/stats:grid',
+        '@xl/stats:grid-cols-3'
+      )
+      expect(stats?.children).toHaveLength(3)
+      expect(stats?.firstElementChild).toHaveClass('first:basis-full')
+      if (loading) {
+        expect(screen.queryByRole('heading')).not.toBeInTheDocument()
+        expect(screen.queryByText('88,243')).not.toBeInTheDocument()
+        return
+      }
+      expect(stats?.firstElementChild).toHaveTextContent('Current Balance')
+      expect(screen.getByText('Total Usage')).toBeVisible()
+      expect(screen.getByText('API Requests')).toBeVisible()
+      expect(screen.getByText('88,243')).toHaveClass('whitespace-nowrap')
+      expect(screen.getByText('Remaining quota')).toHaveClass(
+        'hidden',
+        '@xl/stats:block'
+      )
+    }
+  )
+
+  it('lets a long request count take more than half the row without truncating its digits', () => {
+    render(
+      <ProfileHeader
+        profile={{ ...profile, request_count: 12345678901234 }}
+        loading={false}
+      />
     )
-    expect(screen.queryByRole('heading')).not.toBeInTheDocument()
+    const requests = screen.getByText('12,345,678,901,234')
+    expect(requests).toHaveClass('whitespace-nowrap')
+    expect(requests).not.toHaveClass('truncate')
+    expect(requests.parentElement).toHaveClass('flex-1', 'max-w-full')
+    expect(requests.parentElement).not.toHaveClass('min-w-0')
   })
 
   it('renders no profile information when loading completes without a profile', () => {

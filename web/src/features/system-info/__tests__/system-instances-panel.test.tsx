@@ -22,6 +22,7 @@ import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 
 import { api } from '@/lib/api'
+import { formatTimestampToDate } from '@/lib/format'
 import { ROLE } from '@/lib/roles'
 import { useAuthStore } from '@/stores/auth-store'
 
@@ -32,6 +33,7 @@ import type {
   SystemInstance,
   SystemInstanceStatus,
 } from '../types'
+import { mockNarrowTable } from './narrow-table'
 
 const synced: NodeSyncTopicState = {
   synced: true,
@@ -109,15 +111,6 @@ beforeEach(() => {
   useAuthStore
     .getState()
     .auth.setUser({ id: 1, username: 'root', role: ROLE.SUPER_ADMIN })
-  vi.spyOn(api, 'get').mockImplementation(async (url) => {
-    if (url === '/api/system-info/instances') {
-      return { data: { success: true, message: '', data: instances } }
-    }
-    if (url === '/api/system-info/sync') {
-      return { data: { success: true, message: '', data: sync } }
-    }
-    throw new Error(`Unexpected GET ${url}`)
-  })
 })
 
 afterEach(() => {
@@ -126,7 +119,17 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-function renderPanel() {
+function renderPanel(rows = instances) {
+  vi.spyOn(api, 'get').mockImplementation(async (url) => {
+    if (url === '/api/system-info/instances') {
+      return { data: { success: true, message: '', data: rows } }
+    }
+    if (url === '/api/system-info/sync') {
+      return { data: { success: true, message: '', data: sync } }
+    }
+    throw new Error(`Unexpected GET ${url}`)
+  })
+
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   })
@@ -194,29 +197,71 @@ test('hovering a node lists each topic with its state and failures', async () =>
 })
 
 test('narrow instance summaries prioritize stale nodes without hiding details or the deletion target', async () => {
-  vi.stubGlobal(
-    'ResizeObserver',
-    class extends ResizeObserver {
-      constructor(callback: ResizeObserverCallback) {
-        super(callback)
-        this.observe = (target) => {
-          if (target.getAttribute('data-slot') === 'static-table-body') {
-            callback(
-              [{ target, contentRect: { width: 420 } } as ResizeObserverEntry],
-              this
-            )
-          }
-        }
-      }
-    }
-  )
+  mockNarrowTable()
+  const remove = vi.spyOn(api, 'delete')
   renderPanel()
   const [first] = await screen.findAllByRole('listitem')
+  const refresh = screen.getByRole('button', { name: 'Refresh' })
+  expect(within(refresh).getByText('Refresh')).toHaveClass('@max-xs:sr-only')
   expect(first).toHaveTextContent('node-d')
   expect(first).toHaveTextContent('Last Seen')
+  expect(first).toHaveTextContent(
+    formatTimestampToDate(instances[3].last_seen_at)
+  )
+  const role = within(first).getByText('worker')
+  expect(role).toBeVisible()
+  const summary = role.closest('dl')
+  expect(summary).toContainElement(within(first).getByText('stale'))
+  expect(summary).toHaveClass('flex', 'flex-wrap')
   expect(
+    within(first).getByRole('button', { name: 'Details' }).parentElement
+  ).toContainElement(within(first).getByText('Last Seen'))
+  expect(within(first).queryByText('Memory')).not.toBeInTheDocument()
+  await userEvent.click(
     within(first).getByRole('button', { name: 'Delete stale instance' })
-  ).toBeEnabled()
+  )
+  const dialog = screen.getByRole('alertdialog')
+  expect(dialog).toHaveTextContent('node-d')
+  expect(dialog).toHaveClass('w-[calc(100%-2rem)]', 'wrap-anywhere')
+  await userEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }))
+  expect(remove).not.toHaveBeenCalled()
   await userEvent.click(within(first).getByRole('button', { name: 'Details' }))
   expect(within(first).getByText('Memory')).toBeVisible()
+  expect(within(first).getByText('Memory').closest('dl')).toHaveClass(
+    'grid-cols-3'
+  )
+  expect(
+    within(first).getByRole('button', { name: 'Details' })
+  ).toHaveAttribute('aria-expanded', 'true')
+})
+
+test('narrow touch screens expose sync failures and storage details without hover', async () => {
+  mockNarrowTable()
+  const matchMedia = window.matchMedia
+  vi.spyOn(window, 'matchMedia').mockImplementation((query) => {
+    const media = matchMedia(query)
+    return query === '(hover: none)' ? { ...media, matches: true } : media
+  })
+  const failed = instance('node-c', 'online')
+  const user = userEvent.setup()
+  renderPanel([
+    {
+      ...failed,
+      info: {
+        ...failed.info,
+        resources: { storage: { used_percent: 75, free_bytes: 1024 } },
+      },
+    },
+  ])
+  const syncButton = await screen.findByRole('button', {
+    name: 'Update failed',
+  })
+  await user.click(syncButton)
+  const syncDetails = await screen.findByRole('dialog')
+  expect(syncDetails).toHaveTextContent('incho: missing export')
+  expect(syncDetails).toHaveTextContent('index busy')
+  await user.keyboard('{Escape}')
+  await user.click(screen.getByRole('button', { name: 'Details' }))
+  await user.click(screen.getByRole('button', { name: /Storage/ }))
+  expect(await screen.findByRole('dialog')).toHaveTextContent('1 KB')
 })

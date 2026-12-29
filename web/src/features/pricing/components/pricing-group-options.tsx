@@ -86,14 +86,17 @@ export function PricingGroupOptions(props: {
                   title={name}
                   className={cn(
                     filterChoiceClassName,
-                    'min-h-11 min-w-20 grow basis-[30%] flex-col gap-0.5 px-1 py-1 text-center whitespace-normal'
+                    'min-h-11 max-w-full min-w-auto grow basis-[30%] flex-col gap-0.5 px-1 py-1 text-center'
                   )}
                 >
-                  <span className='my-auto line-clamp-2 max-w-full tracking-tight wrap-anywhere'>
+                  <span className='my-auto max-w-full truncate tracking-tight'>
                     {name}
                   </span>
                   {multiplier && (
-                    <span className='text-muted-foreground max-w-full text-xs leading-4 font-normal wrap-anywhere tabular-nums'>
+                    <span
+                      title={multiplier}
+                      className='text-muted-foreground max-w-full truncate text-xs leading-4 font-normal tabular-nums'
+                    >
                       {multiplier}
                     </span>
                   )}

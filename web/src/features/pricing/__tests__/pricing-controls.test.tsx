@@ -79,15 +79,31 @@ describe('pricing controls', () => {
       sidebar.getByRole('heading', { name: 'Provider filters' })
     ).toBeVisible()
     const group = sidebar.getByRole('button', { name: /premium ×3/ })
-    expect(group).toHaveClass(
-      'flex-col',
-      'grow',
-      'basis-[30%]',
-      'min-h-11',
-      'px-1'
-    )
-    expect(group.parentElement).toHaveClass('flex-wrap')
+    expect(group).toHaveClass('flex-col', 'min-h-11')
     expect(within(group).getByText('×3')).toHaveClass('tabular-nums')
+  })
+
+  it('wraps whole group buttons while keeping mixed-language names and multipliers on separate single lines', () => {
+    const groups = ['CLAUDE-企業渠道', 'CLAUDE-普通渠道', 'CLAUDE-特惠渠道']
+    render(
+      <PricingSidebar
+        {...toolbarProps()}
+        groups={groups}
+        groupRatios={{
+          'CLAUDE-企業渠道': 1.5,
+          'CLAUDE-普通渠道': 1,
+          'CLAUDE-特惠渠道': 0.2,
+        }}
+      />
+    )
+    const category = screen.getByRole('group', { name: 'Claude' })
+    expect(category).toHaveClass('flex-wrap')
+    const button = within(category).getByRole('button', {
+      name: 'CLAUDE-企業渠道 ×1.5',
+    })
+    expect(button).toHaveClass('min-w-auto', 'max-w-full', 'whitespace-nowrap')
+    expect(within(button).getByText('CLAUDE-企業渠道')).toHaveClass('truncate')
+    expect(within(button).getByText('×1.5')).toHaveClass('truncate')
   })
 
   it('uses the configured order and only lists each available group once, including uncategorized groups', async () => {
@@ -117,7 +133,8 @@ describe('pricing controls', () => {
     expect(screen.queryByText('hidden')).toBeNull()
     const studio = within(screen.getByRole('group', { name: 'Studio' }))
     expect(studio.getByTitle(long)).toHaveTextContent(long)
-    expect(studio.getByText(long)).toHaveClass('wrap-anywhere')
+    expect(studio.getByText(long)).toHaveClass('max-w-full', 'truncate')
+    expect(studio.getByTitle(long)).toHaveAccessibleName(long)
     expect(
       screen.getByRole('button', { name: 'premium ×0.00024' })
     ).toHaveAttribute('aria-pressed', 'true')

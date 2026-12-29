@@ -125,7 +125,15 @@ it('reveals cards in sequence on entry and keeps keyboard navigation visible', (
   render(
     <>
       <Features />
-      <HowItWorks steps={[{ label: 'Configure', href: '#setup' }]} />
+      <HowItWorks
+        steps={[
+          {
+            label: 'Configure',
+            description: 'Set up the client',
+            href: '#setup',
+          },
+        ]}
+      />
     </>
   )
   const first = screen.getByText('High Performance').parentElement
@@ -141,7 +149,7 @@ it('reveals cards in sequence on entry and keeps keyboard navigation visible', (
     Number.parseInt(first.style.animationDelay || '0')
   )
   expect(enter.has(first)).toBe(false)
-  const setup = screen.getByText('Configure')
+  const setup = screen.getByRole('link', { name: 'Configure' })
   expect(setup.closest('li')).toHaveClass('opacity-0')
   act(() => setup.focus())
   expect(setup.closest('li')).not.toHaveClass('opacity-0')

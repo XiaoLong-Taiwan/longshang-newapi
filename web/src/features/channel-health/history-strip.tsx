@@ -142,7 +142,7 @@ export function HistoryStrip(props: MonitorProps) {
     <>
       {' '}
       <span className='font-semibold'>{range}</span>
-      <span className='flex items-center gap-1.5'>
+      <span className='group-health-colors flex items-center gap-1.5'>
         <span
           aria-hidden
           className={cn(

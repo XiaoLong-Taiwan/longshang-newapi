@@ -53,11 +53,11 @@ export function ProfileSettingsCard({
   if (loading) {
     return (
       <Card data-card-hover='false' className='gap-0 overflow-hidden py-0'>
-        <CardHeader className='border-b p-5 !pb-5 sm:p-6 sm:!pb-6'>
+        <CardHeader className='border-b p-3 !pb-3 sm:p-6 sm:!pb-6'>
           <Skeleton className='h-6 w-32' />
           <Skeleton className='mt-2 h-4 w-48' />
         </CardHeader>
-        <CardContent className='space-y-4 p-5 sm:p-6'>
+        <CardContent className='space-y-4 p-3 sm:p-6'>
           {['notifications', 'threshold'].map((key) => (
             <Skeleton key={key} className='h-20 w-full' />
           ))}
@@ -73,8 +73,8 @@ export function ProfileSettingsCard({
       icon={<Settings className='h-4 w-4' />}
       iconTone='info'
       disableHoverEffect
-      headerClassName='p-5 !pb-5 sm:p-6 sm:!pb-6'
-      contentClassName='p-5 sm:p-6'
+      headerClassName='sm:p-6 sm:!pb-6'
+      contentClassName='sm:p-6'
     >
       <div className='mb-4'>
         <SettingsSwitchField

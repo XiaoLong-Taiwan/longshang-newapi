@@ -831,21 +831,86 @@ it('keeps mobile quota readable and opens complete model and IP restrictions by 
   ).toBeVisible()
 })
 
-it('keeps a long key name and quota details inside the mobile card', async () => {
+it('keeps selection beside the mobile title and uses the full width for key actions and all three dates', async () => {
   const matchMedia = window.matchMedia.bind(window)
   vi.spyOn(window, 'matchMedia').mockImplementation((query) => ({
     ...matchMedia(query),
     matches: query === '(width < 40rem)' || matchMedia(query).matches,
   }))
   const name = 'production-client-'.repeat(20)
-  await renderKeysPage(1, { name })
+  const { post } = await renderKeysPage(1, {
+    name,
+    created_time: now / 1000,
+    accessed_time: now / 1000 + 3600,
+    expired_time: Math.floor(Date.now() / 1000) + 86400,
+  })
   const title = screen.getByText(name)
-  expect(title).toHaveClass('break-words')
+  expect(title).toHaveClass('wrap-anywhere')
   expect(title.parentElement).toHaveClass('min-w-0')
-  expect(title.closest('.bg-card')).toHaveClass('rounded-xl', 'min-w-0', 'p-4')
-  expect(screen.getByText('Expires')).toBeInTheDocument()
+  expect(title.closest('.bg-card')).toHaveClass('rounded-xl', 'min-w-0', 'p-3')
+  const header = screen.getByRole('checkbox', {
+    name: 'Select row 1',
+  }).parentElement
+  expect(header).toContainElement(title)
+  expect(header).toContainElement(screen.getByText('Enabled'))
+  expect(header).not.toContainElement(screen.getByText(`sk-${key.key}`))
+  expect(header).not.toContainElement(screen.getByRole('progressbar'))
   expect(screen.getByRole('progressbar')).toHaveAttribute('aria-valuenow', '40')
-  expect(screen.getByRole('button', { name: 'Disable' })).toBeEnabled()
+  const masked = screen.getByRole('button', { name: `sk-${key.key}` })
+  const actions = masked.closest('.flex-wrap')
+  expect(masked).toHaveClass('max-sm:shrink', 'max-sm:h-9')
+  expect(screen.getByRole('button', { name: 'Copy API key' })).toHaveClass(
+    'max-sm:size-9'
+  )
+  expect(
+    screen.getByRole('button', { name: 'Disable' }).parentElement
+  ).toHaveClass('max-sm:shrink-0', 'max-sm:[&>button]:size-9')
+  for (const name of ['Copy API key', 'Disable', 'Edit', 'Open menu']) {
+    const button = screen.getByRole('button', { name })
+    expect(button).toBeEnabled()
+    expect(actions).toContainElement(button)
+  }
+  expect(post).not.toHaveBeenCalledWith('/api/token/7/key')
+  const dates = screen.getByText('Expires').closest('.grid-cols-3')
+  expect(dates).toContainElement(screen.getByText('Created'))
+  expect(dates).toContainElement(screen.getByText('Last Used'))
+  expect(dates).toHaveClass('wrap-anywhere', '[&_time]:whitespace-normal')
+  expect(dates?.querySelectorAll('time')).toHaveLength(3)
+})
+
+it('keeps mobile search beside filters and expands the status controls below them', async () => {
+  const matchMedia = window.matchMedia.bind(window)
+  vi.spyOn(window, 'matchMedia').mockImplementation((query) => ({
+    ...matchMedia(query),
+    matches: query === '(width < 40rem)',
+  }))
+  const user = userEvent.setup()
+  await renderKeysPage()
+  const input = screen.getByLabelText('Filter by name, ID, or key...')
+  const filters = screen.getByRole('button', { name: 'Filters' })
+  const panel = input.closest('[data-slot=collapsible]')
+  expect(panel).toHaveClass(
+    'grid',
+    'grid-cols-[minmax(0,1fr)_auto]',
+    '[&>[data-slot=collapsible-content]]:col-span-full'
+  )
+  expect(panel).toContainElement(filters)
+  expect(filters).toHaveAttribute('aria-expanded', 'false')
+  await user.click(input)
+  await user.tab()
+  expect(filters).toHaveFocus()
+  await user.keyboard('{Enter}')
+  const status = screen.getByRole('button', { name: /^Status/ })
+  expect(
+    status.closest('[data-slot=collapsible-content]')
+  ).not.toContainElement(input)
+  await user.click(filters)
+  expect(input).toBeVisible()
+  fireEvent.change(input, { target: { value: 'sk-synthetic' } })
+  expect(input).toHaveAttribute('type', 'password')
+  await user.click(screen.getByRole('button', { name: 'Reset' }))
+  expect(input).toHaveValue('')
+  expect(filters).toHaveAttribute('aria-expanded', 'false')
 })
 
 it('clears selection when moving between pages, including a return to the original page', async () => {
