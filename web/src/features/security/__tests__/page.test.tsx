@@ -218,6 +218,15 @@ describe('security page migration', () => {
     expect(screen.queryByRole('link', { name: 'Manage API keys' })).toBeNull()
   })
 
+  it('focuses the IP logging settings when opened from personal usage logs', async () => {
+    await renderPage('/security#security-privacy')
+    const privacy = await screen.findByRole('region', { name: 'Privacy' })
+    expect(privacy).toHaveFocus()
+    expect(
+      within(privacy).getByRole('switch', { name: 'Record IP Address' })
+    ).not.toBeChecked()
+  })
+
   it('built-in and custom bindings share one compact responsive grid', async () => {
     await renderPage()
     const bindings = await screen.findByRole('list', {

@@ -81,7 +81,7 @@ const SECURITY_SECTIONS = [
   {
     id: 'geoip',
     titleKey: 'GeoIP',
-    searchKeys: ['GeoIP source', 'Local MMDB'],
+    searchKeys: ['GeoIP source'],
     build: (settings: SecuritySettings) => (
       <GeoIpSection provider={settings.GeoIPProvider} />
     ),

@@ -279,8 +279,13 @@ export function DefaultHome(props: {
       </Suspense>
     )
   }
+  // Only the opening banner goes behind the fixed navigation. Keep reordered
+  // sections and the editor preview inside their own page frame.
+  const fullScreen = !props.preview && visible[0] === 'hero'
   const sections: Record<HomeSection, ReactNode> = {
-    hero: (
+    hero: fullScreen ? (
+      shortcuts
+    ) : (
       <>
         <Hero
           access={access}
@@ -319,38 +324,60 @@ export function DefaultHome(props: {
     ),
   }
   const Container = props.preview ? 'div' : 'main'
+  const detailsId =
+    fullScreen && visible.some((section) => sections[section])
+      ? 'home-details'
+      : undefined
 
   return (
     <Container
       className={cn(
-        'relative isolate pb-6',
-        props.preview
-          ? 'public-page-frame w-full min-w-0 pt-20 @min-[64rem]/preview:pt-24 [--public-gutter:clamp(0px,calc((100cqw-64rem)*0.18),min(4cqw,6rem))]!'
-          : 'public-page-frame grow pt-20 lg:pt-24'
+        'relative isolate w-full min-w-0 pb-6',
+        !props.preview && 'grow'
       )}
     >
-      {visible.map((section) => {
-        const content = sections[section]
-        if (!content) return null
-        // The hero, steps and feature cards have their own entrance timing.
-        if (
-          props.preview ||
-          section === 'hero' ||
-          section === 'steps' ||
-          section === 'features'
-        ) {
-          return <Fragment key={section}>{content}</Fragment>
-        }
-        return (
-          <AnimateInView
-            key={section}
-            threshold={0}
-            delay={section === 'stats' ? 120 : 0}
-          >
-            {content}
-          </AnimateInView>
-        )
-      })}
+      {fullScreen && (
+        <Hero
+          access={access}
+          layout={layout}
+          fullScreen
+          detailsId={detailsId}
+        />
+      )}
+      <div
+        id={detailsId}
+        tabIndex={detailsId ? -1 : undefined}
+        className={cn(
+          'public-page-frame',
+          fullScreen && 'pt-4 empty:hidden',
+          !fullScreen && !props.preview && 'pt-20 lg:pt-24',
+          props.preview &&
+            'pt-20 @min-[64rem]/preview:pt-24 [--public-gutter:clamp(0px,calc((100cqw-64rem)*0.18),min(4cqw,6rem))]!'
+        )}
+      >
+        {visible.map((section) => {
+          const content = sections[section]
+          if (!content) return null
+          // The hero, steps and feature cards have their own entrance timing.
+          if (
+            props.preview ||
+            section === 'hero' ||
+            section === 'steps' ||
+            section === 'features'
+          ) {
+            return <Fragment key={section}>{content}</Fragment>
+          }
+          return (
+            <AnimateInView
+              key={section}
+              threshold={0}
+              delay={section === 'stats' ? 120 : 0}
+            >
+              {content}
+            </AnimateInView>
+          )
+        })}
+      </div>
     </Container>
   )
 }

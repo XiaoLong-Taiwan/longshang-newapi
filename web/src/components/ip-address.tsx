@@ -19,20 +19,31 @@ For commercial licensing, please contact support@quantumnous.com
 import { useQuery } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
 import { Globe, MapPin, Network, Settings2 } from 'lucide-react'
+import { useId, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { CopyButton } from '@/components/copy-button'
 import { Dialog } from '@/components/dialog'
 import { ErrorState } from '@/components/error-state'
+import { GeoIpSourceSelect } from '@/components/geoip-source-select'
 import { LoadingState } from '@/components/loading-state'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { IconBadge } from '@/components/ui/icon-badge'
+import { useUpdateOption } from '@/features/system-settings/hooks/use-update-option'
 import { toIntlLocale } from '@/i18n/languages'
 import { api } from '@/lib/api'
-import { geoIpProviderName, ipLiteral, type GeoIpResult } from '@/lib/geoip'
+import {
+  geoIpProviderName,
+  geoIpProviders,
+  ipLiteral,
+  type GeoIpResult,
+} from '@/lib/geoip'
 import { ROLE } from '@/lib/roles'
-import { requireServerSuccess } from '@/lib/server-error-message'
+import {
+  getServerErrorStatus,
+  requireServerSuccess,
+} from '@/lib/server-error-message'
 import { cn } from '@/lib/utils'
 import { useAuthStore } from '@/stores/auth-store'
 
@@ -58,7 +69,8 @@ export function IpAddress(props: IpAddressProps) {
       <Dialog
         key={ip}
         title={t('Source IP')}
-        contentClassName='sm:max-w-md'
+        contentClassName='gap-3 sm:max-w-lg sm:p-5'
+        bodyClassName='@container/ip'
         trigger={
           <Button
             type='button'
@@ -82,15 +94,35 @@ export function IpAddress(props: IpAddressProps) {
 function IpDetails(props: { ip: string }) {
   const { t } = useTranslation()
   const user = useAuthStore((state) => state.auth.user)
-  const lookup = useQuery({
-    queryKey: ['geoip', user?.id, props.ip],
+  const canChangeSource = user?.role === ROLE.SUPER_ADMIN
+  const sourceHintId = useId()
+  const update = useUpdateOption()
+  const [selection, setSelection] =
+    useState<Pick<GeoIpResult, 'ip' | 'version' | 'provider'>>()
+  const lookup = useQuery<GeoIpResult>({
+    // A successful site setting change starts a fresh lookup. Only the server
+    // chooses which provider receives the address.
+    queryKey: ['geoip', user?.id, props.ip, selection?.provider],
     queryFn: async ({ signal }) => {
+      if (selection?.provider === 'disabled') {
+        return { ...selection, status: 'disabled' }
+      }
       const response = await api.post<{ success: boolean; data: GeoIpResult }>(
         '/api/geoip/lookup',
-        { ip: props.ip },
+        selection
+          ? { ip: props.ip, expected_provider: selection.provider }
+          : { ip: props.ip },
         { signal }
       )
-      return requireServerSuccess(response.data).data
+      const result = requireServerSuccess(response.data).data
+      if (geoIpProviders.includes(result.provider)) return result
+      // An older server may still return a retired provider during an upgrade.
+      return {
+        ip: result.ip,
+        version: result.version,
+        provider: 'disabled',
+        status: 'disabled',
+      } satisfies GeoIpResult
     },
     gcTime: 0,
     staleTime: 0,
@@ -100,16 +132,38 @@ function IpDetails(props: { ip: string }) {
     meta: { errorToast: false, errorRedirect: false },
   })
   const data = lookup.data
-  const ip = data?.ip ?? props.ip
-  const version = data?.version ?? (ip.includes(':') ? 6 : 4)
+  const current = data ?? selection
+  const source = current?.provider
+  const ip = current?.ip ?? props.ip
+  const version = current?.version ?? (ip.includes(':') ? 6 : 4)
   let content
-  if (lookup.isPending || lookup.isFetching) {
+  if (update.isPending || lookup.isPending || lookup.isFetching) {
     content = <LoadingState inline size='sm' message={t('Loading...')} />
-  } else if (lookup.isError || !data || data.status === 'unavailable') {
+  } else if (
+    lookup.isError ||
+    !data ||
+    data.status === 'unavailable' ||
+    data.status === 'rate_limited'
+  ) {
+    let title = t('GeoIP lookup failed')
+    let description
+    if (getServerErrorStatus(lookup.error) === 409) {
+      title = t(
+        'The selected GeoIP source is not active yet. Please try again.'
+      )
+    } else if (!lookup.isError && data?.status === 'rate_limited') {
+      title = t('{{provider}} has reached its lookup limit', {
+        provider: geoIpProviderName(data.provider, t),
+      })
+      description = canChangeSource
+        ? t('Switch the source below or try again later.')
+        : t('Please try again later.')
+    }
     content = (
       <ErrorState
-        className='min-h-0 p-4'
-        title={t('GeoIP lookup failed')}
+        className='min-h-0 gap-3 p-4 sm:p-4'
+        title={title}
+        description={description}
         onRetry={() => void lookup.refetch()}
       />
     )
@@ -121,7 +175,6 @@ function IpDetails(props: { ip: string }) {
       non_public: t(
         'Private and reserved IP addresses are not sent to GeoIP providers.'
       ),
-      not_configured: t('No local GeoIP database is configured.'),
       not_found: t('No GeoIP data was found for this address.'),
     }
     content = (
@@ -132,35 +185,71 @@ function IpDetails(props: { ip: string }) {
   }
   return (
     <div className='space-y-4'>
-      <div className='bg-muted/50 flex min-w-0 items-center gap-2 rounded-md border p-2.5'>
-        <IconBadge tone='primary'>
+      <div className='bg-muted/50 flex min-w-0 items-center gap-2 rounded-md border py-1.5 ps-3 pe-1.5'>
+        <IconBadge tone='primary' className='hidden @2xs/ip:flex'>
           <Globe />
         </IconBadge>
         <code
-          className='min-w-0 flex-1 text-sm font-medium wrap-anywhere select-all'
+          className='min-w-0 flex-1 text-sm font-semibold wrap-anywhere tabular-nums select-all @xs/ip:text-base'
           dir='ltr'
         >
           {ip}
         </code>
         <Badge variant='outline'>IPv{version}</Badge>
-        <CopyButton value={ip} />
+        <CopyButton value={ip} className='size-11' />
       </div>
       {content}
-      {data && data.status !== 'non_public' && (
-        <div className='text-muted-foreground flex items-center justify-between gap-2 border-t pt-3 text-xs'>
-          {user?.role === ROLE.SUPER_ADMIN ? (
-            <Link
-              to='/system-settings/security/$section'
-              params={{ section: 'geoip' }}
-              className='text-primary inline-flex items-center gap-1 underline-offset-4 hover:underline'
-            >
-              <Settings2 className='size-3.5' aria-hidden='true' />
-              {t('GeoIP source')}
-            </Link>
+      {source && data?.status !== 'non_public' && (
+        <div className='text-muted-foreground flex flex-wrap items-center justify-between gap-2 border-t pt-3 text-xs'>
+          {canChangeSource ? (
+            <>
+              <Link
+                to='/system-settings/security/$section'
+                params={{ section: 'geoip' }}
+                className='text-primary inline-flex items-center gap-1 underline-offset-4 hover:underline'
+              >
+                <Settings2 className='size-3.5' aria-hidden='true' />
+                {t('GeoIP source')}
+              </Link>
+              <GeoIpSourceSelect
+                aria-label={t('GeoIP source')}
+                aria-describedby={sourceHintId}
+                className='text-foreground max-w-full min-w-32'
+                disabled={update.isPending || lookup.isFetching}
+                value={
+                  update.isPending ? String(update.variables.value) : source
+                }
+                onChange={(event) => {
+                  const next = geoIpProviders.find(
+                    (item) => item === event.target.value
+                  )
+                  if (!next || next === source || update.isPending) return
+                  update.mutate(
+                    { key: 'GeoIPProvider', value: next },
+                    {
+                      onSuccess: () =>
+                        setSelection({ ip, version, provider: next }),
+                    }
+                  )
+                }}
+              />
+              <p
+                id={sourceHintId}
+                className='basis-full leading-relaxed wrap-anywhere'
+              >
+                {t(
+                  'Changing the source updates the entire site and looks up this IP again.'
+                )}
+              </p>
+            </>
           ) : (
-            <span>{t('GeoIP source')}</span>
+            <>
+              <span>{t('GeoIP source')}</span>
+              <span className='min-w-0 wrap-anywhere'>
+                {geoIpProviderName(source, t)}
+              </span>
+            </>
           )}
-          <span>{geoIpProviderName(data.provider, t)}</span>
         </div>
       )}
     </div>
@@ -177,8 +266,10 @@ function GeoIpFields(props: { data: GeoIpResult }) {
     data.country && data.country_code
       ? `${data.country} (${data.country_code})`
       : data.country || data.country_code
+  const sameProvider = !!data.organization && data.organization === data.isp
   const groups = [
     {
+      id: 'location',
       title: t('Approximate location'),
       icon: MapPin,
       fields: [
@@ -201,40 +292,67 @@ function GeoIpFields(props: { data: GeoIpResult }) {
       ],
     },
     {
+      id: 'network',
       title: t('Network'),
       icon: Network,
       fields: [
         ['ASN', data.asn],
         ['CIDR', data.network],
-        [t('Organization'), data.organization],
-        ['ISP', data.isp],
+        [
+          sameProvider ? `${t('Organization')} / ISP` : t('Organization'),
+          data.organization,
+        ],
+        ['ISP', sameProvider ? undefined : data.isp],
       ],
     },
   ] as const
 
-  return groups.map((group) => {
-    const fields = group.fields.filter(([, value]) => value)
-    if (!fields.length) return null
-    return (
-      <section key={group.title} className='space-y-2.5'>
-        <h3 className='flex items-center gap-2 text-sm font-semibold'>
-          <group.icon
-            className='text-muted-foreground size-4'
-            aria-hidden='true'
-          />
-          {group.title}
-        </h3>
-        <dl className='grid grid-cols-2 gap-x-4 gap-y-3'>
-          {fields.map(([label, value]) => (
-            <div key={label} className='min-w-0'>
-              <dt className='text-muted-foreground text-xs'>{label}</dt>
-              <dd className='mt-0.5 text-sm wrap-anywhere tabular-nums'>
-                {value}
-              </dd>
-            </div>
-          ))}
-        </dl>
-      </section>
-    )
-  })
+  return (
+    <div className='divide-y empty:hidden'>
+      {groups.map((group) => {
+        const fields = group.fields.filter(([, value]) => value)
+        if (!fields.length) return null
+        return (
+          <section
+            key={group.id}
+            aria-label={group.title}
+            className='space-y-3 py-4 first:pt-0 last:pb-0'
+          >
+            <h3 className='flex items-center gap-2 text-sm font-semibold'>
+              <group.icon
+                className='text-primary size-4 shrink-0'
+                aria-hidden='true'
+              />
+              {group.title}
+            </h3>
+            <dl
+              className={cn(
+                'grid min-w-0 grid-cols-1 gap-x-6 gap-y-3',
+                group.id === 'location' && '@2xs/ip:grid-cols-2'
+              )}
+            >
+              {fields.map(([label, value]) => (
+                <div
+                  key={label}
+                  className={cn(
+                    'grid min-w-0 content-start gap-x-3 gap-y-0.5',
+                    group.id === 'network'
+                      ? '@xs/ip:grid-cols-[7rem_minmax(0,1fr)] @xs/ip:items-baseline'
+                      : 'odd:last:col-span-full'
+                  )}
+                >
+                  <dt className='text-muted-foreground text-xs wrap-anywhere'>
+                    {label}
+                  </dt>
+                  <dd className='min-w-0 text-sm font-medium wrap-anywhere tabular-nums'>
+                    {value}
+                  </dd>
+                </div>
+              ))}
+            </dl>
+          </section>
+        )
+      })}
+    </div>
+  )
 }

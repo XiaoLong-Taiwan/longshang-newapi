@@ -92,6 +92,9 @@ func GetOptions(c *gin.Context) {
 			continue
 		}
 		value := operation_setting.RedactPaymentGatewayOption(k, common.Interface2String(v))
+		if k == geoIPProviderOption {
+			value = geoip.EffectiveProvider(value)
+		}
 		isSensitiveKey := strings.HasSuffix(k, "Token") ||
 			strings.HasSuffix(k, "Secret") ||
 			strings.HasSuffix(k, "Key") ||

@@ -48,12 +48,13 @@ export function Security() {
   const { profile, loading, refreshProfile, fetchProfile } = useProfile()
   const queryClient = useQueryClient()
   const accessTokens = useRef<HTMLDivElement>(null)
-  const showTokens = useLocation({
-    select: (state) => state.hash === 'access-tokens',
-  })
+  const privacy = useRef<HTMLElement>(null)
+  const hash = useLocation({ select: (state) => state.hash })
   useEffect(() => {
-    if (showTokens && !loading && profile?.id) accessTokens.current?.focus()
-  }, [loading, profile?.id, showTokens])
+    if (loading || !profile?.id) return
+    if (hash === 'access-tokens') accessTokens.current?.focus()
+    if (hash === 'security-privacy') privacy.current?.focus()
+  }, [loading, profile?.id, hash])
 
   let content: ReactNode
   if (loading) {
@@ -151,7 +152,12 @@ export function Security() {
             <PasskeyCard loading={loading} />
             <TwoFACard loading={loading} />
           </div>
-          <section aria-labelledby='security-privacy' className='space-y-4'>
+          <section
+            ref={privacy}
+            tabIndex={-1}
+            aria-labelledby='security-privacy'
+            className='space-y-4 rounded-md'
+          >
             <h3 id='security-privacy' className='text-sm font-semibold'>
               {t('Privacy')}
             </h3>

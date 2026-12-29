@@ -103,7 +103,7 @@ export interface DashboardFlowNode {
   quota: number
   tokens: number
   color: string
-  colorKey: string
+  share?: number
   highlighted?: boolean
   dimmed?: boolean
 }
@@ -117,17 +117,13 @@ export interface DashboardFlowLink {
   tokens: number
   sourceLabel: string
   targetLabel: string
-  color: string
-  linkColor: string
-  linkAlpha: number
-  hoverColor: string
-  colorKey: string
   share: number
   highlighted?: boolean
   dimmed?: boolean
 }
 
 export interface DashboardFlowGraph {
+  nodeCounts: ReadonlyMap<FlowNodeKind, number>
   nodes: DashboardFlowNode[]
   links: DashboardFlowLink[]
 }

@@ -149,6 +149,9 @@ it('loads personal groups and filters choices without submitting until Search', 
 it('loads all groups in the administrator view', async () => {
   useAuthStore.getState().auth.setUser({ id: 1, username: 'admin', role: 10 })
   await renderFilter()
+  expect(
+    screen.queryByRole('link', { name: 'Record IP Address' })
+  ).not.toBeInTheDocument()
   await userEvent.click(screen.getByRole('combobox', { name: 'Group' }))
   expect(await screen.findByRole('option', { name: 'premium' })).toBeVisible()
   expect(api.get).toHaveBeenCalledWith('/api/group/')

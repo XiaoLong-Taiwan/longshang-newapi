@@ -21,6 +21,7 @@ import { useForm } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
 import { z } from 'zod'
 
+import { GeoIpSourceSelect } from '@/components/geoip-source-select'
 import {
   Form,
   FormControl,
@@ -30,12 +31,7 @@ import {
   FormLabel,
   FormMessage,
 } from '@/components/ui/form'
-import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select'
-import {
-  geoIpProviders,
-  geoIpProviderName,
-  type GeoIpProvider,
-} from '@/lib/geoip'
+import { geoIpProviders, type GeoIpProvider } from '@/lib/geoip'
 
 import { SettingsForm } from '../components/settings-form-layout'
 import { SettingsPageFormActions } from '../components/settings-page-context'
@@ -64,20 +60,6 @@ export function GeoIpSection(props: { provider: GeoIpProvider }) {
     )
   })
 
-  const externalNotice = t(
-    'External providers receive a public IP address only when someone clicks it to look it up.'
-  )
-  const descriptions = {
-    disabled: t(
-      'GeoIP is disabled by default. No IP addresses are shared while it is disabled.'
-    ),
-    mmdb: t(
-      'For local lookups, set GEOIP_CITY_DB_PATH, GEOIP_ASN_DB_PATH, or both.'
-    ),
-    ipwhois: externalNotice,
-    ipapi: externalNotice,
-  }
-
   return (
     <SettingsSection title={t('GeoIP')}>
       <Form {...form}>
@@ -96,20 +78,20 @@ export function GeoIpSection(props: { provider: GeoIpProvider }) {
               <FormItem>
                 <FormLabel>{t('GeoIP source')}</FormLabel>
                 <FormControl>
-                  <NativeSelect
+                  <GeoIpSourceSelect
                     {...field}
                     className='w-full'
                     disabled={update.isPending}
-                  >
-                    {geoIpProviders.map((provider) => (
-                      <NativeSelectOption key={provider} value={provider}>
-                        {geoIpProviderName(provider, t)}
-                      </NativeSelectOption>
-                    ))}
-                  </NativeSelect>
+                  />
                 </FormControl>
                 <FormDescription className='wrap-anywhere' aria-live='polite'>
-                  {descriptions[field.value]}
+                  {field.value === 'disabled'
+                    ? t(
+                        'GeoIP is disabled by default. No IP addresses are shared while it is disabled.'
+                      )
+                    : t(
+                        'External providers receive a public IP address only when someone clicks it to look it up.'
+                      )}
                 </FormDescription>
                 <FormMessage />
               </FormItem>

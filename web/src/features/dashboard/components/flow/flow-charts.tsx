@@ -21,24 +21,24 @@ import { VChart } from '@visactor/react-vchart'
 import type { EventParamsDefinition, IVChart } from '@visactor/vchart'
 import {
   Activity,
+  Box,
+  Cable,
   ChevronRight,
   CircleAlert,
   EyeOff,
   GitBranch,
   Hash,
   Info,
+  KeyRound,
+  Layers,
   Loader2,
   Route,
+  Server,
+  UserRound,
   WalletCards,
+  type LucideIcon,
 } from 'lucide-react'
-import {
-  Fragment,
-  useCallback,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-} from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { MultiSelect } from '@/components/multi-select'
@@ -70,6 +70,7 @@ import {
   getDefaultDays,
   getFlowStages,
 } from '@/features/dashboard/lib'
+import { FLOW_COLUMN_WIDTH } from '@/features/dashboard/lib/flow'
 import {
   compactFlowSelectionLabel,
   flowDisplayState,
@@ -84,7 +85,9 @@ import type {
   FlowOverflowMode,
   FlowRole,
 } from '@/features/dashboard/types'
-import { formatQuota } from '@/lib/format'
+import { useMediaQuery } from '@/hooks/use-media-query'
+import { toIntlLocale } from '@/i18n/languages'
+import { formatNumber, formatQuota } from '@/lib/format'
 import { ROLE } from '@/lib/roles'
 import { requireServerSuccess } from '@/lib/server-error-message'
 import { useThemeColor } from '@/lib/theme-color'
@@ -118,6 +121,9 @@ const FLOW_TOP_LIMIT_OPTIONS = [10, 20, 50, 100] as const
 
 const DEFAULT_FLOW_TOP_NODE_LIMIT = 50
 
+// A full Top 100 graph at 3x density can exceed 30 million canvas pixels.
+const LARGE_FLOW_CHART_OPTION = { ...VCHART_OPTION, dpr: 2 }
+
 const FLOW_OVERFLOW_MODE_OPTIONS = [
   { value: 'aggregate', labelKey: 'Merge into Other' },
   { value: 'hide', labelKey: 'Hide' },
@@ -128,29 +134,35 @@ const MIN_VISIBLE_STAGES = 2
 
 const FLOW_STAGE_META: Record<
   FlowNodeKind,
-  { labelKey: string; descKey: string }
+  { labelKey: string; descKey: string; icon: LucideIcon }
 > = {
   user: {
+    icon: UserRound,
     labelKey: 'User',
     descKey: 'The user who made the requests',
   },
   node: {
+    icon: Server,
     labelKey: 'Node',
     descKey: 'The deployment node that handled the requests',
   },
   token: {
+    icon: KeyRound,
     labelKey: 'Token',
     descKey: 'The API key used for the requests',
   },
   group: {
+    icon: Layers,
     labelKey: 'Group',
     descKey: 'The user group applied to the requests',
   },
   model: {
+    icon: Box,
     labelKey: 'Model',
     descKey: 'The model that was requested',
   },
   channel: {
+    icon: Cable,
     labelKey: 'Channel',
     descKey: 'The upstream channel that served the requests',
   },
@@ -174,7 +186,7 @@ const FLOW_OTHER_NODE_LABEL_KEYS: Record<FlowNodeKind, string> = {
   channel: 'Other channels',
 }
 
-type FlowChartPointerEvent = EventParamsDefinition['pointerdown']
+type FlowChartClickEvent = EventParamsDefinition['pointertap']
 
 function chartRecordValue(value: unknown): Record<string, unknown> | undefined {
   return value && typeof value === 'object'
@@ -199,7 +211,7 @@ function chartGraphicDatum(value: unknown): unknown {
   return data
 }
 
-function flowChartEventDatum(event: FlowChartPointerEvent): unknown {
+function flowChartEventDatum(event: FlowChartClickEvent): unknown {
   const record = chartRecordValue(event)
   if (!record) return undefined
 
@@ -255,10 +267,16 @@ function formatFlowMetricNumber(value: number): string {
 }
 
 export function FlowCharts(props: FlowChartsProps) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
+  const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
   const { resolvedTheme, themeReady } = useChartTheme()
   const textColor = useThemeColor('--foreground')
+  const cardColor = useThemeColor('--card')
+  const touchOnly = useMediaQuery('(hover: none)')
+  const highDpi = useMediaQuery('(resolution > 2dppx)')
   const chartInstanceRef = useRef<IVChart | null>(null)
+  const scrolledSincePress = useRef(false)
+  const stageToFocus = useRef<FlowNodeKind | null>(null)
   const user = useAuthStore((state) => state.auth.user)
   const isRoot = Boolean(user?.role && user.role >= ROLE.SUPER_ADMIN)
   const isAdmin = Boolean(user?.role && user.role >= ROLE.ADMIN)
@@ -283,10 +301,10 @@ export function FlowCharts(props: FlowChartsProps) {
   const [hiddenStages, setHiddenStages] = useState<FlowNodeKind[]>([])
 
   const stages = useMemo(() => getFlowStages(flowRole), [flowRole])
-  const visibleStages = useMemo(
-    () => stages.filter((stage) => !hiddenStages.includes(stage)),
-    [stages, hiddenStages]
-  )
+  const visibleStages = useMemo(() => {
+    const visible = stages.filter((stage) => !hiddenStages.includes(stage))
+    return visible.length >= MIN_VISIBLE_STAGES ? visible : stages
+  }, [stages, hiddenStages])
   // Keep selected nodes aligned with the visible graph stages.
   useEffect(() => {
     const visible = new Set(visibleStages)
@@ -443,7 +461,9 @@ export function FlowCharts(props: FlowChartsProps) {
   // Clicking a node only drives the highlight: keep every node/link on screen
   // but emphasize the full paths through the clicked node and dim the rest.
   // Clicking the active node again, or clicking empty space, clears it.
-  const handleChartPointerDown = useCallback((event: FlowChartPointerEvent) => {
+  const handleChartClick = useCallback((event: FlowChartClickEvent) => {
+    // VChart also emits pointertap at the end of a touch scroll.
+    if (scrolledSincePress.current) return
     const datum = flowChartEventDatum(event)
     const filter = flowNodeFilterFromSankeyDatum(datum)
     if (filter) {
@@ -468,8 +488,6 @@ export function FlowCharts(props: FlowChartsProps) {
 
     setActiveFlowNode(undefined)
     setActiveFlowLink(undefined)
-    chartInstanceRef.current?.clearState('selected')
-    chartInstanceRef.current?.clearState('blur')
   }, [])
   const chartTitle = t('Flow')
   const flowSpec = useMemo(
@@ -479,37 +497,38 @@ export function FlowCharts(props: FlowChartsProps) {
         chartTitle,
         formatQuota,
         {
+          locale,
           quota: t('Quota'),
           tokens: t('Tokens'),
           requests: t('Requests'),
           share: t('Share'),
         },
-        textColor
+        textColor,
+        cardColor
       ),
-    [chartTitle, flowData.flow, t, textColor]
+    [chartTitle, flowData.flow, locale, t, textColor, cardColor]
   )
   const chartTheme = resolvedTheme === 'dark' ? 'dark' : 'light'
+  const limitCanvasDpr = highDpi && flowSpec.height > 1000
   const chartKey = [
     metric,
     topNodeLimit,
     overflowMode,
     flowRole,
-    activeFlowNode ? flowNodeFilterKey(activeFlowNode) : '',
-    activeFlowLink
-      ? `${activeFlowLink.source}\u0000${activeFlowLink.target}`
-      : '',
     selectedNodes.map(flowNodeFilterKey).join(','),
     selectedUsers.join(','),
     visibleStages.join(','),
     maskSensitive ? 'masked' : 'plain',
     flowRows?.length ?? 0,
     resolvedTheme,
+    limitCanvasDpr,
   ].join('-')
   const displayState = flowDisplayState({
     isLoading,
     isError,
     linkCount: flowData.flow.links.length,
-    themeReady: themeReady && textColor !== undefined,
+    themeReady:
+      themeReady && textColor !== undefined && cardColor !== undefined,
   })
   const flowErrorMessage =
     flowError instanceof Error
@@ -520,15 +539,25 @@ export function FlowCharts(props: FlowChartsProps) {
       key={`flow-${chartKey}`}
       spec={{
         ...flowSpec,
-        ...(maskSensitive ? { tooltip: { visible: false } } : {}),
+        hover: !touchOnly,
+        select: false,
+        tooltip: maskSensitive
+          ? { visible: false }
+          : {
+              ...flowSpec.tooltip,
+              trigger: touchOnly ? { eventType: 'pointerdown' } : 'hover',
+            },
         theme: chartTheme,
         background: 'transparent',
       }}
-      option={VCHART_OPTION}
+      options={limitCanvasDpr ? LARGE_FLOW_CHART_OPTION : VCHART_OPTION}
       onReady={(instance: IVChart) => {
         chartInstanceRef.current = instance
       }}
-      onPointerDown={handleChartPointerDown}
+      onPointerDown={() => {
+        scrolledSincePress.current = false
+      }}
+      onPointerTap={handleChartClick}
     />
   )
   if (displayState === 'loading') {
@@ -554,6 +583,53 @@ export function FlowCharts(props: FlowChartsProps) {
           <EmptyDescription>{t('No data available')}</EmptyDescription>
         </EmptyHeader>
       </Empty>
+    )
+  }
+
+  const renderStageButton = (stage: FlowNodeKind) => {
+    const meta = FLOW_STAGE_META[stage]
+    const visible = visibleStages.includes(stage)
+    const Icon = visible ? meta.icon : EyeOff
+    return (
+      <Tooltip key={stage}>
+        <TooltipTrigger
+          render={
+            <Toggle
+              ref={(button) => {
+                if (button && stageToFocus.current === stage) {
+                  stageToFocus.current = null
+                  button.focus()
+                }
+              }}
+              variant='outline'
+              size='sm'
+              pressed={visible}
+              disabled={visible && visibleStages.length === MIN_VISIBLE_STAGES}
+              onPressedChange={(_, { event }) => {
+                // The control moves between the chart and the card header.
+                if (event instanceof MouseEvent && event.detail === 0) {
+                  stageToFocus.current = stage
+                }
+                toggleStage(stage)
+              }}
+              aria-label={t(meta.labelKey)}
+              className={cn(
+                'gap-1.5 disabled:opacity-100 aria-pressed:bg-transparent',
+                !visible && 'text-muted-foreground border-dashed'
+              )}
+            />
+          }
+        >
+          <Icon aria-hidden='true' />
+          {t(meta.labelKey)}
+          {visible && displayState === 'chart' && (
+            <span className='text-muted-foreground text-xs tabular-nums'>
+              {formatNumber(flowData.flow.nodeCounts.get(stage), locale)}
+            </span>
+          )}
+        </TooltipTrigger>
+        <TooltipContent>{t(meta.descKey)}</TooltipContent>
+      </Tooltip>
     )
   }
 
@@ -692,66 +768,79 @@ export function FlowCharts(props: FlowChartsProps) {
       </div>
 
       <div className='bg-card border-border/70 min-w-0 overflow-hidden rounded-lg border shadow-[var(--surface-shadow)]'>
-        <div className='bg-muted/25 flex w-full flex-col gap-2 border-b px-4 py-3 sm:px-5 sm:py-3 lg:flex-row lg:items-center lg:justify-between'>
-          <div className='flex min-w-0 items-center gap-2'>
+        <TooltipProvider>
+          <div className='bg-muted/25 flex flex-wrap items-center gap-2 border-b px-4 py-3 sm:px-5'>
             <IconBadge tone='info' size='sm'>
               <GitBranch />
             </IconBadge>
             <div className='text-sm font-semibold'>{chartTitle}</div>
-          </div>
-          <TooltipProvider>
-            <div className='flex min-w-0 items-center gap-1 overflow-x-auto pb-1 lg:justify-end lg:pb-0'>
-              <Tooltip>
-                <TooltipTrigger
-                  render={
-                    <button
-                      type='button'
-                      className='text-muted-foreground hover:text-foreground flex size-6 shrink-0 items-center justify-center rounded-md'
-                      aria-label={t('Show or hide flow columns')}
-                    />
-                  }
-                >
-                  <Info className='size-3.5' />
-                </TooltipTrigger>
-                <TooltipContent className='max-w-[16rem]'>
-                  {t('Click a stage to show or hide that column')}
-                </TooltipContent>
-              </Tooltip>
-              {stages.map((stage, index) => {
-                const meta = FLOW_STAGE_META[stage]
-                const visible = !hiddenStages.includes(stage)
-                return (
-                  <Fragment key={stage}>
-                    {index > 0 && (
-                      <ChevronRight className='text-muted-foreground/40 size-3.5 shrink-0' />
-                    )}
-                    <Tooltip>
-                      <TooltipTrigger
-                        render={
-                          <Toggle
-                            variant='outline'
-                            size='sm'
-                            pressed={visible}
-                            onPressedChange={() => toggleStage(stage)}
-                            aria-label={t(meta.labelKey)}
-                            className={cn('shrink-0', !visible && 'opacity-50')}
-                          />
-                        }
-                      >
-                        {!visible && <EyeOff className='size-3' />}
-                        {t(meta.labelKey)}
-                      </TooltipTrigger>
-                      <TooltipContent>{t(meta.descKey)}</TooltipContent>
-                    </Tooltip>
-                  </Fragment>
+            <Tooltip>
+              <TooltipTrigger
+                render={
+                  <button
+                    type='button'
+                    className='text-muted-foreground hover:text-foreground flex size-6 shrink-0 items-center justify-center rounded-md'
+                    aria-label={t('Show or hide flow columns')}
+                  />
+                }
+              >
+                <Info className='size-3.5' />
+              </TooltipTrigger>
+              <TooltipContent className='max-w-[16rem]'>
+                {t('Click a stage to show or hide that column')}
+              </TooltipContent>
+            </Tooltip>
+            <div className='ms-auto flex flex-wrap items-center gap-1.5'>
+              {stages
+                .filter(
+                  (stage) =>
+                    displayState !== 'chart' || !visibleStages.includes(stage)
                 )
-              })}
+                .map(renderStageButton)}
             </div>
-          </TooltipProvider>
-        </div>
-        <div className='h-[560px] p-1.5 sm:h-[680px] sm:p-2 2xl:h-[760px]'>
-          {chartContent}
-        </div>
+          </div>
+          {displayState === 'chart' ? (
+            <div
+              role='region'
+              aria-label={chartTitle}
+              tabIndex={0}
+              onScroll={() => {
+                scrolledSincePress.current = true
+                chartInstanceRef.current?.hideTooltip()
+              }}
+              className='focus-visible:ring-ring/50 max-h-[min(70dvh,720px)] overflow-auto px-4 pb-2 outline-none focus-visible:ring-2 focus-visible:ring-inset sm:px-5'
+            >
+              <div
+                style={{ minWidth: visibleStages.length * FLOW_COLUMN_WIDTH }}
+              >
+                <div
+                  className='bg-card sticky top-0 z-10 grid py-3'
+                  style={{
+                    gridTemplateColumns: `repeat(${visibleStages.length - 1}, minmax(0, 1fr)) ${FLOW_COLUMN_WIDTH}px`,
+                  }}
+                >
+                  {visibleStages.map((stage, index) => (
+                    <div key={stage} className='flex items-center gap-2'>
+                      {renderStageButton(stage)}
+                      {index < visibleStages.length - 1 && (
+                        <div
+                          aria-hidden='true'
+                          className='text-muted-foreground/50 me-2 flex flex-1 items-center'
+                        >
+                          <div className='bg-border h-px flex-1' />
+                          <ChevronRight className='-ms-2 size-3.5' />
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                </div>
+                <div style={{ height: flowSpec.height }}>{chartContent}</div>
+              </div>
+            </div>
+          ) : (
+            <div className='h-72 p-2'>{chartContent}</div>
+          )}
+        </TooltipProvider>
       </div>
     </div>
   )

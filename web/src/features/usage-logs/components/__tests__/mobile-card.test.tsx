@@ -26,6 +26,7 @@ import { act, render, screen, within, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, expect, it, vi } from 'vitest'
 
+import { api } from '@/lib/api'
 import { useAuthStore } from '@/stores/auth-store'
 import { useUsagePrivacy } from '@/stores/usage-privacy-store'
 
@@ -35,6 +36,7 @@ import { UsageLogsMobileList } from '../usage-logs-mobile-card'
 import { UsageLogsProvider, useUsageLogsContext } from '../usage-logs-provider'
 
 afterEach(() => {
+  vi.restoreAllMocks()
   useUsagePrivacy.setState(useUsagePrivacy.getInitialState(), true)
   useAuthStore.setState(useAuthStore.getInitialState(), true)
 })
@@ -201,10 +203,53 @@ it.each([false, true])(
   }
 )
 
-it('hides sensitive names and disables full-text inspection when privacy is enabled', async () => {
+it('looks up the request IP only when tapped on a personal usage card', async () => {
   const user = userEvent.setup()
-  renderLogs()
+  const ip = '2001:4860:4860:0000:0000:0000:0000:8888'
+  const post = vi.spyOn(api, 'post').mockResolvedValue({
+    data: {
+      success: true,
+      data: {
+        ip,
+        version: 6,
+        provider: 'ipwhois',
+        status: 'ok',
+        city: 'Example city',
+      },
+    },
+  })
+  renderLogs({ admin: false, logs: [{ ...log, ip }] })
+
+  expect(screen.getByText('Source IP')).toBeVisible()
+  const address = screen.getByRole('button', { name: ip })
+  expect(address).toHaveClass('wrap-anywhere', 'whitespace-normal')
+  expect(post).not.toHaveBeenCalled()
+  await user.click(address)
+  const dialog = await screen.findByRole('dialog', { name: 'Source IP' })
+  expect(await within(dialog).findByText('Example city')).toBeVisible()
+  expect(post).toHaveBeenCalledWith(
+    '/api/geoip/lookup',
+    { ip },
+    expect.objectContaining({ signal: expect.any(AbortSignal) })
+  )
+})
+
+it('omits the request IP row for missing addresses and payment callbacks', () => {
+  renderLogs({
+    logs: [log, { ...log, id: 2, type: 1, ip: '203.0.113.7' }],
+  })
+  expect(screen.queryByText('Source IP')).not.toBeInTheDocument()
+  expect(screen.queryByText('203.0.113.7')).not.toBeInTheDocument()
+})
+
+it('hides sensitive fields and disables full-text inspection when privacy is enabled', async () => {
+  const user = userEvent.setup()
+  const ip = '203.0.113.8'
+  renderLogs({ logs: [{ ...log, ip, type: 5 }] })
+  expect(screen.getByRole('button', { name: ip })).toBeVisible()
   await user.click(screen.getByRole('button', { name: 'Hide sensitive data' }))
+  expect(screen.queryByText(ip)).not.toBeInTheDocument()
+  expect(screen.queryByText('Source IP')).not.toBeInTheDocument()
   expect(screen.queryByText('production-admin')).not.toBeInTheDocument()
   expect(screen.queryByText('1,200')).toBeNull()
   expect(screen.queryByText('800')).toBeNull()
@@ -219,10 +264,14 @@ it('hides sensitive names and disables full-text inspection when privacy is enab
 })
 
 it('respects hidden columns and omits admin fields in the self view', () => {
+  const ip = '203.0.113.9'
   renderLogs({
     admin: false,
-    visibility: { token_name: false, model_name: false },
+    logs: [{ ...log, ip }],
+    visibility: { token_name: false, model_name: false, ip: false },
   })
+  expect(screen.queryByText(ip)).not.toBeInTheDocument()
+  expect(screen.queryByText('Source IP')).not.toBeInTheDocument()
   expect(
     screen.queryByRole('button', {
       name: /Channel:|User:|Token:|Group:|Model:/,

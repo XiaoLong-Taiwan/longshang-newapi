@@ -128,6 +128,7 @@ export function CommonLogMobileCard<TData>(props: {
   const costCell = props.cells.get('quota')
   const contentCell = props.cells.get('content')
   const channelCell = props.cells.get('channel')
+  const ipCell = props.cells.get('ip')
   const cacheRead = other?.cache_tokens || 0
   const cacheWrite =
     (other?.cache_creation_tokens_5m || 0) +
@@ -293,6 +294,14 @@ export function CommonLogMobileCard<TData>(props: {
                 {t('Group Ratio')}: {groupRatio}×
               </div>
             )}
+        </div>
+      )}
+      {timing && context.sensitiveVisible && log.ip?.trim() && ipCell && (
+        <div className='flex min-w-0 items-center gap-2 wrap-anywhere [&_button]:min-h-8'>
+          <span className='text-muted-foreground max-w-[40%] shrink-0 text-xs'>
+            {t('Source IP')}
+          </span>
+          {flexRender(ipCell.column.columnDef.cell, ipCell.getContext())}
         </div>
       )}
       {showTokens && (

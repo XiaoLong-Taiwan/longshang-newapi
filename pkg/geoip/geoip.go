@@ -31,11 +31,19 @@ type Result struct {
 
 func ValidProvider(provider string) bool {
 	switch provider {
-	case "disabled", "mmdb", "ipwhois", "ipapi":
+	case "disabled", "ipwhois", "ipapi":
 		return true
 	default:
 		return false
 	}
+}
+
+// EffectiveProvider never opts a site into sharing IPs when a saved source is retired.
+func EffectiveProvider(provider string) string {
+	if !ValidProvider(provider) {
+		return "disabled"
+	}
+	return provider
 }
 
 // Restrict IPv6 to global unicast allocations. Exclude transition, documentation
@@ -52,30 +60,24 @@ func publicIP(ip netip.Addr) bool {
 		publicPolicy.IsIPAccessAllowed(ip.AsSlice())
 }
 
-// Lookup returns an error only for invalid input. No provider failure triggers
-// a fallback to another provider, especially when local-only lookup is enabled.
+// Lookup returns an error only for invalid input and never switches providers.
 func Lookup(ctx context.Context, provider, rawIP string) (Result, error) {
 	ip, err := netip.ParseAddr(rawIP)
 	if err != nil || ip.Zone() != "" {
 		return Result{}, errors.New("invalid IP address")
 	}
 	ip = ip.Unmap()
-	if !ValidProvider(provider) {
-		provider = "disabled"
-	}
-	result := Result{IP: ip.String(), Version: 4, Provider: provider}
+	result := Result{IP: ip.String(), Version: 4, Provider: EffectiveProvider(provider)}
 	if ip.Is6() {
 		result.Version = 6
 	}
 	switch {
 	case !publicIP(ip):
 		result.Status = "non_public"
-	case provider == "disabled":
+	case result.Provider == "disabled":
 		result.Status = "disabled"
 	case ctx.Err() != nil:
 		result.Status = "unavailable"
-	case provider == "mmdb":
-		result.lookupLocal(ip)
 	default:
 		result = lookupRemote(ctx, ip, result)
 	}

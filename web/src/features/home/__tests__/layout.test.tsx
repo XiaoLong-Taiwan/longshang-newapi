@@ -38,6 +38,7 @@ import {
   beforeEach,
   expect,
   it,
+  onTestFinished,
   vi,
 } from 'vitest'
 
@@ -55,7 +56,11 @@ import { HowItWorks } from '../components/sections/how-it-works'
 import { useHomePageContent } from '../hooks'
 import { getHomeAccess } from '../lib/home-access'
 import { hasHomeExample } from '../lib/home-examples'
-import { defaultHomeLayout, serializeHomeLayout } from '../lib/home-layout'
+import {
+  defaultHomeLayout,
+  serializeHomeLayout,
+  type HomeSection,
+} from '../lib/home-layout'
 
 const getAnimationsDescriptor = Object.getOwnPropertyDescriptor(
   HTMLElement.prototype,
@@ -204,7 +209,7 @@ it('gates actions until status resolves and respects configured destinations', (
   ).toEqual({ primary: '/dashboard', pricing: true, docs: null })
 })
 
-it('fills the viewport and keeps the footer beneath a short home page with a long custom title', async () => {
+it('fills the first viewport without clipping a long custom title or moving the footer into the hero', async () => {
   const title = 'Gateway'.repeat(20)
   const content = serializeHomeLayout({
     ...defaultHomeLayout,
@@ -235,19 +240,26 @@ it('fills the viewport and keeps the footer beneath a short home page with a lon
     })
     const hero = screen.getByRole('region', { name: title })
     expect(hero).not.toHaveTextContent(getSystemName())
-    expect(heading).toHaveClass(
-      '[overflow-wrap:anywhere]',
-      '@3xl/hero:text-[clamp(2.25rem,4.85cqw,4.5rem)]'
-    )
+    expect(heading).toHaveClass('[overflow-wrap:anywhere]', 'text-balance')
+    expect(hero).toHaveClass('min-h-dvh', 'w-full')
+    expect(hero).not.toHaveClass('h-dvh')
+    expect(hero.closest('.public-page-frame')).toBeNull()
+    expect(hero.querySelector('a[href="#home-details"]')).toBeNull()
+    const landscape = hero.querySelector('.home-landscape')
+    expect(landscape).toHaveAttribute('aria-hidden', 'true')
+    expect(landscape).toHaveClass('absolute', 'inset-0', 'bg-cover')
     const main = screen.getByRole('main')
-    expect(main).toHaveClass('grow', 'pt-20', 'lg:pt-24')
+    expect(main).toHaveClass('grow')
+    expect(main).not.toHaveClass('pt-20')
+    expect(main).not.toHaveClass('lg:pt-24')
     const page = main.closest('.min-h-dvh')
     expect(page).toHaveClass('flex', 'flex-col')
     const footer = screen.getByRole('contentinfo')
     expect(page).toContainElement(footer)
+    expect(hero).not.toContainElement(footer)
     for (const frame of [
       screen.getByRole('banner').firstElementChild,
-      main,
+      heading.closest('.public-page-frame'),
       footer.firstElementChild,
     ]) {
       expect(frame).toHaveClass('public-page-frame')
@@ -259,6 +271,75 @@ it('fills the viewport and keeps the footer beneath a short home page with a lon
     view.unmount()
     client.clear()
   }
+})
+
+async function renderHomeSections(visible: HomeSection[], preview = false) {
+  const client = new QueryClient()
+  onTestFinished(() => client.clear())
+  client.setQueryData(['status'], { HeaderNavModules: { pricing: false } })
+  const hidden = defaultHomeLayout.sections.filter(
+    (section) => !visible.includes(section)
+  )
+  const layout = {
+    ...defaultHomeLayout,
+    sections: [...visible, ...hidden],
+    hidden,
+  }
+  const router = createRouter({
+    history: createMemoryHistory({ initialEntries: ['/'] }),
+    routeTree: createRootRoute({
+      component: () => (
+        <DefaultHome authenticated={false} layout={layout} preview={preview} />
+      ),
+    }),
+  })
+  await router.load()
+  render(
+    <QueryClientProvider client={client}>
+      <RouterProvider router={router} />
+    </QueryClientProvider>
+  )
+  return screen.findByRole('region', {
+    name: 'One API gateway for your AI models',
+  })
+}
+
+it('shows a labeled scroll button linking to the focusable content below the banner', async () => {
+  const hero = await renderHomeSections(['hero', 'stats'])
+  const more = screen.getByRole('button', { name: 'Scroll down' })
+  expect(hero).toContainElement(more)
+  expect(more).toHaveTextContent('Scroll down')
+  expect(more).toHaveAttribute('href', '#home-details')
+  expect(more).toHaveClass('min-h-11', 'whitespace-normal')
+  expect(more.querySelector('svg')).toHaveAttribute('aria-hidden', 'true')
+  const details = screen
+    .getByText('Site API')
+    .closest<HTMLElement>('.public-page-frame')
+  expect(details).toHaveAttribute('id', 'home-details')
+  expect(details).toHaveAttribute('tabindex', '-1')
+  expect(hero).not.toContainElement(details)
+})
+
+it('omits the scroll button when the only following section is a disabled catalog', async () => {
+  const hero = await renderHomeSections(['hero', 'models'])
+  expect(hero).toHaveClass('min-h-dvh')
+  expect(screen.queryByRole('button', { name: 'Scroll down' })).toBeNull()
+})
+
+it('keeps header clearance and a compact banner when statistics are ordered first', async () => {
+  const hero = await renderHomeSections(['stats', 'hero'])
+  const stats = screen.getByText('Site API')
+  expect(stats).toAppearBefore(hero)
+  expect(stats.closest('.public-page-frame')).toHaveClass('pt-20', 'lg:pt-24')
+  expect(hero).not.toHaveClass('min-h-dvh')
+  expect(hero).toHaveClass('rounded-md')
+})
+
+it('keeps the draft banner inside the editor preview at any viewport height', async () => {
+  const hero = await renderHomeSections(['hero', 'stats'], true)
+  expect(hero.closest('.public-page-frame')).toBeInTheDocument()
+  expect(hero).not.toHaveClass('min-h-dvh')
+  expect(screen.queryByRole('button', { name: 'Scroll down' })).toBeNull()
 })
 
 it('hides registration and private catalog data, even when prices are cached', async () => {
@@ -300,7 +381,8 @@ it('hides registration and private catalog data, even when prices are cached', a
     const hero = screen.getByRole('region', { name })
     const title = screen.getByRole('heading', { name, level: 1 })
     expect(hero).toContainElement(title)
-    expect(hero).toHaveClass('@container/hero', 'rounded-md')
+    expect(hero).toHaveClass('@container/hero', 'min-h-dvh')
+    expect(hero).not.toHaveClass('rounded-md')
     expect(title).toHaveClass('[overflow-wrap:anywhere]')
     expect(hero.querySelector('a[href="/sign-in"]')).toHaveClass(
       'rounded-md',

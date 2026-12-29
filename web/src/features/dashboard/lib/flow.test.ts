@@ -144,6 +144,125 @@ describe('dashboard flow data', () => {
     ])
   })
 
+  test('distinguishes sibling channels and keeps their filter colors when a path is isolated', () => {
+    const result = buildDashboardFlowData(rows, 'quota', { role: 'root' })
+    const colors = new Map(
+      result.flow.nodes.map((node) => [node.id, node.color])
+    )
+    const filtered = buildDashboardFlowData([...rows].reverse(), 'quota', {
+      role: 'root',
+      selectedUsers: ['user:1'],
+      selectedNodes: [{ kind: 'channel', id: 'channel:102' }],
+    })
+
+    expect(colors.get('channel:101')).not.toBe(colors.get('channel:102'))
+    for (const node of filtered.flow.nodes) {
+      expect(node.color).toBe(colors.get(node.id))
+      expect(
+        filtered.filterOptions.nodes.find((option) => option.value === node.id)
+          ?.color
+      ).toBe(node.color)
+    }
+  })
+
+  test('draws each split from the parent color to its own destination and makes small flows easier to see', () => {
+    const { flow } = buildDashboardFlowData(
+      [rows[0], { ...rows[1], quota: 1 }],
+      'quota',
+      { role: 'admin', visibleStages: ['model', 'channel'] }
+    )
+    const spec = buildFlowSankeySpec(flow, 'Flow')
+    const colors = new Map(flow.nodes.map((node) => [node.id, node.color]))
+    const [large, small] = spec.data[0].values[0].links
+
+    for (const link of [large, small]) {
+      expect(spec.link.style.fill({ datum: link })).toMatchObject({
+        gradient: 'linear',
+        stops: [
+          { offset: 0, color: colors.get(link.source) },
+          { offset: 1, color: colors.get(link.target) },
+        ],
+      })
+    }
+    expect(spec.link.style.fillOpacity({ datum: small })).toBeGreaterThan(
+      spec.link.style.fillOpacity({ datum: large })
+    )
+  })
+
+  test('excludes disconnected zero-quota nodes only for the metric with no flow', () => {
+    const data = [rows[0], { ...rows[1], quota: 0 }]
+    const quota = buildDashboardFlowData(data, 'quota', { role: 'admin' })
+    const requests = buildDashboardFlowData(data, 'requests', { role: 'admin' })
+
+    expect(quota.flow.nodes.some((node) => node.id === 'channel:102')).toBe(
+      false
+    )
+    expect(requests.flow.nodes.some((node) => node.id === 'channel:102')).toBe(
+      true
+    )
+    expect(quota.summary.requests).toBe(3)
+    expect(
+      quota.filterOptions.nodes.some((node) => node.value === 'channel:102')
+    ).toBe(true)
+  })
+
+  test('shows the share of visible flow for small branches without rounding them to zero', () => {
+    const { flow } = buildDashboardFlowData(
+      [rows[0], { ...rows[1], quota: 1 }, { ...rows[2], quota: 20_000 }],
+      'quota',
+      { role: 'admin' }
+    )
+    const spec = buildFlowSankeySpec(flow, 'Flow')
+    const west = spec.data[0].values[0].nodes.find(
+      (node: { key: string }) => node.key === 'channel:102'
+    )
+    expect(spec.label[1].formatMethod(west.name, west)).toBe('<0.01%')
+    expect(spec.tooltip.mark.content[3].value({ datum: west })).toBe('<0.01%')
+  })
+
+  test('keeps shares off the canvas when names are masked, including for public models', () => {
+    const { flow } = buildDashboardFlowData(rows, 'quota', {
+      role: 'root',
+      maskSensitive: true,
+    })
+    const spec = buildFlowSankeySpec(flow, 'Flow')
+    for (const node of spec.data[0].values[0].nodes) {
+      if (node.kind !== 'model') expect(node.name).toBe('••••')
+      expect(spec.label[1].formatMethod(node.name, node)).toBe('')
+    }
+  })
+
+  test('keeps channel suffixes and provides enough height for single-line labels in a dense column', () => {
+    const channels = Array.from({ length: 20 }, (_, index) => ({
+      ...rows[0],
+      channel_id: index + 1,
+      channel_name: `shared-production-channel-${index + 1}`,
+      quota: index === 0 ? 100_000 : 1,
+    }))
+    const { flow } = buildDashboardFlowData(channels, 'quota', {
+      role: 'admin',
+    })
+    const spec = buildFlowSankeySpec(flow, 'Flow')
+    const [names, shares] = spec.label
+    const availableHeight = spec.height - spec.padding.top - spec.padding.bottom
+    const lastNode = spec.data[0].values[0].nodes.find(
+      (node: { key: string }) => node.key === 'channel:20'
+    )
+
+    expect(availableHeight).toBeGreaterThanOrEqual(
+      channels.length * (spec.minNodeHeight + spec.nodeGap)
+    )
+    expect(names.style.suffixPosition).toBe('middle')
+    expect(names.style.maxLineWidth({ sourceLinks: [] })).toBeLessThan(
+      spec.padding.right
+    )
+    expect(shares.visible).toBe(false)
+    expect(spec.tooltip.mark.title.value(lastNode)).toBe(
+      'shared-production-channel-20'
+    )
+    expect(spec.tooltip.mark.content[3].value(lastNode)).toBe('<0.01%')
+  })
+
   test('builds root user-node-token-group-model-channel flow', () => {
     const result = buildDashboardFlowData(rows, 'requests', {
       role: 'root',
@@ -714,7 +833,9 @@ describe('dashboard flow data', () => {
     expect(values.nodes.length).toBe(6)
     expect(values.links.length).toBe(5)
     expect(aliceNode.name).toBe('alice')
-    expect(userNodeLink.linkColor).toMatch(/^rgba\(/)
+    expect(flowSpec.link.style.fill({ datum: userNodeLink }).gradient).toBe(
+      'linear'
+    )
 
     const tooltipRows = flowSpec.tooltip.mark.content
     expect(
@@ -734,7 +855,7 @@ describe('dashboard flow data', () => {
       ['Quota', '100'],
       ['Tokens', '40'],
       ['Requests', '2'],
-      ['Share', '100.0%'],
+      ['Share', '100%'],
     ])
   })
 
@@ -754,7 +875,7 @@ describe('dashboard flow data', () => {
       (node: Record<string, unknown>) => node.key === 'user:1'
     )
 
-    expect(flowSpec.label.style.fill).toBe('rgba(245, 245, 245, 1.00)')
+    expect(flowSpec.label[0].style.fill).toBe('rgba(245, 245, 245, 1.00)')
     expect(flowSpec.node.style.stroke({ datum: aliceNode })).toBe(
       'rgba(245, 245, 245, 1.00)'
     )

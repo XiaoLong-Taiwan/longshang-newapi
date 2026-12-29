@@ -35,6 +35,7 @@ import {
   DEFAULT_CURRENCY_CONFIG,
   useSystemConfigStore,
 } from '@/stores/system-config-store'
+import { useUsagePrivacy } from '@/stores/usage-privacy-store'
 
 import { LOG_TYPE_ENUM } from '../../constants'
 import type { UsageLog } from '../../data/schema'
@@ -82,19 +83,21 @@ function DetailPreview(props: {
   other: LogOtherData
   isAdmin: boolean
   type?: number
+  column?: 'content' | 'ip'
+  ip?: string
 }) {
   // This fixture renders cells against the live TanStack table.
   // eslint-disable-next-line react/incompatible-library
   const table = useReactTable({
-    data: [makeLog(props.other, props.type)],
+    data: [{ ...makeLog(props.other, props.type), ip: props.ip ?? '' }],
     columns: useCommonLogsColumns(props.isAdmin, false),
     getCoreRowModel: getCoreRowModel(),
   })
   const cell = table
     .getRowModel()
     .rows[0].getAllCells()
-    .find((item) => item.column.id === 'content')
-  if (!cell) throw new Error('The log must have a content column')
+    .find((item) => item.column.id === (props.column ?? 'content'))
+  if (!cell) throw new Error('Missing log column')
   return flexRender(cell.column.columnDef.cell, cell.getContext())
 }
 const plugin = {
@@ -125,6 +128,8 @@ beforeEach(async () => {
 })
 afterEach(() => {
   client.clear()
+  vi.restoreAllMocks()
+  useUsagePrivacy.setState(useUsagePrivacy.getInitialState(), true)
   useSystemConfigStore.getState().setConfig(previousConfig)
 })
 function renderPreview(other: LogOtherData, isAdmin = true, type?: number) {
@@ -138,7 +143,83 @@ function renderPreview(other: LogOtherData, isAdmin = true, type?: number) {
   return screen.getByRole('button', { name: /./ })
 }
 
-test.each([LOG_TYPE_ENUM.CONSUME, LOG_TYPE_ENUM.LOGIN])(
+test.each([
+  { type: LOG_TYPE_ENUM.CONSUME, isAdmin: false, ip: '8.8.8.8', version: 4 },
+  {
+    type: LOG_TYPE_ENUM.ERROR,
+    isAdmin: true,
+    ip: '2606:4700:4700::1111',
+    version: 6,
+  },
+])(
+  'looks up the recorded IP on demand in a type $type log row',
+  async ({ type, isAdmin, ip, version }) => {
+    const post = vi.spyOn(api, 'post').mockResolvedValue({
+      data: {
+        success: true,
+        data: {
+          ip,
+          version,
+          provider: 'ipapi',
+          status: 'ok',
+          city: 'Taipei',
+          asn: 'AS123',
+        },
+      },
+    })
+    render(
+      <I18nextProvider i18n={i18n}>
+        <QueryClientProvider client={client}>
+          <DetailPreview
+            column='ip'
+            other={{}}
+            isAdmin={isAdmin}
+            type={type}
+            ip={ip}
+          />
+        </QueryClientProvider>
+      </I18nextProvider>
+    )
+    const trigger = screen.getByRole('button', { name: ip })
+    expect(post).not.toHaveBeenCalled()
+    fireEvent.click(trigger)
+    const dialog = within(
+      await screen.findByRole('dialog', { name: 'Source IP' })
+    )
+    expect(await dialog.findByText('Taipei')).toBeVisible()
+    expect(dialog.getByText('AS123')).toBeVisible()
+    expect(post).toHaveBeenCalledExactlyOnceWith(
+      '/api/geoip/lookup',
+      { ip },
+      expect.objectContaining({ signal: expect.any(AbortSignal) })
+    )
+    act(() => useUsagePrivacy.getState().setSensitiveVisible(false))
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(screen.queryByText(ip)).not.toBeInTheDocument()
+    expect(screen.getByText('••••')).toBeVisible()
+  }
+)
+
+test('does not offer lookups for missing IPs or treat payment callbacks as request IPs', () => {
+  const { rerender } = render(
+    <DetailPreview column='ip' other={{}} isAdmin={false} ip=' ' />
+  )
+  expect(screen.getByText('Not recorded')).toBeVisible()
+  expect(screen.queryByRole('button')).not.toBeInTheDocument()
+  rerender(
+    <DetailPreview
+      column='ip'
+      other={{}}
+      isAdmin
+      type={LOG_TYPE_ENUM.TOPUP}
+      ip='198.51.100.9'
+    />
+  )
+  expect(screen.queryByText('198.51.100.9')).not.toBeInTheDocument()
+  expect(screen.queryByRole('button')).not.toBeInTheDocument()
+})
+
+test.each([LOG_TYPE_ENUM.CONSUME, LOG_TYPE_ENUM.ERROR, LOG_TYPE_ENUM.LOGIN])(
   'offers an IP lookup in a user’s own log details for type %i',
   async (type) => {
     const log = makeLog({}, type)

@@ -17,12 +17,13 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { useQueryClient, useIsFetching, useQuery } from '@tanstack/react-query'
-import { useNavigate, getRouteApi } from '@tanstack/react-router'
+import { useNavigate, getRouteApi, Link } from '@tanstack/react-router'
 import type { Table } from '@tanstack/react-table'
 import { useState, useCallback, useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
 import { Combobox } from '@/components/ui/combobox'
 import {
   Select,
@@ -34,6 +35,7 @@ import {
 } from '@/components/ui/select'
 import { UsagePrivacyToggle } from '@/components/usage-privacy-toggle'
 import { getGroups } from '@/features/users/api'
+import { useIsSidebarModuleVisible } from '@/hooks/use-sidebar-config'
 import { getUserGroups } from '@/lib/api'
 import { formatTimestampToDate } from '@/lib/format'
 import { requireServerSuccess } from '@/lib/server-error-message'
@@ -118,6 +120,7 @@ export function CommonLogsFilterBar<TData>(
   const queryClient = useQueryClient()
   const searchParams = route.useSearch()
   const { isAdminView: isAdmin } = useLogsViewScope()
+  const securityVisible = useIsSidebarModuleVisible('/security')
   const { sensitiveVisible } = useUsageLogsContext()
   const fetchingLogs = useIsFetching({ queryKey: ['logs'] })
   const { data: adminGroups } = useQuery({
@@ -473,7 +476,21 @@ export function CommonLogsFilterBar<TData>(
       compactMobile
       stats={statsBar}
       actionStart={<UsagePrivacyToggle />}
-      actionEnd={<ExportLogsDialog />}
+      actionEnd={
+        <>
+          {!isAdmin && securityVisible && (
+            <Button
+              variant='outline'
+              role='link'
+              className='h-auto min-h-10 whitespace-normal sm:min-h-8'
+              render={<Link to='/security' hash='security-privacy' />}
+            >
+              {t('Record IP Address')}
+            </Button>
+          )}
+          <ExportLogsDialog />
+        </>
+      }
       primaryFilters={
         <>
           {dateRangeFilter}

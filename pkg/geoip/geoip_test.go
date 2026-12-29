@@ -4,8 +4,6 @@ import (
 	"context"
 	"io"
 	"net/http"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 
@@ -44,10 +42,10 @@ func useFakeProvider(t *testing.T) *fakeProvider {
 
 func TestLookupPrivacy(t *testing.T) {
 	fake := useFakeProvider(t)
-	for _, provider := range []string{"disabled", "ipwhois", "ipapi", "mmdb"} {
+	for _, provider := range []string{"disabled", "ipwhois", "ipapi"} {
 		assert.True(t, ValidProvider(provider))
 	}
-	for _, provider := range []string{"disabled", "", "https://example.com", "ipapi/path"} {
+	for _, provider := range []string{"disabled", "", "mmdb", "https://example.com", "ipapi/path"} {
 		assert.Equal(t, provider == "disabled", ValidProvider(provider))
 		r, err := Lookup(t.Context(), provider, "8.8.8.8")
 		require.NoError(t, err)
@@ -123,7 +121,35 @@ func TestLookupProviders(t *testing.T) {
 	assert.Nil(t, r.Latitude)
 	assert.Nil(t, r.Longitude)
 	require.Len(t, fake.requests, 3)
+	assert.Equal(t, "new-api/GeoIP", fake.requests[1].UserAgent())
 	assert.Equal(t, "https://ipapi.co/2606:4700:4700::1111/json/", fake.requests[2].URL.String())
+}
+
+func TestLookupRateLimitsAllowRetry(t *testing.T) {
+	for _, tc := range []struct {
+		provider string
+		code     int
+		body     string
+	}{
+		{"ipapi", http.StatusTooManyRequests, "private diagnostic"},
+		{"ipapi", http.StatusOK, `{"error":true,"reason":"RateLimited","message":"private diagnostic"}`},
+		{"ipwhois", http.StatusTooManyRequests, "private diagnostic"},
+	} {
+		t.Run(tc.provider+"/"+http.StatusText(tc.code), func(t *testing.T) {
+			fake := useFakeProvider(t)
+			fake.status, fake.body = tc.code, tc.body
+			r, err := Lookup(t.Context(), tc.provider, "8.8.8.8")
+			require.NoError(t, err)
+			assert.Equal(t, Result{IP: "8.8.8.8", Version: 4, Provider: tc.provider, Status: "rate_limited"}, r)
+			require.Len(t, fake.requests, 1)
+
+			fake.status, fake.body = http.StatusOK, `{"ip":"8.8.8.8","success":true,"city":"Town"}`
+			r, err = Lookup(t.Context(), tc.provider, "8.8.8.8")
+			require.NoError(t, err)
+			assert.Equal(t, "ok", r.Status)
+			assert.Equal(t, "Town", r.City)
+		})
+	}
 }
 
 func TestLookupFailuresDoNotLeakOrCacheProviderErrors(t *testing.T) {
@@ -133,7 +159,7 @@ func TestLookupFailuresDoNotLeakOrCacheProviderErrors(t *testing.T) {
 		body string
 	}{
 		{302, "redirect"},
-		{429, "private diagnostic"},
+		{503, "private diagnostic"},
 		{200, "malformed"},
 		{200, `{"ip":"1.1.1.1","city":"wrong address"}`},
 		{200, `{"ip":"8.8.8.8","city":"` + strings.Repeat("a", 1<<16) + `"}`},
@@ -152,52 +178,4 @@ func TestLookupFailuresDoNotLeakOrCacheProviderErrors(t *testing.T) {
 	r, err = Lookup(t.Context(), "ipwhois", "8.8.8.8")
 	require.NoError(t, err)
 	assert.Equal(t, "not_found", r.Status)
-}
-
-func TestLookupLocal(t *testing.T) {
-	fake := useFakeProvider(t)
-	// Minimal MMDB fixtures: one 24-bit node points 0.0.0.0/1 at the
-	// supplied data record and leaves 128.0.0.0/1 empty.
-	dir := t.TempDir()
-	writeDB := func(name, record string) string {
-		data := "\x00\x00\x11\x00\x00\x01" + strings.Repeat("\x00", 16) + record +
-			"\xab\xcd\xefMaxMind.com\xe3\x4anode_count\xc1\x01\x4brecord_size\xa1\x18\x4aip_version\xa1\x04"
-		path := filepath.Join(dir, name)
-		require.NoError(t, os.WriteFile(path, []byte(data), 0600))
-		return path
-	}
-	city := writeDB("city.mmdb", "\xe2\x44city\xe1\x45names\xe1\x42en\x44Town"+
-		"\x48location\xe2\x48latitude\x68"+strings.Repeat("\x00", 8)+"\x49longitude\x68"+strings.Repeat("\x00", 8))
-	asn := writeDB("asn.mmdb", "\xe2\x58autonomous_system_number\xc1\x7b\x5d\x01autonomous_system_organization\x43Org")
-	bad := filepath.Join(dir, "corrupt.mmdb")
-	require.NoError(t, os.WriteFile(bad, []byte("corrupt"), 0600))
-	for _, tc := range []struct {
-		cityPath, asnPath, ip, status, city, asn string
-	}{
-		{"", "", "8.8.8.8", "not_configured", "", ""},
-		{bad, "", "8.8.8.8", "unavailable", "", ""},
-		{city, "", "8.8.8.8", "ok", "Town", ""},
-		{"", asn, "8.8.8.8", "ok", "", "AS123"},
-		{bad, asn, "8.8.8.8", "ok", "", "AS123"},
-		{city, asn, "8.8.8.8", "ok", "Town", "AS123"},
-		{city, asn, "208.67.222.222", "not_found", "", ""},
-		{city, asn, "2606:4700:4700::1111", "not_found", "", ""},
-	} {
-		t.Setenv("GEOIP_CITY_DB_PATH", tc.cityPath)
-		t.Setenv("GEOIP_ASN_DB_PATH", tc.asnPath)
-		r, err := Lookup(t.Context(), "mmdb", tc.ip)
-		require.NoError(t, err)
-		assert.Equal(t, tc.status, r.Status)
-		assert.Equal(t, tc.city, r.City)
-		assert.Equal(t, tc.asn, r.ASN)
-		if tc.city != "" {
-			assert.Equal(t, new(0.0), r.Latitude)
-			assert.Equal(t, new(0.0), r.Longitude)
-		}
-		if tc.asn != "" {
-			assert.Equal(t, "Org", r.Organization)
-			assert.Equal(t, "0.0.0.0/1", r.Network)
-		}
-	}
-	assert.Empty(t, fake.requests)
 }

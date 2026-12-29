@@ -225,11 +225,9 @@ func TestGeoIPLookupUsesOnlyRootConfiguredSource(t *testing.T) {
 	setupRelayRouterTestDB(t)
 	require.NoError(t, model.DB.AutoMigrate(&model.UserSession{}, &model.AuditLog{}, &model.Option{}, &model.UserAccessToken{}))
 	t.Cleanup(func() { require.NoError(t, model.DB.Migrator().DropTable(&model.UserSession{})) })
-	t.Setenv("GEOIP_CITY_DB_PATH", "")
-	t.Setenv("GEOIP_ASN_DB_PATH", "")
 	common.OptionMapRWMutex.Lock()
 	oldOptions := common.OptionMap
-	common.OptionMap = make(map[string]string)
+	common.OptionMap = map[string]string{"GeoIPProvider": "mmdb"}
 	common.OptionMapRWMutex.Unlock()
 	t.Cleanup(func() {
 		common.OptionMapRWMutex.Lock()
@@ -254,9 +252,20 @@ func TestGeoIPLookupUsesOnlyRootConfiguredSource(t *testing.T) {
 
 	engine := gin.New()
 	SetApiRouter(engine)
+	req := httptest.NewRequest(http.MethodGet, "/api/option/", nil)
+	req.Header.Set("Authorization", "Bearer "+admin.AccessToken)
+	rec := httptest.NewRecorder()
+	engine.ServeHTTP(rec, req)
+	require.Equal(t, http.StatusOK, rec.Code)
+	var options struct {
+		Data []model.Option `json:"data"`
+	}
+	require.NoError(t, common.Unmarshal(rec.Body.Bytes(), &options))
+	assert.Contains(t, options.Data, model.Option{Key: "GeoIPProvider", Value: "disabled"})
+
 	const path = "/api/geoip/lookup"
 	const lookup = `{"ip":"8.8.8.8","provider":"ipapi"}`
-	const local = `{"key":"GeoIPProvider","value":"mmdb"}`
+	const remote = `{"key":"GeoIPProvider","value":"ipwhois"}`
 	for _, tc := range []struct {
 		name, method, url, credential, body string
 		wantCode                            int
@@ -265,13 +274,16 @@ func TestGeoIPLookupUsesOnlyRootConfiguredSource(t *testing.T) {
 		{"guest", http.MethodPost, path, "", lookup, http.StatusUnauthorized, ""},
 		{"personal token", http.MethodPost, path, raw, lookup, http.StatusForbidden, ""},
 		{"cannot override disabled", http.MethodPost, path, member.AccessToken, lookup, http.StatusOK, "disabled"},
+		{"source change not yet applied", http.MethodPost, path, admin.AccessToken, `{"ip":"8.8.8.8","expected_provider":"ipapi"}`, http.StatusConflict, ""},
 		{"invalid address", http.MethodPost, path, member.AccessToken, `{"ip":"https://example.org"}`, http.StatusBadRequest, ""},
 		{"multiple values", http.MethodPost, path, member.AccessToken, lookup + "{}", http.StatusBadRequest, ""},
 		{"oversized", http.MethodPost, path, member.AccessToken, lookup + strings.Repeat(" ", 1024), http.StatusBadRequest, ""},
-		{"member cannot enable", http.MethodPut, "/api/option/", member.AccessToken, local, http.StatusForbidden, ""},
+		{"member cannot enable", http.MethodPut, "/api/option/", member.AccessToken, remote, http.StatusForbidden, ""},
 		{"arbitrary URL", http.MethodPut, "/api/option/", admin.AccessToken, `{"key":"GeoIPProvider","value":"https://example.org"}`, http.StatusBadRequest, ""},
-		{"root enables local", http.MethodPut, "/api/option/", admin.AccessToken, local, http.StatusOK, ""},
-		{"local never falls back", http.MethodPost, path, member.AccessToken, lookup, http.StatusOK, "not_configured"},
+		{"retired provider", http.MethodPut, "/api/option/", admin.AccessToken, `{"key":"GeoIPProvider","value":"mmdb"}`, http.StatusBadRequest, ""},
+		{"root enables remote", http.MethodPut, "/api/option/", admin.AccessToken, remote, http.StatusOK, ""},
+		{"must not use another remote", http.MethodPost, path, admin.AccessToken, `{"ip":"::1","expected_provider":"ipapi"}`, http.StatusConflict, ""},
+		{"source change applied", http.MethodPost, path, admin.AccessToken, `{"ip":"::1","expected_provider":"ipwhois"}`, http.StatusOK, "non_public"},
 		{"local address", http.MethodPost, path, member.AccessToken, `{"ip":"::1"}`, http.StatusOK, "non_public"},
 	} {
 		req := httptest.NewRequest(tc.method, tc.url, strings.NewReader(tc.body))

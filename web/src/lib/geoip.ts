@@ -19,7 +19,7 @@ For commercial licensing, please contact support@quantumnous.com
 import type { TFunction } from 'i18next'
 import { z } from 'zod'
 
-export const geoIpProviders = ['disabled', 'mmdb', 'ipwhois', 'ipapi'] as const
+export const geoIpProviders = ['disabled', 'ipwhois', 'ipapi'] as const
 export type GeoIpProvider = (typeof geoIpProviders)[number]
 
 export function geoIpProviderName(
@@ -31,8 +31,6 @@ export function geoIpProviderName(
       return 'ipwho.is'
     case 'ipapi':
       return 'ipapi.co'
-    case 'mmdb':
-      return t('Local MMDB')
     default:
       return t('Disabled')
   }
@@ -47,8 +45,8 @@ export type GeoIpResult = {
     | 'non_public'
     | 'disabled'
     | 'not_found'
+    | 'rate_limited'
     | 'unavailable'
-    | 'not_configured'
   country?: string
   country_code?: string
   region?: string

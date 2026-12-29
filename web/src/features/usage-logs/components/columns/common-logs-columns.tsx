@@ -22,6 +22,7 @@ import { useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { GroupBadge } from '@/components/group-badge'
+import { IpAddress } from '@/components/ip-address'
 import { StatusBadge, type StatusBadgeProps } from '@/components/status-badge'
 import { Avatar, AvatarFallback } from '@/components/ui/avatar'
 import {
@@ -707,6 +708,25 @@ export function useCommonLogsColumns(
           )
         },
         meta: { mobileTitle: true },
+      },
+      {
+        accessorKey: 'ip',
+        header: t('Source IP'),
+        size: 176,
+        cell: ({ row }) => {
+          if (!isTimingLogType(row.original.type)) return null
+          if (!visible) return '••••'
+
+          const ip = row.original.ip?.trim()
+          if (!ip) {
+            return (
+              <span className='text-muted-foreground text-xs'>
+                {t('Not recorded')}
+              </span>
+            )
+          }
+          return <IpAddress ip={ip} className='font-mono text-xs' />
+        },
       },
       {
         accessorKey: 'is_stream',

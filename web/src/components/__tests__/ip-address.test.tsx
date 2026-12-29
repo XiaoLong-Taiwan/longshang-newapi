@@ -32,7 +32,7 @@ afterEach(() => vi.restoreAllMocks())
 
 const report = {
   ip: '8.8.8.8',
-  provider: 'mmdb',
+  provider: 'ipwhois',
   version: 4,
   status: 'ok',
   country: 'Example',
@@ -78,7 +78,7 @@ it('opens on Enter, copies the address and returns focus without opening the enc
   )
   for (const text of [
     'IPv4',
-    'Local MMDB',
+    'ipwho.is',
     'Example (EX)',
     'Example region',
     'Example city',
@@ -98,6 +98,81 @@ it('opens on Enter, copies the address and returns focus without opening the enc
   await user.keyboard('{Escape}')
   await waitFor(() => expect(button).toHaveFocus())
   expect(onRowClick).not.toHaveBeenCalled()
+})
+
+it('keeps location fields paired on wide dialogs and gives each network value a full row', async () => {
+  vi.spyOn(api, 'post').mockResolvedValue({
+    data: { success: true, data: report },
+  })
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <IpAddress ip={report.ip} />
+    </QueryClientProvider>
+  )
+  await userEvent.click(screen.getByRole('button', { name: report.ip }))
+  const location = await screen.findByRole('region', {
+    name: 'Approximate location',
+  })
+  const network = screen.getByRole('region', { name: 'Network' })
+  expect(within(location).getByText('Example city').closest('dl')).toHaveClass(
+    'grid-cols-1',
+    '@2xs/ip:grid-cols-2'
+  )
+  for (const value of [
+    report.asn,
+    report.network,
+    report.organization,
+    report.isp,
+  ]) {
+    const field = within(network).getByText(value)
+    expect(field.closest('dl')).toHaveClass('grid-cols-1')
+    expect(field).toHaveClass('min-w-0', 'wrap-anywhere')
+  }
+})
+
+it('shows identical organization and ISP once and keeps long IPv6 details readable and copyable', async () => {
+  const user = userEvent.setup()
+  const write = vi
+    .spyOn(navigator.clipboard, 'writeText')
+    .mockResolvedValue(undefined)
+  const ip = '2001:4860:4860:1234:5678:9abc:def0:1234'
+  const organization = 'Hoshin Multimedia Center Inc.'
+  const network = '2001:4860:4860:1234:5678:9abc:def0::/112'
+  vi.spyOn(api, 'post').mockResolvedValue({
+    data: {
+      success: true,
+      data: {
+        status: 'ok',
+        provider: 'ipwhois',
+        version: 6,
+        ip,
+        network,
+        organization,
+        isp: organization,
+      },
+    },
+  })
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <IpAddress ip={ip} />
+    </QueryClientProvider>
+  )
+  await user.click(screen.getByRole('button', { name: ip }))
+  const dialog = within(
+    await screen.findByRole('dialog', { name: 'Source IP' })
+  )
+  expect(await dialog.findByText(network)).toHaveClass('wrap-anywhere')
+  expect(dialog.getByText('Organization / ISP')).toBeVisible()
+  expect(dialog.getAllByText(organization)).toHaveLength(1)
+  expect(dialog.queryByText('Approximate location')).not.toBeInTheDocument()
+  const address = dialog.getByText(ip, { selector: 'code' })
+  expect(address).toHaveAttribute('dir', 'ltr')
+  expect(address).toHaveClass('min-w-0', 'wrap-anywhere')
+  expect(dialog.getByText('IPv6')).toBeVisible()
+  const copy = dialog.getByRole('button', { name: 'Copy to clipboard' })
+  expect(copy).toHaveClass('size-11', 'shrink-0')
+  await user.click(copy)
+  expect(write).toHaveBeenCalledWith(ip)
 })
 
 it('keeps masked, malformed and non-IP input as plain text', () => {
@@ -177,16 +252,16 @@ it.each([
 })
 
 it.each([
-  ['disabled', 'GeoIP lookups are disabled.'],
-  ['not_configured', 'No local GeoIP database is configured.'],
-  ['not_found', 'No GeoIP data was found for this address.'],
+  ['disabled', 'disabled', 'GeoIP lookups are disabled.'],
+  ['not_configured', 'mmdb', 'GeoIP lookups are disabled.'],
+  ['not_found', 'ipapi', 'No GeoIP data was found for this address.'],
 ])(
   'explains %s without showing invented location data',
-  async (status, message) => {
+  async (status, provider, message) => {
     vi.spyOn(api, 'post').mockResolvedValue({
       data: {
         success: true,
-        data: { ip: '8.8.8.8', status, provider: 'mmdb', version: 4 },
+        data: { ip: '8.8.8.8', status, provider, version: 4 },
       },
     })
     render(
@@ -196,6 +271,9 @@ it.each([
     )
     await userEvent.click(screen.getByRole('button', { name: '8.8.8.8' }))
     expect(await screen.findByText(message)).toBeVisible()
+    expect(
+      screen.getByText(provider === 'ipapi' ? 'ipapi.co' : 'Disabled')
+    ).toBeVisible()
     expect(screen.queryByText('Latitude')).not.toBeInTheDocument()
   }
 )

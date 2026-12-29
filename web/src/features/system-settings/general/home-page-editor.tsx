@@ -167,7 +167,7 @@ export function HomePageEditor(props: EditorProps) {
   const buttonLabels = {
     register: t('Get Started'),
     signin: t('Sign in'),
-    dashboard: t('Go to Dashboard'),
+    dashboard: t('Go to Console'),
     pricing: t('View Pricing'),
     docs: t('Docs'),
     community: t('Community'),

@@ -46,6 +46,8 @@ var remoteCache = hot.NewHotCache[string, Result](hot.LRU, 256).
 		return r
 	}).Build()
 
+var errRateLimited = errors.New("GeoIP provider rate limit exceeded")
+
 func lookupRemote(ctx context.Context, ip netip.Addr, base Result) Result {
 	base.Status = "unavailable"
 	var target string
@@ -66,11 +68,19 @@ func lookupRemote(ctx context.Context, ip netip.Addr, base Result) Result {
 			return nil, err
 		}
 		req.Header.Set("Accept", "application/json")
+		if base.Provider == "ipapi" {
+			// ipapi.co may rate-limit Go's generic agent. Identify the application
+			// without forwarding the caller's browser, site or version.
+			req.Header.Set("User-Agent", "new-api/GeoIP")
+		}
 		resp, err := providerClient.Do(req)
 		if err != nil {
 			return nil, err
 		}
 		defer resp.Body.Close()
+		if resp.StatusCode == http.StatusTooManyRequests {
+			return nil, errRateLimited
+		}
 		if resp.StatusCode != http.StatusOK {
 			return nil, errors.New("GeoIP service unavailable")
 		}
@@ -86,6 +96,9 @@ func lookupRemote(ctx context.Context, ip netip.Addr, base Result) Result {
 		return map[string]Result{target: r}, nil
 	})
 	if err != nil || !found {
+		if errors.Is(err, errRateLimited) {
+			base.Status = "rate_limited"
+		}
 		return base
 	}
 	return result
@@ -96,6 +109,7 @@ func decodeReport(body []byte, ip netip.Addr, result Result) (Result, error) {
 		IP          string            `json:"ip"`
 		Success     *bool             `json:"success"`
 		Error       bool              `json:"error"`
+		Reason      string            `json:"reason"`
 		Country     string            `json:"country"`
 		CountryCode string            `json:"country_code"`
 		CountryName string            `json:"country_name"`
@@ -115,6 +129,9 @@ func decodeReport(body []byte, ip netip.Addr, result Result) (Result, error) {
 	}
 	if err := common.Unmarshal(body, &report); err != nil {
 		return Result{}, err
+	}
+	if result.Provider == "ipapi" && report.Error && report.Reason == "RateLimited" {
+		return Result{}, errRateLimited
 	}
 	if report.Error || (report.Success != nil && !*report.Success) {
 		result.Status = "not_found"

@@ -516,6 +516,100 @@ For commercial licensing, please contact support@quantumnous.com
   background-image: url('../assets/home/blue-ridges-night.webp');
 }
 
+/* Optional sections can leave only empty animation wrappers after loading. */
+main:not(:has(> #home-details > :not(:empty))) .home-scroll-hint {
+  display: none;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  html:has(#home-details:target) {
+    scroll-behavior: smooth;
+  }
+}
+
+/* Both paintings place the moon at 73% across, 31% down. Keep the ridge
+   visible above the copy on phones and alongside it on wider screens. */
+.home-hero-landscape {
+  background-position: max(100%, calc(73.16% - 23.16cqw)) 24%;
+  mask-image: linear-gradient(to bottom, black 38%, #0003 55%, transparent);
+}
+
+@media (width >= 48rem), (width >= 32rem) and (height <= 30rem) {
+  .home-hero-landscape {
+    background-position: 72% 20%;
+    mask-image:
+      linear-gradient(to right, #0007, #0008 46%, black 68%),
+      linear-gradient(to bottom, black 79%, transparent);
+    mask-composite: intersect;
+  }
+}
+
+/* Keep paired actions level when a translated label wraps on a phone. */
+@media (width < 32rem), (width < 64rem) and (height <= 30rem) {
+  .home-hero-copy .home-hero-actions:has(> :nth-child(2):last-child) {
+    @apply grid grid-cols-2 items-stretch;
+  }
+
+  .home-hero-copy .home-hero-actions > [data-slot='button'] {
+    @apply px-2 text-center;
+  }
+}
+
+@media (height <= 30rem), (width < 32rem) and (height <= 40rem) {
+  .home-hero-copy p {
+    @apply mt-2 text-sm;
+  }
+
+  .home-hero-copy .home-hero-actions {
+    @apply mt-3;
+  }
+}
+
+@media (width < 32rem) and (height <= 40rem) {
+  .home-hero-content {
+    @apply pb-2;
+  }
+
+  .home-hero-copy h1 {
+    font-size: clamp(1.625rem, 8.5cqw, 2rem);
+  }
+}
+
+/* On short landscape screens, put the hint beside the copy, below the moon. */
+@media (width >= 32rem) and (height <= 30rem) {
+  .home-hero-landscape {
+    background-position: 68% calc(20% + 1.25rem);
+  }
+
+  .home-hero-content {
+    padding-block: calc(var(--public-header-height) + 0.75rem) 0.75rem;
+  }
+
+  .home-hero-copy {
+    width: 61%;
+    padding-inline: 4.5cqw 0;
+    text-align: left;
+  }
+
+  .home-hero-copy h1 {
+    font-size: clamp(1.5rem, min(5cqw, 8dvh), 2.5rem);
+  }
+
+  .home-hero-copy p {
+    @apply mx-0;
+  }
+
+  .home-hero-copy .home-hero-actions {
+    @apply justify-start;
+  }
+
+  .home-scroll-hint {
+    @apply absolute bottom-0 text-center text-balance;
+    right: 4.5cqw;
+    max-width: 31%;
+  }
+}
+
 /* ── Landing page scroll-triggered animations ── */
 @keyframes landing-fade-up {
   from {

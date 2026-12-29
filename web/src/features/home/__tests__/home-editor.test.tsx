@@ -155,9 +155,13 @@ it('previews edits in a visitor layout and applies a reversible draft without pu
       await vi.dynamicImportSettled()
     })
     const preview = within(screen.getByRole('region', { name: 'Preview' }))
-    expect(
-      await preview.findByRole('region', { name: 'My gateway' })
-    ).toContainElement(preview.getByRole('heading', { name: 'My gateway' }))
+    const banner = await preview.findByRole('region', { name: 'My gateway' })
+    expect(banner).toContainElement(
+      preview.getByRole('heading', { name: 'My gateway' })
+    )
+    const start = within(banner).getByRole('button', { name: 'Get Started' })
+    expect(start).toHaveAttribute('href', '/sign-up')
+    expect(start.querySelector('svg')).not.toHaveClass('hidden')
     expect(
       preview.getByRole('region', { name: 'Manage every API call' })
     ).toBeInTheDocument()
@@ -173,8 +177,9 @@ it('previews edits in a visitor layout and applies a reversible draft without pu
       'member'
     )
     expect(
-      await screen.findByRole('button', { name: 'Go to Dashboard' })
-    ).toBeInTheDocument()
+      await preview.findByRole('button', { name: 'Go to Console' })
+    ).toHaveAttribute('href', '/dashboard')
+    expect(preview.queryByRole('button', { name: 'Get Started' })).toBeNull()
     await user.selectOptions(
       screen.getByRole('combobox', { name: 'Preview as' }),
       'visitor'

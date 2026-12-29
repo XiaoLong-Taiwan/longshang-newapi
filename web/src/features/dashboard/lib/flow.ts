@@ -32,8 +32,7 @@ import type {
   FlowSummary,
   ProcessedFlowData,
 } from '@/features/dashboard/types'
-
-import { getDashboardChartColors } from './charts'
+import { formatPercent } from '@/lib/format'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type VChartSpec = Record<string, any>
@@ -45,6 +44,7 @@ type FlowMetrics = {
 }
 
 type FlowSankeyLabels = {
+  locale?: string
   quota: string
   tokens: string
   requests: string
@@ -98,7 +98,26 @@ const DEFAULT_FLOW_SANKEY_LABELS: FlowSankeyLabels = {
   share: 'Share',
 }
 
-const DEFAULT_FLOW_CHART_COLOR = '#2563eb'
+// Saturated accents stay distinct on both light and dark cards, even when
+// drawn at the lower opacity used for broad ribbons.
+const FLOW_COLORS = [
+  '#3b82f6',
+  '#0eae92',
+  '#8b5cf6',
+  '#e48a22',
+  '#db5797',
+  '#089dc2',
+  '#6575eb',
+  '#21a365',
+  '#eb6953',
+  '#ae59d5',
+  '#ba911d',
+  '#3189ad',
+]
+const OTHER_FLOW_COLOR = '#8493a8'
+export const FLOW_COLUMN_WIDTH = 176
+const FLOW_NODE_WIDTH = 14
+const FLOW_LABEL_OFFSET = 9
 
 // Fallback when the caller does not pass the theme's text color.
 const DEFAULT_FLOW_LABEL_COLOR = '#475569'
@@ -280,53 +299,27 @@ function flowPathForStages(
   return stages.map((stage) => NODE_BUILDERS[stage](row, ctx))
 }
 
-function colorAt(index: number, palette?: readonly string[]): string {
-  const colors =
-    palette && palette.length > 0 ? palette : getDashboardChartColors(index + 1)
-  if (colors.length === 0) return DEFAULT_FLOW_CHART_COLOR
-  return colors[index % colors.length] ?? DEFAULT_FLOW_CHART_COLOR
-}
-
-function colorPalette(
-  colorCount: number,
-  palette?: readonly string[]
-): readonly string[] {
-  if (palette && palette.length > 0) return palette
-  const colors = getDashboardChartColors(colorCount)
-  return colors.length > 0 ? colors : [DEFAULT_FLOW_CHART_COLOR]
-}
-
-function alphaColor(
-  color: string,
-  alpha: number
-): { color: string; alpha: number } {
-  const normalized = color.trim()
-  const hex = normalized.startsWith('#') ? normalized.slice(1) : normalized
-  if (!/^[0-9a-f]{6}$/i.test(hex)) {
-    return { color: normalized, alpha }
-  }
-
-  const value = Number.parseInt(hex, 16)
-  const red = (value >> 16) & 255
-  const green = (value >> 8) & 255
-  const blue = value & 255
-  return {
-    color: `rgba(${red}, ${green}, ${blue}, ${alpha.toFixed(2)})`,
-    alpha: 1,
-  }
-}
-
-function stableColorMap(
-  keys: string[],
+// Assign colors before filtering and in a fixed order so the same node
+// always matches its filter swatch, even when it has several parents.
+function flowNodeColors(
+  rows: FlowQuotaDataItem[],
+  role: FlowRole,
   palette?: readonly string[]
 ): Map<string, string> {
-  const map = new Map<string, string>()
-  const uniqueKeys = [...new Set(keys)]
-  const colors = colorPalette(uniqueKeys.length, palette)
-  uniqueKeys.forEach((key, index) => {
-    map.set(key, colorAt(index, colors))
-  })
-  return map
+  const colors = new Map<string, string>()
+  const range = palette?.length ? palette : FLOW_COLORS
+  // User options are also available for the token-first graph.
+  const stages = new Set<FlowNodeKind>(['user', ...getFlowStages(role)])
+  for (const kind of stages) {
+    const ids = new Set<string>()
+    for (const row of rows) {
+      ids.add(NODE_BUILDERS[kind](row, EMPTY_FLOW_PATH_CONTEXT).id)
+    }
+    for (const id of [...ids].sort()) {
+      colors.set(id, range[colors.size % range.length])
+    }
+  }
+  return colors
 }
 
 function filterRows(
@@ -418,8 +411,7 @@ function addNode(
   pathNode: FlowPathNode,
   metrics: FlowMetrics,
   metric: FlowMetric,
-  color: string,
-  colorKey: string
+  color: string
 ): void {
   const previous = map.get(pathNode.id) ?? {
     id: pathNode.id,
@@ -430,7 +422,6 @@ function addNode(
     quota: 0,
     tokens: 0,
     color,
-    colorKey,
   }
   previous.value += metricValue(metrics, metric)
   previous.requests += metrics.requests
@@ -444,9 +435,7 @@ function addLink(
   source: FlowPathNode,
   target: FlowPathNode,
   metrics: FlowMetrics,
-  metric: FlowMetric,
-  color: string,
-  colorKey: string
+  metric: FlowMetric
 ): void {
   const key = `${source.id}\u0000${target.id}`
   const previous = map.get(key) ?? {
@@ -458,11 +447,6 @@ function addLink(
     tokens: 0,
     sourceLabel: source.label,
     targetLabel: target.label,
-    color,
-    linkColor: color,
-    linkAlpha: 1,
-    hoverColor: color,
-    colorKey,
     share: 0,
   }
   previous.value += metricValue(metrics, metric)
@@ -470,31 +454,6 @@ function addLink(
   previous.quota += metrics.quota
   previous.tokens += metrics.tokens
   map.set(key, previous)
-}
-
-function assignLinkDisplayColors(links: DashboardFlowLink[]): void {
-  const linksBySource = new Map<string, DashboardFlowLink[]>()
-  for (const link of links) {
-    const sourceLinks = linksBySource.get(link.source) ?? []
-    sourceLinks.push(link)
-    linksBySource.set(link.source, sourceLinks)
-  }
-
-  for (const sourceLinks of linksBySource.values()) {
-    const sortedLinks = [...sourceLinks].sort(
-      (a, b) =>
-        b.value - a.value || linkStableKey(a).localeCompare(linkStableKey(b))
-    )
-    const denominator = Math.max(sortedLinks.length - 1, 1)
-    sortedLinks.forEach((link, index) => {
-      const alpha =
-        sortedLinks.length === 1 ? 0.34 : 0.24 + (index / denominator) * 0.2
-      const displayColor = alphaColor(link.color, alpha)
-      link.linkColor = displayColor.color
-      link.linkAlpha = displayColor.alpha
-      link.hoverColor = link.color
-    })
-  }
 }
 
 function byValueThenLabel<T extends { value: number; label: string }>(
@@ -742,7 +701,7 @@ function buildFlowGraph(
   rows: FlowQuotaDataItem[],
   metric: FlowMetric,
   role: FlowRole,
-  palette?: readonly string[],
+  colors: ReadonlyMap<string, string>,
   visibleStages?: FlowNodeKind[],
   ctx: FlowPathContext = EMPTY_FLOW_PATH_CONTEXT,
   options: FlowGraphOptions = {}
@@ -771,28 +730,21 @@ function buildFlowGraph(
 
   const nodes = new Map<string, DashboardFlowNode>()
   const links = new Map<string, DashboardFlowLink>()
-  const colors = stableColorMap(
-    preparedPaths
-      .map((prepared) => prepared.path[0]?.id)
-      .filter((id): id is string => Boolean(id))
-      .sort((a, b) => a.localeCompare(b)),
-    palette
-  )
-
-  for (const prepared of preparedPaths) {
-    const { path, metrics } = prepared
-    const root = path[0]
-    if (!root) continue
-    const color = colors.get(root.id) ?? colorAt(0, palette)
-
+  for (const { path, metrics } of preparedPaths) {
     for (const node of path) {
-      addNode(nodes, node, metrics, metric, color, root.id)
+      addNode(
+        nodes,
+        node,
+        metrics,
+        metric,
+        colors.get(node.id) ?? OTHER_FLOW_COLOR
+      )
     }
     for (let i = 0; i < path.length - 1; i++) {
       const source = path[i]
       const target = path[i + 1]
       if (!source || !target) continue
-      addLink(links, source, target, metrics, metric, color, root.id)
+      addLink(links, source, target, metrics, metric)
     }
   }
   if (options.maskSensitive) {
@@ -809,25 +761,30 @@ function buildFlowGraph(
     )
   )
 
-  const flowLinks = [...links.values()].sort(
-    (a, b) =>
-      a.source.localeCompare(b.source) || a.target.localeCompare(b.target)
-  )
-  const firstStepSources = new Set(
-    preparedPaths
-      .map((prepared) => prepared.path[0]?.id)
-      .filter((id): id is string => Boolean(id))
-  )
-  const total = flowLinks
-    .filter((link) => firstStepSources.has(link.source))
-    .reduce((sum, link) => sum + link.value, 0)
-  for (const link of flowLinks) {
-    link.share = total > 0 ? link.value / total : 0
+  const flowLinks = [...links.values()]
+    .filter((link) => link.value > 0)
+    .sort(
+      (a, b) =>
+        a.source.localeCompare(b.source) || a.target.localeCompare(b.target)
+    )
+  const flowNodes = [...nodes.values()].filter((node) => node.value > 0)
+  const nodeCounts = new Map<FlowNodeKind, number>()
+  let total = 0
+  for (const node of flowNodes) {
+    nodeCounts.set(node.kind, (nodeCounts.get(node.kind) ?? 0) + 1)
+    if (node.kind === stages[0]) total += node.value
   }
-  assignLinkDisplayColors(flowLinks)
+  // Shares refer to the graph after filtering and overflow handling.
+  if (total > 0) {
+    for (const link of flowLinks) link.share = link.value / total
+    if (!options.maskSensitive) {
+      for (const node of flowNodes) node.share = node.value / total
+    }
+  }
 
   return {
-    nodes: [...nodes.values()].sort(byValueThenLabel),
+    nodeCounts,
+    nodes: flowNodes.sort(byValueThenLabel),
     links: flowLinks,
   }
 }
@@ -840,8 +797,8 @@ function formatNumber(value: number): string {
 
 function buildUserFilterOptions(
   rows: FlowQuotaDataItem[],
-  metric: FlowMetric = 'quota',
-  palette?: readonly string[]
+  metric: FlowMetric,
+  colors: ReadonlyMap<string, string>
 ): FlowFilterOptions['users'] {
   const users = new Map<
     string,
@@ -851,11 +808,6 @@ function buildUserFilterOptions(
       color: string
     }
   >()
-  const colors = stableColorMap(
-    rows.map((row) => userNode(row).id).sort((a, b) => a.localeCompare(b)),
-    palette
-  )
-
   for (const row of rows) {
     const user = userNode(row)
     if (!row.user_id && !row.username) continue
@@ -864,7 +816,7 @@ function buildUserFilterOptions(
     const current = users.get(user.id) ?? {
       label: user.label,
       value: 0,
-      color: colors.get(user.id) ?? colorAt(0, palette),
+      color: colors.get(user.id) ?? OTHER_FLOW_COLOR,
     }
     current.value += value
     users.set(user.id, current)
@@ -886,23 +838,12 @@ function buildNodeFilterOptions(
   metric: FlowMetric,
   role: FlowRole,
   visibleStages: FlowNodeKind[] | undefined,
-  palette: readonly string[] | undefined,
+  colors: ReadonlyMap<string, string>,
   ctx: FlowPathContext,
   selectedNodes?: readonly FlowNodeFilter[]
 ): FlowFilterOptions['nodes'] {
   const stages = resolveVisibleStages(role, visibleStages)
   const stageOrder = new Map(stages.map((stage, index) => [stage, index]))
-  const colorIds = new Set<string>()
-  for (const row of rows) {
-    for (const node of flowPathForStages(row, stages, ctx)) {
-      colorIds.add(node.id)
-    }
-  }
-
-  const colors = stableColorMap(
-    [...colorIds].sort((a, b) => a.localeCompare(b)),
-    palette
-  )
   const options: FlowFilterOptions['nodes'] = []
 
   for (const stage of stages) {
@@ -937,7 +878,7 @@ function buildNodeFilterOptions(
         label: rank.node.label,
         valueLabel: formatNumber(rank.value),
         valueRaw: rank.value,
-        color: colors.get(rank.node.id) ?? colorAt(0, palette),
+        color: colors.get(rank.node.id) ?? OTHER_FLOW_COLOR,
       })
     }
   }
@@ -959,14 +900,15 @@ export function buildFlowFilterOptions(
   visibleStages?: FlowNodeKind[],
   selectedNodes?: readonly FlowNodeFilter[]
 ): FlowFilterOptions {
+  const colors = flowNodeColors(rows, role, palette)
   return {
-    users: buildUserFilterOptions(rows, metric, palette),
+    users: buildUserFilterOptions(rows, metric, colors),
     nodes: buildNodeFilterOptions(
       rows,
       metric,
       role,
       visibleStages,
-      palette,
+      colors,
       EMPTY_FLOW_PATH_CONTEXT,
       selectedNodes
     ),
@@ -979,7 +921,7 @@ export function buildDashboardFlowData(
   options: FlowBuildOptions = {}
 ): ProcessedFlowData {
   const role = options.role ?? DEFAULT_FLOW_ROLE
-  const palette = options.colorPalette
+  const colors = flowNodeColors(rows, role, options.colorPalette)
   const ctx = {
     deletedTokenLabel: options.deletedTokenLabel,
   }
@@ -998,7 +940,7 @@ export function buildDashboardFlowData(
       filteredRows,
       metric,
       role,
-      palette,
+      colors,
       options.visibleStages,
       ctx,
       {
@@ -1011,13 +953,13 @@ export function buildDashboardFlowData(
       }
     ),
     filterOptions: {
-      users: buildUserFilterOptions(rows, metric, palette),
+      users: buildUserFilterOptions(rows, metric, colors),
       nodes: buildNodeFilterOptions(
         userFilteredRows,
         metric,
         role,
         options.visibleStages,
-        palette,
+        colors,
         ctx,
         options.selectedNodes
       ),
@@ -1083,6 +1025,12 @@ export function flowNodeFilterFromSankeyDatum(
   return undefined
 }
 
+function formatFlowShare(share: number, locale?: string): string {
+  if (share > 0 && share < 0.0001) return `<${formatPercent(0.01, locale)}`
+  if (share < 1 && share > 0.9999) return `>${formatPercent(99.99, locale)}`
+  return formatPercent(share * 100, locale)
+}
+
 function tooltipMetricLines(
   valueFormatter: (value: number) => string,
   labels: FlowSankeyLabels
@@ -1113,7 +1061,7 @@ function tooltipMetricLines(
     {
       key: labels.share,
       value: (datum: Record<string, unknown>) =>
-        `${(metricValue(datum, 'share') * 100).toFixed(1)}%`,
+        formatFlowShare(metricValue(datum, 'share'), labels.locale),
       visible: (datum: Record<string, unknown>) => hasMetric(datum, 'share'),
     },
   ]
@@ -1126,12 +1074,45 @@ export function buildFlowSankeySpec(
   labels: FlowSankeyLabels = DEFAULT_FLOW_SANKEY_LABELS,
   // The app theme's text color, so labels and the active node outline match
   // the surrounding UI in every light/dark mode and theme preset.
-  textColor?: string
+  textColor?: string,
+  cardColor = '#ffffff'
 ): VChartSpec {
+  const colors = new Map(flow.nodes.map((node) => [node.id, node.color]))
   const labelColor = textColor ?? DEFAULT_FLOW_LABEL_COLOR
   const activeStroke = textColor ?? DEFAULT_FLOW_ACTIVE_STROKE
+  const rowCount = Math.max(0, ...flow.nodeCounts.values())
+  const dense = rowCount > 12
+  const nodeGap = dense ? 22 : 38
+  const minNodeHeight = 10
+  const labelStyle = {
+    fill: labelColor,
+    stroke: cardColor,
+    suffixPosition: 'middle',
+    lineWidth: 2,
+    lineJoin: 'round',
+    fontFamily: '"Public Sans Variable", system-ui, "Noto Sans TC", sans-serif',
+    opacity: (datum: Record<string, unknown>) =>
+      sankeyDatumFlag(datum, 'dimmed') ? 0.5 : 1,
+    maxLineWidth: (datum: { sourceLinks: { x0: number; x1: number }[] }) => {
+      const link = datum.sourceLinks[0]
+      const space = link
+        ? link.x1 - link.x0
+        : FLOW_COLUMN_WIDTH - FLOW_NODE_WIDTH
+      return space - 2 * FLOW_LABEL_OFFSET
+    },
+  }
+  const label = {
+    visible: true,
+    position: 'right',
+    offset: FLOW_LABEL_OFFSET,
+    overlap: false,
+    interactive: false,
+  }
   return {
     type: 'sankey',
+    // VChart compresses the gaps when a column cannot fit all its rows.
+    // Reserve one slot per node plus room for the proportional ribbons.
+    height: Math.max(264, 144 + rowCount * (nodeGap + minNodeHeight)),
     data: [
       {
         id: 'flow',
@@ -1147,12 +1128,15 @@ export function buildFlowSankeySpec(
               quota: node.quota,
               tokens: node.tokens,
               color: node.color,
-              colorKey: node.colorKey,
+              share: node.share,
+              shareLabel:
+                !dense && node.share && node.share < 1
+                  ? formatFlowShare(node.share, labels.locale)
+                  : '',
               highlighted: node.highlighted,
               dimmed: node.dimmed,
             })),
-            links: flow.links
-              .filter((link) => link.value > 0)
+            links: [...flow.links]
               .sort(byLinkDrawPriority)
               .map((link, index) => {
                 let zIndex = 100_000 + index
@@ -1172,11 +1156,6 @@ export function buildFlowSankeySpec(
                   requests: link.requests,
                   quota: link.quota,
                   tokens: link.tokens,
-                  color: link.color,
-                  linkColor: link.linkColor,
-                  linkAlpha: link.linkAlpha,
-                  hoverColor: link.hoverColor,
-                  colorKey: link.colorKey,
                   share: link.share,
                   highlighted: link.highlighted,
                   dimmed: link.dimmed,
@@ -1194,7 +1173,10 @@ export function buildFlowSankeySpec(
     nodeKey: 'key',
     direction: 'horizontal',
     nodeAlign: 'justify',
-    crossNodeAlign: 'middle',
+    // Rank tall columns from the top so the main path is in view on open.
+    ...(dense
+      ? { crossNodeAlign: 'start', iterations: 0 }
+      : { crossNodeAlign: 'middle' }),
     linkSortBy: (
       a: { value?: number; source?: string; target?: string; index?: number },
       b: { value?: number; source?: string; target?: string; index?: number }
@@ -1204,40 +1186,58 @@ export function buildFlowSankeySpec(
         `${b.source ?? ''}\u0000${b.target ?? ''}`
       ) ||
       numberValue(a.index) - numberValue(b.index),
-    nodeGap: 14,
-    nodeWidth: 16,
-    minLinkHeight: 2,
-    minNodeHeight: 8,
+    // Leave the last column its own label space instead of flipping its
+    // text into the preceding column when the chart reaches the right edge.
+    padding: {
+      top: 20,
+      right: FLOW_COLUMN_WIDTH - FLOW_NODE_WIDTH,
+      bottom: 20,
+      left: 0,
+    },
+    nodeGap,
+    nodeWidth: FLOW_NODE_WIDTH,
+    minLinkHeight: 3,
+    minNodeHeight,
     title: {
       visible: false,
       text: title,
     },
     legends: { visible: false },
-    label: {
-      visible: true,
-      position: 'outside',
-      limit: 220,
-      interactive: false,
-      style: {
-        fill: labelColor,
-        fontSize: 11,
-        fontWeight: 600,
+    label: [
+      {
+        ...label,
+        style: {
+          ...labelStyle,
+          fontSize: 13,
+          fontWeight: 600,
+          dy: (datum: Record<string, unknown>) =>
+            sankeyDatumValue(datum, 'shareLabel') ? -8 : 0,
+        },
       },
-    },
+      {
+        ...label,
+        visible: !dense,
+        formatMethod: (_text: string, datum: { shareLabel: string }) =>
+          datum.shareLabel,
+        style: {
+          ...labelStyle,
+          fontSize: 12,
+          fontWeight: 500,
+          fillOpacity: 0.8,
+          dy: 10,
+        },
+      },
+    ],
     node: {
       interactive: true,
       style: {
         fill: (datum: Record<string, unknown>) =>
-          String(sankeyDatumValue(datum, 'color') ?? colorAt(0)),
-        fillOpacity: (datum: Record<string, unknown>) => {
-          if (sankeyDatumFlag(datum, 'dimmed')) return 0.18
-          if (sankeyDatumFlag(datum, 'highlighted')) return 1
-          return 0.92
-        },
+          String(sankeyDatumValue(datum, 'color') ?? OTHER_FLOW_COLOR),
+        cornerRadius: 4,
+        fillOpacity: (datum: Record<string, unknown>) =>
+          sankeyDatumFlag(datum, 'dimmed') ? 0.18 : 1,
         stroke: (datum: Record<string, unknown>) =>
-          sankeyDatumFlag(datum, 'highlighted')
-            ? activeStroke
-            : 'rgba(148, 163, 184, 0.45)',
+          sankeyDatumFlag(datum, 'highlighted') ? activeStroke : cardColor,
         lineWidth: (datum: Record<string, unknown>) =>
           sankeyDatumFlag(datum, 'highlighted') ? 1.5 : 1,
         cursor: 'pointer',
@@ -1262,16 +1262,29 @@ export function buildFlowSankeySpec(
     link: {
       interactive: true,
       style: {
-        fill: (datum: Record<string, unknown>) =>
-          String(
-            sankeyDatumValue(datum, 'linkColor') ??
-              sankeyDatumValue(datum, 'color') ??
-              colorAt(0)
-          ),
+        fill: (datum: Record<string, unknown>) => ({
+          gradient: 'linear',
+          x0: 0,
+          y0: 0,
+          x1: 1,
+          y1: 0,
+          stops: [
+            {
+              offset: 0,
+              color: colors.get(String(sankeyDatumValue(datum, 'source'))),
+            },
+            {
+              offset: 1,
+              color: colors.get(String(sankeyDatumValue(datum, 'target'))),
+            },
+          ],
+        }),
         fillOpacity: (datum: Record<string, unknown>) => {
           if (sankeyDatumFlag(datum, 'dimmed')) return 0.08
           if (sankeyDatumFlag(datum, 'highlighted')) return 0.86
-          return numberValue(sankeyDatumValue(datum, 'linkAlpha')) || 1
+          // Increase the contrast of thin paths without changing their scale.
+          const share = numberValue(sankeyDatumValue(datum, 'share'))
+          return 0.2 + 0.4 * Math.max(0, 1 - share / 0.15)
         },
         cursor: 'pointer',
         pickMode: 'accurate',
@@ -1283,24 +1296,8 @@ export function buildFlowSankeySpec(
         },
       },
       state: {
-        hover: {
-          fill: (datum: Record<string, unknown>) =>
-            String(
-              sankeyDatumValue(datum, 'hoverColor') ??
-                sankeyDatumValue(datum, 'color') ??
-                colorAt(0)
-            ),
-          fillOpacity: 0.9,
-        },
-        selected: {
-          fill: (datum: Record<string, unknown>) =>
-            String(
-              sankeyDatumValue(datum, 'hoverColor') ??
-                sankeyDatumValue(datum, 'color') ??
-                colorAt(0)
-            ),
-          fillOpacity: 0.9,
-        },
+        hover: { fillOpacity: 0.7 },
+        selected: { fillOpacity: 0.86 },
         blur: {
           fillOpacity: 0.22,
         },

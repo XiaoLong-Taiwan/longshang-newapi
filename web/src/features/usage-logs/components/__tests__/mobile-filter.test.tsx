@@ -194,6 +194,9 @@ it('exposes privacy and applied count while keeping export and columns in More',
   expect(
     await screen.findByRole('button', { name: 'Show columns' })
   ).toBeVisible()
+  expect(
+    screen.getByRole('link', { name: 'Record IP Address' })
+  ).toHaveAttribute('href', '/security#security-privacy')
   await user.click(screen.getByRole('button', { name: 'Export' }))
   expect(
     await screen.findByRole('dialog', { name: 'Export logs' })
