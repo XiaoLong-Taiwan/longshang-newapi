@@ -28,6 +28,7 @@ import {
 } from 'react'
 import { useTranslation } from 'react-i18next'
 
+import { AnimateInView } from '@/components/animate-in-view'
 import { ErrorState } from '@/components/error-state'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
@@ -35,13 +36,12 @@ import { useUptimeStatus } from '@/features/dashboard/hooks/use-uptime-status'
 import { usePricingData } from '@/features/pricing/hooks/use-pricing-data'
 import { orderCatalogModels } from '@/features/pricing/lib/model-order'
 import type { PricingData, PricingModel } from '@/features/pricing/types'
-import { useSidebarConfig } from '@/hooks/use-sidebar-config'
 import { parseHeaderNavModulesFromStatus } from '@/lib/nav-modules'
 import { statusQueryOptions } from '@/lib/status-query'
 import { cn } from '@/lib/utils'
 import { useAuthStore } from '@/stores/auth-store'
 
-import { getHomeAccess } from '../lib/home-access'
+import { getHomeAccess, useHomeConsoleLinks } from '../lib/home-access'
 import {
   defaultHomeLayout,
   localizedHomeLayout,
@@ -54,6 +54,7 @@ import { Hero } from './sections/hero'
 import { HowItWorks, type HomeGuideStep } from './sections/how-it-works'
 import { Stats } from './sections/stats'
 import { Updates } from './sections/updates'
+import { Usage } from './sections/usage'
 
 const RecommendedModels = lazy(() =>
   import('./sections/recommended-models').then((m) => ({
@@ -73,15 +74,6 @@ const previewModels: PricingModel[] = [
     completion_ratio: 2,
     enable_groups: ['default'],
     supported_endpoint_types: ['openai'],
-  },
-]
-const homeNavigation = [
-  {
-    title: '',
-    items: ['/dashboard', '/keys', '/usage-logs', '/playground'].map((url) => ({
-      title: url,
-      url,
-    })),
   },
 ]
 
@@ -108,15 +100,7 @@ export function DefaultHome(props: {
   const status = isError ? null : (data ?? null)
   const access = getHomeAccess(status, props.authenticated)
   const modules = parseHeaderNavModulesFromStatus(status)
-  const sidebar = useSidebarConfig(homeNavigation)
-  const consoleEnabled = Boolean(
-    status && modules.console && props.authenticated
-  )
-  const links = new Set(
-    consoleEnabled
-      ? sidebar.flatMap((group) => group.items.map((item) => item.url))
-      : []
-  )
+  const links = useHomeConsoleLinks(status)
   if (access.primary === '/dashboard' && !links.has('/dashboard')) {
     access.primary = null
   }
@@ -302,6 +286,7 @@ export function DefaultHome(props: {
           access={access}
           layout={layout}
           language={props.previewLanguage}
+          preview={props.preview}
         />
         {shortcuts}
       </>
@@ -320,6 +305,13 @@ export function DefaultHome(props: {
     models: catalog,
     examples: !guided && examples,
     features: <Features />,
+    usage: (
+      <Usage
+        overview={links.has('/dashboard')}
+        logs={links.has('/usage-logs')}
+        language={props.previewLanguage}
+      />
+    ),
     steps: <HowItWorks steps={steps}>{guided && examples}</HowItWorks>,
     updates: <Updates showUptime={monitors.length > 0} />,
     signup: (
@@ -337,9 +329,28 @@ export function DefaultHome(props: {
           : 'public-page-frame grow pt-20 lg:pt-24'
       )}
     >
-      {visible.map((section) => (
-        <Fragment key={section}>{sections[section]}</Fragment>
-      ))}
+      {visible.map((section) => {
+        const content = sections[section]
+        if (!content) return null
+        // The hero, steps and feature cards have their own entrance timing.
+        if (
+          props.preview ||
+          section === 'hero' ||
+          section === 'steps' ||
+          section === 'features'
+        ) {
+          return <Fragment key={section}>{content}</Fragment>
+        }
+        return (
+          <AnimateInView
+            key={section}
+            threshold={0}
+            delay={section === 'stats' ? 120 : 0}
+          >
+            {content}
+          </AnimateInView>
+        )
+      })}
     </Container>
   )
 }

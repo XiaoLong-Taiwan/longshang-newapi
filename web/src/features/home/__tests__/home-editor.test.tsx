@@ -23,7 +23,14 @@ import {
   createRouter,
   RouterProvider,
 } from '@tanstack/react-router'
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { expect, it, vi } from 'vitest'
 
@@ -68,7 +75,48 @@ it('preserves raw custom home pages and protects incompatible or unsafe layouts'
   ).toEqual({ mode: 'unsupported' })
 })
 
+it('adds usage after features in saved layouts without changing the order or revealing hidden features', () => {
+  const saved = {
+    ...defaultHomeLayout,
+    title: 'Custom gateway',
+    sections: [
+      'stats',
+      'hero',
+      'features',
+      'steps',
+      'examples',
+      'models',
+      'updates',
+      'signup',
+    ],
+    hidden: ['features', 'models'],
+  }
+  const source = parseHomePage(JSON.stringify(saved))
+  expect(source).toEqual({
+    mode: 'layout',
+    layout: {
+      ...saved,
+      sections: [
+        'stats',
+        'hero',
+        'features',
+        'usage',
+        'steps',
+        'examples',
+        'models',
+        'updates',
+        'signup',
+      ],
+      hidden: ['features', 'models', 'usage'],
+    },
+  })
+  if (source.mode !== 'layout') throw new Error('Expected a modular home page')
+  expect(parseHomePage(serializeHomeLayout(source.layout))).toEqual(source)
+})
+
 it('previews edits in a visitor layout and applies a reversible draft without publishing', async () => {
+  // Keep the seeded status and notice fresh across preview remounts on slow runners.
+  const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.now())
   const client = new QueryClient()
   client.setQueryData(['status'], {
     register_enabled: true,
@@ -103,9 +151,16 @@ it('previews edits in a visitor layout and applies a reversible draft without pu
     fireEvent.change(screen.getByLabelText('Title'), {
       target: { value: 'My gateway' },
     })
+    await act(async () => {
+      await vi.dynamicImportSettled()
+    })
+    const preview = within(screen.getByRole('region', { name: 'Preview' }))
     expect(
-      await screen.findByRole('region', { name: 'My gateway' })
-    ).toContainElement(screen.getByRole('heading', { name: 'My gateway' }))
+      await preview.findByRole('region', { name: 'My gateway' })
+    ).toContainElement(preview.getByRole('heading', { name: 'My gateway' }))
+    expect(
+      preview.getByRole('region', { name: 'Manage every API call' })
+    ).toBeInTheDocument()
     await user.selectOptions(
       screen.getByRole('combobox', { name: 'Preview width' }),
       '320'
@@ -125,6 +180,9 @@ it('previews edits in a visitor layout and applies a reversible draft without pu
       'visitor'
     )
     await user.click(screen.getByRole('button', { name: 'Move Statistics up' }))
+    await user.click(
+      screen.getByRole('switch', { name: 'Manage every API call' })
+    )
     await user.click(screen.getByRole('switch', { name: 'Code samples' }))
     await waitFor(() =>
       expect(
@@ -134,6 +192,9 @@ it('previews edits in a visitor layout and applies a reversible draft without pu
       ).toHaveClass('@container/steps')
     )
     expect(screen.queryByRole('heading', { name: 'Code samples' })).toBeNull()
+    expect(
+      preview.queryByRole('region', { name: 'Manage every API call' })
+    ).toBeNull()
     await user.click(screen.getByRole('switch', { name: 'Docs' }))
     fireEvent.change(
       screen.getByLabelText('Get Started', { selector: 'input' }),
@@ -165,7 +226,7 @@ it('previews edits in a visitor layout and applies a reversible draft without pu
       layout: {
         title: 'My gateway',
         sections: ['stats', 'hero', ...defaultHomeLayout.sections.slice(2)],
-        hidden: ['examples'],
+        hidden: ['usage', 'examples'],
         buttons: {
           register: { label: 'Create account' },
           docs: { enabled: false },
@@ -177,6 +238,7 @@ it('previews edits in a visitor layout and applies a reversible draft without pu
   } finally {
     view.unmount()
     request.mockRestore()
+    clock.mockRestore()
     client.clear()
   }
 })

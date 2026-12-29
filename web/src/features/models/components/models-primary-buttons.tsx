@@ -38,7 +38,7 @@ export function ModelsPrimaryButtons() {
   const { t } = useTranslation()
   const { setOpen, setCurrentRow } = useModels()
   const canPrice = useCanEditModelPricing()
-  // The order is a site setting, which only the root user can save.
+  // Model square settings can only be saved by the root user.
   const isRoot = useAuthStore(
     (state) => state.auth.user?.role === ROLE.SUPER_ADMIN
   )
@@ -84,9 +84,14 @@ export function ModelsPrimaryButtons() {
             </DropdownMenuItem>
           )}
           {isRoot && (
-            <DropdownMenuItem onClick={() => setOpen('model-square-order')}>
-              {t('Model square order')}
-            </DropdownMenuItem>
+            <>
+              <DropdownMenuItem onClick={() => setOpen('model-square-order')}>
+                {t('Model square order')}
+              </DropdownMenuItem>
+              <DropdownMenuItem onClick={() => setOpen('model-square-filters')}>
+                {t('Provider filters')}
+              </DropdownMenuItem>
+            </>
           )}
           <DropdownMenuSeparator />
           <DropdownMenuItem onClick={handleMissingModels}>

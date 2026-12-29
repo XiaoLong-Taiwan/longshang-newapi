@@ -66,9 +66,10 @@ export function Features() {
         </div>
       </AnimateInView>
       <div className='grid gap-4 @lg/features:grid-cols-2 @5xl/features:grid-cols-4'>
-        {capabilities.map((capability) => (
-          <div
+        {capabilities.map((capability, index) => (
+          <AnimateInView
             key={capability.title}
+            delay={index * 80}
             className='bg-card rounded-md border p-5 text-center'
           >
             <span className='bg-primary/10 text-primary mx-auto mb-4 flex size-10 items-center justify-center rounded-md'>
@@ -78,7 +79,7 @@ export function Features() {
             <p className='text-muted-foreground text-sm leading-6'>
               {capability.description}
             </p>
-          </div>
+          </AnimateInView>
         ))}
       </div>
     </section>

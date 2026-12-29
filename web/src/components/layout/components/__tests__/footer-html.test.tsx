@@ -17,33 +17,107 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { cleanup, render } from '@testing-library/react'
+import {
+  createMemoryHistory,
+  createRootRoute,
+  createRouter,
+  RouterContextProvider,
+} from '@tanstack/react-router'
+import { act, cleanup, render, screen, within } from '@testing-library/react'
 import { afterEach, describe, expect, test } from 'vitest'
 
-import { STATUS_QUERY_KEY } from '@/lib/status-query'
+import { ROLE } from '@/lib/roles'
+import { STATUS_QUERY_KEY, type StatusData } from '@/lib/status-query'
+import { useAuthStore } from '@/stores/auth-store'
 import { useSystemConfigStore } from '@/stores/system-config-store'
 
 import { Footer } from '../footer'
 
-function renderFooterWithHtml(footerHtml: string): void {
+let queryClient: QueryClient
+
+function renderFooter(footerHtml = '', status: StatusData = {}): void {
   useSystemConfigStore.getState().setConfig({ footerHtml })
-  const queryClient = new QueryClient()
-  queryClient.setQueryData(STATUS_QUERY_KEY, {})
+  queryClient = new QueryClient()
+  queryClient.setQueryData(STATUS_QUERY_KEY, status)
+  const router = createRouter({
+    routeTree: createRootRoute(),
+    history: createMemoryHistory({ initialEntries: ['/'] }),
+  })
   render(
     <QueryClientProvider client={queryClient}>
-      <Footer />
+      <RouterContextProvider router={router}>
+        <Footer />
+      </RouterContextProvider>
     </QueryClientProvider>
   )
 }
 
 afterEach(() => {
   cleanup()
-  useSystemConfigStore.getState().setConfig({ footerHtml: undefined })
+  queryClient.clear()
+  useAuthStore.setState(useAuthStore.getInitialState(), true)
+  useSystemConfigStore.setState(useSystemConfigStore.getInitialState(), true)
+  window.localStorage.clear()
+})
+
+test('the site footer wraps available links and keeps legal links separate', () => {
+  renderFooter('', {
+    HeaderNavModules: {
+      rankings: { enabled: true, requireAuth: true },
+      about: false,
+    },
+    docs_link: 'https://docs.example.com',
+    privacy_policy_enabled: true,
+  })
+  const nav = screen.getByRole('navigation', { name: 'Footer' })
+  expect(nav).toHaveClass('flex-wrap', 'justify-center', 'md:justify-end')
+  const links = within(nav).getAllByRole('link')
+  expect(links.map((link) => link.getAttribute('href'))).toEqual([
+    '/pricing',
+    '/channel-health',
+    'https://docs.example.com',
+  ])
+  for (const link of links) expect(link).toHaveClass('min-h-11')
+  const docs = within(nav).getByRole('link', { name: 'Docs' })
+  expect(docs).toHaveAttribute('target', '_blank')
+  expect(docs).toHaveAttribute('rel', 'noopener noreferrer')
+  expect(screen.getByRole('link', { name: 'Privacy Policy' })).toHaveAttribute(
+    'href',
+    '/privacy-policy'
+  )
+})
+
+test('the footer omits empty navigation until the only available module is accessible', () => {
+  renderFooter('', {
+    HeaderNavModules: {
+      pricing: false,
+      rankings: { enabled: true, requireAuth: true },
+      groupHealth: false,
+      about: false,
+    },
+  })
+  expect(screen.queryByRole('navigation')).not.toBeInTheDocument()
+  act(() => {
+    useAuthStore
+      .getState()
+      .auth.setUser({ id: 1, role: ROLE.USER, username: 'alice' })
+  })
+  const nav = within(screen.getByRole('navigation', { name: 'Footer' }))
+  expect(nav.getByRole('link')).toHaveAttribute('href', '/rankings')
+})
+
+test('demo sites retain their resource columns without a second footer menu', () => {
+  useSystemConfigStore.getState().setConfig({ demoSiteEnabled: true })
+  renderFooter()
+  expect(screen.queryByRole('navigation')).not.toBeInTheDocument()
+  expect(
+    screen.getByRole('link', { name: 'footer.columns.docs.links.quickStart' })
+  ).toHaveAttribute('href', 'https://docs.newapi.pro/getting-started/')
 })
 
 describe('custom footer HTML', () => {
   test('project attribution stays centered when its text wraps', () => {
-    renderFooterWithHtml('<p>Support</p>')
+    renderFooter('<p>Support</p>')
 
     const projectLink = document.querySelector(
       'footer a[href="https://github.com/QuantumNous/new-api"]'
@@ -56,7 +130,8 @@ describe('custom footer HTML', () => {
   })
 
   test('custom footer follows the home page gutters and wraps long site names', () => {
-    renderFooterWithHtml('<p>Support</p>')
+    renderFooter('<p>Support</p>')
+    expect(screen.queryByRole('navigation')).not.toBeInTheDocument()
     const content = document.querySelector('footer > div')
     expect(content).toHaveClass('public-page-frame')
     expect(content).not.toHaveClass('max-w-6xl')
@@ -67,7 +142,7 @@ describe('custom footer HTML', () => {
   })
 
   test('footer HTML with an inline event handler renders without the handler', () => {
-    renderFooterWithHtml(
+    renderFooter(
       '<a href="https://example.com">Support</a><img src="x" onerror="alert(1)">'
     )
 
@@ -76,7 +151,7 @@ describe('custom footer HTML', () => {
   })
 
   test('footer link opening a new tab keeps target and gains noopener', () => {
-    renderFooterWithHtml(
+    renderFooter(
       '<a href="https://example.com/support" target="_blank">Support</a>'
     )
 
@@ -91,7 +166,7 @@ describe('custom footer HTML', () => {
   })
 
   test('footer HTML renders in the page DOM so anchors and page styles reach it', () => {
-    renderFooterWithHtml(
+    renderFooter(
       '<p id="contact">Contact: <a href="https://example.com">example.com</a></p>'
     )
 

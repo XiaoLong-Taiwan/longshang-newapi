@@ -16,8 +16,9 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { render, screen, within } from '@testing-library/react'
+import { act, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import i18next from 'i18next'
 import { describe, expect, it, vi } from 'vitest'
 
 import { PricingSidebar } from '../components/pricing-sidebar'
@@ -63,7 +64,7 @@ function toolbarProps(): PricingToolbarProps {
 }
 
 describe('pricing controls', () => {
-  it('keeps sidebar filter options and their count or ratio backgrounds at the shared theme radius', () => {
+  it('keeps group ratios below the name and uses the shared radius for filter buttons', () => {
     render(<PricingSidebar {...toolbarProps()} />)
 
     const sidebar = within(screen.getByRole('complementary'))
@@ -74,12 +75,148 @@ describe('pricing controls', () => {
     for (const option of options) {
       expect(option).toHaveClass('rounded-md')
     }
-    expect(sidebar.getByText('x3')).toHaveClass('rounded-md')
     expect(
-      within(
-        sidebar.getByRole('button', { name: /^All Vendors\s*0$/ })
-      ).getByText('0')
-    ).toHaveClass('rounded-md')
+      sidebar.getByRole('heading', { name: 'Provider filters' })
+    ).toBeVisible()
+    const group = sidebar.getByRole('button', { name: /premium ×3/ })
+    expect(group).toHaveClass(
+      'flex-col',
+      'grow',
+      'basis-[30%]',
+      'min-h-11',
+      'px-1'
+    )
+    expect(group.parentElement).toHaveClass('flex-wrap')
+    expect(within(group).getByText('×3')).toHaveClass('tabular-nums')
+  })
+
+  it('uses the configured order and only lists each available group once, including uncategorized groups', async () => {
+    const user = userEvent.setup()
+    const long = 'special-group-'.repeat(8)
+    const props = {
+      ...toolbarProps(),
+      groups: ['default', 'premium', long, 'Gemini-Unassigned'],
+      groupRatios: { default: 0, premium: 0.00024 },
+      groupCategories: [
+        {
+          name: 'Studio',
+          icon: 'Gemini.Color',
+          groups: ['premium', long, 'hidden'],
+        },
+        { name: 'Private', icon: '', groups: ['hidden'] },
+        { name: 'Basic', icon: '', groups: ['default', 'premium'] },
+      ],
+      groupFilter: 'premium',
+    }
+    render(<PricingSidebar {...props} />)
+    const headings = screen.getAllByRole('heading', { level: 3 })
+    expect(headings).toHaveLength(3)
+    expect(headings[0]).toHaveAccessibleName('Studio')
+    expect(headings[1]).toHaveAccessibleName('Basic')
+    expect(headings[2]).toHaveAccessibleName('Other')
+    expect(screen.queryByText('hidden')).toBeNull()
+    const studio = within(screen.getByRole('group', { name: 'Studio' }))
+    expect(studio.getByTitle(long)).toHaveTextContent(long)
+    expect(studio.getByText(long)).toHaveClass('wrap-anywhere')
+    expect(
+      screen.getByRole('button', { name: 'premium ×0.00024' })
+    ).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getByRole('group', { name: 'Other' })).toHaveTextContent(
+      'Gemini-Unassigned'
+    )
+    await user.click(screen.getByRole('button', { name: 'default ×0' }))
+    expect(props.onGroupChange).toHaveBeenCalledWith('default')
+    const toggle = screen.getByRole('button', { name: 'Groups' })
+    toggle.focus()
+    await user.keyboard('{Enter}')
+    expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    await user.click(screen.getByRole('button', { name: 'All Groups' }))
+    expect(props.onGroupChange).toHaveBeenLastCalledWith('all')
+  })
+
+  it('only infers families when the server has no configured categories', () => {
+    const props = {
+      ...toolbarProps(),
+      groups: [
+        'GPT-Pro',
+        'CC福利',
+        'google',
+        'Codex福利',
+        'DeepSeek',
+        '智譜',
+        'xAI',
+        'normal',
+      ],
+    }
+    const { rerender } = render(
+      <PricingSidebar {...props} groupCategories={null} />
+    )
+    for (const name of [
+      'GPT / Codex',
+      'Claude',
+      'Gemini',
+      'DeepSeek',
+      'GLM',
+      'Grok',
+      'Other',
+    ]) {
+      expect(screen.getByRole('group', { name })).toBeVisible()
+    }
+    expect(
+      screen.getByRole('group', { name: 'GPT / Codex' })
+    ).toHaveTextContent('Codex福利')
+    rerender(<PricingSidebar {...props} groupCategories={[]} />)
+    expect(screen.queryByRole('group', { name: 'GPT / Codex' })).toBeNull()
+    expect(screen.getByRole('group', { name: 'Other' })).toHaveTextContent(
+      'GPT-Pro'
+    )
+  })
+
+  it('updates small multipliers on language changes and falls back safely for unsupported languages', async () => {
+    render(
+      <PricingSidebar {...toolbarProps()} groupRatios={{ premium: 0.002 }} />
+    )
+    try {
+      for (const language of [
+        'zhCN',
+        'zhTW',
+        'en',
+        'fr',
+        'ru',
+        'ja',
+        'vi',
+        'not_valid',
+      ]) {
+        await act(() => i18next.changeLanguage(language))
+        const ratio = ['fr', 'ru', 'vi'].includes(language) ? '0,002' : '0.002'
+        expect(screen.getByTitle('premium')).toHaveTextContent(`×${ratio}`)
+      }
+    } finally {
+      await act(() => i18next.changeLanguage('en'))
+    }
+  })
+
+  it('expands long tag lists and keeps the selected tag visible when collapsed', async () => {
+    const user = userEvent.setup()
+    const props = {
+      ...toolbarProps(),
+      tags: Array.from({ length: 11 }, (_, i) => `tag-${i}`),
+    }
+    const { rerender } = render(<PricingSidebar {...props} />)
+    expect(screen.queryByText('tag-10')).toBeNull()
+    expect(
+      screen.getByText('tag-7').closest('button')?.parentElement
+    ).toHaveClass('grid-cols-2')
+    await user.click(screen.getByRole('button', { name: /Show all tags/ }))
+    await user.click(screen.getByText('tag-10'))
+    expect(props.onTagChange).toHaveBeenCalledWith('tag-10')
+    rerender(<PricingSidebar {...props} tagFilter='tag-10' />)
+    await user.click(screen.getByRole('button', { name: 'Show less' }))
+    expect(screen.queryByText('tag-9')).toBeNull()
+    expect(screen.getByRole('button', { name: /^tag-10/ })).toHaveAttribute(
+      'aria-pressed',
+      'true'
+    )
   })
 
   it('focuses model search with Ctrl K and clears a long query with its named action', async () => {
@@ -333,7 +470,8 @@ describe('pricing controls', () => {
     expect(screen.getByRole('button', { name: /^Vendor A\s*1$/ })).toBeVisible()
     expect(screen.queryByRole('button', { name: /^Vendor B\s*1$/ })).toBeNull()
     expect(screen.getByRole('button', { name: /^Chat\s*1$/ })).toBeVisible()
-    expect(screen.getByRole('button', { name: /^Chat\s*0$/ })).toBeVisible()
+    expect(screen.queryByRole('button', { name: /^Chat\s*0$/ })).toBeNull()
+    expect(screen.getAllByRole('button', { name: 'Image 1' })).toHaveLength(2)
     expect(
       screen.getByRole('button', { name: /^Token-based\s*0$/ })
     ).toBeVisible()
@@ -423,11 +561,21 @@ describe('pricing controls', () => {
   })
 
   it('opens mobile filters from the left, selects a group, and restores focus on close', async () => {
-    const props = toolbarProps()
+    const props = {
+      ...toolbarProps(),
+      groupCategories: [
+        { name: 'VIP', icon: 'Claude.Color', groups: ['premium'] },
+      ],
+    }
     const user = userEvent.setup()
     const { rerender } = render(<PricingToolbar {...props} />)
-    await user.click(screen.getByRole('button', { name: 'Filter' }))
-    const dialog = await screen.findByRole('dialog', { name: 'Filter' })
+    await user.click(screen.getByRole('button', { name: 'Provider filters' }))
+    const dialog = await screen.findByRole('dialog', {
+      name: 'Provider filters',
+    })
+    expect(
+      within(dialog).getByRole('group', { name: 'VIP' })
+    ).toHaveTextContent('premium')
     expect(within(dialog).getByLabelText('Token unit')).toBeInTheDocument()
     expect(
       within(dialog).getByLabelText('Price display mode')
@@ -453,6 +601,8 @@ describe('pricing controls', () => {
     await user.click(within(dialog).getByRole('button', { name: 'Reset' }))
     expect(props.onClearFilters).toHaveBeenCalledOnce()
     await user.keyboard('{Escape}')
-    expect(await screen.findByRole('button', { name: /Filter/ })).toHaveFocus()
+    expect(
+      await screen.findByRole('button', { name: /Provider filters/ })
+    ).toHaveFocus()
   })
 })

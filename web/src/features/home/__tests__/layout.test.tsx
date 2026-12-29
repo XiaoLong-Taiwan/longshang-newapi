@@ -455,6 +455,15 @@ it('shows models and providers only from the visible catalog in recommended orde
     }).parentElement
     expect(controls).toHaveClass('max-lg:px-3')
     expect(controls).toContainElement(input)
+    const task = screen.getByRole('combobox', { name: 'Task type' })
+    expect(task).toHaveDisplayValue('All tasks')
+    expect(task.parentElement).toHaveClass('max-lg:mx-3')
+    expect(task.parentElement).not.toHaveClass('mx-3')
+    const providers = screen.getByRole('button', {
+      name: 'All Vendors',
+    }).parentElement
+    expect(providers).toHaveClass('max-lg:px-3')
+    expect(providers).not.toHaveClass('p-1')
     expect(
       screen.getByRole('heading', { name: 'Updates and support' })
     ).toHaveClass('max-lg:px-3')

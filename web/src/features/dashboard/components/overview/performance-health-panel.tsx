@@ -326,9 +326,9 @@ export function PerformanceHealthPanel({
                   {
                     id: 'model',
                     header: t('Model'),
-                    className: columnHeaderClassName,
+                    className: cn(columnHeaderClassName, '@2xl/health:pl-3'),
                     cellClassName:
-                      '@max-2xl/health:col-span-2 @2xl/health:min-w-36',
+                      '@max-2xl/health:col-span-2 @2xl/health:min-w-36 @2xl/health:pl-3',
                     cell: (model) => {
                       const name = (
                         <span className='min-w-0 wrap-anywhere whitespace-normal'>

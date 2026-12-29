@@ -20,6 +20,7 @@ import { Link } from '@tanstack/react-router'
 import type { ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 
+import { AnimateInView } from '@/components/animate-in-view'
 import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
 
@@ -59,11 +60,14 @@ export function HowItWorks(props: {
         )}
       >
         <div className={cn('min-w-0 max-lg:px-3', !split && 'text-center')}>
-          <h2 className='text-2xl font-semibold tracking-tight sm:text-3xl'>
+          <AnimateInView
+            as='h2'
+            className='text-2xl font-semibold tracking-tight sm:text-3xl'
+          >
             {steps.length === 3
               ? t('Three steps to get started')
               : t('Getting started')}
-          </h2>
+          </AnimateInView>
           <ol
             className={cn(
               'mt-5 grid gap-3',
@@ -71,7 +75,12 @@ export function HowItWorks(props: {
             )}
           >
             {steps.map((step, index) => (
-              <li key={step.label} className='min-w-0'>
+              <AnimateInView
+                as='li'
+                key={step.label}
+                className='min-w-0'
+                delay={(index + 1) * 80}
+              >
                 <h3 className='flex min-w-0 items-center gap-2'>
                   <span
                     className='bg-primary/10 text-primary grid size-9 shrink-0 place-items-center rounded-md font-mono text-sm font-semibold'
@@ -93,11 +102,15 @@ export function HowItWorks(props: {
                     {step.label}
                   </Button>
                 </h3>
-              </li>
+              </AnimateInView>
             ))}
           </ol>
         </div>
-        {props.children}
+        {split && (
+          <AnimateInView className='min-w-0' threshold={0} delay={120}>
+            {props.children}
+          </AnimateInView>
+        )}
       </div>
     </section>
   )

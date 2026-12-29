@@ -40,7 +40,10 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { Switch } from '@/components/ui/switch'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Textarea } from '@/components/ui/textarea'
-import { getHomeAccess } from '@/features/home/lib/home-access'
+import {
+  getHomeAccess,
+  useHomeConsoleLinks,
+} from '@/features/home/lib/home-access'
 import {
   defaultHomeLayout,
   homeButtons,
@@ -150,7 +153,8 @@ export function HomePageEditor(props: EditorProps) {
     meta: { errorRedirect: false, errorToast: false },
   })
   const client = useQueryClient()
-  const { data: status } = useQuery(statusQueryOptions)
+  const { data: status, isError } = useQuery(statusQueryOptions)
+  const links = useHomeConsoleLinks(isError ? null : status)
   const catalog = client.getQueryData<PricingData>(['pricing'])
   const notice = client.getQueryData<{ data?: string }>(['notice'])
   const copy = language ? layout.translations?.[language] : undefined
@@ -174,6 +178,7 @@ export function HomePageEditor(props: EditorProps) {
     models: t('Recommended models'),
     examples: t('Code samples'),
     features: t('Core Features'),
+    usage: t('Manage every API call'),
     steps: t('How It Works'),
     updates: t('Updates and support'),
     signup: t('Registration prompt'),
@@ -208,6 +213,12 @@ export function HomePageEditor(props: EditorProps) {
       let reason = ''
       if (layout.hidden.includes(key)) reason = t('Hidden')
       else if (
+        key === 'usage' &&
+        !links.has('/dashboard') &&
+        !links.has('/usage-logs')
+      ) {
+        reason = t('Disabled')
+      } else if (
         key === 'signup' &&
         (access.primary !== '/sign-up' || !buttons.register.enabled)
       ) {

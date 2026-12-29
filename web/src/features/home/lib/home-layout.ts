@@ -32,6 +32,7 @@ export const homeSections = [
   'steps',
   'examples',
   'features',
+  'usage',
   'updates',
   'signup',
 ] as const
@@ -63,28 +64,48 @@ const localizedCopySchema = z.strictObject({
   buttons: z.partialRecord(z.enum(homeButtons), z.string()).optional(),
 })
 export type LocalizedHomeCopy = z.infer<typeof localizedCopySchema>
-const homeLayoutSchema = z.strictObject({
-  kind: z.literal('modular-home'),
-  version: z.literal(1),
-  title: z.string(),
-  description: z.string(),
-  sections: z
-    .array(z.enum(homeSections))
-    .length(homeSections.length)
-    .refine((sections) => new Set(sections).size === homeSections.length),
-  hidden: z.array(z.enum(homeSections)),
-  buttons: z.record(
-    z.enum(homeButtons),
-    z.strictObject({ label: z.string(), enabled: z.boolean() })
-  ),
-  translations: z
-    .partialRecord(
-      z.enum(INTERFACE_LANGUAGE_OPTIONS.map((option) => option.code)),
-      localizedCopySchema
-    )
-    .optional(),
-  communityUrl: z.string().refine((url) => !url || isCommunityUrl(url)),
-})
+const homeLayoutSchema = z
+  .strictObject({
+    kind: z.literal('modular-home'),
+    version: z.literal(1),
+    title: z.string(),
+    description: z.string(),
+    sections: z.array(z.enum(homeSections)),
+    hidden: z.array(z.enum(homeSections)),
+    buttons: z.record(
+      z.enum(homeButtons),
+      z.strictObject({ label: z.string(), enabled: z.boolean() })
+    ),
+    translations: z
+      .partialRecord(
+        z.enum(INTERFACE_LANGUAGE_OPTIONS.map((option) => option.code)),
+        localizedCopySchema
+      )
+      .optional(),
+    communityUrl: z.string().refine((url) => !url || isCommunityUrl(url)),
+  })
+  .transform((layout) => {
+    // Older v1 layouts predate the usage section. Preserve their ordering and visibility.
+    if (!layout.sections.includes('usage')) {
+      layout.sections.splice(
+        layout.sections.indexOf('features') + 1,
+        0,
+        'usage'
+      )
+      if (
+        layout.hidden.includes('features') &&
+        !layout.hidden.includes('usage')
+      ) {
+        layout.hidden.push('usage')
+      }
+    }
+    return layout
+  })
+  .refine(
+    ({ sections }) =>
+      sections.length === homeSections.length &&
+      new Set(sections).size === homeSections.length
+  )
 
 export type HomeLayout = z.infer<typeof homeLayoutSchema>
 

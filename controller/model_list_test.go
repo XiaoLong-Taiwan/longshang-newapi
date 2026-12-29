@@ -280,6 +280,89 @@ func TestModelSquareGroupVisibility(t *testing.T) {
 	}
 }
 
+func TestModelSquareGroupCategories(t *testing.T) {
+	const key = "model_square_setting.group_categories"
+	const saved = `[
+		{"name":"Claude","icon":"Claude.Color","groups":["internal","public"]},
+		{"name":"Private","icon":"OpenAI","groups":["vip"]},
+		{"name":"自訂","icon":"","groups":["default"]},
+		{"name":"Empty","icon":"","groups":[]}
+	]`
+
+	db := modelManagementDB(t, "sqlite", "")
+	require.NoError(t, db.AutoMigrate(&model.SystemTask{}))
+	originalGroups := setting.UserUsableGroups2JSONString()
+	originalSquare := *operation_setting.GetModelSquareSetting()
+	originalDataExport := common.DataExportEnabled
+	t.Cleanup(func() {
+		require.NoError(t, setting.UpdateUserUsableGroupsByJSONString(originalGroups))
+		*operation_setting.GetModelSquareSetting() = originalSquare
+		common.DataExportEnabled = originalDataExport
+		model.InvalidatePricingCache()
+	})
+	*operation_setting.GetModelSquareSetting() = operation_setting.ModelSquareSetting{SortDays: 7}
+	common.DataExportEnabled = false
+	require.NoError(t, setting.UpdateUserUsableGroupsByJSONString(`{"default":"Default","public":"Public"}`))
+	model.InvalidatePricingCache()
+
+	var response struct{ Success bool }
+	modelManagementRequest(t, UpdateOption, http.MethodPut, "/api/option/", model.Option{Key: key, Value: saved}, &response)
+	require.True(t, response.Success)
+	for _, invalid := range []string{
+		`[`, `null`, `{}`,
+		`[{"name":" ","icon":"","groups":[]}]`,
+		`[{"name":" GPT ","icon":"","groups":[]}]`,
+		`[{"name":"` + strings.Repeat("字", 49) + `","icon":"","groups":[]}]`,
+		`[{"name":"GPT","icon":"","groups":[]},{"name":"gpt","icon":"","groups":[]}]`,
+		`[{"name":"GPT","icon":"https://example.com/image","groups":[]}]`,
+		`[{"name":"GPT","icon":null,"groups":[]}]`,
+		`[{"name":"GPT","icon":"","groups":null}]`,
+		`[{"name":"GPT","icon":"","groups":[" "]}]`,
+		`[{"name":"GPT","icon":"","groups":["auto"]}]`,
+		`[{"name":"GPT","icon":"","groups":["all"]}]`,
+		`[{"name":"GPT","icon":"","groups":["a","a"]}]`,
+		`[{"name":"GPT","icon":"","groups":["a"]},{"name":"Claude","icon":"","groups":["a"]}]`,
+	} {
+		assert.EqualError(t, model.UpdateOption(key, invalid), "Invalid model square group categories", invalid)
+	}
+	var stored model.Option
+	require.NoError(t, db.First(&stored, model.Option{Key: key}).Error)
+	assert.JSONEq(t, saved, stored.Value)
+	assert.Contains(t, modelSquareData[[]model.Option](t, GetOptions, "/api/option/", ""), model.Option{Key: key, Value: saved})
+
+	categories := func(userGroup string) string {
+		t.Helper()
+		recorder := httptest.NewRecorder()
+		ctx, _ := gin.CreateTestContext(recorder)
+		ctx.Request = httptest.NewRequest(http.MethodGet, "/api/pricing", nil)
+		common.SetContextKey(ctx, constant.ContextKeyUserGroup, userGroup)
+		GetPricing(ctx)
+		require.Equal(t, http.StatusOK, recorder.Code)
+		var catalog struct {
+			Categories common.RawMessage `json:"group_categories"`
+		}
+		require.NoError(t, common.Unmarshal(recorder.Body.Bytes(), &catalog))
+		return string(catalog.Categories)
+	}
+	assert.JSONEq(t, `[
+		{"name":"Claude","icon":"Claude.Color","groups":["public"]},
+		{"name":"自訂","icon":"","groups":["default"]}
+	]`, categories(""))
+	assert.JSONEq(t, `[
+		{"name":"Claude","icon":"Claude.Color","groups":["internal","public"]},
+		{"name":"自訂","icon":"","groups":["default"]}
+	]`, categories("internal"))
+	assert.JSONEq(t, `[
+		{"name":"Claude","icon":"Claude.Color","groups":["public"]},
+		{"name":"Private","icon":"OpenAI","groups":["vip"]},
+		{"name":"自訂","icon":"","groups":["default"]}
+	]`, categories("vip"))
+	require.NoError(t, setting.UpdateUserUsableGroupsByJSONString(`{"other":"Other"}`))
+	assert.JSONEq(t, `[]`, categories(""))
+	require.NoError(t, model.UpdateOption(key, "[]"))
+	assert.JSONEq(t, `null`, categories(""))
+}
+
 func TestModelSquareOrderFollowsSavedSetting(t *testing.T) {
 	originalGroups := setting.UserUsableGroups2JSONString()
 	originalOrder := *operation_setting.GetModelSquareSetting()

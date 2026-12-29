@@ -123,7 +123,7 @@ function modelListResponse(count: number) {
 }
 
 it.each([true, false])(
-  'gives long model names a full row above two columns of labeled metrics on narrow panels (logs visible: %s)',
+  'aligns model names with their header on wide panels and gives them a full row on narrow panels (logs visible: %s)',
   async (showLogs) => {
     const name = 'lsng-free-v1/verylongmodelnamewithoutwordbreaks0123456789'
     const response = healthResponse(1700500000)
@@ -134,8 +134,14 @@ it.each([true, false])(
     const model = await screen.findByText(name)
     const row = screen.getByRole('row', { name: /lsng-free-v1/ })
     const [title, ...metrics] = within(row).getAllByRole('cell')
-    expect(row).toHaveClass('@max-2xl/health:grid-cols-2')
-    expect(title).toHaveClass('@max-2xl/health:col-span-2')
+    expect(screen.getByRole('columnheader', { name: 'Model' })).toHaveClass(
+      '@2xl/health:pl-3'
+    )
+    expect(row).toHaveClass(
+      '@max-2xl/health:grid-cols-2',
+      '@max-2xl/health:p-3'
+    )
+    expect(title).toHaveClass('@max-2xl/health:col-span-2', '@2xl/health:pl-3')
     expect(model).toHaveClass('wrap-anywhere')
     if (showLogs) {
       expect(within(title).getByRole('link')).toHaveAccessibleName(

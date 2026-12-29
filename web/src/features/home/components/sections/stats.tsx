@@ -55,8 +55,8 @@ export function Stats(props: StatsProps) {
 
   return (
     <section id='home-api' className='@container/stats scroll-mt-24 py-2'>
-      <div className='bg-card border-border/70 overflow-hidden rounded-md border shadow-xs @4xl/stats:flex @4xl/stats:items-center @4xl/stats:py-4'>
-        <dl className='grid min-w-0 flex-1 grid-cols-[repeat(auto-fit,minmax(min(6rem,100%),1fr))] gap-y-3 divide-x py-3 @4xl/stats:py-0'>
+      <div className='bg-card border-border/70 grid auto-cols-fr overflow-hidden rounded-md border shadow-xs @4xl/stats:grid-flow-col @4xl/stats:py-4'>
+        <dl className='grid min-w-0 auto-cols-fr grid-flow-col divide-x py-3 @4xl/stats:contents'>
           {hasMonitoring && (
             <StatItem
               description={t('Site API')}
@@ -94,13 +94,18 @@ export function Stats(props: StatsProps) {
           />
         </dl>
         {apiUrl && (
-          <div className='flex min-w-0 items-center justify-center gap-2 border-t px-4 py-2 @4xl/stats:max-w-[38%] @4xl/stats:border-t-0 @4xl/stats:border-l @4xl/stats:px-6 @4xl/stats:py-0'>
-            <span className='text-muted-foreground shrink-0 text-xs @4xl/stats:text-sm'>
-              {t('Base URL')}
-            </span>
-            <code className='truncate text-sm' title={apiUrl}>
-              {apiUrl.replace(/^https?:\/\//, '')}
-            </code>
+          <div className='@container/address flex min-w-0 items-center justify-center gap-2 border-t px-2 py-2 @4xl/stats:border-t-0 @4xl/stats:border-l @4xl/stats:py-0'>
+            <div className='flex min-w-0 flex-col items-center gap-0.5 @xs/address:flex-row @xs/address:gap-2'>
+              <span className='text-muted-foreground shrink-0 text-xs @xs/address:text-sm'>
+                {t('Base URL')}
+              </span>
+              <code
+                className='min-w-0 text-center text-xs [overflow-wrap:anywhere] @xs/address:text-sm'
+                title={apiUrl}
+              >
+                {apiUrl}
+              </code>
+            </div>
             <CopyButton
               value={apiUrl}
               tooltip={t('Copy API URL')}

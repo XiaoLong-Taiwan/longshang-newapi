@@ -16,6 +16,8 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import type { GroupCategory } from './lib/group-categories'
+
 // ----------------------------------------------------------------------------
 // Pricing Types
 // ----------------------------------------------------------------------------
@@ -132,6 +134,7 @@ export type PricingData = {
   data: PricingModel[]
   vendors: PricingVendor[]
   group_ratio: Record<string, number>
+  group_categories?: GroupCategory[] | null
   usable_group: Record<string, { desc: string; ratio: number }>
   supported_endpoint: Record<string, { path?: string; method?: string }>
   auto_groups: string[]

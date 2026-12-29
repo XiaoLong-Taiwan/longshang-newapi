@@ -118,7 +118,7 @@ export function RecommendedModels(props: {
       </div>
       {tasks.length > 0 && (
         <NativeSelect
-          className='mx-3 max-w-[calc(100%-1.5rem)] [&_select]:min-h-11'
+          className='max-w-full max-lg:mx-3 max-lg:max-w-[calc(100%-1.5rem)] [&_select]:min-h-11'
           aria-label={t('Task type')}
           value={activeTask ?? ''}
           onChange={(event) =>
@@ -142,7 +142,7 @@ export function RecommendedModels(props: {
           spacing={2}
           value={[activeVendor]}
           onValueChange={([value]) => setVendor(value ?? FILTER_ALL)}
-          className='max-w-full flex-wrap p-1 max-lg:px-3'
+          className='max-w-full flex-wrap py-1 max-lg:px-3'
         >
           {[FILTER_ALL, ...(expanded ? vendors.keys() : shortList)].map(
             (name) => {

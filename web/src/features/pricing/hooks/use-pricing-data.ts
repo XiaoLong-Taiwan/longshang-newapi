@@ -81,6 +81,7 @@ export function usePricingData(enabled = true, { inlineErrors = false } = {}) {
     models,
     vendors,
     groupRatio: catalog?.group_ratio ?? {},
+    groupCategories: catalog?.group_categories,
     usableGroup: catalog?.usable_group ?? {},
     endpointMap: catalog?.supported_endpoint ?? {},
     autoGroups: catalog?.auto_groups ?? [],

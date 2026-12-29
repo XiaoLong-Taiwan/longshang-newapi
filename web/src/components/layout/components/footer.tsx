@@ -23,7 +23,11 @@ import { useTranslation } from 'react-i18next'
 import { HtmlContent } from '@/components/html-content'
 import { useStatus } from '@/hooks/use-status'
 import { useSystemConfig } from '@/hooks/use-system-config'
+import { useTopNavLinks } from '@/hooks/use-top-nav-links'
 import { cn } from '@/lib/utils'
+
+import type { TopNavLink } from '../types'
+import { NavLinkItem } from './nav-link-item'
 
 interface FooterLink {
   text: string
@@ -43,31 +47,53 @@ interface FooterProps {
   className?: string
 }
 
-function FooterLinkItem(props: { link: FooterLink }) {
+function FooterLinkItem(props: {
+  link: FooterLink | TopNavLink
+  className?: string
+}) {
   const { t } = useTranslation()
-  const isExternal = props.link.href.startsWith('http')
-  const label = t(props.link.text)
-
-  if (isExternal) {
-    return (
-      <a
-        href={props.link.href}
-        target='_blank'
-        rel='noopener noreferrer'
-        className='text-muted-foreground hover:text-foreground text-sm transition-colors duration-200'
-      >
-        {label}
-      </a>
-    )
-  }
+  const item = props.link
+  const link =
+    'text' in item
+      ? {
+          title: t(item.text),
+          href: item.href,
+          external: item.href.startsWith('http'),
+        }
+      : item
 
   return (
-    <Link
-      to={props.link.href}
-      className='text-muted-foreground hover:text-foreground text-sm transition-colors duration-200'
+    <NavLinkItem
+      link={link}
+      className={cn('text-sm duration-200', props.className)}
+    />
+  )
+}
+
+function FooterNavigation() {
+  const { t } = useTranslation()
+  const links = useTopNavLinks().filter(
+    (link) =>
+      !link.disabled &&
+      !link.requiresAuth &&
+      link.href !== '/' &&
+      link.href !== '/dashboard'
+  )
+  if (!links.length) return null
+
+  return (
+    <nav
+      aria-label={t('Footer')}
+      className='flex min-w-0 flex-wrap items-center justify-center sm:gap-x-1 md:justify-end'
     >
-      {label}
-    </Link>
+      {links.map((link) => (
+        <FooterLinkItem
+          key={link.title}
+          link={link}
+          className='hover:text-primary hover:bg-primary/5 focus-visible:text-primary inline-flex min-h-11 min-w-11 items-center justify-center rounded-md px-2 py-2 text-center font-medium wrap-anywhere sm:px-3'
+        />
+      ))}
+    </nav>
   )
 }
 
@@ -100,7 +126,13 @@ function LegalLinks(props: { leadingSeparator?: boolean }) {
       {items.map((item, index) => (
         <Fragment key={item.key}>
           {(props.leadingSeparator || index > 0) && (
-            <span aria-hidden='true' className='text-muted-foreground/30'>
+            <span
+              aria-hidden='true'
+              className={cn(
+                'text-muted-foreground/30',
+                index === 0 && 'max-lg:hidden'
+              )}
+            >
               ·
             </span>
           )}
@@ -121,7 +153,7 @@ function LegalLinks(props: { leadingSeparator?: boolean }) {
 function ProjectAttribution(props: { currentYear: number; inline?: boolean }) {
   const { t } = useTranslation()
   const content = (
-    <span className='text-muted-foreground/45 min-w-0 text-center [overflow-wrap:anywhere]'>
+    <span className='min-w-0 text-center [overflow-wrap:anywhere]'>
       &copy; {props.currentYear}{' '}
       <a
         href='https://github.com/QuantumNous/new-api'
@@ -136,7 +168,7 @@ function ProjectAttribution(props: { currentYear: number; inline?: boolean }) {
         href='https://github.com/XiaoLong-Taiwan/longshang-newapi'
         target='_blank'
         rel='noopener noreferrer'
-        className='text-foreground/70 hover:text-foreground font-medium transition-colors'
+        className='text-foreground/70 hover:text-foreground inline-block max-w-full font-medium transition-colors'
       >
         XiaoLong-Taiwan/longshang-newapi
       </a>
@@ -146,7 +178,7 @@ function ProjectAttribution(props: { currentYear: number; inline?: boolean }) {
     return content
   }
   return (
-    <div className='text-muted-foreground/45 text-center text-xs'>
+    <div className='text-muted-foreground min-w-0 text-center text-xs leading-5'>
       {content}
     </div>
   )
@@ -254,27 +286,41 @@ export function Footer(props: FooterProps) {
     <footer
       className={cn('border-border/40 relative z-10 border-t', props.className)}
     >
-      <div className='public-page-frame py-8 md:py-12'>
-        <div className='flex flex-col justify-between gap-10 max-lg:px-3 md:flex-row md:gap-16'>
+      <div className='public-page-frame py-6 md:py-9'>
+        <div
+          className={cn(
+            'flex flex-col justify-between max-lg:px-3 md:flex-row',
+            isDemoSiteMode ? 'gap-10 md:gap-16' : 'items-center gap-3 md:gap-8'
+          )}
+        >
           {/* Brand column */}
-          <div className='min-w-0 wrap-anywhere'>
-            <Link to='/' className='group flex items-center gap-2.5'>
+          <div
+            className={cn(
+              'min-w-0 wrap-anywhere',
+              !isDemoSiteMode && 'max-md:text-center md:max-w-[45%]'
+            )}
+          >
+            <Link
+              to='/'
+              aria-label={displayName}
+              className='hover:text-primary inline-flex max-w-full items-center gap-2.5 transition-colors'
+            >
               <img
                 src={displayLogo}
                 alt={displayName}
-                className='size-7 shrink-0 rounded-lg object-contain'
+                className='size-8 shrink-0 rounded-md object-contain'
               />
-              <span className='text-sm font-semibold tracking-tight'>
+              <span className='min-w-0 text-base font-semibold tracking-tight'>
                 {displayName}
               </span>
             </Link>
-            <p className='text-muted-foreground/60 mt-3 max-w-[200px] text-xs leading-relaxed'>
+            <p className='text-muted-foreground mt-1 text-sm leading-relaxed text-balance'>
               {t('Powerful API Management Platform')}
             </p>
           </div>
 
           {/* Links columns */}
-          {isDemoSiteMode && (
+          {isDemoSiteMode ? (
             <div className='grid min-w-0 grid-cols-1 gap-6 wrap-anywhere sm:grid-cols-3 lg:gap-16'>
               {displayColumns.map((column) => (
                 <div key={column.title}>
@@ -291,14 +337,16 @@ export function Footer(props: FooterProps) {
                 </div>
               ))}
             </div>
+          ) : (
+            <FooterNavigation />
           )}
         </div>
 
         {/* Copyright + optional legal links inline on the left, project
             attribution on the right; wraps on narrow screens. */}
-        <div className='border-border/30 mt-8 flex flex-col items-center justify-between gap-x-3 gap-y-2 border-t pt-6 wrap-anywhere max-lg:px-3 lg:flex-row'>
-          <div className='text-muted-foreground/40 flex min-w-0 flex-wrap items-center justify-center gap-x-2 gap-y-1 text-center text-xs lg:justify-start lg:text-left'>
-            <span>
+        <div className='border-border/60 mt-5 flex flex-col items-center justify-between gap-x-6 gap-y-2 border-t pt-5 wrap-anywhere max-lg:px-3 lg:flex-row'>
+          <div className='text-muted-foreground flex min-w-0 flex-wrap items-center justify-center gap-x-2 gap-y-1 text-center text-xs leading-5 lg:justify-start lg:text-left'>
+            <span className='w-full lg:w-auto'>
               &copy; {currentYear} {displayName}.{' '}
               {props.copyright ?? t('footer.defaultCopyright')}
             </span>

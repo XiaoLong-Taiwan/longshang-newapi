@@ -53,10 +53,17 @@ import {
   type SortOption,
   type ViewMode,
 } from '../constants'
-import type { PricingModel, PricingVendor, TokenUnit } from '../types'
-import { PricingSidebar } from './pricing-sidebar'
+import type { TokenUnit } from '../types'
+import {
+  PricingSidebar,
+  ResetFilters,
+  type PricingSidebarProps,
+} from './pricing-sidebar'
 
-export interface PricingToolbarProps {
+export interface PricingToolbarProps extends Omit<
+  PricingSidebarProps,
+  'className' | 'embedded'
+> {
   filteredCount: number
   totalCount?: number
   sortBy: string
@@ -67,24 +74,7 @@ export interface PricingToolbarProps {
   onRechargePriceChange: (value: boolean) => void
   viewMode: ViewMode
   onViewModeChange: (value: ViewMode) => void
-  quotaTypeFilter: string
-  endpointTypeFilter: string
-  vendorFilter: string
-  groupFilter: string
-  tagFilter: string
-  onQuotaTypeChange: (value: string) => void
-  onEndpointTypeChange: (value: string) => void
-  onVendorChange: (value: string) => void
-  onGroupChange: (value: string) => void
-  onTagChange: (value: string) => void
-  vendors: PricingVendor[]
-  groups: string[]
-  groupRatios?: Record<string, number>
-  tags: string[]
-  models: PricingModel[]
-  hasActiveFilters: boolean
   activeFilterCount: number
-  onClearFilters: () => void
 }
 
 export function PricingToolbar(props: PricingToolbarProps) {
@@ -143,16 +133,16 @@ export function PricingToolbar(props: PricingToolbarProps) {
   return (
     <>
       <div className='flex flex-wrap items-center justify-between gap-2 max-lg:px-3 md:rounded-lg md:border md:p-3'>
-        <div className='flex items-center gap-2'>
+        <div className='flex min-w-0 flex-wrap items-center gap-2'>
           <Button
             type='button'
             variant='outline'
             size='sm'
             onClick={() => setMobileFiltersOpen(true)}
-            className='min-h-11 gap-1.5 xl:hidden'
+            className='h-auto min-h-11 max-w-full gap-1.5 whitespace-normal xl:hidden'
           >
             <Filter className='size-4' />
-            {t('Filter')}
+            {t('Provider filters')}
             {props.activeFilterCount > 0 && (
               <Badge className='ml-0.5 size-5 justify-center p-0 text-xs'>
                 {props.activeFilterCount}
@@ -228,33 +218,24 @@ export function PricingToolbar(props: PricingToolbarProps) {
           className={sideDrawerContentClassName('sm:max-w-md')}
         >
           <SheetHeader className={sideDrawerHeaderClassName()}>
-            <SheetTitle>{t('Filter')}</SheetTitle>
-            <SheetDescription>
+            <div className='flex flex-wrap items-center justify-between gap-x-2'>
+              <SheetTitle>{t('Provider filters')}</SheetTitle>
+              <ResetFilters
+                hasActiveFilters={props.hasActiveFilters}
+                onClearFilters={props.onClearFilters}
+              />
+            </div>
+            <SheetDescription className='sr-only'>
               {t('Filter models by provider, group, type, endpoint, and tags.')}
             </SheetDescription>
           </SheetHeader>
           <div className={sideDrawerFormClassName('gap-0')}>
-            <div className='mb-4 flex flex-wrap items-center gap-3 border-b pb-4 md:hidden'>
+            <div className='mb-4 flex flex-wrap items-center gap-3 md:hidden'>
               {displayControls}
             </div>
             <PricingSidebar
-              quotaTypeFilter={props.quotaTypeFilter}
-              endpointTypeFilter={props.endpointTypeFilter}
-              vendorFilter={props.vendorFilter}
-              groupFilter={props.groupFilter}
-              tagFilter={props.tagFilter}
-              onQuotaTypeChange={props.onQuotaTypeChange}
-              onEndpointTypeChange={props.onEndpointTypeChange}
-              onVendorChange={props.onVendorChange}
-              onGroupChange={props.onGroupChange}
-              onTagChange={props.onTagChange}
-              vendors={props.vendors}
-              groups={props.groups}
-              groupRatios={props.groupRatios}
-              tags={props.tags}
-              models={props.models}
-              hasActiveFilters={props.hasActiveFilters}
-              onClearFilters={props.onClearFilters}
+              {...props}
+              embedded
               className='border-0 bg-transparent p-0 shadow-none'
             />
           </div>

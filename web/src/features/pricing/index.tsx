@@ -37,7 +37,7 @@ import {
   ModelDetailsDrawer,
 } from './components'
 import { ModelComparison } from './components/model-comparison'
-import { EXCLUDED_GROUPS, VIEW_MODES } from './constants'
+import { EXCLUDED_GROUPS, FILTER_ALL, VIEW_MODES } from './constants'
 import { useFilters } from './hooks/use-filters'
 import { usePricingData } from './hooks/use-pricing-data'
 import type { CatalogSearch } from './lib/catalog-search'
@@ -56,6 +56,7 @@ export function Pricing() {
     models,
     vendors,
     groupRatio,
+    groupCategories,
     usableGroup,
     endpointMap,
     autoGroups,
@@ -129,7 +130,7 @@ export function Pricing() {
   const availableGroups = useMemo(
     () =>
       Object.keys(usableGroup || {}).filter(
-        (g) => !EXCLUDED_GROUPS.includes(g)
+        (g) => !EXCLUDED_GROUPS.includes(g) && g !== FILTER_ALL
       ),
     [usableGroup]
   )
@@ -227,6 +228,27 @@ export function Pricing() {
     )
   }
 
+  const sidebarProps = {
+    quotaTypeFilter,
+    endpointTypeFilter,
+    vendorFilter,
+    groupFilter,
+    tagFilter,
+    onQuotaTypeChange: setQuotaTypeFilter,
+    onEndpointTypeChange: setEndpointTypeFilter,
+    onVendorChange: setVendorFilter,
+    onGroupChange: setGroupFilter,
+    onTagChange: setTagFilter,
+    vendors,
+    groups: availableGroups,
+    groupRatios: groupRatio,
+    groupCategories,
+    tags: availableTags,
+    models,
+    hasActiveFilters,
+    onClearFilters: clearFilters,
+  }
+
   return (
     <PublicLayout showMainContainer={false}>
       <div className='relative'>
@@ -264,30 +286,15 @@ export function Pricing() {
             />
           </header>
 
-          <div className='grid gap-4 xl:grid-cols-[280px_minmax(0,1fr)]'>
+          <div className='grid gap-4 xl:grid-cols-[20rem_minmax(0,1fr)]'>
             <PricingSidebar
-              quotaTypeFilter={quotaTypeFilter}
-              endpointTypeFilter={endpointTypeFilter}
-              vendorFilter={vendorFilter}
-              groupFilter={groupFilter}
-              tagFilter={tagFilter}
-              onQuotaTypeChange={setQuotaTypeFilter}
-              onEndpointTypeChange={setEndpointTypeFilter}
-              onVendorChange={setVendorFilter}
-              onGroupChange={setGroupFilter}
-              onTagChange={setTagFilter}
-              vendors={vendors || []}
-              groups={availableGroups}
-              groupRatios={groupRatio}
-              tags={availableTags}
-              models={models || []}
-              hasActiveFilters={hasActiveFilters}
-              onClearFilters={clearFilters}
-              className='bg-card border-border/70 hover-scrollbar sticky top-24 hidden max-h-[calc(100dvh-6rem)] self-start overflow-y-auto rounded-xl border p-4 xl:block'
+              {...sidebarProps}
+              className='hover-scrollbar sticky top-24 hidden max-h-[calc(100dvh-7rem)] self-start overflow-y-auto xl:block'
             />
 
             <main className='min-w-0 space-y-4'>
               <PricingToolbar
+                {...sidebarProps}
                 filteredCount={filteredModels.length}
                 totalCount={models?.length}
                 sortBy={sortBy}
@@ -298,24 +305,7 @@ export function Pricing() {
                 onRechargePriceChange={setShowRechargePrice}
                 viewMode={viewMode}
                 onViewModeChange={setViewMode}
-                quotaTypeFilter={quotaTypeFilter}
-                endpointTypeFilter={endpointTypeFilter}
-                vendorFilter={vendorFilter}
-                groupFilter={groupFilter}
-                tagFilter={tagFilter}
-                onQuotaTypeChange={setQuotaTypeFilter}
-                onEndpointTypeChange={setEndpointTypeFilter}
-                onVendorChange={setVendorFilter}
-                onGroupChange={setGroupFilter}
-                onTagChange={setTagFilter}
-                vendors={vendors || []}
-                groups={availableGroups}
-                groupRatios={groupRatio}
-                tags={availableTags}
-                models={models || []}
-                hasActiveFilters={hasActiveFilters}
                 activeFilterCount={activeFilterCount}
-                onClearFilters={clearFilters}
               />
 
               {catalog.task && (

@@ -16,8 +16,9 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { useRef, useEffect, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 
+import { useMediaQuery } from '@/hooks/use-media-query'
 import { cn } from '@/lib/utils'
 
 interface AnimateInViewProps {
@@ -27,7 +28,7 @@ interface AnimateInViewProps {
   threshold?: number
   animation?: 'fade-up' | 'fade-in' | 'scale-in' | 'fade-left' | 'fade-right'
   once?: boolean
-  as?: 'div' | 'section' | 'li' | 'span'
+  as?: 'div' | 'section' | 'li' | 'span' | 'h2'
 }
 
 export function AnimateInView(props: AnimateInViewProps) {
@@ -39,28 +40,25 @@ export function AnimateInView(props: AnimateInViewProps) {
     once = true,
   } = props
 
-  const ref = useRef<HTMLDivElement>(null)
+  const ref = useRef<HTMLElement>(null)
+  const reduced = useMediaQuery('(prefers-reduced-motion: reduce)')
+  const enabled = !reduced && typeof IntersectionObserver === 'function'
+  const [phase, setPhase] = useState<'waiting' | 'entering' | 'visible'>(
+    'waiting'
+  )
+  const observe = enabled && (!once || phase === 'waiting')
 
   useEffect(() => {
     const el = ref.current
-    if (!el) return
-
-    const mq = window.matchMedia('(prefers-reduced-motion: reduce)')
-    if (mq.matches) {
-      el.classList.remove('opacity-0')
-      el.classList.add(`landing-animate-${animation}`)
-      return
-    }
+    if (!el || !observe) return
 
     const observer = new IntersectionObserver(
       ([entry]) => {
         if (entry.isIntersecting) {
-          el.classList.remove('opacity-0')
-          el.classList.add(`landing-animate-${animation}`)
+          setPhase('entering')
           if (once) observer.unobserve(el)
         } else if (!once) {
-          el.classList.add('opacity-0')
-          el.classList.remove(`landing-animate-${animation}`)
+          setPhase('waiting')
         }
       },
       { threshold, rootMargin: '0px 0px -40px 0px' }
@@ -68,13 +66,20 @@ export function AnimateInView(props: AnimateInViewProps) {
 
     observer.observe(el)
     return () => observer.disconnect()
-  }, [threshold, once, animation])
+  }, [observe, threshold, once])
 
   return (
     <Tag
-      ref={ref as never}
+      ref={(node: HTMLElement | null) => {
+        ref.current = node
+      }}
+      onFocusCapture={() => setPhase('visible')}
+      onAnimationEnd={(event) => {
+        if (event.target === event.currentTarget) setPhase('visible')
+      }}
       className={cn(
-        'opacity-0 will-change-[transform,opacity]',
+        enabled && phase === 'waiting' && 'opacity-0',
+        enabled && phase === 'entering' && `landing-animate-${animation}`,
         props.className
       )}
       style={{ animationDelay: delay ? `${delay}ms` : undefined }}

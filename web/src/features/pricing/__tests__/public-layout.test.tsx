@@ -133,6 +133,59 @@ it.each(['/pricing', '/pricing/specific-model'])(
   }
 )
 
+it('filters by the real group under its configured heading and keeps the vendor when clearing only the group', async () => {
+  client.setQueryData(['pricing'], {
+    success: true,
+    data: ['basic', 'priority'].map((group, id) => ({
+      id,
+      model_name: `model-${group}`,
+      vendor_id: 1,
+      model_ratio: 1,
+      completion_ratio: 1,
+      quota_type: 0,
+      enable_groups: [group],
+    })),
+    vendors: [{ id: 1, name: 'Acme' }],
+    group_categories: [
+      { name: 'Featured', icon: 'Gemini.Color', groups: ['priority'] },
+    ],
+    usable_group: { auto: 'Auto', basic: 'Standard', priority: 'Priority' },
+    group_ratio: { basic: 1, priority: 0.03 },
+  })
+  vi.spyOn(api, 'get').mockResolvedValue({
+    data: { success: true, data: { models: [] } },
+  })
+  const { router } = await renderPricing('/pricing?vendor=Acme')
+  expect(
+    await screen.findByRole('group', { name: 'Featured' })
+  ).toHaveTextContent('priority')
+  expect(screen.queryByTitle('auto')).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: 'priority ×0.03' }))
+  await waitFor(() =>
+    expect(router.history.location.href).toContain('group=priority')
+  )
+  expect(
+    await screen.findByRole('button', {
+      name: 'Add to comparison model-priority',
+    })
+  ).toBeVisible()
+  await waitFor(() =>
+    expect(
+      screen.queryByRole('button', { name: 'Add to comparison model-basic' })
+    ).toBeNull()
+  )
+  fireEvent.click(screen.getByRole('button', { name: 'All Groups' }))
+  expect(
+    await screen.findByRole('button', { name: 'Add to comparison model-basic' })
+  ).toBeVisible()
+  expect(router.history.location.href).not.toContain('group=')
+  expect(router.history.location.href).toContain('vendor=Acme')
+  fireEvent.click(screen.getByRole('button', { name: 'Reset' }))
+  await waitFor(() =>
+    expect(router.history.location.href).not.toContain('vendor=')
+  )
+})
+
 it('resets card pagination when a new search still has multiple pages', async () => {
   const models = Array.from({ length: 22 }, (_, index) => ({
     id: index + 1,

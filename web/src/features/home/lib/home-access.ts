@@ -16,8 +16,29 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import { useSidebarConfig } from '@/hooks/use-sidebar-config'
 import { getDocsLink, parseHeaderNavModulesFromStatus } from '@/lib/nav-modules'
 import type { StatusData } from '@/lib/status-query'
+
+const homeNavigation = [
+  {
+    title: '',
+    items: ['/dashboard', '/keys', '/usage-logs', '/playground'].map((url) => ({
+      title: url,
+      url,
+    })),
+  },
+]
+
+export function useHomeConsoleLinks(status: StatusData | null | undefined) {
+  const sidebar = useSidebarConfig(homeNavigation)
+  const enabled = status && parseHeaderNavModulesFromStatus(status).console
+  return new Set(
+    enabled
+      ? sidebar.flatMap((group) => group.items.map((item) => item.url))
+      : []
+  )
+}
 
 export function getHomeAccess(
   status: StatusData | null,
