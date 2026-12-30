@@ -70,7 +70,7 @@ export function Pricing() {
 
   const {
     searchInput,
-    setComposing,
+    searchInputKey,
     sortBy,
     vendorFilter,
     groupFilter,
@@ -184,7 +184,7 @@ export function Pricing() {
     if (viewMode === VIEW_MODES.CARD) {
       return (
         <ModelCardGrid
-          key={paginationKey}
+          paginationKey={paginationKey}
           models={filteredModels}
           renderActions={renderActions}
           onModelClick={handleModelClick}
@@ -257,11 +257,7 @@ export function Pricing() {
           className='public-page-glow pointer-events-none absolute inset-x-0 top-0 h-[520px]'
         />
         <PageTransition className='public-page-frame relative pt-20 pb-8 sm:pb-10 lg:pt-24'>
-          <header
-            onCompositionStart={() => setComposing(true)}
-            onCompositionEnd={() => setComposing(false)}
-            className='mx-auto mb-3 max-w-3xl text-center wrap-anywhere max-lg:px-3 sm:mb-8'
-          >
+          <header className='mx-auto mb-3 max-w-3xl text-center wrap-anywhere max-lg:px-3 sm:mb-8'>
             <h1 className='text-[clamp(2rem,4vw,3rem)] leading-[1.15] font-bold tracking-tight'>
               {t('Model Square')}
             </h1>
@@ -276,6 +272,8 @@ export function Pricing() {
               )}
             </p>
             <SearchBar
+              resetKey={searchInputKey}
+              debounceMs={250}
               value={searchInput}
               onChange={setSearchInput}
               onClear={clearSearch}

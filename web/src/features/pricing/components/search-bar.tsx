@@ -17,9 +17,10 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { Search, X } from 'lucide-react'
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
+import { useTableSearch } from '@/components/data-table/hooks/use-table-search'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { allowsGlobalShortcut, shortcutModifier } from '@/lib/shortcuts'
@@ -32,11 +33,24 @@ export interface SearchBarProps {
   placeholder?: string
   className?: string
   enableShortcut?: boolean
+  debounceMs?: number
+  resetKey?: string
 }
 
 export function SearchBar(props: SearchBarProps) {
   const { t } = useTranslation()
   const inputRef = useRef<HTMLInputElement>(null)
+  const search = useTableSearch(
+    props.value,
+    props.onChange,
+    props.debounceMs ?? 0
+  )
+
+  const [previousKey, setPreviousKey] = useState(props.resetKey)
+  if (previousKey !== props.resetKey) {
+    setPreviousKey(props.resetKey)
+    search.resetInput()
+  }
 
   useEffect(() => {
     if (props.enableShortcut === false) return
@@ -70,8 +84,10 @@ export function SearchBar(props: SearchBarProps) {
         ref={inputRef}
         type='search'
         placeholder={props.placeholder || t('Search models...')}
-        value={props.value}
-        onChange={(e) => props.onChange(e.target.value)}
+        value={search.inputValue}
+        onChange={search.onChange}
+        onCompositionStart={search.onCompositionStart}
+        onCompositionEnd={search.onCompositionEnd}
         className={cn(
           'border-border/60 bg-card placeholder:text-muted-foreground',
           'hover:border-border',
@@ -81,11 +97,14 @@ export function SearchBar(props: SearchBarProps) {
         aria-label={t('Search models')}
       />
       <div className='absolute top-1/2 right-2.5 flex -translate-y-1/2 items-center gap-1'>
-        {props.value ? (
+        {search.inputValue ? (
           <Button
             variant='ghost'
             size='icon'
-            onClick={props.onClear}
+            onClick={() => {
+              search.resetInput()
+              props.onClear()
+            }}
             className='text-muted-foreground hover:text-foreground size-10'
             aria-label={t('Clear search')}
           >

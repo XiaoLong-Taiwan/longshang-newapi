@@ -39,6 +39,7 @@ export interface ModelCardGridProps {
   showRechargePrice?: boolean
   selectedGroup?: string
   compact?: boolean
+  paginationKey?: string
   renderActions?: (model: PricingModel) => React.ReactNode
 }
 
@@ -47,12 +48,15 @@ export const ModelCardGrid = memo(function ModelCardGrid(
 ) {
   const { t } = useTranslation()
   const [page, setPage] = useState(1)
+  const [previousKey, setPreviousKey] = useState(props.paginationKey)
   const gridRef = useRef<HTMLDivElement>(null)
   const manualPageChange = useRef(false)
   const pageSize = props.compact ? 3 : DEFAULT_PRICING_PAGE_SIZE
   const tokenUnit = props.tokenUnit ?? DEFAULT_TOKEN_UNIT
   const totalPages = Math.max(1, Math.ceil(props.models.length / pageSize))
-  const currentPage = Math.min(page, totalPages)
+  const resetPage = previousKey !== props.paginationKey
+  const currentPage = resetPage ? 1 : Math.min(page, totalPages)
+  if (resetPage) setPreviousKey(props.paginationKey)
   if (page !== currentPage) setPage(currentPage)
 
   const changePage = (nextPage: number) => {

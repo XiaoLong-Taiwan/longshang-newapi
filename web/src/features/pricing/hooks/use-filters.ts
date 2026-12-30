@@ -17,7 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { useSearch, useNavigate, useLocation } from '@tanstack/react-router'
-import { useMemo, useCallback, useState, useEffect } from 'react'
+import { useMemo, useCallback, useState } from 'react'
 
 import {
   FILTER_ALL,
@@ -49,15 +49,9 @@ export function useFilters(models: PricingModel[], modelOrder?: ModelOrder) {
     select: ({ state }) => state.catalogInputKey ?? state.key,
   })
   const [pending, setPending] = useState<{ value: string; key?: string }>()
-  const [composing, setComposing] = useState(false)
   const draft = pending && pending.key === key ? pending.value : undefined
   const searchInput = draft ?? filterState.search ?? ''
-  const debouncedSearchInput = searchInput.trim()
-  const setSearchInput = useCallback(
-    (value: string) => setPending({ key, value }),
-    [key]
-  )
-
+  const appliedSearch = searchInput.trim()
   const updateFilters = useCallback(
     (updates: Partial<CatalogSearch>, replace = false) => {
       void navigate({
@@ -71,20 +65,15 @@ export function useFilters(models: PricingModel[], modelOrder?: ModelOrder) {
     [navigate, key]
   )
 
-  useEffect(() => {
-    if (composing || draft === undefined || filterState.details) return
-    const search = publicCatalogSearch(draft, models)
-    if (search === filterState.search) return
-    const timer = window.setTimeout(() => updateFilters({ search }, true), 250)
-    return () => window.clearTimeout(timer)
-  }, [
-    composing,
-    draft,
-    models,
-    filterState.search,
-    filterState.details,
-    updateFilters,
-  ])
+  const setSearchInput = useCallback(
+    (value: string) => {
+      if (filterState.details) return
+      setPending({ key, value })
+      const search = publicCatalogSearch(value, models)
+      if (search !== filterState.search) updateFilters({ search }, true)
+    },
+    [key, models, filterState.search, filterState.details, updateFilters]
+  )
 
   const sortBy = filterState.sort || SORT_OPTIONS.RECOMMENDED
   const vendorFilter = filterState.vendor || FILTER_ALL
@@ -151,7 +140,7 @@ export function useFilters(models: PricingModel[], modelOrder?: ModelOrder) {
     if (!models || models.length === 0) return []
 
     return filterAndSortModels(filterByTask(models, task), {
-      search: debouncedSearchInput,
+      search: appliedSearch,
       vendor: vendorFilter,
       group: groupFilter,
       quotaType: quotaTypeFilter,
@@ -164,7 +153,7 @@ export function useFilters(models: PricingModel[], modelOrder?: ModelOrder) {
     models,
     modelOrder,
     task,
-    debouncedSearchInput,
+    appliedSearch,
     vendorFilter,
     groupFilter,
     quotaTypeFilter,
@@ -226,13 +215,13 @@ export function useFilters(models: PricingModel[], modelOrder?: ModelOrder) {
   )
 
   const clearSearch = useCallback(() => {
-    setPending(undefined)
+    setPending({ key, value: '' })
     updateFilters({ search: undefined }, true)
-  }, [updateFilters])
+  }, [key, updateFilters])
 
   return {
     searchInput,
-    setComposing,
+    searchInputKey: key,
     sortBy,
     vendorFilter,
     groupFilter,
@@ -256,7 +245,7 @@ export function useFilters(models: PricingModel[], modelOrder?: ModelOrder) {
     clearTask: () => updateFilters({ task: undefined }),
     paginationKey: JSON.stringify([
       task,
-      debouncedSearchInput,
+      appliedSearch,
       sortBy,
       vendorFilter,
       groupFilter,

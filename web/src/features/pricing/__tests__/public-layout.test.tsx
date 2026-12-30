@@ -202,12 +202,24 @@ it('resets card pagination when a new search still has multiple pages', async ()
   await renderPricing('/pricing')
   fireEvent.click(await screen.findByText('Next page'))
   expect(screen.getByText('Page 2 of 2')).toBeVisible()
-  fireEvent.change(screen.getByRole('searchbox', { name: 'Search models' }), {
-    target: { value: 'target' },
-  })
+  const grid = screen.getByRole('group', { name: 'Models' })
+  const input = screen.getByRole('searchbox', { name: 'Search models' })
+  fireEvent.compositionStart(input)
+  fireEvent.change(input, { target: { value: '拼' } })
+  expect(input).toHaveValue('拼')
+  expect(screen.getByText('Page 2 of 2')).toBeVisible()
+  fireEvent.compositionEnd(input)
+  fireEvent.change(input, { target: { value: 'target' } })
+  expect(input).toHaveValue('target')
+  expect(screen.getByText('Page 2 of 2')).toBeVisible()
   await waitFor(() => expect(screen.getByText('Page 1 of 2')).toBeVisible(), {
     timeout: 15_000,
   })
+  expect(screen.getByRole('group', { name: 'Models' })).toBe(grid)
+  fireEvent.change(input, { target: { value: 'different' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Clear search' }))
+  expect(input).toHaveValue('')
+  expect(screen.getByText('Page 1 of 2')).toBeVisible()
 })
 
 it('wraps long model names inside the public page without displacing the copy action', async () => {
