@@ -2,20 +2,30 @@ package middleware
 
 import (
 	"fmt"
+	"math/rand/v2"
+	"net/http"
 	"strings"
 
 	"github.com/QuantumNous/new-api/common"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
+	"github.com/QuantumNous/new-api/service"
 	"github.com/gin-gonic/gin"
 )
 
 const RouteTagKey = "route_tag"
 
 func RouteTag(tag string) gin.HandlerFunc {
+	sample := min(100, max(0, common.GetEnvOrDefault("RELAY_TIMING_SAMPLE_PERCENT", 1)))
 	return func(c *gin.Context) {
 		c.Set(RouteTagKey, tag)
 		if tag == "relay" {
-			c.Writer = &clientErrorWriter{ResponseWriter: c.Writer}
+			writer := &clientErrorWriter{ResponseWriter: c.Writer}
+			if sample > 0 && c.Request.Method == http.MethodPost && rand.IntN(100) < sample {
+				c.Request, writer.timing = service.WithRelayTiming(c.Request, c.GetTime(RequestReceivedAtKey))
+				client := c.Request.Context()
+				defer func() { writer.timing.Finish(client, writer.Status()) }()
+			}
+			c.Writer = writer
 		}
 		c.Next()
 	}

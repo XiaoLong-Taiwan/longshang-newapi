@@ -18,6 +18,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
@@ -1585,5 +1586,104 @@ func TestHTTPRelayFirstOutputRefillsConcurrentAttempts(t *testing.T) {
 		case <-time.After(2 * time.Second):
 			t.Fatal("the pending candidate did not observe cancellation")
 		}
+	}
+}
+
+func TestRelayTimingDeliveryAndCancellation(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodPost, "/", nil)
+		req, timing := service.WithRelayTiming(req, time.Now())
+		time.Sleep(time.Millisecond)
+		timing.AuthDone()
+		time.Sleep(2 * time.Millisecond)
+		req, call := timing.StartCall(req, 7)
+		time.Sleep(3 * time.Millisecond)
+		call.GotHeaders(&http.Response{StatusCode: 200, ProtoMajor: 2})
+		timing.ObserveWrite([]byte(": PING\n\nevent: ping\ndata: {}\n\ndata: {\"type\":\"ping\"}\n\n"), true)
+		assert.Zero(t, timing.FirstWrite)
+		time.Sleep(4 * time.Millisecond)
+		call.OutputReady()
+		time.Sleep(5 * time.Millisecond)
+		timing.ObserveWrite([]byte("event: message\ndata: hello\n\n"), true)
+		time.Sleep(time.Millisecond)
+		timing.ObserveWrite([]byte("data: [DONE]\n\n"), true)
+		time.Sleep(6 * time.Millisecond)
+		timing.SettlementDone()
+		assert.Equal(t, int64(1000), timing.Authenticated)
+		assert.Equal(t, int64(3000), call.Start)
+		assert.Equal(t, int64(6000), call.Headers)
+		assert.Equal(t, int64(10000), call.Ready)
+		assert.Equal(t, int64(15000), timing.FirstWrite)
+		assert.Equal(t, int64(16000), timing.LastWrite)
+		assert.Equal(t, int64(22000), timing.Settlement)
+		ctx, cancel := context.WithCancel(req.Context())
+		cancel()
+		call.Failed(ctx, fmt.Errorf("sensitive upstream detail"))
+		assert.Equal(t, "canceled", call.Failure)
+	})
+}
+
+func TestRelayTimingSampling(t *testing.T) {
+	for _, rate := range []string{"0", "100"} {
+		t.Run(rate, func(t *testing.T) {
+			t.Setenv("RELAY_TIMING_SAMPLE_PERCENT", rate)
+			h := newRelayHarness(t)
+			channel := h.install(t, h.newChannel(constant.ChannelTypeOpenAI, "private-channel-key"))
+			log, err := os.CreateTemp(t.TempDir(), "log")
+			require.NoError(t, err)
+			common.LogWriterMu.Lock()
+			previous := gin.DefaultWriter
+			gin.DefaultWriter = log
+			common.LogWriterMu.Unlock()
+			t.Cleanup(func() {
+				common.LogWriterMu.Lock()
+				gin.DefaultWriter = previous
+				common.LogWriterMu.Unlock()
+				require.NoError(t, log.Close())
+			})
+			result := h.post(t, "/v1/chat/completions", strings.Replace(relayTestBody, "{", `{"stream":true,`, 1))
+			require.Equal(t, http.StatusOK, result.status, result.body)
+			data, err := os.ReadFile(log.Name())
+			require.NoError(t, err)
+			var lines []string
+			for line := range strings.SplitSeq(string(data), "\n") {
+				if strings.Contains(line, `"attempts":[`) {
+					lines = append(lines, line)
+				}
+			}
+			if rate == "0" {
+				assert.Empty(t, lines)
+				return
+			}
+			require.Len(t, lines, 1)
+			line := lines[0]
+			requestID := result.header.Get(common.RequestIdKey)
+			require.NotEmpty(t, requestID)
+			assert.Contains(t, line, requestID)
+			for _, s := range []string{relayTestToken, "private-channel-key", "hello there", relayTestModel, h.upstream.URL} {
+				assert.NotContains(t, line, s)
+			}
+			var report service.RelayTiming
+			require.NoError(t, common.UnmarshalJsonStr(line[strings.IndexByte(line, '{'):], &report))
+			require.Len(t, report.Attempts, 1)
+			a := report.Attempts[0]
+			assert.Equal(t, channel.Id, a.Channel)
+			assert.Equal(t, http.StatusOK, a.Status)
+			assert.Equal(t, 1, report.Calls)
+			assert.Positive(t, report.Authenticated)
+			assert.Positive(t, report.Selected)
+			assert.Positive(t, report.Metered)
+			assert.Positive(t, report.Prepared)
+			assert.Positive(t, a.GetConn)
+			assert.Positive(t, a.GotConn)
+			assert.Positive(t, a.Sent)
+			assert.Positive(t, a.FirstByte)
+			assert.Positive(t, a.Headers)
+			assert.Positive(t, a.Ready)
+			assert.Positive(t, report.FirstWrite)
+			assert.Positive(t, report.LastWrite)
+			assert.Positive(t, report.Settlement)
+			assert.Positive(t, report.Finished)
+		})
 	}
 }

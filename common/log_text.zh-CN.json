@@ -718,6 +718,7 @@
   "relay error: %s": "转发请求出错: %s",
   "relay max idle conns per host: %d": "转发连接池每个主机的最大空闲连接数: %d",
   "relay max idle conns: %d": "转发连接池的最大空闲连接数: %d",
+  "relay timing (us): %s": "中转耗时（微秒）: %s",
   "relay timeout seconds: %d": "转发超时: %d 秒",
   "reranker response body: %s": "重排序响应体: %s",
   "reserve adjusted task billing error: %s": "按调整后的任务费用补扣预扣费失败: %s",

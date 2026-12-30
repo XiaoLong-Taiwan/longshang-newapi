@@ -43,6 +43,8 @@ func PrepareRequestBilling(c *gin.Context, info *relaycommon.RelayInfo) *types.N
 		return types.NewError(err, types.ErrorCodeCountTokenFailed)
 	}
 	info.SetEstimatePromptTokens(tokens)
+	timing := service.RelayTimingFromRequest(c.Request)
+	timing.MeteringDone()
 
 	priceData, err := helper.ModelPriceHelper(c, info, tokens, meta)
 	if err != nil {
@@ -50,9 +52,11 @@ func PrepareRequestBilling(c *gin.Context, info *relaycommon.RelayInfo) *types.N
 	}
 	if priceData.FreeModel {
 		logger.LogInfo(c, common.LogText("model %s is free, skipping pre-consume", info.OriginModelName))
-		return nil
+	} else if apiErr := service.PreConsumeBilling(c, priceData.QuotaToPreConsume, info); apiErr != nil {
+		return apiErr
 	}
-	return service.PreConsumeBilling(c, priceData.QuotaToPreConsume, info)
+	timing.BillingReady()
+	return nil
 }
 
 // RefundFailedRequestBilling applies the common final-failure policy after all

@@ -93,6 +93,9 @@ func (b *HTTPRelayBudget) TrackResponse(resp *http.Response, streaming bool) {
 	body := &relayResponseBody{ReadCloser: resp.Body}
 	if !streaming {
 		body.budget = b
+		if resp.StatusCode == http.StatusOK {
+			body.call = RelayCallFromRequest(resp.Request)
+		}
 	}
 	resp.Body = body
 	b.bodies = append(b.bodies, body)
@@ -126,12 +129,17 @@ func ReadRelayResponseBody(body io.Reader) ([]byte, error) {
 	if buffered, ok := body.(validatedRelayBody); ok {
 		return buffered.Next(buffered.Len()), nil
 	}
-	return io.ReadAll(body)
+	data, err := io.ReadAll(body)
+	if upstream, ok := body.(*relayResponseBody); ok && err == nil && len(data) > 0 {
+		upstream.call.OutputReady()
+	}
+	return data, err
 }
 
 type relayResponseBody struct {
 	io.ReadCloser
 	budget *HTTPRelayBudget
+	call   *RelayCallTiming
 	closed sync.Once
 }
 

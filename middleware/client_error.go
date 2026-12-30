@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/service"
 	"github.com/gin-gonic/gin"
 )
 
@@ -13,6 +14,7 @@ import (
 // SSE data frames and WebSocket messages use their own presentation boundaries.
 type clientErrorWriter struct {
 	gin.ResponseWriter
+	timing *service.RelayTiming
 }
 
 // ClientErrors must run after compression middleware so it receives JSON
@@ -37,7 +39,7 @@ func (w *clientErrorWriter) Write(data []byte) (int, error) {
 	case w.Status() >= http.StatusBadRequest && strings.HasPrefix(contentType, "text/plain"):
 		translated = []byte(common.TranslateClientError(string(data), "", w.Status()))
 	default:
-		return w.ResponseWriter.Write(data)
+		translated = data
 	}
 	if len(translated) != len(data) {
 		w.Header().Del("Content-Length")
@@ -48,6 +50,9 @@ func (w *clientErrorWriter) Write(data []byte) (int, error) {
 	}
 	if err != nil {
 		return min(n, len(data)), err
+	}
+	if w.timing != nil {
+		w.timing.ObserveWrite(translated, strings.HasPrefix(contentType, "text/event-stream"))
 	}
 	return len(data), nil
 }

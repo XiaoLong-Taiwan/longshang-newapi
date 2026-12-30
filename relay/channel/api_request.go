@@ -570,7 +570,7 @@ func DoRequestWithStreamConversion(c *gin.Context, req *http.Request, info *comm
 	return sendRequest(c, req, info, 0)
 }
 
-func sendRequest(c *gin.Context, req *http.Request, info *common.RelayInfo, outputTimeout time.Duration) (*http.Response, error) {
+func sendRequest(c *gin.Context, req *http.Request, info *common.RelayInfo, outputTimeout time.Duration) (_ *http.Response, sendErr error) {
 	client, err := service.GetHttpClientWithProxySettings(info.ChannelSetting.Proxy, info.ChannelSetting)
 	if err != nil {
 		return nil, fmt.Errorf("new proxy http client failed: %w", err)
@@ -628,6 +628,12 @@ func sendRequest(c *gin.Context, req *http.Request, info *common.RelayInfo, outp
 			UpstreamCall: budget.Calls(), Decision: service.PolicyDecision{Action: "send", Reason: "upstream_http_call", Source: "transport"}})
 	}
 	handoff := service.HTTPRelayHandoffFromContext(c.Request.Context())
+	var call *service.RelayCallTiming
+	if timing := service.RelayTimingFromRequest(c.Request); timing != nil {
+		req, call = timing.StartCall(req, info.ChannelId)
+		ctx := c.Request.Context()
+		defer func() { call.Failed(ctx, sendErr) }()
+	}
 	var resp *http.Response
 	if handoff != nil {
 		resp, err = requestWithFirstStreamOutput(c.Request.Context(), &relayClient, req, 0, false)
@@ -636,6 +642,7 @@ func sendRequest(c *gin.Context, req *http.Request, info *common.RelayInfo, outp
 		resp, err = requestWithFirstStreamOutput(c.Request.Context(), &relayClient, req, outputTimeout, info.ChannelType == appconstant.ChannelTypeZhipu)
 	} else {
 		resp, err = relayClient.Do(req)
+		call.GotHeaders(resp)
 	}
 	if err != nil {
 		if c.Request.Context().Err() != nil {
@@ -693,6 +700,7 @@ func sendRequest(c *gin.Context, req *http.Request, info *common.RelayInfo, outp
 				return nil, types.NewErrorWithStatusCode(errors.New("upstream response contained no valid result"), types.ErrorCodeEmptyResponse, http.StatusBadGateway)
 			}
 			resp.Body = service.NewValidatedRelayBody(data)
+			call.OutputReady()
 		}
 		if err := handoff(c.Request.Context()); err != nil {
 			_ = resp.Body.Close()

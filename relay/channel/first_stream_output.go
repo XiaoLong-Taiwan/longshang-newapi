@@ -60,12 +60,17 @@ func requestWithFirstStreamOutput(clientCtx context.Context, client *http.Client
 		timer = time.AfterFunc(timeout, cancel)
 	}
 	resp, err := client.Do(req.WithContext(attempt))
+	call := service.RelayCallFromRequest(req)
+	call.GotHeaders(resp)
 	var prefix []byte
 	var prefixErr error
 	if err == nil && resp.StatusCode == http.StatusOK {
 		mediaType, _, _ := mime.ParseMediaType(resp.Header.Get("Content-Type"))
 		if mediaType == "text/event-stream" {
 			prefix, prefixErr = readFirstStreamOutput(attempt, resp.Body, legacyText)
+			if prefixErr == nil {
+				call.OutputReady()
+			}
 		}
 	}
 	// 回傳主體前先停止計時。若逾時回呼已啟動，仍可能取消同時讀到事件的請求。

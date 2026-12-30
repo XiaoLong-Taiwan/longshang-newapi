@@ -146,6 +146,9 @@ func Distribute() func(c *gin.Context) {
 		common.SetContextKey(c, constant.ContextKeyRequestStartTime, time.Now())
 		setupErr := SetupContextForSelectedChannel(c, channel, modelRequest.Model)
 		c.Set("distributed_channel", distributedChannel{channel, setupErr})
+		if setupErr == nil && channel != nil {
+			service.RelayTimingFromRequest(c.Request).ChannelSelected()
+		}
 		c.Next()
 		if channel != nil && c.Writer != nil && c.Writer.Status() < http.StatusBadRequest &&
 			(!c.GetBool("http_relay") || service.RequestPolicy(c).Successful) {
