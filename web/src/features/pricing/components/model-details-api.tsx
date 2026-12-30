@@ -27,10 +27,8 @@ import {
 import { useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import {
-  CodeBlock,
-  CodeBlockCopyButton,
-} from '@/components/ai-elements/code-block'
+import { CodeBlock } from '@/components/ai-elements/code-block'
+import { CopyButton } from '@/components/copy-button'
 import {
   StaticDataTable,
   staticDataTableClassNames as tableStyles,
@@ -65,14 +63,8 @@ import type { PricingModel } from '../types'
 // types the model actually supports. This keeps copy-pasted code accurate and
 // provider-shaped (OpenAI vs Anthropic vs Gemini, etc.).
 
-type Lang = 'curl' | 'python' | 'typescript' | 'javascript'
-
-const LANG_LABELS: Record<Lang, string> = {
-  curl: 'cURL',
-  python: 'Python',
-  typescript: 'TypeScript',
-  javascript: 'JavaScript',
-}
+const SAMPLE_LANGUAGES = ['curl', 'python', 'typescript', 'javascript'] as const
+type Lang = (typeof SAMPLE_LANGUAGES)[number]
 
 type SampleContext = {
   baseUrl: string
@@ -466,7 +458,12 @@ export function CodeSamplesSection(props: {
         if (path && path.includes('{model}')) {
           path = replaceModelInPath(path, props.model.model_name || '')
         }
-        return { type, path, method: info.method || 'POST' }
+        return {
+          type,
+          label: type.toUpperCase(),
+          path,
+          method: info.method || 'POST',
+        }
       })
       .filter((e) => Boolean(e.path))
   }, [props.model, props.endpointMap])
@@ -503,11 +500,11 @@ export function CodeSamplesSection(props: {
           aria-label={t('API protocol')}
           value={activeEndpoint.type}
           onChange={(e) => setEndpointType(e.currentTarget.value)}
-          className='min-w-0 flex-1 basis-28 @xl/sample:hidden [&_select]:min-h-11'
+          className='min-w-0 grow @xl/sample:hidden [&_select]:min-h-11'
         >
           {endpoints.map((ep) => (
             <NativeSelectOption key={ep.type} value={ep.type}>
-              {ep.type}
+              {ep.label}
             </NativeSelectOption>
           ))}
         </NativeSelect>
@@ -515,11 +512,11 @@ export function CodeSamplesSection(props: {
           aria-label={t('Code language')}
           value={lang}
           onChange={(e) => setLang(e.currentTarget.value as Lang)}
-          className='min-w-0 flex-1 basis-28 @xl/sample:hidden [&_select]:min-h-11'
+          className='min-w-0 grow @xl/sample:hidden [&_select]:min-h-11'
         >
-          {(Object.keys(LANG_LABELS) as Lang[]).map((value) => (
+          {SAMPLE_LANGUAGES.map((value) => (
             <NativeSelectOption key={value} value={value}>
-              {LANG_LABELS[value]}
+              {value.toUpperCase()}
             </NativeSelectOption>
           ))}
         </NativeSelect>
@@ -536,7 +533,7 @@ export function CodeSamplesSection(props: {
                   value={ep.type}
                   className='h-7 rounded-md px-2 text-xs after:hidden'
                 >
-                  {ep.type}
+                  {ep.label}
                 </TabsTrigger>
               ))}
             </TabsList>
@@ -549,13 +546,13 @@ export function CodeSamplesSection(props: {
           className='ml-auto hidden max-w-full min-w-0 @xl/sample:flex'
         >
           <TabsList className={sampleTabsListClassName}>
-            {(Object.keys(LANG_LABELS) as Lang[]).map((l) => (
+            {SAMPLE_LANGUAGES.map((value) => (
               <TabsTrigger
-                key={l}
-                value={l}
+                key={value}
+                value={value}
                 className='h-7 rounded-md px-2 text-xs after:hidden'
               >
-                {LANG_LABELS[l]}
+                {value.toUpperCase()}
               </TabsTrigger>
             ))}
           </TabsList>
@@ -563,8 +560,17 @@ export function CodeSamplesSection(props: {
       </div>
 
       <div className='mt-3'>
-        <CodeBlock code={code} language={lang} showToolbar={props.showToolbar}>
-          <CodeBlockCopyButton />
+        <CodeBlock
+          className='[&_.code-block-scroll]:pl-4'
+          code={code}
+          language={lang}
+          showToolbar={props.showToolbar ?? true}
+        >
+          <CopyButton
+            value={code}
+            tooltip={t('Copy code')}
+            className='size-8'
+          />
         </CodeBlock>
       </div>
 

@@ -126,11 +126,16 @@ it('keeps the home sample on gpt-6.3-astra when switching languages and protocol
     ).toBeVisible()
     expect(request).not.toHaveBeenCalledWith('/api/pricing')
     expect(screen.queryByRole('combobox', { name: 'Model' })).toBeNull()
+    expect(screen.getByRole('tab', { name: 'OPENAI' })).toHaveAttribute(
+      'aria-selected',
+      'true'
+    )
+    expect(screen.getByRole('tab', { name: 'OPENAI-RESPONSE' })).toBeVisible()
     for (const [name, snippet] of [
-      ['cURL', 'curl https://gateway.example/api/v1/chat/completions'],
-      ['Python', 'base_url="https://gateway.example/api/v1"'],
-      ['TypeScript', "baseURL: 'https://gateway.example/api/v1'"],
-      ['JavaScript', "fetch('https://gateway.example/api/v1/chat/completions'"],
+      ['CURL', 'curl https://gateway.example/api/v1/chat/completions'],
+      ['PYTHON', 'base_url="https://gateway.example/api/v1"'],
+      ['TYPESCRIPT', "baseURL: 'https://gateway.example/api/v1'"],
+      ['JAVASCRIPT', "fetch('https://gateway.example/api/v1/chat/completions'"],
     ]) {
       const tab = screen.getByRole('tab', { name })
       expect(tab).toHaveClass('rounded-md')
@@ -150,6 +155,12 @@ it('keeps the home sample on gpt-6.3-astra when switching languages and protocol
       screen.getByRole('combobox', { name: 'Code language' }),
       'curl'
     )
+    expect(
+      screen.getByRole('combobox', { name: 'API protocol' })
+    ).toHaveDisplayValue('OPENAI-RESPONSE')
+    expect(
+      screen.getByRole('combobox', { name: 'Code language' })
+    ).toHaveDisplayValue('CURL')
     await user.click(screen.getByRole('button', { name: /Copy code|Copied!/ }))
     expect(write.mock.lastCall?.[0]).toContain(
       'curl https://gateway.example/api/v1/responses'

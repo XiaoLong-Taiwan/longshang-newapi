@@ -29,7 +29,6 @@ function renderCodeSamples() {
   const view = render(
     <QueryClientProvider client={client}>
       <CodeSamplesSection
-        showToolbar
         model={{
           model_name: 'text-model',
           supported_endpoint_types: ['openai', 'anthropic'],
@@ -65,6 +64,23 @@ it('wraps protocol and language tabs without scrolling when space is limited', (
   }
 })
 
+it('keeps the first command inset and below the copy button by default', () => {
+  const { client, view } = renderCodeSamples()
+  try {
+    const sample = screen.getByRole('textbox', { name: 'bash' })
+    expect(screen.getByRole('button', { name: 'Copy code' })).toAppearBefore(
+      sample
+    )
+    expect(sample.closest('[class~="group/code-block"]')).toHaveClass(
+      '[&_.code-block-scroll]:pl-4'
+    )
+    expect(sample.querySelector('.cm-line')?.textContent).toMatch(/^curl /)
+  } finally {
+    view.unmount()
+    client.clear()
+  }
+})
+
 it('distinguishes commands, options and JSON values in both themes while switching sample languages', async () => {
   const user = userEvent.setup()
   const copy = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue()
@@ -72,17 +88,18 @@ it('distinguishes commands, options and JSON values in both themes while switchi
   try {
     for (const [name, tokens] of [
       [
-        'cURL',
+        'CURL',
         ['curl', '-H', '$NEW_API_KEY', '"model"', '"text-model"', '0.7'],
       ],
-      ['Python', ['from', '"text-model"', 'print']],
-      ['TypeScript', ['import', 'model', "'text-model'"]],
-      ['JavaScript', ['const', '"text-model"', '0.7']],
+      ['PYTHON', ['from', '"text-model"', 'print']],
+      ['TYPESCRIPT', ['import', 'model', "'text-model'"]],
+      ['JAVASCRIPT', ['const', '"text-model"', '0.7']],
     ] as const) {
       await user.click(screen.getByRole('tab', { name }))
       const source = screen.getByRole('textbox', {
-        name: name === 'cURL' ? 'bash' : name.toLowerCase(),
+        name: name === 'CURL' ? 'bash' : name.toLowerCase(),
       })
+      const copyButton = screen.getByRole('button', { name: 'Copy code' })
       await waitFor(() => {
         const highlighted = [...source.querySelectorAll('.cm-line span')]
         for (const theme of ['text-', 'dark:text-']) {
@@ -97,9 +114,7 @@ it('distinguishes commands, options and JSON values in both themes while switchi
           expect(new Set(colors).size).toBe(tokens.length)
         }
       })
-      await user.click(
-        screen.getByRole('button', { name: /Copy code|Copied!/ })
-      )
+      await user.click(copyButton)
       const lines = Array.from(
         source.querySelectorAll('.cm-line'),
         (line) => line.textContent
