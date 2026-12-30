@@ -281,6 +281,26 @@ function seedPerformanceModel(group = 'default') {
   })
 }
 
+it('opens API details in a closable drawer without losing the catalog underneath', async () => {
+  seedPerformanceModel()
+  vi.spyOn(api, 'get').mockResolvedValue({
+    data: { success: true, data: { models: [], groups: [] } },
+  })
+  const { router } = await renderPricing('/pricing')
+  const details = await screen.findByRole('button', { name: 'Details' })
+  fireEvent.click(details)
+  const drawer = await screen.findByRole('dialog', { name: 'sample' })
+  const tab = await screen.findByRole('tab', { name: 'API' })
+  fireEvent.click(tab)
+  expect(drawer).toContainElement(
+    await screen.findByRole('button', { name: /response_format/ })
+  )
+  expect(router.history.location.href).toContain('tab=api')
+  await userEvent.setup().click(screen.getByRole('button', { name: 'Close' }))
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  expect(details).toBeVisible()
+})
+
 it('aligns the model header, tabs, expanded API parameters and rate limits inside one mobile gutter', async () => {
   const group = `CLAUDE-${'enterprise'.repeat(8)}`
   seedPerformanceModel(group)
@@ -297,7 +317,9 @@ it('aligns the model header, tabs, expanded API parameters and rate limits insid
     screen.getByRole('button', { name: 'Back to Models' })
   ).not.toHaveClass('max-lg:mx-3')
   expect(frame).toContainElement(apiTab)
-  const parameter = screen.getByRole('button', { name: /response_format/ })
+  const parameter = await screen.findByRole('button', {
+    name: /response_format/,
+  })
   fireEvent.click(parameter)
   expect(parameter).toHaveAttribute('aria-expanded', 'true')
   expect(frame).toContainElement(

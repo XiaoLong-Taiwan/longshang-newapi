@@ -18,7 +18,7 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import type { UseQueryResult } from '@tanstack/react-query'
 import { AlertTriangle, HeartPulse, Timer } from 'lucide-react'
-import { useMemo } from 'react'
+import { lazy, Suspense, useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import {
@@ -43,8 +43,18 @@ import { toIntlLocale } from '@/i18n/languages'
 import { cn } from '@/lib/utils'
 
 import type { UptimeDayPoint } from '../lib/mock-stats'
-import { LatencyTrendChart, UptimeTrendChart } from './model-details-charts'
 import { UptimeSparkline } from './model-details-uptime-sparkline'
+
+const LatencyTrendChart = lazy(() =>
+  import('./model-details-charts').then((module) => ({
+    default: module.LatencyTrendChart,
+  }))
+)
+const UptimeTrendChart = lazy(() =>
+  import('./model-details-charts').then((module) => ({
+    default: module.UptimeTrendChart,
+  }))
+)
 
 function StatCard(props: {
   icon: React.ComponentType<{ className?: string }>
@@ -314,7 +324,9 @@ export function ModelDetailsPerformance({
           title={t('Latency trend (last 24h)')}
           description={t('Average TTFT')}
         />
-        <LatencyTrendChart series={latencySeries} />
+        <Suspense fallback={<Skeleton className='h-64 sm:h-72' />}>
+          <LatencyTrendChart series={latencySeries} />
+        </Suspense>
       </section>
 
       <section>
@@ -333,7 +345,9 @@ export function ModelDetailsPerformance({
             ) : null
           }
         />
-        <UptimeTrendChart series={uptimeSeries} />
+        <Suspense fallback={<Skeleton className='h-56 sm:h-64' />}>
+          <UptimeTrendChart series={uptimeSeries} />
+        </Suspense>
       </section>
     </div>
   )
