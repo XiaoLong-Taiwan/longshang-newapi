@@ -1,8 +1,8 @@
 package common
 
 import (
+	"bytes"
 	"net/http"
-	"strings"
 
 	"github.com/tidwall/gjson"
 	"github.com/tidwall/sjson"
@@ -77,17 +77,60 @@ func ClientErrorJSON(data []byte, status int) []byte {
 	return data
 }
 
+// These are the only ways ClientErrorJSON can find an error at status 0.
+// Escaped keys and values need the full JSON path checks as well. Matching
+// inside generated text is harmless: it just takes the normal slow path.
+func mayContainEventError(data []byte) bool {
+	return bytes.Contains(data, []byte("error")) ||
+		bytes.Contains(data, []byte("fail")) ||
+		bytes.Contains(data, []byte(`"success"`)) ||
+		bytes.Contains(data, []byte(`"status"`)) ||
+		bytes.Contains(data, []byte(`\u`))
+}
+
+// ClientErrorEvents preserves the original buffer for normal stream writes.
+// A write may contain multiple events, comments or a partial line.
+func ClientErrorEvents(data []byte) []byte {
+	if !mayContainEventError(data) {
+		return data
+	}
+	var events []byte
+	start, offset := 0, 0
+	for line := range bytes.SplitAfterSeq(data, []byte{'\n'}) {
+		if translated := clientErrorLine(line); !bytes.Equal(line, translated) {
+			events = append(events, data[start:offset]...)
+			events = append(events, translated...)
+			start = offset + len(line)
+		}
+		offset += len(line)
+	}
+	if events == nil {
+		return data
+	}
+	return append(events, data[start:]...)
+}
+
+func clientErrorLine(line []byte) []byte {
+	payload, ok := bytes.CutPrefix(line, []byte("data:"))
+	if !ok {
+		return line
+	}
+	trimmed := bytes.TrimSpace(payload)
+	translated := ClientErrorJSON(trimmed, 0)
+	if bytes.Equal(translated, trimmed) {
+		return line
+	}
+	start := len("data:") + bytes.Index(payload, trimmed)
+	out := make([]byte, 0, len(line)-len(trimmed)+len(translated))
+	out = append(out, line[:start]...)
+	out = append(out, translated...)
+	return append(out, line[start+len(trimmed):]...)
+}
+
 // ClientErrorEvent translates a complete SSE data frame at the final write.
 func ClientErrorEvent(data string) string {
-	payload, ok := strings.CutPrefix(data, "data:")
-	if !ok {
+	if !mayContainEventError([]byte(data)) {
 		return data
 	}
-	trimmed := strings.TrimSpace(payload)
-	translated := ClientErrorJSON([]byte(trimmed), 0)
-	if string(translated) == trimmed {
-		return data
-	}
-	start := strings.Index(payload, trimmed)
-	return "data:" + payload[:start] + string(translated) + payload[start+len(trimmed):]
+	return string(clientErrorLine([]byte(data)))
 }

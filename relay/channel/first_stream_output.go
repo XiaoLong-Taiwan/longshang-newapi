@@ -105,11 +105,9 @@ func requestWithFirstStreamOutput(clientCtx context.Context, client *http.Client
 		return nil, err
 	}
 
-	reader := io.Reader(resp.Body)
-	if storage != nil {
-		reader = io.MultiReader(storage, reader)
+	resp.Body = &firstStreamOutputBody{
+		upstream: resp.Body, prefix: storage, remaining: len(prefix), cleanup: cleanup,
 	}
-	resp.Body = &firstStreamOutputBody{Reader: reader, upstream: resp.Body, prefix: storage, cleanup: cleanup}
 	return resp, nil
 }
 
@@ -170,20 +168,49 @@ func readFirstStreamOutput(ctx context.Context, body io.Reader, legacyText bool)
 }
 
 type firstStreamOutputBody struct {
-	io.Reader
-	upstream io.ReadCloser
-	prefix   hostcommon.BodyStorage
-	cleanup  func()
-	close    sync.Once
-	err      error
+	upstream  io.ReadCloser
+	prefixMu  sync.Mutex
+	prefix    hostcommon.BodyStorage
+	remaining int // Only the reader updates this. Close may run concurrently.
+	cleanup   func()
+	close     sync.Once
+	err       error
+}
+
+func (b *firstStreamOutputBody) Read(p []byte) (int, error) {
+	if b.remaining == 0 {
+		return b.upstream.Read(p)
+	}
+	b.prefixMu.Lock()
+	defer b.prefixMu.Unlock()
+	if b.prefix == nil {
+		return 0, http.ErrBodyReadAfterClose
+	}
+	n, err := b.prefix.Read(p)
+	b.remaining -= n
+	if b.remaining == 0 {
+		// Release the backing buffer or cache file on the last byte, even
+		// when the scanner pauses before asking for the next upstream chunk.
+		_ = b.prefix.Close()
+		b.prefix = nil
+		if err == io.EOF {
+			err = nil
+		}
+	} else if err == io.EOF {
+		err = io.ErrUnexpectedEOF
+	}
+	return n, err
 }
 
 func (b *firstStreamOutputBody) Close() error {
 	b.close.Do(func() {
 		b.cleanup()
 		b.err = b.upstream.Close()
+		b.prefixMu.Lock()
+		defer b.prefixMu.Unlock()
 		if b.prefix != nil {
 			_ = b.prefix.Close()
+			b.prefix = nil
 		}
 	})
 	return b.err

@@ -1,6 +1,7 @@
 package middleware
 
 import (
+	"io"
 	"net/http"
 	"strings"
 
@@ -32,11 +33,7 @@ func (w *clientErrorWriter) Write(data []byte) (int, error) {
 	case strings.Contains(contentType, "json"):
 		translated = common.ClientErrorJSON(data, w.Status())
 	case strings.HasPrefix(contentType, "text/event-stream"):
-		var events strings.Builder
-		for line := range strings.SplitAfterSeq(string(data), "\n") {
-			events.WriteString(common.ClientErrorEvent(line))
-		}
-		translated = []byte(events.String())
+		translated = common.ClientErrorEvents(data)
 	case w.Status() >= http.StatusBadRequest && strings.HasPrefix(contentType, "text/plain"):
 		translated = []byte(common.TranslateClientError(string(data), "", w.Status()))
 	default:
@@ -46,6 +43,9 @@ func (w *clientErrorWriter) Write(data []byte) (int, error) {
 		w.Header().Del("Content-Length")
 	}
 	n, err := w.ResponseWriter.Write(translated)
+	if err == nil && n != len(translated) {
+		err = io.ErrShortWrite
+	}
 	if err != nil {
 		return min(n, len(data)), err
 	}

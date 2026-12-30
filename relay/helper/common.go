@@ -279,12 +279,9 @@ func ClaudeData(c *gin.Context, resp dto.ClaudeResponse) error {
 	jsonData, err := common.Marshal(resp)
 	if err != nil {
 		common.SysError(common.LogText("error marshalling stream response: %s", err.Error()))
-	} else {
-		c.Render(-1, common.CustomEvent{Data: fmt.Sprintf("event: %s\n", resp.Type)})
-		c.Render(-1, common.CustomEvent{Data: "data: " + string(jsonData)})
+		return err
 	}
-	_ = FlushWriter(c)
-	return nil
+	return writeStreamEvent(c, resp.Type, string(jsonData))
 }
 
 func ClaudeChunkData(c *gin.Context, resp dto.ClaudeResponse, data string) error {
@@ -310,12 +307,7 @@ func writeStreamEvent(c *gin.Context, eventType, data string) error {
 		return fmt.Errorf("request context done: %w", c.Request.Context().Err())
 	}
 
-	event := common.CustomEvent{Data: fmt.Sprintf("event: %s\n", eventType)}
-	if err := event.Render(c.Writer); err != nil {
-		return err
-	}
-	event.Data = fmt.Sprintf("data: %s", data)
-	if err := event.Render(c.Writer); err != nil {
+	if err := common.WriteSSEData(c.Writer, &eventType, data); err != nil {
 		return err
 	}
 	return FlushWriter(c)
@@ -330,7 +322,9 @@ func StringData(c *gin.Context, str string) error {
 		return fmt.Errorf("request context done: %w", c.Request.Context().Err())
 	}
 
-	c.Render(-1, common.CustomEvent{Data: "data: " + str})
+	if err := common.WriteSSEData(c.Writer, nil, str); err != nil {
+		return err
+	}
 	return FlushWriter(c)
 }
 

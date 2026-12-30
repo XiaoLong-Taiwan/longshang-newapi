@@ -11,6 +11,7 @@ import (
 	"github.com/QuantumNous/new-api/logger"
 	"github.com/QuantumNous/new-api/relay/channel/openrouter"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
+	relayconstant "github.com/QuantumNous/new-api/relay/constant"
 	"github.com/QuantumNous/new-api/relay/helper"
 	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/relaykit/types"
@@ -121,6 +122,9 @@ func OaiStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http.Re
 	var lastStreamData string
 	var secondLastStreamData string // 保留倒数第二个stream data；部分兼容网关把完整usage放在倒数第二个事件
 	managed := service.HTTPRelayBudgetFromRequest(c.Request) != nil
+	managedOpenAI := managed && info.RelayFormat == types.RelayFormatOpenAI
+	flushText := managedOpenAI && info.RelayMode == relayconstant.RelayModeChatCompletions &&
+		!info.ChannelSetting.ForceFormat && !info.ChannelSetting.ThinkingToContent
 	var streamErr *types.NewAPIError
 	hasOutput := false
 	var pendingFrames []string
@@ -141,7 +145,7 @@ func OaiStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http.Re
 			hasOutput = hasOutput || hasOpenAIStreamOutput(data)
 		}
 		if lastStreamData != "" && !lastSent {
-			if managed && info.RelayFormat == types.RelayFormatOpenAI &&
+			if managedOpenAI &&
 				(len(pendingTools) > 0 || !helper.StreamResponseStarted(c) && !hasOpenAIStreamOutput(lastStreamData)) {
 				pendingBytes += len(lastStreamData)
 				if pendingBytes > 1<<20 {
@@ -159,20 +163,21 @@ func OaiStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http.Re
 			}
 		}
 		if len(data) > 0 {
-			if managed && info.RelayFormat == types.RelayFormatOpenAI {
-				if !pendingTools.observe(data) {
-					streamErr = types.NewErrorWithStatusCode(fmt.Errorf("invalid upstream tool arguments"), types.ErrorCodeBadResponseBody, http.StatusBadGateway)
-					sr.Stop(streamErr)
-					return
-				}
+			plainText := flushText && len(pendingTools) == 0 && isPlainChatTextChunk(data)
+			if managedOpenAI && !plainText && !pendingTools.observe(data) {
+				streamErr = types.NewErrorWithStatusCode(fmt.Errorf("invalid upstream tool arguments"), types.ErrorCodeBadResponseBody, http.StatusBadGateway)
+				sr.Stop(streamErr)
+				return
 			}
+			// Keep the two usage candidates independently of delivery. A text
+			// chunk may also be the last event before [DONE].
 			if lastStreamData != "" {
 				secondLastStreamData = lastStreamData
 			}
 
 			lastStreamData = data
 			lastSent = false
-			if managed && info.RelayFormat == types.RelayFormatOpenAI && len(pendingTools) == 0 &&
+			if plainText || managedOpenAI && len(pendingTools) == 0 &&
 				!helper.StreamResponseStarted(c) && hasOpenAIStreamOutput(data) {
 				for _, frame := range pendingFrames {
 					sr.Error(HandleStreamFormat(c, info, frame, info.ChannelSetting.ForceFormat, info.ChannelSetting.ThinkingToContent))
@@ -272,6 +277,61 @@ func OaiStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http.Re
 	}
 
 	return usage, nil
+}
+
+// Only a single, non-terminal content delta can bypass tool buffering.
+// Unknown fields and mixed events follow the usual lookahead path.
+func isPlainChatTextChunk(data string) bool {
+	var choices, choice, delta gjson.Result
+	ok := true
+	gjson.Parse(data).ForEach(func(key, value gjson.Result) bool {
+		switch key.Str {
+		case "id", "model", "created", "system_fingerprint", "service_tier":
+		case "object":
+			ok = value.Str == "chat.completion.chunk"
+		case "usage":
+			ok = value.Type == gjson.Null
+		case "choices":
+			ok = !choices.Exists() && value.IsArray()
+			choices = value
+		default:
+			ok = false
+		}
+		return ok
+	})
+	if !ok || !choices.Exists() {
+		return false
+	}
+	choices.ForEach(func(_, value gjson.Result) bool {
+		ok = !choice.Exists() && value.IsObject()
+		choice = value
+		return ok
+	})
+	if !ok || !choice.Exists() {
+		return false
+	}
+	choice.ForEach(func(key, value gjson.Result) bool {
+		switch key.Str {
+		case "index":
+		case "finish_reason", "logprobs":
+			ok = value.Type == gjson.Null
+		case "delta":
+			ok = !delta.Exists() && value.IsObject()
+			delta = value
+		default:
+			ok = false
+		}
+		return ok
+	})
+	if !ok || !delta.Exists() {
+		return false
+	}
+	hasText := false
+	delta.ForEach(func(key, value gjson.Result) bool {
+		hasText = !hasText && key.Str == "content" && value.Type == gjson.String && value.Str != ""
+		return hasText
+	})
+	return hasText
 }
 
 type chatStreamToolArguments map[[2]int64]*strings.Builder

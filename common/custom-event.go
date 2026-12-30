@@ -5,32 +5,12 @@
 package common
 
 import (
+	"bytes"
 	"fmt"
 	"io"
 	"net/http"
 	"strings"
 )
-
-type stringWriter interface {
-	io.Writer
-	writeString(string) (int, error)
-}
-
-type stringWrapper struct {
-	io.Writer
-}
-
-func (w stringWrapper) writeString(str string) (int, error) {
-	return w.Writer.Write([]byte(str))
-}
-
-func checkWriter(writer io.Writer) stringWriter {
-	if w, ok := writer.(stringWriter); ok {
-		return w
-	} else {
-		return stringWrapper{writer}
-	}
-}
 
 // Server-Sent Events
 // W3C Working Draft 29 October 2009
@@ -38,14 +18,6 @@ func checkWriter(writer io.Writer) stringWriter {
 
 var writeContentType = []string{"text/event-stream"}
 var noCache = []string{"no-cache"}
-
-var fieldReplacer = strings.NewReplacer(
-	"\n", "\\n",
-	"\r", "\\r")
-
-var dataReplacer = strings.NewReplacer(
-	"\n", "\n",
-	"\r", "\\r")
 
 // CustomEvent does not synchronize writes to the response writer. Streaming
 // callers must serialize event writes at the stream level.
@@ -56,28 +28,55 @@ type CustomEvent struct {
 	Data  any
 }
 
-func encode(writer io.Writer, event CustomEvent) error {
-	w := checkWriter(writer)
-	return writeData(w, event.Data)
+// WriteSSEData sends an optional event name, data and terminator together.
+// The caller retains control of flushing and write deadlines.
+func WriteSSEData(w http.ResponseWriter, name *string, payload string) error {
+	CustomEvent{}.WriteContentType(w)
+	size := len("data: ") + len(payload) + len("\n\n")
+	if name != nil {
+		size += len("event: \n") + len(*name)
+	}
+	frame := make([]byte, 0, size)
+	if name != nil {
+		frame = append(frame, "event: "...)
+		frame = append(frame, strings.ReplaceAll(*name, "\r", `\r`)...)
+		frame = append(frame, '\n')
+	}
+	start := len(frame)
+	frame = append(frame, "data: "...)
+	frame = append(frame, payload...)
+	if mayContainEventError(frame[start:]) {
+		frame = append(frame[:start], clientErrorLine(frame[start:])...)
+	}
+	frame = append(frame, '\n', '\n')
+	return writeEvent(w, frame)
 }
 
-func writeData(w stringWriter, data any) error {
-	if _, err := dataReplacer.WriteString(w, fmt.Sprint(data)); err != nil {
-		return err
+func writeEvent(w http.ResponseWriter, frame []byte) error {
+	if bytes.IndexByte(frame, '\r') >= 0 {
+		frame = bytes.ReplaceAll(frame, []byte{'\r'}, []byte(`\r`))
 	}
-	if strings.HasPrefix(data.(string), "data") {
-		_, err := w.writeString("\n\n")
-		return err
+	n, err := w.Write(frame)
+	if err == nil && n != len(frame) {
+		return io.ErrShortWrite
 	}
-	return nil
+	return err
 }
 
 func (r CustomEvent) Render(w http.ResponseWriter) error {
-	if data, ok := r.Data.(string); ok {
-		r.Data = ClientErrorEvent(data)
+	data, ok := r.Data.(string)
+	if !ok {
+		data = fmt.Sprint(r.Data)
+	}
+	if payload, ok := strings.CutPrefix(data, "data: "); ok {
+		return WriteSSEData(w, nil, payload)
 	}
 	r.WriteContentType(w)
-	return encode(w, r)
+	data = ClientErrorEvent(data)
+	if strings.HasPrefix(data, "data") {
+		data += "\n\n"
+	}
+	return writeEvent(w, []byte(data))
 }
 
 func (r CustomEvent) WriteContentType(w http.ResponseWriter) {

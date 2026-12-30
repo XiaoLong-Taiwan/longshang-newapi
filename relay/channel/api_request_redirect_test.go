@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/QuantumNous/new-api/common"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/relay/constant"
 	"github.com/QuantumNous/new-api/relay/helper"
@@ -282,6 +283,66 @@ func TestFirstStreamOutputPreservesResponseAfterGate(t *testing.T) {
 			body, err := io.ReadAll(resp.Body)
 			require.NoError(t, err)
 			assert.Equal(t, tc.prefix+tail, string(body))
+		})
+	}
+}
+
+func TestFirstStreamOutputReleasesReplayedPrefix(t *testing.T) {
+	oldConfig := common.GetDiskCacheConfig()
+	t.Cleanup(func() { common.SetDiskCacheConfig(oldConfig) })
+	prefix := ": upstream heartbeat\r\n\r\n" +
+		`data: {"choices":[{"delta":{"role":"assistant"}}]}` + "\r\n\r\n" +
+		`data: {"choices":[{"delta":{"content":"` + strings.Repeat("a", 64<<10) + `"}}]}` + "\r\n\r\n" +
+		`data: {"choices":[{"delta":{"content":"next"}}]}` + "\r\n\r\n"
+	const tail = "data: [DONE]\r\n\r\n"
+	for _, tc := range []struct {
+		name string
+		disk bool
+	}{
+		{"memory", false},
+		{"disk", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			common.SetDiskCacheConfig(common.DiskCacheConfig{Enabled: tc.disk, MaxSizeMB: 16, Path: t.TempDir()})
+			before := common.GetDiskCacheStats()
+			release := make(chan struct{})
+			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "text/event-stream")
+				_, _ = io.WriteString(w, prefix)
+				w.(http.Flusher).Flush()
+				select {
+				case <-release:
+					_, _ = io.WriteString(w, tail)
+				case <-r.Context().Done():
+				}
+			}))
+			defer upstream.Close()
+			req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, upstream.URL, nil)
+			require.NoError(t, err)
+			resp, err := requestWithFirstStreamOutput(req.Context(), upstream.Client(), req, 2*time.Second, false)
+			require.NoError(t, err)
+			defer resp.Body.Close()
+			buffered := common.GetDiskCacheStats()
+			if tc.disk {
+				require.Equal(t, before.ActiveDiskFiles+1, buffered.ActiveDiskFiles)
+			} else {
+				require.Equal(t, before.ActiveMemoryBuffers+1, buffered.ActiveMemoryBuffers)
+			}
+			body := make([]byte, len(prefix))
+			_, err = io.ReadFull(resp.Body, body)
+			require.NoError(t, err)
+			require.Equal(t, prefix, string(body))
+			// The upstream is still open and no subsequent read has started.
+			after := common.GetDiskCacheStats()
+			assert.Equal(t, before.ActiveMemoryBuffers, after.ActiveMemoryBuffers)
+			assert.Equal(t, before.CurrentMemoryUsageBytes, after.CurrentMemoryUsageBytes)
+			assert.Equal(t, before.ActiveDiskFiles, after.ActiveDiskFiles)
+			assert.Equal(t, before.CurrentDiskUsageBytes, after.CurrentDiskUsageBytes)
+			close(release)
+			data, err := io.ReadAll(resp.Body)
+			require.NoError(t, err)
+			assert.Equal(t, tail, string(data))
+			require.NoError(t, resp.Body.Close())
 		})
 	}
 }

@@ -14,10 +14,120 @@ import (
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/relaykit/types"
+	"github.com/QuantumNous/new-api/service"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+type chatFlushRecorder struct {
+	*httptest.ResponseRecorder
+	flushed chan string
+}
+
+func (w *chatFlushRecorder) Flush() {
+	w.ResponseRecorder.Flush()
+	w.flushed <- w.Body.String()
+}
+
+func TestOaiStreamHandler_FlushesTextBeforeNextChunk(t *testing.T) {
+	oldTimeout := constant.StreamingTimeout
+	constant.StreamingTimeout = 30
+	t.Cleanup(func() { constant.StreamingTimeout = oldTimeout })
+
+	recorder := &chatFlushRecorder{ResponseRecorder: httptest.NewRecorder(), flushed: make(chan string, 8)}
+	c, _ := gin.CreateTestContext(recorder)
+	ctx, _ := service.WithHTTPRelayBudget(t.Context(), 4)
+	c.Request = httptest.NewRequestWithContext(ctx, http.MethodPost, "/v1/chat/completions", nil)
+	stream := true
+	info, err := relaycommon.GenRelayInfo(c, types.RelayFormatOpenAI, &dto.GeneralOpenAIRequest{Model: "gpt-4o", Stream: &stream}, nil)
+	require.NoError(t, err)
+	info.ChannelMeta = &relaycommon.ChannelMeta{UpstreamModelName: "gpt-4o"}
+	info.DisablePing = true
+	info.ShouldIncludeUsage = true
+	reader, writer := io.Pipe()
+	var usage *dto.Usage
+	var apiErr *types.NewAPIError
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		usage, apiErr = OaiStreamHandler(c, info, &http.Response{Body: reader})
+	}()
+	defer func() {
+		_ = writer.Close()
+		<-done
+	}()
+
+	// Keep the upstream open but withhold the next event until the current
+	// text has actually been flushed to the client.
+	var expected string
+	for _, frame := range []string{
+		`data: {"choices":[{"index":0,"delta":{"content":"A"},"finish_reason":null}]}`,
+		`data: {"object":"chat.completion.chunk","choices":[{"index":0,"delta":{"content":" B"},"logprobs":null,"finish_reason":null}],"usage":null}`,
+	} {
+		expected += frame + "\n\n"
+		_, err = io.WriteString(writer, frame+"\n\n")
+		require.NoError(t, err)
+		select {
+		case got := <-recorder.flushed:
+			require.Equal(t, expected, got)
+		case <-time.After(2 * time.Second):
+			t.Fatal("text was held while waiting for the next upstream event")
+		}
+	}
+	tail := strings.Join([]string{
+		`data: {"choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}`,
+		`data: {"choices":[],"usage":{"prompt_tokens":10,"completion_tokens":2,"total_tokens":12}}`,
+		`data: {"choices":[]}`,
+		`data: [DONE]`, "",
+	}, "\n\n")
+	_, err = io.WriteString(writer, tail)
+	require.NoError(t, err)
+	<-done
+	require.Nil(t, apiErr)
+	require.NotNil(t, usage)
+	assert.Equal(t, 10, usage.PromptTokens)
+	assert.Equal(t, 2, usage.CompletionTokens)
+	assert.Equal(t, expected+tail, recorder.Body.String())
+}
+
+func TestOaiStreamHandler_TextDeliveryAndToolBuffering(t *testing.T) {
+	oldTimeout := constant.StreamingTimeout
+	constant.StreamingTimeout = 30
+	t.Cleanup(func() { constant.StreamingTimeout = oldTimeout })
+
+	const first = `data: {"choices":[{"delta":{"content":"A"}}]}` + "\n\n"
+	const text = `data: {"choices":[{"delta":{"content":"B"}}]}` + "\n\n"
+	const tool = `data: {"choices":[{"delta":{"content":"C","tool_calls":[{"index":0,"function":{"name":"lookup","arguments":"{"}}]}}]}` + "\n\n"
+	const rest = `data: {"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"}"}}]}}]}` + "\n\n"
+	const done = "data: [DONE]\n\n"
+	for _, tc := range []struct {
+		name, tail, want string
+		outcome          relaycommon.ResponseOutcome
+	}{
+		{"text directly before DONE", text + done, first + text + done, relaycommon.ResponseOutcomeCompleted},
+		{"split tool arguments", tool + rest + done, first + tool + rest + done, relaycommon.ResponseOutcomeCompleted},
+		{"unfinished tool followed by text", tool + text + done, first, relaycommon.ResponseOutcomeFailed},
+		{"disconnect after text", text, first + text, relaycommon.ResponseOutcomeFailed},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			recorder := httptest.NewRecorder()
+			c, _ := gin.CreateTestContext(recorder)
+			ctx, _ := service.WithHTTPRelayBudget(t.Context(), 4)
+			c.Request = httptest.NewRequestWithContext(ctx, http.MethodPost, "/v1/chat/completions", nil)
+			stream := true
+			info, err := relaycommon.GenRelayInfo(c, types.RelayFormatOpenAI, &dto.GeneralOpenAIRequest{Model: "gpt-4o", Stream: &stream}, nil)
+			require.NoError(t, err)
+			info.ChannelMeta = &relaycommon.ChannelMeta{UpstreamModelName: "gpt-4o"}
+			info.DisablePing = true
+			info.ShouldIncludeUsage = false
+			_, apiErr := OaiStreamHandler(c, info, &http.Response{Body: io.NopCloser(strings.NewReader(first + tc.tail))})
+			require.Nil(t, apiErr, "delivered text cannot be retried")
+			assert.Equal(t, string(tc.outcome), info.StreamStatus.ResponseOutcome())
+			assert.Equal(t, tc.want, recorder.Body.String())
+		})
+	}
+}
 
 func TestHasOpenAIStreamOutput(t *testing.T) {
 	t.Parallel()

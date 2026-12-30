@@ -117,3 +117,40 @@ func TestClientErrorEventsPreserveProtocolAndGeneratedContent(t *testing.T) {
 	assert.Contains(t, translated, `"output":[{"text":"model not found"}]`)
 	assert.Equal(t, translated+"\n\n", common.ClientErrorEvent("data: "+input+"\n\n"))
 }
+
+func TestStreamWritesPreserveMixedEventsAndTranslateEmbeddedErrors(t *testing.T) {
+	require.NoError(t, i18n.Init())
+	const normal = "event: message\r\ndata: {\"choices\":[{\"delta\":{\"content\":\"Bad gateway\"}}]}\r\n\r\n"
+	const partial = "data: {\"error\":{\"message\":"
+	for _, payload := range []string{
+		`{"response":{"status_details":{"error":{"message":"Bad gateway"}}}}`,
+		`{"success":false,"message":"Bad gateway"}`,
+		`{"type":"response.failed","detail":"Bad gateway"}`,
+		`{"status":502,"description":"Bad gateway"}`,
+		`{"fail_reason":"Bad gateway"}`,
+		`{"\u0065rror":"Bad gateway"}`,
+	} {
+		rec := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(rec)
+		c.Header("Content-Type", "text/event-stream")
+		writer := &clientErrorWriter{ResponseWriter: c.Writer}
+		input := normal + "data: " + payload + "\n\n: PING\n\n" + partial
+		n, err := writer.Write([]byte(input))
+		require.NoError(t, err)
+		assert.Equal(t, len(input), n)
+		want := common.ClientErrorJSON([]byte(payload), 0)
+		assert.Equal(t, normal+"data: "+string(want)+"\n\n: PING\n\n"+partial, rec.Body.String())
+	}
+}
+
+type shortEventWriter struct{ gin.ResponseWriter }
+
+func (w shortEventWriter) Write(data []byte) (int, error) {
+	return w.ResponseWriter.Write(data[:len(data)-1])
+}
+
+func TestShortStreamWriteReachesCaller(t *testing.T) {
+	c, _ := gin.CreateTestContext(httptest.NewRecorder())
+	writer := &clientErrorWriter{ResponseWriter: shortEventWriter{c.Writer}}
+	require.ErrorIs(t, common.WriteSSEData(writer, nil, "text"), io.ErrShortWrite)
+}

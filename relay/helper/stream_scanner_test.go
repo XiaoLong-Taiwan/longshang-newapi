@@ -918,3 +918,35 @@ func TestStreamScannerHandler_WithFirstResponsePredicate(t *testing.T) {
 		assert.Equal(t, 2, info.ReceivedResponseCount)
 	})
 }
+
+type eventWriteRecorder struct {
+	*httptest.ResponseRecorder
+	writes int
+	fail   bool
+}
+
+func (w *eventWriteRecorder) Write(p []byte) (int, error) {
+	w.writes++
+	if w.fail {
+		return 0, io.ErrClosedPipe
+	}
+	return w.ResponseRecorder.Write(p)
+}
+
+func TestStreamEventDeliveredInOneWrite(t *testing.T) {
+	w := &eventWriteRecorder{ResponseRecorder: httptest.NewRecorder()}
+	c, _ := gin.CreateTestContext(w)
+	c.Request = httptest.NewRequest(http.MethodPost, "/stream", nil)
+	SetEventStreamHeaders(c)
+	require.NoError(t, StringData(c, "first\rline"))
+	assert.Equal(t, "data: first\\rline\n\n", w.Body.String())
+	assert.True(t, w.Flushed)
+	assert.Equal(t, 1, w.writes)
+	w.Flushed = false
+	require.NoError(t, ResponseChunkData(c, dto.ResponsesStreamResponse{Type: "response.output_text.delta"}, `{"delta":"second"}`))
+	assert.Equal(t, "data: first\\rline\n\nevent: response.output_text.delta\ndata: {\"delta\":\"second\"}\n\n", w.Body.String())
+	assert.True(t, w.Flushed)
+	assert.Equal(t, 2, w.writes)
+	w.fail = true
+	assert.ErrorIs(t, StringData(c, "failed"), io.ErrClosedPipe)
+}
