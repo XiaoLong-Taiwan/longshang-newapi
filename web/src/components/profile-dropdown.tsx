@@ -71,7 +71,11 @@ export function ProfileDropdown() {
             </AvatarFallback>
           </Avatar>
         </DropdownMenuTrigger>
-        <DropdownMenuContent align='end' sideOffset={8} className='w-56'>
+        <DropdownMenuContent
+          align='end'
+          sideOffset={8}
+          className='w-56 lg:w-max lg:max-w-80 lg:min-w-56 lg:*:data-[slot=dropdown-menu-item]:text-base'
+        >
           <div className='flex items-center gap-2 px-1.5 py-1.5'>
             <Avatar className='size-8'>
               <AvatarFallback
@@ -82,19 +86,15 @@ export function ProfileDropdown() {
               </AvatarFallback>
             </Avatar>
             <div className='flex flex-1 flex-col gap-0.5 overflow-hidden'>
-              <p className='text-foreground truncate text-sm font-medium'>
+              <p className='text-foreground truncate text-sm font-medium lg:text-base'>
                 {displayName}
               </p>
-              <div className='flex items-center gap-1.5'>
-                <span className='text-muted-foreground text-xs'>
-                  {roleLabel}
-                </span>
+              <div className='text-muted-foreground flex items-center gap-1.5 text-xs lg:text-sm'>
+                <span>{roleLabel}</span>
                 {user?.group && (
                   <>
-                    <span className='text-muted-foreground text-xs'>·</span>
-                    <span className='text-muted-foreground truncate text-xs'>
-                      {String(user.group)}
-                    </span>
+                    <span>·</span>
+                    <span className='truncate'>{String(user.group)}</span>
                   </>
                 )}
               </div>

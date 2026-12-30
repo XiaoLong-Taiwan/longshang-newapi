@@ -33,6 +33,9 @@ import { cn } from '@/lib/utils'
 import { visibleLinks } from '../lib/nav-width'
 import type { TopNavLink } from '../types'
 
+const linkLabelClassName =
+  'inline-flex items-center text-sm font-medium lg:text-base'
+
 type TopNavProps = {
   links: TopNavLink[]
   landmark?: boolean
@@ -101,7 +104,8 @@ export function TopNav({ links, onSelectLink, landmark }: TopNavProps) {
       onClick: (e: React.MouseEvent<HTMLAnchorElement>) =>
         onSelectLink?.(e, link),
       className: cn(
-        'inline-flex items-center rounded-lg text-sm font-medium hover:bg-accent hover:text-accent-foreground',
+        linkLabelClassName,
+        'rounded-lg hover:bg-accent hover:text-accent-foreground',
         menu
           ? 'w-full py-2 wrap-anywhere'
           : 'shrink-0 whitespace-nowrap px-3 min-h-10',
@@ -143,13 +147,10 @@ export function TopNav({ links, onSelectLink, landmark }: TopNavProps) {
         className='pointer-events-none invisible absolute inset-0 overflow-hidden'
         aria-hidden
       >
-        <div
-          ref={labels}
-          className='flex w-max text-sm font-medium whitespace-nowrap'
-        >
+        <div ref={labels} className='flex w-max whitespace-nowrap'>
           {links.map((link) => (
             <span
-              className='inline-flex items-center px-3'
+              className={cn(linkLabelClassName, 'px-3')}
               key={`${link.title}-${link.href}`}
             >
               {link.title}

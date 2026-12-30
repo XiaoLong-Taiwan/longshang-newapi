@@ -119,7 +119,7 @@ export function PublicHeader(props: PublicHeaderProps) {
   let authContent = (
     <Button
       size='sm'
-      className='h-10 rounded-lg px-4 text-sm font-medium'
+      className='h-10 rounded-lg px-4 text-sm font-medium lg:text-base'
       render={<Link to='/sign-in' />}
     >
       {t('Sign in')}
@@ -227,7 +227,7 @@ export function PublicHeader(props: PublicHeaderProps) {
             )}
           >
             {/* Logo */}
-            <div className='@container/system-brand flex min-w-0 flex-1 items-center gap-1 lg:w-[clamp(9rem,16vw,19rem)] lg:flex-none'>
+            <div className='@container/system-brand flex min-w-0 flex-1 items-center gap-1 lg:w-[clamp(15rem,16vw,19rem)] lg:flex-none'>
               <Link
                 ref={homeRef}
                 to={homeUrl}
@@ -238,7 +238,7 @@ export function PublicHeader(props: PublicHeaderProps) {
                 <div className='flex size-7 shrink-0 items-center justify-center transition-all duration-300 group-hover:scale-105'>
                   {logoContent}
                 </div>
-                <span className='shrink-0 text-sm font-semibold tracking-tight whitespace-nowrap max-md:hidden'>
+                <span className='shrink-0 text-sm font-semibold tracking-tight whitespace-nowrap max-md:hidden lg:text-lg'>
                   {loading ? (
                     <Skeleton className='h-4 w-16' />
                   ) : (

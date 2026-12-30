@@ -34,6 +34,7 @@ import {
 import userEvent from '@testing-library/user-event'
 import { afterEach, expect, it, onTestFinished, vi } from 'vitest'
 
+import { ProfileDropdown } from '@/components/profile-dropdown'
 import { SidebarProvider, SidebarTrigger } from '@/components/ui/sidebar'
 import { LayoutProvider } from '@/context/layout-provider'
 import { SearchProvider } from '@/context/search-provider'
@@ -101,6 +102,41 @@ it('shares the public page width and keeps the mobile toolbar flush with the vie
   ).toHaveClass('size-11')
 })
 
+it('uses the larger desktop type for both visible and measured navigation labels', async () => {
+  await renderHeader(<PublicHeader />)
+  const nav = within(await screen.findByRole('navigation'))
+  for (const label of nav.getAllByText('Group status')) {
+    expect(label).toHaveClass('lg:text-base', 'font-medium')
+  }
+  expect(nav.getByRole('button', { name: 'Sign in' })).toHaveClass(
+    'lg:text-base'
+  )
+})
+
+it('enlarges account menu text on desktop while keeping role and group one size smaller', async () => {
+  const user = userEvent.setup()
+  useAuthStore.getState().auth.setUser({
+    id: 1,
+    username: 'Taylor',
+    role: ROLE.SUPER_ADMIN,
+    group: 'default',
+  })
+  await renderHeader(<ProfileDropdown />)
+  await user.click(await screen.findByRole('button', { name: 'T' }))
+  const menu = await screen.findByRole('menu')
+  expect(menu).toHaveClass('w-56', 'lg:w-max', 'lg:min-w-56', 'lg:max-w-80')
+  expect(menu).toHaveClass('lg:*:data-[slot=dropdown-menu-item]:text-base')
+  expect(within(menu).getByText('Taylor')).toHaveClass(
+    'text-sm',
+    'lg:text-base'
+  )
+  const metadata = within(menu).getByText('Super Admin').parentElement
+  expect(metadata).toContainElement(within(menu).getByText('default'))
+  expect(metadata).toHaveClass('text-xs', 'lg:text-sm')
+  expect(within(menu).getByRole('menuitem', { name: 'Profile' })).toBeVisible()
+  expect(within(menu).getByRole('menuitem', { name: 'Sign out' })).toBeVisible()
+})
+
 it('blurs the backdrop and increases the public navigation contrast when scrolling over content', async () => {
   vi.stubGlobal('scrollY', 0)
   onTestFinished(() => {
@@ -124,6 +160,13 @@ it('blurs the backdrop and increases the public navigation contrast when scrolli
   vi.stubGlobal('scrollY', 0)
   fireEvent.scroll(window)
   expect(nav).toHaveClass('supports-backdrop-filter:bg-card/45')
+})
+
+it('enlarges the public site name and reserves room next to the logo on desktop only', async () => {
+  await renderHeader(publicHeader)
+  const home = await screen.findByRole('link', { name: 'New API' })
+  expect(within(home).getByText('New API')).toHaveClass('text-sm', 'lg:text-lg')
+  expect(home.parentElement).toHaveClass('lg:w-[clamp(15rem,16vw,19rem)]')
 })
 
 it('keeps the public home link named when the title is hidden on phones and narrow tablets', async () => {
@@ -159,10 +202,9 @@ it('opens keyboard-accessible mobile navigation and returns focus on Escape', as
   await user.click(trigger)
   const drawer = await screen.findByRole('dialog', { name: 'New API' })
   expect(trigger).toHaveAttribute('aria-expanded', 'true')
-  expect(within(drawer).getByRole('link', { name: 'Home' })).toHaveAttribute(
-    'aria-current',
-    'page'
-  )
+  const home = within(drawer).getByRole('link', { name: 'Home' })
+  expect(home).toHaveAttribute('aria-current', 'page')
+  expect(home).toHaveClass('text-sm')
   expect(drawer.contains(document.activeElement)).toBe(true)
   await user.keyboard('{Escape}')
   await waitFor(() => expect(trigger).toHaveAttribute('aria-expanded', 'false'))
