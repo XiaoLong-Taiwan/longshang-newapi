@@ -45,6 +45,9 @@ func TestUnknownLengthBodyStorage(t *testing.T) {
 			require.NoError(t, err)
 			t.Cleanup(func() { require.NoError(t, storage.Close()) })
 			assert.Equal(t, tc.wantDisk, storage.IsDisk())
+			if tc.wantDisk {
+				assert.Equal(t, int64(tc.size), GetDiskCacheStats().CurrentDiskUsageBytes)
+			}
 			assert.Equal(t, int64(tc.size), storage.Size())
 			got, err := io.ReadAll(storage)
 			require.NoError(t, err)
@@ -53,11 +56,66 @@ func TestUnknownLengthBodyStorage(t *testing.T) {
 			require.NoError(t, err)
 			assert.Equal(t, want, replayed)
 			require.NoError(t, storage.Close())
+			assert.Zero(t, GetDiskCacheStats().CurrentDiskUsageBytes)
 			files, _, err := GetDiskCacheInfo()
 			require.NoError(t, err)
 			assert.Zero(t, files)
 		})
 	}
+
+	t.Run("in-flight upload holds its space", func(t *testing.T) {
+		SetDiskCacheConfig(DiskCacheConfig{Enabled: true, ThresholdMB: 1, MaxSizeMB: 2, Path: t.TempDir()})
+		r, w := io.Pipe()
+		defer w.Close()
+		var first BodyStorage
+		done := make(chan error, 1)
+		go func() {
+			var err error
+			first, err = CreateBodyStorageFromReader(r, -1, limit)
+			r.CloseWithError(err)
+			done <- err
+		}()
+		// The extra byte can only be read once the prefix has spilled.
+		_, err := w.Write(data[:threshold+1])
+		require.NoError(t, err)
+		second, err := CreateBodyStorageFromReader(bytes.NewReader(data[:limit]), limit, limit)
+		require.NoError(t, err)
+		t.Cleanup(func() { require.NoError(t, second.Close()) })
+		_, err = w.Write(data[threshold+1 : limit])
+		require.NoError(t, err)
+		require.NoError(t, w.Close())
+		require.NoError(t, <-done)
+		t.Cleanup(func() { require.NoError(t, first.Close()) })
+		assert.True(t, first.IsDisk())
+		assert.False(t, second.IsDisk())
+		for _, body := range []BodyStorage{first, second} {
+			got, err := body.Bytes()
+			require.NoError(t, err)
+			assert.Equal(t, data[:limit], got)
+		}
+		files, size, err := GetDiskCacheInfo()
+		require.NoError(t, err)
+		assert.Equal(t, 1, files)
+		assert.Equal(t, int64(limit), size)
+		assert.Equal(t, int64(1), GetDiskCacheStats().ActiveDiskFiles)
+		require.NoError(t, first.Close())
+		assert.Zero(t, GetDiskCacheStats().CurrentDiskUsageBytes)
+		assert.Zero(t, GetDiskCacheStats().ActiveDiskFiles)
+	})
+
+	t.Run("understated length cannot exceed the reservation", func(t *testing.T) {
+		SetDiskCacheConfig(DiskCacheConfig{Enabled: true, ThresholdMB: 1, MaxSizeMB: 1, Path: t.TempDir()})
+		storage, err := CreateBodyStorageFromReader(bytes.NewReader(data[:limit]), threshold, limit)
+		require.NoError(t, err)
+		t.Cleanup(func() { require.NoError(t, storage.Close()) })
+		assert.False(t, storage.IsDisk())
+		got, err := storage.Bytes()
+		require.NoError(t, err)
+		assert.Equal(t, data[:limit], got)
+		_, err = CreateBodyStorageFromReader(bytes.NewReader(data), threshold, limit)
+		require.ErrorIs(t, err, ErrRequestBodyTooLarge)
+		assert.Zero(t, GetDiskCacheStats().CurrentDiskUsageBytes)
+	})
 
 	t.Run("unwritable cache", func(t *testing.T) {
 		path := filepath.Join(t.TempDir(), "file")
@@ -67,6 +125,8 @@ func TestUnknownLengthBodyStorage(t *testing.T) {
 		require.NoError(t, err)
 		t.Cleanup(func() { require.NoError(t, storage.Close()) })
 		assert.False(t, storage.IsDisk())
+		assert.Zero(t, GetDiskCacheStats().CurrentDiskUsageBytes)
+		assert.Zero(t, GetDiskCacheStats().ActiveDiskFiles)
 		got, err := storage.Bytes()
 		require.NoError(t, err)
 		assert.Equal(t, data[:limit], got)
@@ -79,6 +139,8 @@ func TestUnknownLengthBodyStorage(t *testing.T) {
 		require.ErrorIs(t, err, io.ErrUnexpectedEOF)
 		_, err = CreateBodyStorageFromReader(bytes.NewReader(data), 0, limit)
 		require.ErrorIs(t, err, ErrRequestBodyTooLarge)
+		assert.Zero(t, GetDiskCacheStats().CurrentDiskUsageBytes)
+		assert.Zero(t, GetDiskCacheStats().ActiveDiskFiles)
 		files, _, err := GetDiskCacheInfo()
 		require.NoError(t, err)
 		assert.Zero(t, files)
@@ -308,7 +370,7 @@ func TestReusableJSONBodyRequiresOneCompleteValue(t *testing.T) {
 
 func BenchmarkUnmarshalBodyReusableImageRequest(b *testing.B) {
 	previous := GetDiskCacheConfig()
-	SetDiskCacheConfig(DiskCacheConfig{Path: b.TempDir()})
+	SetDiskCacheConfig(DiskCacheConfig{Enabled: true, MaxSizeMB: 16, Path: b.TempDir()})
 	b.Cleanup(func() { SetDiskCacheConfig(previous) })
 	payload := []byte(`{"model":"image-model","messages":[{"role":"user","content":[{"type":"image_url","image_url":{"url":"data:image/png;base64,` + strings.Repeat("A", 1<<20) + `"}}]}]}`)
 	for _, mode := range []string{"memory_copy", "memory_no_copy", "file_read_all", "file_stream"} {
@@ -316,8 +378,9 @@ func BenchmarkUnmarshalBodyReusableImageRequest(b *testing.B) {
 			var storage BodyStorage
 			if strings.HasPrefix(mode, "file") {
 				var err error
-				storage, err = newDiskStorage(payload, GetDiskCachePath())
+				storage, err = CreateBodyStorage(payload)
 				require.NoError(b, err)
+				require.True(b, storage.IsDisk())
 			} else {
 				storage = newMemoryStorage(payload)
 			}
@@ -352,7 +415,7 @@ func BenchmarkUnmarshalBodyReusableImageRequest(b *testing.B) {
 func BenchmarkMultipartBodyStorage(b *testing.B) {
 	previous := GetDiskCacheConfig()
 	previousLimit := constant.MaxFileDownloadMB
-	SetDiskCacheConfig(DiskCacheConfig{Path: b.TempDir()})
+	SetDiskCacheConfig(DiskCacheConfig{Enabled: true, MaxSizeMB: 16, Path: b.TempDir()})
 	constant.MaxFileDownloadMB = 1
 	b.Cleanup(func() { SetDiskCacheConfig(previous); constant.MaxFileDownloadMB = previousLimit })
 	var payload bytes.Buffer
@@ -363,8 +426,9 @@ func BenchmarkMultipartBodyStorage(b *testing.B) {
 	_, err = io.Copy(part, strings.NewReader(strings.Repeat("A", 8<<20)))
 	require.NoError(b, err)
 	require.NoError(b, writer.Close())
-	storage, err := newDiskStorage(payload.Bytes(), GetDiskCachePath())
+	storage, err := CreateBodyStorage(payload.Bytes())
 	require.NoError(b, err)
+	require.True(b, storage.IsDisk())
 	b.Cleanup(func() { require.NoError(b, storage.Close()) })
 	c, _ := gin.CreateTestContext(httptest.NewRecorder())
 	c.Request = httptest.NewRequest(http.MethodPost, "/v1/images/edits", nil)

@@ -105,6 +105,26 @@ func GetDiskCacheStats() DiskCacheStats {
 	return stats
 }
 
+// TryReserveDiskCache claims a file slot and its bytes before writing. Call
+// DecrementDiskFiles on failure or when the completed file is removed.
+func TryReserveDiskCache(size int64) bool {
+	config := GetDiskCacheConfig()
+	if !config.Enabled || size < 0 || size < int64(config.ThresholdMB)<<20 {
+		return false
+	}
+	limit := int64(config.MaxSizeMB) << 20
+	for {
+		used := atomic.LoadInt64(&diskCacheStats.CurrentDiskUsageBytes)
+		if size > limit-used {
+			return false
+		}
+		if atomic.CompareAndSwapInt64(&diskCacheStats.CurrentDiskUsageBytes, used, used+size) {
+			atomic.AddInt64(&diskCacheStats.ActiveDiskFiles, 1)
+			return true
+		}
+	}
+}
+
 // IncrementDiskFiles 增加磁盘文件计数
 func IncrementDiskFiles(size int64) {
 	atomic.AddInt64(&diskCacheStats.ActiveDiskFiles, 1)

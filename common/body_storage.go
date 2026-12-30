@@ -150,68 +150,55 @@ type diskStorage struct {
 	mu       sync.Mutex
 }
 
-func newDiskStorage(data []byte, cachePath string) (*diskStorage, error) {
-	// 使用统一的缓存目录管理
-	filePath, file, err := CreateDiskCacheFile(DiskCacheTypeBody)
+// openBodyDisk reserves space before creating a cache file. A nil storage
+// without an error means the request should use memory instead.
+func openBodyDisk(size int64) (*diskStorage, error) {
+	if !TryReserveDiskCache(size) {
+		return nil, nil
+	}
+	path, file, err := CreateDiskCacheFile(DiskCacheTypeBody)
 	if err != nil {
+		DecrementDiskFiles(size)
 		return nil, err
 	}
-
-	// 写入数据
-	n, err := file.Write(data)
-	if err != nil {
-		file.Close()
-		os.Remove(filePath)
-		return nil, fmt.Errorf("failed to write to temp file: %w", err)
-	}
-
-	// 重置文件指针
-	if _, err := file.Seek(0, io.SeekStart); err != nil {
-		file.Close()
-		os.Remove(filePath)
-		return nil, fmt.Errorf("failed to seek temp file: %w", err)
-	}
-
-	size := int64(n)
-	IncrementDiskFiles(size)
-
-	return &diskStorage{
-		file:     file,
-		filePath: filePath,
-		size:     size,
-	}, nil
+	return &diskStorage{file: file, filePath: path, size: size}, nil
 }
 
-func newDiskStorageFromReader(file *os.File, reader io.Reader, maxBytes int64) (*diskStorage, error) {
-	filePath := file.Name()
-	// 从 reader 读取并写入文件
-	written, err := io.Copy(file, io.LimitReader(reader, maxBytes+1))
+// readFrom keeps writes within the reservation. If the supplied length
+// was too small, replay the prefix and finish the bounded read in memory.
+func (d *diskStorage) readFrom(reader io.Reader, maxBytes int64) (BodyStorage, error) {
+	written, err := io.Copy(d.file, io.LimitReader(reader, d.size))
 	if err != nil {
-		file.Close()
-		os.Remove(filePath)
+		d.Close()
 		return nil, fmt.Errorf("failed to write to temp file: %w", err)
 	}
-
-	if written > maxBytes {
-		file.Close()
-		os.Remove(filePath)
-		return nil, ErrRequestBodyTooLarge
-	}
-
-	// 重置文件指针
-	if _, err := file.Seek(0, io.SeekStart); err != nil {
-		file.Close()
-		os.Remove(filePath)
+	if _, err := d.file.Seek(0, io.SeekStart); err != nil {
+		d.Close()
 		return nil, fmt.Errorf("failed to seek temp file: %w", err)
 	}
-
-	IncrementDiskFiles(written)
-
-	return &diskStorage{
-		file:     file,
-		filePath: filePath,
-		size:     written,
-	}, nil
+	if written == d.size {
+		var extra [1]byte
+		_, err := io.ReadFull(reader, extra[:])
+		if err != nil && err != io.EOF {
+			d.Close()
+			return nil, err
+		}
+		if err == nil {
+			if written == maxBytes {
+				d.Close()
+				return nil, ErrRequestBodyTooLarge
+			}
+			data, err := readBoundedBody(io.MultiReader(d.file, bytes.NewReader(extra[:]), reader), maxBytes)
+			d.Close()
+			if err != nil {
+				return nil, err
+			}
+			return CreateBodyStorage(data)
+		}
+	}
+	atomic.AddInt64(&diskCacheStats.CurrentDiskUsageBytes, written-d.size)
+	d.size = written
+	return d, nil
 }
 
 func (d *diskStorage) Read(p []byte) (n int, err error) {
@@ -306,28 +293,26 @@ func (d *diskStorage) IsDisk() bool {
 // CreateBodyStorage stores data in memory or on disk according to cache settings.
 // It takes ownership of data; callers must keep its backing array immutable.
 func CreateBodyStorage(data []byte) (BodyStorage, error) {
-	size := int64(len(data))
-	threshold := GetDiskCacheThresholdBytes()
-
-	// 检查是否应该使用磁盘缓存
-	if IsDiskCacheEnabled() &&
-		size >= threshold &&
-		IsDiskCacheAvailable(size) {
-		storage, err := newDiskStorage(data, GetDiskCachePath())
-		if err != nil {
-			// 如果磁盘存储失败，回退到内存存储
-			SysError(LogText("failed to create disk storage, falling back to memory: %v", err))
-			return newMemoryStorage(data), nil
+	storage, err := openBodyDisk(int64(len(data)))
+	if storage != nil {
+		_, err = storage.file.Write(data)
+		if err == nil {
+			_, err = storage.file.Seek(0, io.SeekStart)
 		}
-		return storage, nil
+		if err == nil {
+			return storage, nil
+		}
+		storage.Close()
 	}
-
+	if err != nil {
+		SysError(LogText("failed to create disk storage, falling back to memory: %v", err))
+	}
 	return newMemoryStorage(data), nil
 }
 
 // CreateBodyStorageFromReader 从 Reader 创建存储（用于大请求的流式处理）
 func CreateBodyStorageFromReader(reader io.Reader, contentLength int64, maxBytes int64) (BodyStorage, error) {
-	stream := contentLength > 0 && ShouldUseDiskCache(contentLength)
+	reserve := min(contentLength, maxBytes)
 	// Chunked and decompressed requests have no reliable length. Buffer only
 	// up to the spill threshold when the cache can fit any permitted body.
 	// Near the cache limit retain the actual-size check in CreateBodyStorage.
@@ -343,13 +328,17 @@ func CreateBodyStorageFromReader(reader io.Reader, contentLength int64, maxBytes
 				return newMemoryStorage(prefix), nil
 			}
 			reader = io.MultiReader(bytes.NewReader(prefix), reader)
-			stream = true
+			reserve = maxBytes
 		}
 	}
-	if stream {
-		_, file, err := CreateDiskCacheFile(DiskCacheTypeBody)
-		if err == nil {
-			storage, err := newDiskStorageFromReader(file, reader, maxBytes)
+	var storage BodyStorage
+	if reserve > 0 {
+		disk, err := openBodyDisk(reserve)
+		if err != nil && contentLength > 0 {
+			return nil, fmt.Errorf("disk storage creation failed: %w", err)
+		}
+		if disk != nil {
+			storage, err = disk.readFrom(reader, maxBytes)
 			if err != nil {
 				// The reader may have advanced. Never retry a partial write.
 				if IsRequestBodyTooLargeError(err) {
@@ -357,28 +346,18 @@ func CreateBodyStorageFromReader(reader io.Reader, contentLength int64, maxBytes
 				}
 				return nil, fmt.Errorf("disk storage creation failed: %w", err)
 			}
-			IncrementDiskCacheHits()
-			return storage, nil
 		}
-		if contentLength > 0 {
-			return nil, fmt.Errorf("disk storage creation failed: %w", err)
+	}
+	if storage == nil {
+		// Before the first write the entire body can still be replayed.
+		data, err := readBoundedBody(reader, maxBytes)
+		if err != nil {
+			return nil, err
 		}
-		// Opening failed before the first write. The prefix can still be
-		// replayed in full, preserving the memory fallback for unknown sizes.
-	}
-
-	// 使用内存读取
-	data, err := io.ReadAll(io.LimitReader(reader, maxBytes+1))
-	if err != nil {
-		return nil, err
-	}
-	if int64(len(data)) > maxBytes {
-		return nil, ErrRequestBodyTooLarge
-	}
-
-	storage, err := CreateBodyStorage(data)
-	if err != nil {
-		return nil, err
+		storage, err = CreateBodyStorage(data)
+		if err != nil {
+			return nil, err
+		}
 	}
 	// 如果最终使用内存存储，记录内存缓存命中
 	if !storage.IsDisk() {
@@ -387,6 +366,17 @@ func CreateBodyStorageFromReader(reader io.Reader, contentLength int64, maxBytes
 		IncrementDiskCacheHits()
 	}
 	return storage, nil
+}
+
+func readBoundedBody(reader io.Reader, maxBytes int64) ([]byte, error) {
+	data, err := io.ReadAll(io.LimitReader(reader, maxBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(data)) > maxBytes {
+		return nil, ErrRequestBodyTooLarge
+	}
+	return data, nil
 }
 
 // replayableBodyReader is the body of one outbound request. It reads through a

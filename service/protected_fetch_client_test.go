@@ -82,6 +82,7 @@ func TestDownloadedFileCachePreservesImageAndBase64(t *testing.T) {
 				require.NoError(t, os.WriteFile(dir, nil, 0600))
 			}
 			common.SetDiskCacheConfig(common.DiskCacheConfig{Enabled: true, Path: dir, ThresholdMB: 1, MaxSizeMB: 4})
+			before := common.GetDiskCacheStats()
 			c, _ := gin.CreateTestContext(httptest.NewRecorder())
 			c.Request = httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
 			data, err := LoadFileSource(c, types.NewURLFileSource(server.URL))
@@ -98,12 +99,40 @@ func TestDownloadedFileCachePreservesImageAndBase64(t *testing.T) {
 			assert.Equal(t, base64.StdEncoding.EncodeToString(payload), encoded)
 			if tc.disk {
 				assert.Equal(t, int64(len(encoded)), data.DiskSize)
+				assert.Equal(t, before.CurrentDiskUsageBytes+data.DiskSize, common.GetDiskCacheStats().CurrentDiskUsageBytes)
 				CleanupFileSources(c)
 				files, _, err := common.GetDiskCacheInfo()
 				require.NoError(t, err)
 				assert.Zero(t, files)
 			}
+			after := common.GetDiskCacheStats()
+			assert.Equal(t, before.CurrentDiskUsageBytes, after.CurrentDiskUsageBytes)
+			assert.Equal(t, before.ActiveDiskFiles, after.ActiveDiskFiles)
 		})
+	}
+}
+
+func TestInlineFileSharesDiskLimitWithRequestBody(t *testing.T) {
+	previous := common.GetDiskCacheConfig()
+	common.SetDiskCacheConfig(common.DiskCacheConfig{Enabled: true, Path: t.TempDir(), ThresholdMB: 1, MaxSizeMB: 1})
+	t.Cleanup(func() { common.SetDiskCacheConfig(previous) })
+	body, err := common.CreateBodyStorage(make([]byte, 1<<20))
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, body.Close()) })
+	require.True(t, body.IsDisk())
+	raw := strings.Repeat("AQID", 1<<18)
+	for _, disk := range []bool{false, true} {
+		if disk {
+			require.NoError(t, body.Close())
+		}
+		data, err := LoadFileSource(nil, types.NewBase64FileSource(raw, "application/octet-stream"))
+		require.NoError(t, err)
+		t.Cleanup(func() { require.NoError(t, data.Close()) })
+		assert.Equal(t, disk, data.IsDisk())
+		got, err := data.GetBase64Data()
+		require.NoError(t, err)
+		assert.Equal(t, raw, got)
+		assert.Equal(t, int64(1<<20), common.GetDiskCacheStats().CurrentDiskUsageBytes)
 	}
 }
 
