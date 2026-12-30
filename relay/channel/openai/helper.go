@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/logger"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	relayconstant "github.com/QuantumNous/new-api/relay/constant"
@@ -194,23 +195,86 @@ func ProcessStreamResponse(streamResponse dto.ChatCompletionsStreamResponse, res
 	return nil
 }
 
-func processTokenData(info *relaycommon.RelayInfo, data string, responseTextBuilder *strings.Builder, toolCount *int) error {
+type openAIStreamUsage struct {
+	text          strings.Builder
+	toolCount     int
+	seenCalls     map[string]struct{}
+	functionNames []string
+}
+
+func (u *openAIStreamUsage) observe(info *relaycommon.RelayInfo, data string) error {
+	// All relay modes inspect finish reasons and function calls. Chat also
+	// uses the same decoded choices for its fallback token estimate.
+	var chat dto.ChatCompletionsStreamResponse
+	err := common.UnmarshalJsonStr(data, &chat)
+	if err == nil {
+		u.observeChoices(info, chat.Choices)
+	}
 	switch info.RelayMode {
 	case relayconstant.RelayModeChatCompletions:
-		var streamResponse dto.ChatCompletionsStreamResponse
-		if err := common.UnmarshalJsonStr(data, &streamResponse); err != nil {
+		if err != nil {
 			return err
 		}
-		info.ObserveResponseModel(streamResponse.Model)
-		return ProcessStreamResponse(streamResponse, responseTextBuilder, toolCount)
+		info.ObserveResponseModel(chat.Model)
+		return ProcessStreamResponse(chat, &u.text, &u.toolCount)
 	case relayconstant.RelayModeCompletions:
-		var streamResponse dto.CompletionsStreamResponse
-		if err := common.UnmarshalJsonStr(data, &streamResponse); err != nil {
+		// Legacy Completions encodes text outside delta.
+		var completion dto.CompletionsStreamResponse
+		if err := common.UnmarshalJsonStr(data, &completion); err != nil {
 			return err
 		}
-		processCompletionsStreamResponse(streamResponse, responseTextBuilder)
+		processCompletionsStreamResponse(completion, &u.text)
 	}
 	return nil
+}
+
+func (u *openAIStreamUsage) observeChoices(info *relaycommon.RelayInfo, choices []dto.ChatCompletionsStreamResponseChoice) {
+	for _, choice := range choices {
+		if choice.FinishReason != nil && *choice.FinishReason != "" {
+			if *choice.FinishReason == constant.FinishReasonContentFilter {
+				info.PerformanceBusinessRejection = true
+			}
+			info.StreamStatus.MarkCompleted()
+		}
+		for i, tc := range choice.Delta.ToolCalls {
+			name := strings.TrimSpace(tc.Function.Name)
+			if name == "" {
+				continue
+			}
+			if u.seenCalls == nil {
+				u.seenCalls = make(map[string]struct{})
+			}
+			toolIdx := i
+			if tc.Index != nil {
+				toolIdx = *tc.Index
+			}
+			fallbackKey := fmt.Sprintf("index\x00%d\x00%d\x00%s", choice.Index, toolIdx, name)
+			activeKey := fmt.Sprintf("active\x00%d\x00%d\x00%s", choice.Index, toolIdx, name)
+			callID := strings.TrimSpace(tc.ID)
+			if callID != "" {
+				idKey := fmt.Sprintf("id\x00%d\x00%s", choice.Index, callID)
+				if _, ok := u.seenCalls[idKey]; ok {
+					continue
+				}
+				u.seenCalls[idKey] = struct{}{}
+				u.seenCalls[activeKey] = struct{}{}
+				if _, delayedID := u.seenCalls[fallbackKey]; delayedID {
+					delete(u.seenCalls, fallbackKey)
+					continue
+				}
+			} else {
+				if _, ok := u.seenCalls[fallbackKey]; ok {
+					continue
+				}
+				if _, ok := u.seenCalls[activeKey]; ok {
+					continue
+				}
+				u.seenCalls[fallbackKey] = struct{}{}
+				u.seenCalls[activeKey] = struct{}{}
+			}
+			u.functionNames = append(u.functionNames, name)
+		}
+	}
 }
 
 func processCompletionsStreamResponse(streamResponse dto.CompletionsStreamResponse, responseTextBuilder *strings.Builder) {

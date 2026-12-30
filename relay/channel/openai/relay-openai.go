@@ -116,13 +116,10 @@ func OaiStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http.Re
 	var createAt int64 = 0
 	var systemFingerprint string
 	var containStreamUsage bool
-	var responseTextBuilder strings.Builder
-	var toolCount int
+	var observed openAIStreamUsage
 	var usage = &dto.Usage{}
 	var lastStreamData string
 	var secondLastStreamData string // 保留倒数第二个stream data；部分兼容网关把完整usage放在倒数第二个事件
-	seenStreamToolCalls := make(map[string]struct{})
-	var streamFunctionCallNames []string
 	managed := service.HTTPRelayBudgetFromRequest(c.Request) != nil
 	var streamErr *types.NewAPIError
 	hasOutput := false
@@ -184,8 +181,7 @@ func OaiStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http.Re
 				sr.Error(HandleStreamFormat(c, info, data, info.ChannelSetting.ForceFormat, info.ChannelSetting.ThinkingToContent))
 				lastSent = true
 			}
-			observeStreamChoices(info, data, seenStreamToolCalls, &streamFunctionCallNames)
-			if err := processTokenData(info, data, &responseTextBuilder, &toolCount); err != nil {
+			if err := observed.observe(info, data); err != nil {
 				logger.LogError(c, common.LogText("error processing stream token data: %s", err.Error()))
 				sr.Error(err)
 			}
@@ -261,13 +257,13 @@ func OaiStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http.Re
 	}
 
 	if !containStreamUsage {
-		usage = service.ResponseText2Usage(c, responseTextBuilder.String(), info.UpstreamModelName, info.GetEstimatePromptTokens())
-		usage.CompletionTokens += toolCount * 7
+		usage = service.ResponseText2Usage(c, observed.text.String(), info.UpstreamModelName, info.GetEstimatePromptTokens())
+		usage.CompletionTokens += observed.toolCount * 7
 	}
 
 	applyUsagePostProcessing(info, usage, common.StringToByteSlice(usageFrame))
 
-	for _, name := range streamFunctionCallNames {
+	for _, name := range observed.functionNames {
 		info.CountBillableToolCall(dto.BuildInCallFunctionCall, name)
 	}
 
@@ -333,58 +329,6 @@ func (tools chatStreamToolArguments) valid() bool {
 		}
 	}
 	return true
-}
-
-// observeStreamChoices collects billable function call names and records the
-// finish reason facts used by health sampling from one parsed chunk.
-func observeStreamChoices(info *relaycommon.RelayInfo, data string, seen map[string]struct{}, names *[]string) {
-	var streamResponse dto.ChatCompletionsStreamResponse
-	if err := common.UnmarshalJsonStr(data, &streamResponse); err != nil {
-		return
-	}
-	for _, choice := range streamResponse.Choices {
-		if choice.FinishReason != nil && *choice.FinishReason != "" {
-			if *choice.FinishReason == constant.FinishReasonContentFilter {
-				info.PerformanceBusinessRejection = true
-			}
-			info.StreamStatus.MarkCompleted()
-		}
-		for i, tc := range choice.Delta.ToolCalls {
-			name := strings.TrimSpace(tc.Function.Name)
-			if name == "" {
-				continue
-			}
-			toolIdx := i
-			if tc.Index != nil {
-				toolIdx = *tc.Index
-			}
-			fallbackKey := fmt.Sprintf("index\x00%d\x00%d\x00%s", choice.Index, toolIdx, name)
-			activeKey := fmt.Sprintf("active\x00%d\x00%d\x00%s", choice.Index, toolIdx, name)
-			callID := strings.TrimSpace(tc.ID)
-			if callID != "" {
-				idKey := fmt.Sprintf("id\x00%d\x00%s", choice.Index, callID)
-				if _, ok := seen[idKey]; ok {
-					continue
-				}
-				seen[idKey] = struct{}{}
-				seen[activeKey] = struct{}{}
-				if _, delayedID := seen[fallbackKey]; delayedID {
-					delete(seen, fallbackKey)
-					continue
-				}
-			} else {
-				if _, ok := seen[fallbackKey]; ok {
-					continue
-				}
-				if _, ok := seen[activeKey]; ok {
-					continue
-				}
-				seen[fallbackKey] = struct{}{}
-				seen[activeKey] = struct{}{}
-			}
-			*names = append(*names, name)
-		}
-	}
 }
 
 func OpenaiHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http.Response) (*dto.Usage, *types.NewAPIError) {

@@ -431,15 +431,18 @@ func StreamScannerHandler(c *gin.Context, resp *http.Response, info *relaycommon
 			}
 
 			ticker.Reset(streamingTimeout)
-			data := scanner.Text()
-			logger.LogDebug(c, "stream scanner data: %s", data)
+			line := scanner.Text()
+			logger.LogDebug(c, "stream scanner data: %s", line)
 
-			data, hasDataPrefix := strings.CutPrefix(data, "data:")
+			var data string
+			var hasDataPrefix bool
 			if managed {
-				data, hasDataPrefix = fragments.Data(scanner.Text())
+				data, hasDataPrefix = fragments.Data(line)
 				if !hasDataPrefix {
-					data = scanner.Text()
+					data = line
 				}
+			} else {
+				data, hasDataPrefix = strings.CutPrefix(line, "data:")
 			}
 			data = strings.TrimSpace(data)
 			if !hasDataPrefix && data != "[DONE]" {
