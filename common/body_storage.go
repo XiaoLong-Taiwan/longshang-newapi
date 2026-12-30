@@ -182,13 +182,8 @@ func newDiskStorage(data []byte, cachePath string) (*diskStorage, error) {
 	}, nil
 }
 
-func newDiskStorageFromReader(reader io.Reader, maxBytes int64, cachePath string) (*diskStorage, error) {
-	// 使用统一的缓存目录管理
-	filePath, file, err := CreateDiskCacheFile(DiskCacheTypeBody)
-	if err != nil {
-		return nil, err
-	}
-
+func newDiskStorageFromReader(file *os.File, reader io.Reader, maxBytes int64) (*diskStorage, error) {
+	filePath := file.Name()
 	// 从 reader 读取并写入文件
 	written, err := io.Copy(file, io.LimitReader(reader, maxBytes+1))
 	if err != nil {
@@ -332,24 +327,44 @@ func CreateBodyStorage(data []byte) (BodyStorage, error) {
 
 // CreateBodyStorageFromReader 从 Reader 创建存储（用于大请求的流式处理）
 func CreateBodyStorageFromReader(reader io.Reader, contentLength int64, maxBytes int64) (BodyStorage, error) {
-	threshold := GetDiskCacheThresholdBytes()
-
-	// 如果启用了磁盘缓存且内容长度超过阈值，直接使用磁盘存储
-	if IsDiskCacheEnabled() &&
-		contentLength > 0 &&
-		contentLength >= threshold &&
-		IsDiskCacheAvailable(contentLength) {
-		storage, err := newDiskStorageFromReader(reader, maxBytes, GetDiskCachePath())
-		if err != nil {
-			if IsRequestBodyTooLargeError(err) {
+	stream := contentLength > 0 && ShouldUseDiskCache(contentLength)
+	// Chunked and decompressed requests have no reliable length. Buffer only
+	// up to the spill threshold when the cache can fit any permitted body.
+	// Near the cache limit retain the actual-size check in CreateBodyStorage.
+	if contentLength <= 0 && IsDiskCacheAvailable(maxBytes) {
+		threshold := max(0, GetDiskCacheThresholdBytes())
+		if threshold <= maxBytes {
+			prefix, err := io.ReadAll(io.LimitReader(reader, threshold))
+			if err != nil {
 				return nil, err
 			}
-			// 磁盘存储失败，reader 已被消费，无法安全回退
-			// 直接返回错误而非尝试回退（因为 reader 数据已丢失）
+			if int64(len(prefix)) < threshold {
+				IncrementMemoryCacheHits()
+				return newMemoryStorage(prefix), nil
+			}
+			reader = io.MultiReader(bytes.NewReader(prefix), reader)
+			stream = true
+		}
+	}
+	if stream {
+		_, file, err := CreateDiskCacheFile(DiskCacheTypeBody)
+		if err == nil {
+			storage, err := newDiskStorageFromReader(file, reader, maxBytes)
+			if err != nil {
+				// The reader may have advanced. Never retry a partial write.
+				if IsRequestBodyTooLargeError(err) {
+					return nil, err
+				}
+				return nil, fmt.Errorf("disk storage creation failed: %w", err)
+			}
+			IncrementDiskCacheHits()
+			return storage, nil
+		}
+		if contentLength > 0 {
 			return nil, fmt.Errorf("disk storage creation failed: %w", err)
 		}
-		IncrementDiskCacheHits()
-		return storage, nil
+		// Opening failed before the first write. The prefix can still be
+		// replayed in full, preserving the memory fallback for unknown sizes.
 	}
 
 	// 使用内存读取

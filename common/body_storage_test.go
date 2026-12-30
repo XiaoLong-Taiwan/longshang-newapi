@@ -7,8 +7,11 @@ import (
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+	"testing/iotest"
 
 	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/relaykit/dto"
@@ -16,6 +19,71 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+func TestUnknownLengthBodyStorage(t *testing.T) {
+	previous := GetDiskCacheConfig()
+	t.Cleanup(func() { SetDiskCacheConfig(previous) })
+	const threshold = 1 << 20
+	const limit = 2 * threshold
+	data := bytes.Repeat([]byte("abcdefgh"), limit/8+1)
+	for _, tc := range []struct {
+		name     string
+		size     int
+		cacheMB  int
+		wantDisk bool
+	}{
+		{"below threshold", threshold - 1, 4, false},
+		{"at threshold", threshold, 4, true},
+		{"at request limit", limit, 4, true},
+		{"actual size fits remaining cache", threshold, 1, true},
+		{"cache too small", threshold + 1, 1, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			SetDiskCacheConfig(DiskCacheConfig{Enabled: true, ThresholdMB: 1, MaxSizeMB: tc.cacheMB, Path: t.TempDir()})
+			want := data[:tc.size]
+			storage, err := CreateBodyStorageFromReader(bytes.NewReader(want), -1, limit)
+			require.NoError(t, err)
+			t.Cleanup(func() { require.NoError(t, storage.Close()) })
+			assert.Equal(t, tc.wantDisk, storage.IsDisk())
+			assert.Equal(t, int64(tc.size), storage.Size())
+			got, err := io.ReadAll(storage)
+			require.NoError(t, err)
+			assert.Equal(t, want, got)
+			replayed, err := io.ReadAll(NewReplayableBodyReader(storage))
+			require.NoError(t, err)
+			assert.Equal(t, want, replayed)
+			require.NoError(t, storage.Close())
+			files, _, err := GetDiskCacheInfo()
+			require.NoError(t, err)
+			assert.Zero(t, files)
+		})
+	}
+
+	t.Run("unwritable cache", func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "file")
+		require.NoError(t, os.WriteFile(path, nil, 0600))
+		SetDiskCacheConfig(DiskCacheConfig{Enabled: true, ThresholdMB: 1, MaxSizeMB: 4, Path: path})
+		storage, err := CreateBodyStorageFromReader(bytes.NewReader(data[:limit]), -1, limit)
+		require.NoError(t, err)
+		t.Cleanup(func() { require.NoError(t, storage.Close()) })
+		assert.False(t, storage.IsDisk())
+		got, err := storage.Bytes()
+		require.NoError(t, err)
+		assert.Equal(t, data[:limit], got)
+	})
+
+	t.Run("read failure after spill", func(t *testing.T) {
+		SetDiskCacheConfig(DiskCacheConfig{Enabled: true, ThresholdMB: 1, MaxSizeMB: 4, Path: t.TempDir()})
+		input := io.MultiReader(bytes.NewReader(data[:threshold+1]), iotest.ErrReader(io.ErrUnexpectedEOF))
+		_, err := CreateBodyStorageFromReader(input, -1, limit)
+		require.ErrorIs(t, err, io.ErrUnexpectedEOF)
+		_, err = CreateBodyStorageFromReader(bytes.NewReader(data), 0, limit)
+		require.ErrorIs(t, err, ErrRequestBodyTooLarge)
+		files, _, err := GetDiskCacheInfo()
+		require.NoError(t, err)
+		assert.Zero(t, files)
+	})
+}
 
 func TestReplayableBodiesOverOneStorageKeepOwnCursors(t *testing.T) {
 	previous := GetDiskCacheConfig()
