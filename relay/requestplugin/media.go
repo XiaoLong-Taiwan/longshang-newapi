@@ -3,7 +3,7 @@ package requestplugin
 import (
 	"bytes"
 	"context"
-	"encoding/base64"
+	"errors"
 	"fmt"
 	"image"
 	_ "image/gif"
@@ -13,6 +13,8 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/MoeForge/moego/base64"
+	fastpng "github.com/MoeForge/moego/png"
 	"github.com/MoeForge/moego/webp"
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/pkg/requestpatch"
@@ -89,7 +91,9 @@ func scanMedia(body []byte) ([]byte, []inlineMedia) {
 		return body, nil
 	}
 	var view bytes.Buffer
-	view.Grow(len(body))
+	// Media payloads become short placeholders. A view must not reserve
+	// another copy of the entire base64 request up front.
+	view.Grow(min(len(body), 4096))
 	var media []inlineMedia
 	walkMedia(gjson.ParseBytes(body), "", "", &view, &media)
 	if len(media) == 0 {
@@ -226,6 +230,20 @@ func (p *imageReencodePool) reencode(ctx context.Context, media []inlineMedia, e
 	return results
 }
 
+// smallerImage writes into the source file's buffer after decoding. Once
+// the output would be as large as the source, it can never replace it.
+type smallerImage []byte
+
+var errImageNotSmaller = errors.New("re-encoded image is not smaller")
+
+func (out *smallerImage) Write(p []byte) (int, error) {
+	if len(p) >= cap(*out)-len(*out) {
+		return 0, errImageNotSmaller
+	}
+	*out = append(*out, p...)
+	return len(p), nil
+}
+
 // reencodeMedia decodes an inline image and encodes it again as a
 // media.reencode effect asks. It returns the json.patch operations that
 // replace the media string and its mime type, and the change for the public
@@ -266,9 +284,12 @@ func reencodeMedia(ctx context.Context, item inlineMedia, effect requestpatch.Ef
 		draw.CatmullRom.Scale(scaled, scaled.Bounds(), img, bounds, draw.Src, nil)
 		img = scaled
 	}
-	opaque, known := img.(interface{ Opaque() bool })
-	transparent := !known || !opaque.Opaque()
+	var transparent bool
 	target := effect.Format
+	if target == "auto" || target == "jpeg" {
+		opaque, known := img.(interface{ Opaque() bool })
+		transparent = !known || !opaque.Opaque()
+	}
 	if target == "auto" {
 		target = "jpeg"
 		if transparent {
@@ -278,7 +299,9 @@ func reencodeMedia(ctx context.Context, item inlineMedia, effect requestpatch.Ef
 	if err = ctx.Err(); err != nil {
 		return nil, nil, err
 	}
-	var encoded bytes.Buffer
+	// Decode read the file through a bytes.Reader. The pixels no longer
+	// depend on raw, and the original JSON still owns the base64 string.
+	encoded := smallerImage(raw[:0:len(raw)])
 	switch target {
 	case "jpeg":
 		if transparent {
@@ -293,23 +316,32 @@ func reencodeMedia(ctx context.Context, item inlineMedia, effect requestpatch.Ef
 		}
 		err = jpeg.Encode(&encoded, img, &jpeg.Options{Quality: quality})
 	case "png":
-		err = png.Encode(&encoded, img)
+		// The fast encoder pools its scanline buffers. Keep unusually wide
+		// rows out of the pool even when the total pixel count is small.
+		if img.Bounds().Dx() > 16384 {
+			err = png.Encode(&encoded, img)
+		} else {
+			encoder := fastpng.Encoder{KeepColorType: true}
+			err = encoder.Encode(&encoded, img)
+		}
 	case "webp":
 		err = webp.Encode(&encoded, img)
 	default:
 		return nil, nil, fmt.Errorf("format %q is not supported", effect.Format)
 	}
+	if errors.Is(err, errImageNotSmaller) {
+		return nil, nil, nil
+	}
 	if err != nil {
 		return nil, nil, fmt.Errorf("media %s cannot be encoded as %s", item.path, target)
 	}
-	if encoded.Len() >= len(raw) {
-		return nil, nil, nil
-	}
 
 	mime := "image/" + target
-	payload := base64.StdEncoding.EncodeToString(encoded.Bytes())
+	var payload string
 	if item.mimePath == "" {
-		payload = "data:" + mime + ";base64," + payload
+		payload = base64.EncodeDataURL(mime, encoded)
+	} else {
+		payload = base64.StdEncoding.EncodeToString(encoded)
 	}
 	value, err := common.Marshal(payload)
 	if err != nil {
@@ -325,7 +357,7 @@ func reencodeMedia(ctx context.Context, item inlineMedia, effect requestpatch.Ef
 	}
 	return ops, &relaycommon.RequestPluginMediaChange{
 		From:     relaycommon.RequestPluginMediaForm{Mime: item.mime, Bytes: len(raw)},
-		To:       relaycommon.RequestPluginMediaForm{Mime: mime, Bytes: encoded.Len()},
+		To:       relaycommon.RequestPluginMediaForm{Mime: mime, Bytes: len(encoded)},
 		Lossless: target != "jpeg",
 	}, nil
 }

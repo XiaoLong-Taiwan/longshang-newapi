@@ -568,6 +568,61 @@ func TestMediaReencode(t *testing.T) {
 	assert.Empty(t, outcome.Record[0].Media)
 }
 
+func TestMediaReencodePNG(t *testing.T) {
+	bounds := image.Rect(0, 0, 64, 48)
+	alpha := image.NewNRGBA(bounds)
+	alpha16 := image.NewNRGBA64(bounds)
+	palette := image.NewPaletted(bounds, color.Palette{color.Transparent, color.Black, color.White})
+	for y := range bounds.Dy() {
+		for x := range bounds.Dx() {
+			alpha.SetNRGBA(x, y, color.NRGBA{R: 77, G: byte(y), B: 90, A: byte(x * 4)})
+			alpha16.SetNRGBA64(x, y, color.NRGBA64{R: 0xabcd, G: uint16(y), B: 500, A: uint16(x * 1000)})
+			palette.SetColorIndex(x, y, uint8((x+y)%3))
+		}
+	}
+	for _, tc := range []struct {
+		name, format string
+		image        image.Image
+	}{
+		{"transparent", "auto", alpha},
+		{"transparent16", "auto", alpha16},
+		{"palette", "png", palette},
+		{"gray", "png", image.NewGray(bounds)},
+		{"wide", "png", image.NewGray(image.Rect(0, 0, 16385, 1))},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var original bytes.Buffer
+			require.NoError(t, (&png.Encoder{CompressionLevel: png.NoCompression}).Encode(&original, tc.image))
+			item := inlineMedia{path: "/source/data", mimePath: "/source/media_type", mime: "image/png", data: base64.StdEncoding.EncodeToString(original.Bytes())}
+			effect := requestpatch.Effect{Type: requestpatch.EffectMediaReencode, Format: tc.format}
+			ops, change, err := reencodeMedia(t.Context(), item, effect)
+			require.NoError(t, err)
+			require.NotNil(t, change)
+			require.Len(t, ops, 2)
+			assert.Equal(t, `"image/png"`, string(ops[1].Value))
+			require.NoError(t, common.Unmarshal(ops[0].Value, &item.data))
+			compressed, err := base64.StdEncoding.DecodeString(item.data)
+			require.NoError(t, err)
+			assert.Less(t, len(compressed), original.Len())
+			assert.Equal(t, len(compressed), change.To.Bytes)
+			assert.True(t, change.Lossless)
+			// Compare decoded pixels, including hidden colors under zero alpha,
+			// the palette and the original channel bit depth.
+			want, err := png.Decode(bytes.NewReader(original.Bytes()))
+			require.NoError(t, err)
+			got, err := png.Decode(bytes.NewReader(compressed))
+			require.NoError(t, err)
+			assert.Equal(t, want, got)
+
+			// An equal-sized second encode must not write a patch or a log entry.
+			ops, change, err = reencodeMedia(t.Context(), item, effect)
+			require.NoError(t, err)
+			assert.Empty(t, ops)
+			assert.Nil(t, change)
+		})
+	}
+}
+
 func TestMediaReencodeSharesCapacityAcrossRequests(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
