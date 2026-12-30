@@ -196,14 +196,14 @@ it.each(['viewport', 'focus'])(
       expect(anchor).toContainElement(
         screen.getByRole('heading', { name: 'Code samples' })
       )
-      expect(screen.queryByRole('tab', { name: 'CURL' })).toBeNull()
+      expect(screen.queryByRole('tab', { name: /^curl$/i })).toBeNull()
       if (trigger === 'focus') {
         act(() => anchor.focus())
       } else {
         act(() => enter.get(anchor)?.())
       }
       expect(
-        await screen.findByRole('tab', { name: 'CURL' }, { timeout: 15_000 })
+        await screen.findByRole('tab', { name: /^curl$/i }, { timeout: 15_000 })
       ).toBeVisible()
       expect(view.container.querySelector('#home-code-samples')).toBe(anchor)
       if (trigger === 'focus') expect(anchor).toHaveFocus()
