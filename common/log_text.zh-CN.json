@@ -708,7 +708,7 @@
   "rebuilt options table with primary key from %d rows into %d keys; previous rows kept in %s": "已重建 options 表并加上主键，%d 行合并成 %d 个键，重建前的数据保存在 %s",
   "received [DONE], stopping scanner": "收到 [DONE]，停止读取流",
   "received signal: %v, shutting down...": "收到信号 %v，正在关闭服务...",
-  "record consume log: userId=%d, params=%s": "记录消费日志: userId=%d, params=%s",
+  "record consume log: userId=%d, channelId=%d, quota=%d, stream=%t": "记录消费日志: userId=%d, channelId=%d, quota=%d, stream=%t",
   "record error log: userId=%d, channelId=%d, modelName=%s, tokenName=%s, content=%s": "记录错误日志: userId=%d, channelId=%d, modelName=%s, tokenName=%s, content=%s",
   "redemption": "兑换码兑换",
   "redemption failed: %s": "兑换失败: %s",

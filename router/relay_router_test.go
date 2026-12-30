@@ -245,6 +245,38 @@ func TestUtilityEndpointsAuthenticateAndUnsupportedRoutesDoNotRequireModel(t *te
 	}
 }
 
+func TestRelayConsumeLogKeepsPrivateDetailsOutOfServerOutput(t *testing.T) {
+	h := newRelayHarness(t)
+	var output strings.Builder
+	common.LogWriterMu.Lock()
+	previous := gin.DefaultWriter
+	gin.DefaultWriter = &output
+	common.LogWriterMu.Unlock()
+	t.Cleanup(func() {
+		common.LogWriterMu.Lock()
+		gin.DefaultWriter = previous
+		common.LogWriterMu.Unlock()
+	})
+
+	c, _ := gin.CreateTestContext(httptest.NewRecorder())
+	c.Set(common.RequestIdKey, "consume-trace")
+	other := model.NewLogOther()
+	require.True(t, other.SetRoot("upstream_request_id", "private-upstream-detail"))
+	model.RecordConsumeLog(c, h.userID, model.RecordConsumeLogParams{
+		ChannelId: 12, Quota: 34, TokenName: "private-token-name", Other: other,
+	})
+	h.waitIdle(t)
+	assert.Contains(t, output.String(), "consume-trace")
+	assert.NotContains(t, output.String(), "private-upstream-detail")
+	assert.NotContains(t, output.String(), "private-token-name")
+
+	var logged model.Log
+	require.NoError(t, model.LOG_DB.Where("request_id = ?", "consume-trace").Take(&logged).Error)
+	assert.Equal(t, 34, logged.Quota)
+	assert.Equal(t, "private-token-name", logged.TokenName)
+	assert.Contains(t, logged.Other, "private-upstream-detail")
+}
+
 func TestHTTPRelayFailoverRoutes(t *testing.T) {
 	for _, test := range []struct {
 		name, route, body, upstreamPath, reply, result string
