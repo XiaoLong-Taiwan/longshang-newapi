@@ -77,6 +77,16 @@ jobs:
         working-directory: pluginkit
         run: go build ./...
 
+      - name: Test optional Rust token counter
+        working-directory: tokenkit
+        env:
+          CGO_ENABLED: '1'
+          TOKENKIT_RUST: '1'
+        run: |
+          (cd rust && go run build.go)
+          go build -tags=rusttoken ./...
+          go test -tags=rusttoken ./...
+
       - name: Test root, relaykit, tokenkit, and pluginkit modules
         run: |
           go test ./...

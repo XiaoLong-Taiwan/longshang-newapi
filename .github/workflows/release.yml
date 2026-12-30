@@ -9,6 +9,14 @@ on:
         description: 'Fork version for an untagged build (e.g. v1.0.0-rc.52.1); GitHub Releases are not created'
         required: false
         type: string
+      rusttoken:
+        description: 'Also build the optional Linux amd64 Rust token counter'
+        type: boolean
+        default: false
+      macos_cross:
+        description: 'Cross-compile macOS arm64 on Linux'
+        type: boolean
+        default: false
   push:
     tags:
       # Publish only personal tags. Historical upstream v0.* tags also used four components.
@@ -67,6 +75,19 @@ jobs:
         run: |
           go mod download
           go build -pgo="$(go list -m -f '{{.Dir}}' github.com/MoeForge/moejs)/default.pgo" -ldflags "-s -w -X 'github.com/QuantumNous/new-api/common.Version=$VERSION' -extldflags '-static'" -o "new-api-$VERSION"
+      - name: Test and build optional Rust token counter (amd64)
+        if: github.event_name == 'workflow_dispatch' && inputs.rusttoken
+        env:
+          GOWORK: 'off'
+          CGO_ENABLED: '1'
+          TOKENKIT_RUST: '1'
+        run: |
+          rustc --version
+          (cd tokenkit/rust && go run build.go)
+          (cd tokenkit && go test -tags=rusttoken ./...)
+          go build -tags=rusttoken -pgo="$(go list -m -f '{{.Dir}}' github.com/MoeForge/moejs)/default.pgo" -ldflags "-s -w -X 'github.com/QuantumNous/new-api/common.Version=$VERSION' -extldflags '-static'" -o "new-api-rusttoken-$VERSION"
+          "./new-api-rusttoken-$VERSION" --version
+          sha256sum "new-api-rusttoken-$VERSION" > checksums-rusttoken.txt
       - name: Build Backend (arm64)
         run: |
           sudo apt-get update
@@ -102,7 +123,7 @@ jobs:
 
   macos:
     name: macOS Release
-    runs-on: macos-latest
+    runs-on: ${{ github.event_name == 'workflow_dispatch' && inputs.macos_cross && 'ubuntu-latest' || 'macos-latest' }}
     defaults:
       run:
         shell: bash
@@ -143,6 +164,9 @@ jobs:
       - name: Build Backend
         run: |
           go mod download
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            export CGO_ENABLED=0 GOOS=darwin GOARCH=arm64
+          fi
           go build -pgo="$(go list -m -f '{{.Dir}}' github.com/MoeForge/moejs)/default.pgo" -ldflags "-X 'github.com/QuantumNous/new-api/common.Version=$VERSION'" -o "new-api-macos-$VERSION"
       - name: Generate checksums
         run: shasum -a 256 new-api-macos-* > checksums-macos.txt
