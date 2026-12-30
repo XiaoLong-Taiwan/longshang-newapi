@@ -20,7 +20,9 @@ import { createInstance } from 'i18next'
 import { expect, it, vi } from 'vitest'
 
 import { switchInterfaceLanguage } from '../load-language'
+import { packLocale, unpackLocale } from '../locale-bundle'
 import { documentTitle } from '../page-title'
+import { resources } from '../testing-resources'
 
 it.each(['zhCN', 'zhTW', 'en', 'fr', 'ru', 'ja', 'vi'])(
   'loads %s before activating it',
@@ -76,4 +78,24 @@ it('keeps dynamic identifiers and private search terms out of titles', () => {
   expect(documentTitle('/anything/private', 'New API', instance.t)).toBe(
     'New API'
   )
+})
+
+it.each(Object.entries(resources))(
+  'round-trips the complete %s resource independent of key order',
+  (_, locale) => {
+    const reversed = Object.fromEntries(
+      Object.entries(locale.translation).reverse()
+    )
+    const { translation } = packLocale(
+      JSON.stringify({ translation: reversed })
+    )
+    expect(Array.isArray(translation)).toBe(true)
+    expect(unpackLocale(translation)).toEqual(locale.translation)
+  }
+)
+
+it('preserves unknown and missing keys when a language diverges from English', () => {
+  const translation = { Home: '', 'Only here': 'Text' }
+  const packed = packLocale(JSON.stringify({ translation }))
+  expect(unpackLocale(packed.translation)).toEqual(translation)
 })

@@ -19,6 +19,7 @@ For commercial licensing, please contact support@quantumnous.com
 import type { i18n } from 'i18next'
 
 import { normalizeInterfaceLanguage } from './languages'
+import { unpackLocale } from './locale-bundle'
 import en from './locales/en.json'
 
 const loaders = {
@@ -31,8 +32,12 @@ const loaders = {
   vi: () => import('./locales/vi.json'),
 }
 
-export function loadLanguage(code: string) {
-  return loaders[normalizeInterfaceLanguage(code) as keyof typeof loaders]()
+export async function loadLanguage(code: string) {
+  const language = normalizeInterfaceLanguage(code) as keyof typeof loaders
+  const resource = await loaders[language]()
+  return {
+    default: { translation: unpackLocale(resource.default.translation) },
+  }
 }
 
 export async function switchInterfaceLanguage(
