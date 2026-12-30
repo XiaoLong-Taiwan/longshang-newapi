@@ -2,6 +2,7 @@ package common
 
 import (
 	"fmt"
+	"math"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -14,6 +15,10 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/samber/lo"
 )
+
+// MaxTokensLimit bounds the token fields used for pre-consumption and the
+// corresponding fields after a channel override or outbound request hook.
+const MaxTokensLimit = math.MaxInt32 / 2
 
 type HasPrompt interface {
 	GetPrompt() string

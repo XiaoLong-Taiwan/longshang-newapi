@@ -77,6 +77,8 @@ type Plan struct {
 	plugins map[string]*jsplugin.LoadedPlugin
 	// ingressRan holds the instances in scope at the request's ingress.
 	ingressRan map[string]bool
+	// outboundBodyChanged tracks JSON patches on this attempt until egress.
+	outboundBodyChanged bool
 	// reports is set when an instance's plugin exports the report hook;
 	// response then captures what the gateway writes to the client, once
 	// such an instance is in scope.

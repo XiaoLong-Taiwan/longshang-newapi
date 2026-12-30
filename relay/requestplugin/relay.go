@@ -9,9 +9,11 @@ import (
 	"io"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 
+	"github.com/MoeForge/moego/ojson"
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/dto"
@@ -372,8 +374,43 @@ func Outbound(c *gin.Context, info *relaycommon.RelayInfo, body []byte) ([]byte,
 	if len(call.Body) > len(body) && OverBodyLimit(call.Body) {
 		return nil, storeBodyError(common.ErrRequestBodyTooLarge)
 	}
+	// requestpatch.Apply preserves the original slice for header-only and
+	// no-op hooks, and returns new storage for JSON patches.
+	plan.outboundBodyChanged = len(call.Body) != len(body) || len(body) > 0 && &call.Body[0] != &body[0]
 	info.RequestPluginHeaders = call.Headers
 	return call.Body, nil
+}
+
+// validateRewrittenTokenLimits checks every occurrence, including escaped
+// keys, without decoding a second copy of messages, tools or media.
+func validateRewrittenTokenLimits(body []byte) error {
+	var err error
+	check := func(key, value ojson.Result) bool {
+		if value.Type == ojson.Null {
+			return true
+		}
+		n, parseErr := strconv.ParseUint(value.Raw, 10, 64)
+		if parseErr != nil || n > relaycommon.MaxTokensLimit {
+			err = fmt.Errorf("%s is invalid", key.Str)
+			return false
+		}
+		return true
+	}
+	ojson.GetBytesNoCopy(body, "@this").ForEach(func(key, value ojson.Result) bool {
+		switch key.Str {
+		case "max_tokens", "max_completion_tokens", "max_output_tokens", "max_tokens_to_sample", "min_tokens":
+			return check(key, value)
+		case "generationConfig", "generation_config":
+			value.ForEach(func(name, limit ojson.Result) bool {
+				if name.Str == "maxOutputTokens" || name.Str == "max_output_tokens" {
+					return check(name, limit)
+				}
+				return true
+			})
+		}
+		return err == nil
+	})
+	return err
 }
 
 // Egress runs the egress stage on the final upstream JSON body of a channel
@@ -381,6 +418,20 @@ func Outbound(c *gin.Context, info *relaycommon.RelayInfo, body []byte) ([]byte,
 // instance can only stop the request.
 func Egress(c *gin.Context, info *relaycommon.RelayInfo, body []byte) *types.NewAPIError {
 	plan := planOf(c)
+	if info == nil {
+		if plan == nil {
+			return nil
+		}
+		return types.NewErrorWithStatusCode(errors.New(i18n.T(c, i18n.MsgRelayRequestPluginFailed)), types.ErrorCodeRequestPluginFailed, http.StatusInternalServerError, types.ErrOptionWithSkipRetry())
+	}
+	if info.ChannelMeta != nil && len(info.ParamOverride) != 0 || plan != nil && plan.outboundBodyChanged {
+		switch info.GetFinalRequestRelayFormat() {
+		case types.RelayFormatOpenAI, types.RelayFormatOpenAIResponses, types.RelayFormatClaude, types.RelayFormatGemini:
+			if err := validateRewrittenTokenLimits(body); err != nil {
+				return types.NewErrorWithStatusCode(err, types.ErrorCodeInvalidRequest, http.StatusBadRequest, types.ErrOptionWithSkipRetry())
+			}
+		}
+	}
 	if plan == nil {
 		return nil
 	}

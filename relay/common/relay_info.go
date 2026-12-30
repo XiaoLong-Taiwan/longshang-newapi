@@ -1354,7 +1354,7 @@ func RemoveGeminiDisabledFields(jsonData []byte) ([]byte, error) {
 }
 
 // CloneHTTPAttempt freezes billing inputs and isolates conversion state.
-// The caller decodes the request independently from the original body.
+// The caller must isolate mutable request fields before starting the attempt.
 func (info *RelayInfo) CloneHTTPAttempt(request dto.Request) *RelayInfo {
 	attempt := *info
 	attempt.Request = request

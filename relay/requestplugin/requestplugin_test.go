@@ -233,6 +233,65 @@ func TestStageGuardsAndFailures(t *testing.T) {
 	assert.Equal(t, errorGuard, outcome.Failed.Class)
 }
 
+func TestGenerationEgressChecksRewrittenTokenLimits(t *testing.T) {
+	setupPlugins(t, `[{"id":"rp","name":"Rp","plugin":"rp-stages","enabled":true,"global":true,"config":{"effects":{"outbound":[{"type":"json.patch","ops":[{"op":"add","path":"/max_tokens","value":2147483648}]}]}}}]`)
+	c := newContext(`{}`, "default")
+	for _, tc := range []struct {
+		format types.RelayFormat
+		body   string
+		field  string
+	}{
+		{types.RelayFormatOpenAI, `{"max_tokens":0,"min_tokens":null,"tools":[{"max_tokens":-1}]}`, ""},
+		{types.RelayFormatOpenAI, `{"max_tokens":1,"max_\u0074okens":18446744073686646784}`, "max_tokens"},
+		{types.RelayFormatOpenAI, `{"max_completion_tokens":-1}`, "max_completion_tokens"},
+		{types.RelayFormatOpenAI, `{"min_tokens":0.5}`, "min_tokens"},
+		{types.RelayFormatClaude, `{"max_tokens_to_sample":2147483648}`, "max_tokens_to_sample"},
+		{types.RelayFormatGemini, `{"generationConfig":{"maxOutputTokens":2147483648}}`, "maxOutputTokens"},
+		{types.RelayFormatGemini, `{"generation_config":{"max_output_tokens":-1}}`, "max_output_tokens"},
+		{types.RelayFormatOpenAIResponses, `{"max_output_tokens":1073741823}`, ""},
+		{types.RelayFormatOpenAIResponses, `{"max_output_tokens":1073741824}`, "max_output_tokens"},
+	} {
+		info := newInfo()
+		info.FinalRequestRelayFormat = tc.format
+		info.ParamOverride = map[string]any{"temperature": 0}
+		body, err := relaycommon.ApplyParamOverrideWithRelayInfo([]byte(tc.body), info)
+		require.NoError(t, err)
+		before := string(body)
+		apiErr := Egress(c, info, body)
+		assert.Equal(t, before, string(body))
+		if tc.field == "" {
+			require.Nil(t, apiErr, tc.body)
+			continue
+		}
+		require.NotNil(t, apiErr, tc.body)
+		assert.Equal(t, http.StatusBadRequest, apiErr.StatusCode)
+		assert.Equal(t, types.ErrorCodeInvalidRequest, apiErr.GetErrorCode())
+		assert.True(t, types.IsSkipRetryError(apiErr))
+		assert.Equal(t, tc.field+" is invalid", apiErr.Error())
+	}
+
+	// A report-only plan must not reinterpret provider fields.
+	untouched := []byte(`{"max_tokens":"provider-default","temperature":0}`)
+	require.Nil(t, Egress(c, nil, untouched))
+	c.Set(planContextKey, &Plan{reports: true})
+	missing := Egress(c, nil, untouched)
+	require.NotNil(t, missing)
+	assert.Equal(t, http.StatusInternalServerError, missing.StatusCode)
+	assert.True(t, types.IsSkipRetryError(missing))
+	unchanged := newInfo()
+	untouched, unchangedErr := Outbound(c, unchanged, untouched)
+	require.Nil(t, unchangedErr)
+	require.Nil(t, Egress(c, unchanged, untouched))
+
+	c.Set(planContextKey, NewPlan())
+	info := newInfo()
+	body, apiErr := Outbound(c, info, []byte(`{"model":"gpt-up"}`))
+	require.Nil(t, apiErr)
+	apiErr = Egress(c, info, body)
+	require.NotNil(t, apiErr)
+	assert.Equal(t, "max_tokens is invalid", apiErr.Error())
+}
+
 func TestSettleAnswers(t *testing.T) {
 	t.Run("egress reject", func(t *testing.T) {
 		setupPlugins(t, `[{"id":"rp","name":"Rp","plugin":"rp-stages","enabled":true,"global":true,"config":{"reject":"egress"}}]`)

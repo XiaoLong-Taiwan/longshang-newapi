@@ -18,6 +18,7 @@ import (
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	relayconstant "github.com/QuantumNous/new-api/relay/constant"
 	"github.com/QuantumNous/new-api/relay/helper"
+	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/relaykit/types"
 	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/setting/operation_setting"
@@ -146,11 +147,9 @@ func (selection *relayHedgeSelection) next(parallel bool) (*relayHedgeAttempt, *
 			service.RecordPolicyFailure(attemptContext, channel.Id, setupErr, service.PolicyDecision{Action: "skip", Reason: "channel_setup_failed", Source: "channel"})
 			continue
 		}
-		request, err := helper.GetAndValidateRequest(attemptContext, selection.info.RelayFormat)
-		if err != nil {
-			return nil, types.NewErrorWithStatusCode(err, types.ErrorCodeInvalidRequest, http.StatusBadRequest, types.ErrOptionWithSkipRetry())
-		}
-		info := selection.info.CloneHTTPAttempt(request)
+		// Model mapping and admission need only the candidate's channel metadata.
+		// InitChannelMeta must never reset the model on the shared request.
+		info := selection.info.CloneHTTPAttempt(nil)
 		info.UsingGroup = group
 		if info.TokenGroup == "auto" {
 			common.SetContextKey(attemptContext, constant.ContextKeyAutoGroup, group)
@@ -169,6 +168,25 @@ func (selection *relayHedgeSelection) next(parallel bool) (*relayHedgeAttempt, *
 		source := service.HTTPRelaySource(strings.TrimRight(channel.GetBaseURL(), "/"), info.UpstreamModelName, info.ApiKey)
 		if selection.sources[source] || selection.rejected[source] {
 			continue
+		}
+		// Ingress runs before validation and requests with a plugin plan cannot
+		// race. Each handler changes the model on its own top-level request and
+		// deep-copies the nested input before conversion or any other edits.
+		switch request := selection.info.Request.(type) {
+		case *dto.GeneralOpenAIRequest:
+			info.Request = common.GetPointer(*request)
+		case *dto.OpenAIResponsesRequest:
+			info.Request = common.GetPointer(*request)
+		case *dto.ClaudeRequest:
+			info.Request = common.GetPointer(*request)
+		case *dto.GeminiChatRequest:
+			info.Request = common.GetPointer(*request)
+		default:
+			parsed, err := helper.GetAndValidateRequest(attemptContext, selection.info.RelayFormat)
+			if err != nil {
+				return nil, types.NewErrorWithStatusCode(err, types.ErrorCodeInvalidRequest, http.StatusBadRequest, types.ErrOptionWithSkipRetry())
+			}
+			info.Request = parsed
 		}
 		lease, unavailable := service.AcquireHTTPRelayChannel(selection.c.Request.Context(), channel.Id, source)
 		if lease == nil {

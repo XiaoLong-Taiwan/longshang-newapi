@@ -18,11 +18,14 @@ import (
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/relay"
 	"github.com/QuantumNous/new-api/relay/channel"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/relay/helper"
+	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/relaykit/types"
 	"github.com/QuantumNous/new-api/service"
+	"github.com/QuantumNous/new-api/setting/model_setting"
 	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/QuantumNous/new-api/setting/system_setting"
 	"github.com/gin-gonic/gin"
@@ -105,6 +108,73 @@ func TestHTTPRelayRequestRoutingAfterRewrite(t *testing.T) {
 			assert.Equal(t, 1, body.reads+body.readers)
 			assert.Equal(t, disk, body.readers == 1)
 		}
+	}
+}
+
+func TestHTTPRelayHedgeReusesValidatedRequest(t *testing.T) {
+	settings := model_setting.GetGlobalSettings()
+	previousPassThrough, previousRedis := settings.PassThroughRequestEnabled, common.RedisEnabled
+	settings.PassThroughRequestEnabled, common.RedisEnabled = false, false
+	t.Cleanup(func() { settings.PassThroughRequestEnabled, common.RedisEnabled = previousPassThrough, previousRedis })
+	const input = `{"model":"client","input":"original","max_output_tokens":16}`
+	c, _ := gin.CreateTestContext(httptest.NewRecorder())
+	ctx, budget := service.WithHTTPRelayBudget(t.Context(), 3)
+	c.Request = httptest.NewRequestWithContext(ctx, http.MethodPost, "/v1/responses", nil)
+	c.Request.Header.Set("Content-Type", "application/json")
+	common.SetContextKey(c, constant.ContextKeyOriginalModel, "client")
+	common.SetContextKey(c, constant.ContextKeyUsingGroup, "default")
+	common.SetContextKey(c, constant.ContextKeyChannelType, constant.ChannelTypeOpenAI)
+	storage, err := common.CreateBodyStorage([]byte(input))
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, storage.Close()) })
+	body := &relayRoutingBody{BodyStorage: storage}
+	c.Set(common.KeyBodyStorage, body)
+	original, err := helper.GetAndValidateResponsesRequest(c)
+	require.NoError(t, err)
+	selection := &relayHedgeSelection{
+		relayHTTPSelection: &relayHTTPSelection{
+			c: c, budget: budget, headers: make(http.Header), retry: &service.RetryParam{Ctx: c}, sources: make(map[[32]byte]bool),
+		},
+		template: c.Copy(), info: relaycommon.GenRelayInfoResponses(c, original),
+	}
+	require.NoError(t, selection.prepareRequest(selection.info))
+	body.reads, body.readers = 0, 0
+	var attempts []*relayHedgeAttempt
+	for i, name := range []string{"primary", "backup", "third"} {
+		selection.initial = &model.Channel{Id: 100 + i, Type: constant.ChannelTypeOpenAI}
+		common.SetContextKey(selection.template, constant.ContextKeyChannelId, selection.initial.Id)
+		selection.template.Set("model_mapping", `{"client":"`+name+`"}`)
+		common.SetContextKey(selection.template, constant.ContextKeyChannelParamOverride, map[string]any{"input": name, "max_output_tokens": i})
+		attempt, apiErr := selection.next(i != 0)
+		require.Nil(t, apiErr)
+		require.NotNil(t, attempt)
+		t.Cleanup(func() {
+			require.NoError(t, attempt.c.Request.Body.Close())
+			attempt.cancel()
+			attempt.lease.Finish("neutral", time.Time{})
+		})
+		attempts = append(attempts, attempt)
+	}
+	assert.Zero(t, body.reads)
+	assert.Equal(t, len(attempts), body.readers, "one replay cursor and no additional decode per candidate")
+	for i, attempt := range attempts {
+		request := attempt.info.Request.(*dto.OpenAIResponsesRequest)
+		name := attempt.info.UpstreamModelName
+		_, outbound, closer, apiErr := relay.PrepareResponsesRequest(attempt.c, attempt.info, request)
+		require.Nil(t, apiErr)
+		t.Cleanup(func() { require.NoError(t, closer.Close()) })
+		var sent dto.OpenAIResponsesRequest
+		require.NoError(t, common.DecodeJson(outbound, &sent))
+		assert.Equal(t, name, sent.Model)
+		assert.JSONEq(t, strconv.Quote(name), string(sent.Input))
+		require.NotNil(t, sent.MaxOutputTokens)
+		assert.Equal(t, uint(i), *sent.MaxOutputTokens)
+		replayed, err := io.ReadAll(attempt.c.Request.Body)
+		require.NoError(t, err)
+		assert.Equal(t, input, string(replayed))
+		assert.Equal(t, "client", original.Model)
+		assert.JSONEq(t, `"original"`, string(original.Input))
+		assert.Equal(t, uint(16), *original.MaxOutputTokens)
 	}
 }
 
