@@ -1,18 +1,93 @@
 package service
 
 import (
+	"bytes"
 	"context"
+	"encoding/base64"
 	"errors"
 	"fmt"
+	"image"
+	"image/png"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/constant"
+	"github.com/QuantumNous/new-api/relaykit/types"
 	"github.com/QuantumNous/new-api/setting/system_setting"
+	"github.com/gin-gonic/gin"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+func TestDownloadedFileCachePreservesImageAndBase64(t *testing.T) {
+	configureSSRFTestFetchSetting(t)
+	prevCache, prevClient := common.GetDiskCacheConfig(), ssrfProtectedHTTPClient
+	prevWorker, prevLimit := system_setting.WorkerUrl, constant.MaxFileDownloadMB
+	t.Cleanup(func() {
+		common.SetDiskCacheConfig(prevCache)
+		ssrfProtectedHTTPClient = prevClient
+		system_setting.WorkerUrl, constant.MaxFileDownloadMB = prevWorker, prevLimit
+	})
+	system_setting.WorkerUrl, constant.MaxFileDownloadMB = "", 1
+	var buf bytes.Buffer
+	require.NoError(t, png.Encode(&buf, image.NewRGBA(image.Rect(0, 0, 3, 5))))
+	// The raw image is below the 1 MiB threshold. Its encoded payload exceeds
+	// it, spans several writes and needs padding only in the final block.
+	payload := make([]byte, 810001)
+	copy(payload, buf.Bytes())
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/octet-stream")
+		_, _ = w.Write(payload)
+	}))
+	t.Cleanup(server.Close)
+	ssrfProtectedHTTPClient = server.Client()
+	fetch := system_setting.GetFetchSetting()
+	fetch.AllowPrivateIp = true
+	fetch.AllowedPorts = []string{mustParseURL(t, server.URL).Port()}
+	for _, tc := range []struct {
+		name string
+		disk bool
+	}{
+		{"write to disk", true},
+		{"unwritable cache falls back to memory", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			if !tc.disk {
+				dir = filepath.Join(dir, "file")
+				require.NoError(t, os.WriteFile(dir, nil, 0600))
+			}
+			common.SetDiskCacheConfig(common.DiskCacheConfig{Enabled: true, Path: dir, ThresholdMB: 1, MaxSizeMB: 4})
+			c, _ := gin.CreateTestContext(httptest.NewRecorder())
+			c.Request = httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
+			data, err := LoadFileSource(c, types.NewURLFileSource(server.URL))
+			require.NoError(t, err)
+			t.Cleanup(func() { require.NoError(t, data.Close()) })
+			assert.Equal(t, tc.disk, data.IsDisk())
+			assert.Equal(t, int64(len(payload)), data.Size)
+			assert.Equal(t, "image/png", data.MimeType)
+			require.NotNil(t, data.ImageConfig)
+			assert.Equal(t, 3, data.ImageConfig.Width)
+			assert.Equal(t, 5, data.ImageConfig.Height)
+			encoded, err := data.GetBase64Data()
+			require.NoError(t, err)
+			assert.Equal(t, base64.StdEncoding.EncodeToString(payload), encoded)
+			if tc.disk {
+				assert.Equal(t, int64(len(encoded)), data.DiskSize)
+				CleanupFileSources(c)
+				files, _, err := common.GetDiskCacheInfo()
+				require.NoError(t, err)
+				assert.Zero(t, files)
+			}
+		})
+	}
+}
 
 type staticSSRFResolver map[string][]net.IPAddr
 

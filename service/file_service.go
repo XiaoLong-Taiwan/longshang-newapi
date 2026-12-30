@@ -183,36 +183,31 @@ func loadFromURL(c *gin.Context, url string, reason ...string) (*types.CachedFil
 		return nil, fmt.Errorf("file size exceeds maximum allowed size: %dMB", constant.MaxFileDownloadMB)
 	}
 
-	// 转换为 base64
-	base64Data := base64.StdEncoding.EncodeToString(fileBytes)
-
 	// 智能获取 MIME 类型
 	mimeType := smartDetectMimeType(resp, url, fileBytes)
 
-	// 判断是否使用磁盘缓存
-	base64Size := int64(len(base64Data))
+	// Choose the destination before allocating a full Base64 string.
+	base64Size := int64(base64.StdEncoding.EncodedLen(len(fileBytes)))
 	var cachedData *types.CachedFileData
 
-	if shouldUseDiskCache(base64Size) {
+	if common.ShouldUseDiskCache(base64Size) {
 		// 使用磁盘缓存
-		diskPath, err := writeToDiskCache(base64Data)
+		diskPath, err := common.WriteBase64DiskCacheFile(fileBytes)
 		if err != nil {
 			// 磁盘缓存失败，回退到内存
 			logger.LogWarn(c, common.LogText("Failed to write to disk cache, falling back to memory: %v", err))
-			cachedData = types.NewMemoryCachedData(base64Data, mimeType, int64(len(fileBytes)))
 		} else {
 			cachedData = types.NewDiskCachedData(diskPath, mimeType, int64(len(fileBytes)))
 			cachedData.DiskSize = base64Size
-			cachedData.OnClose = func(size int64) {
-				common.DecrementDiskFiles(size)
-			}
+			cachedData.OnClose = common.DecrementDiskFiles
 			common.IncrementDiskFiles(base64Size)
 			if common.DebugEnabled {
 				logger.LogDebug(c, "File cached to disk: %s, size: %d bytes", diskPath, base64Size)
 			}
 		}
-	} else {
-		// 使用内存缓存
+	}
+	if cachedData == nil {
+		base64Data := base64.StdEncoding.EncodeToString(fileBytes)
 		cachedData = types.NewMemoryCachedData(base64Data, mimeType, int64(len(fileBytes)))
 	}
 
@@ -233,16 +228,6 @@ func loadFromURL(c *gin.Context, url string, reason ...string) (*types.CachedFil
 	}
 
 	return cachedData, nil
-}
-
-// shouldUseDiskCache 判断是否应该使用磁盘缓存
-func shouldUseDiskCache(dataSize int64) bool {
-	return common.ShouldUseDiskCache(dataSize)
-}
-
-// writeToDiskCache 将数据写入磁盘缓存
-func writeToDiskCache(base64Data string) (string, error) {
-	return common.WriteDiskCacheFileString(common.DiskCacheTypeFile, base64Data)
 }
 
 // smartDetectMimeType 智能检测 MIME 类型
@@ -353,16 +338,14 @@ func loadFromBase64(base64String string, providedMimeType string) (*types.Cached
 	base64Size := int64(len(cleanBase64))
 	var cachedData *types.CachedFileData
 
-	if shouldUseDiskCache(base64Size) {
-		diskPath, err := writeToDiskCache(cleanBase64)
+	if common.ShouldUseDiskCache(base64Size) {
+		diskPath, err := common.WriteDiskCacheFileString(common.DiskCacheTypeFile, cleanBase64)
 		if err != nil {
 			cachedData = types.NewMemoryCachedData(cleanBase64, mimeType, int64(len(decodedData)))
 		} else {
 			cachedData = types.NewDiskCachedData(diskPath, mimeType, int64(len(decodedData)))
 			cachedData.DiskSize = base64Size
-			cachedData.OnClose = func(size int64) {
-				common.DecrementDiskFiles(size)
-			}
+			cachedData.OnClose = common.DecrementDiskFiles
 			common.IncrementDiskFiles(base64Size)
 		}
 	} else {

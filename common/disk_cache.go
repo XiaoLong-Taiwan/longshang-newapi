@@ -4,8 +4,10 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"time"
 
+	"github.com/MoeForge/moego/base64"
 	"github.com/google/uuid"
 )
 
@@ -59,13 +61,45 @@ func CreateDiskCacheFile(cacheType DiskCacheType) (string, *os.File, error) {
 // WriteDiskCacheFile 写入数据到磁盘缓存文件
 // 返回文件路径
 func WriteDiskCacheFile(cacheType DiskCacheType, data []byte) (string, error) {
+	return writeDiskCacheFile(cacheType, func(file *os.File) error {
+		_, err := file.Write(data)
+		return err
+	})
+}
+
+// WriteDiskCacheFileString writes an existing string without a second full copy.
+func WriteDiskCacheFileString(cacheType DiskCacheType, data string) (string, error) {
+	return writeDiskCacheFile(cacheType, func(file *os.File) error {
+		_, err := file.WriteString(data)
+		return err
+	})
+}
+
+// WriteBase64DiskCacheFile encodes downloaded bytes directly into a file cache.
+func WriteBase64DiskCacheFile(data []byte) (string, error) {
+	return writeDiskCacheFile(DiskCacheTypeFile, func(file *os.File) error {
+		// A multiple of three means only the final chunk can need padding.
+		const chunkSize = 48 << 10
+		enc := base64.StdEncoding
+		buf := make([]byte, enc.EncodedLen(min(len(data), chunkSize)))
+		for chunk := range slices.Chunk(data, chunkSize) {
+			encoded := buf[:enc.EncodedLen(len(chunk))]
+			enc.Encode(encoded, chunk)
+			if _, err := file.Write(encoded); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+func writeDiskCacheFile(cacheType DiskCacheType, write func(*os.File) error) (string, error) {
 	filePath, file, err := CreateDiskCacheFile(cacheType)
 	if err != nil {
 		return "", err
 	}
 
-	_, err = file.Write(data)
-	if err != nil {
+	if err := write(file); err != nil {
 		file.Close()
 		os.Remove(filePath)
 		return "", fmt.Errorf("failed to write cache file: %w", err)
@@ -77,11 +111,6 @@ func WriteDiskCacheFile(cacheType DiskCacheType, data []byte) (string, error) {
 	}
 
 	return filePath, nil
-}
-
-// WriteDiskCacheFileString 写入字符串到磁盘缓存文件
-func WriteDiskCacheFileString(cacheType DiskCacheType, data string) (string, error) {
-	return WriteDiskCacheFile(cacheType, []byte(data))
 }
 
 // ReadDiskCacheFile 读取磁盘缓存文件

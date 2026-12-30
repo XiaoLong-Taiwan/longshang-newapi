@@ -99,6 +99,10 @@ func DecompressRequestMiddleware() gin.HandlerFunc {
 
 		if decompressed {
 			c.Request.Header.Del("Content-Encoding")
+			// The wire length no longer describes the decoded body. Let body
+			// storage apply the spill threshold to the bytes it actually reads.
+			c.Request.Header.Del("Content-Length")
+			c.Request.ContentLength = -1
 		}
 
 		// Continue processing the request

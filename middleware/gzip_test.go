@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"runtime"
+	"strconv"
 	"sync/atomic"
 	"testing"
 
@@ -29,9 +30,12 @@ func readZstdBody(t *testing.T, body []byte) ([]byte, error) {
 	var data []byte
 	var readErr error
 	router.POST("/v1/chat/completions", DecompressRequestMiddleware(), func(c *gin.Context) {
+		assert.Equal(t, int64(-1), c.Request.ContentLength)
+		assert.Empty(t, c.Request.Header.Get("Content-Length"))
 		data, readErr = io.ReadAll(c.Request.Body)
 	})
 	request := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", bytes.NewReader(body))
+	request.Header.Set("Content-Length", strconv.Itoa(len(body)))
 	request.Header.Set("Content-Encoding", "zstd")
 	t.Cleanup(func() {
 		assert.NoError(t, request.Body.Close())
