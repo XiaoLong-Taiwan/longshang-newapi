@@ -2,11 +2,15 @@ package model
 
 import (
 	"fmt"
+	"maps"
+	"slices"
+	"strings"
 	"sync"
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 // QuotaData 柱状图数据
@@ -54,6 +58,15 @@ func UpdateQuotaData() {
 
 var CacheQuotaData = make(map[string]*QuotaData)
 var CacheQuotaDataLock = sync.Mutex{}
+var quotaDataFlushLock sync.Mutex
+
+func (q *QuotaData) addUsage(delta *QuotaData) {
+	q.Count += delta.Count
+	q.Quota += delta.Quota
+	q.TokenUsed += delta.TokenUsed
+	q.CacheReadTokens += delta.CacheReadTokens
+	q.CacheCreationTokens += delta.CacheCreationTokens
+}
 
 func logQuotaDataCache(quotaData *QuotaData) {
 	key := fmt.Sprintf("%d\x00%s\x00%s\x00%d\x00%s\x00%d\x00%d\x00%s",
@@ -66,17 +79,9 @@ func logQuotaDataCache(quotaData *QuotaData) {
 		quotaData.ChannelID,
 		quotaData.NodeName,
 	)
-	count := quotaData.Count
-	quota := quotaData.Quota
-	tokenUsed := quotaData.TokenUsed
-	cachedQuotaData, ok := CacheQuotaData[key]
-	if ok {
-		cachedQuotaData.Count += count
-		cachedQuotaData.Quota += quota
-		cachedQuotaData.TokenUsed += tokenUsed
-		cachedQuotaData.CacheReadTokens += quotaData.CacheReadTokens
-		cachedQuotaData.CacheCreationTokens += quotaData.CacheCreationTokens
-		quotaData = cachedQuotaData
+	if cached := CacheQuotaData[key]; cached != nil {
+		cached.addUsage(quotaData)
+		return
 	}
 	CacheQuotaData[key] = quotaData
 }
@@ -106,46 +111,107 @@ func LogQuotaData(params QuotaDataLogParams) {
 }
 
 func SaveQuotaDataCache() {
+	// A shutdown flush must wait for any periodic flush to requeue failed batches.
+	quotaDataFlushLock.Lock()
+	defer quotaDataFlushLock.Unlock()
+
 	CacheQuotaDataLock.Lock()
-	defer CacheQuotaDataLock.Unlock()
-	size := len(CacheQuotaData)
-	// 如果缓存中有数据，就保存到数据库中
-	// 1. 先查询数据库中是否有数据
-	// 2. 如果有数据，就更新数据
-	// 3. 如果没有数据，就插入数据
-	for _, quotaData := range CacheQuotaData {
-		quotaDataDB := &QuotaData{}
-		DB.Table("quota_data").
-			Where("user_id = ? and username = ? and model_name = ? and created_at = ? and use_group = ? and token_id = ? and channel_id = ? and node_name = ?",
-				quotaData.UserID, quotaData.Username, quotaData.ModelName, quotaData.CreatedAt, quotaData.UseGroup, quotaData.TokenID, quotaData.ChannelID, quotaData.NodeName).
-			First(quotaDataDB)
-		if quotaDataDB.Id > 0 {
-			//quotaDataDB.Count += quotaData.Count
-			//quotaDataDB.Quota += quotaData.Quota
-			//DB.Table("quota_data").Save(quotaDataDB)
-			increaseQuotaData(quotaData)
-		} else {
-			DB.Table("quota_data").Create(quotaData)
-		}
-	}
+	pending := CacheQuotaData
 	CacheQuotaData = make(map[string]*QuotaData)
-	common.SysLog(common.LogText("saved dashboard data, %d records", size))
+	CacheQuotaDataLock.Unlock()
+
+	// At most 13 parameters per insert row, below SQLite's 999-variable limit.
+	const batchSize = 64
+	saved := 0
+	for batch := range slices.Chunk(slices.Collect(maps.Values(pending)), batchSize) {
+		err := DB.Transaction(func(tx *gorm.DB) error {
+			return saveQuotaDataBatch(tx, batch)
+		})
+		if err != nil {
+			CacheQuotaDataLock.Lock()
+			for _, delta := range batch {
+				logQuotaDataCache(delta)
+			}
+			CacheQuotaDataLock.Unlock()
+			common.SysError(common.LogText("failed to save dashboard data, queued %d records for retry: %s", len(batch), err))
+			continue
+		}
+		saved += len(batch)
+	}
+	common.SysLog(common.LogText("saved dashboard data, %d records", saved))
 }
 
-func increaseQuotaData(quotaData *QuotaData) {
-	err := DB.Table("quota_data").
-		Where("user_id = ? and username = ? and model_name = ? and created_at = ? and use_group = ? and token_id = ? and channel_id = ? and node_name = ?",
-			quotaData.UserID, quotaData.Username, quotaData.ModelName, quotaData.CreatedAt, quotaData.UseGroup, quotaData.TokenID, quotaData.ChannelID, quotaData.NodeName).
-		Updates(map[string]any{
-			"count":                 gorm.Expr("count + ?", quotaData.Count),
-			"quota":                 gorm.Expr("quota + ?", quotaData.Quota),
-			"token_used":            gorm.Expr("token_used + ?", quotaData.TokenUsed),
-			"cache_read_tokens":     gorm.Expr("cache_read_tokens + ?", quotaData.CacheReadTokens),
-			"cache_creation_tokens": gorm.Expr("cache_creation_tokens + ?", quotaData.CacheCreationTokens),
-		}).Error
-	if err != nil {
-		common.SysLog(common.LogText("increaseQuotaData error: %s", err))
+func saveQuotaDataBatch(tx *gorm.DB, batch []*QuotaData) error {
+	// Match using the database's collation, keeping the input position because
+	// different spellings can match the same row. Historical duplicates must
+	// receive the increment only once, so pick the oldest matching ID.
+	table := clause.Table{Name: tx.NamingStrategy.TableName("QuotaData")}
+	var lookup strings.Builder
+	args := make([]any, 0, 9*len(batch))
+	for i, q := range batch {
+		if i > 0 {
+			lookup.WriteString(" UNION ALL ")
+		}
+		fmt.Fprintf(&lookup, "SELECT %d AS pos, COALESCE(MIN(id), 0) AS id FROM ? "+
+			"WHERE user_id = ? AND username = ? AND model_name = ? AND created_at = ? "+
+			"AND use_group = ? AND token_id = ? AND channel_id = ? AND node_name = ?", i)
+		args = append(args, table, q.UserID, q.Username, q.ModelName, q.CreatedAt, q.UseGroup, q.TokenID, q.ChannelID, q.NodeName)
 	}
+	var matches []struct{ Pos, ID int }
+	if err := tx.Raw(lookup.String(), args...).Scan(&matches).Error; err != nil {
+		return err
+	}
+	if len(matches) != len(batch) {
+		return fmt.Errorf("incomplete dashboard lookup: got %d of %d records", len(matches), len(batch))
+	}
+
+	var inserts []QuotaData
+	increments := make(map[int]*QuotaData)
+	for _, match := range matches {
+		delta := batch[match.Pos]
+		if match.ID == 0 {
+			// GORM assigns IDs on insert. Keep the original clean for rollback.
+			inserts = append(inserts, *delta)
+			continue
+		}
+		if increments[match.ID] == nil {
+			increments[match.ID] = &QuotaData{}
+		}
+		increments[match.ID].addUsage(delta)
+	}
+	if len(inserts) > 0 {
+		if err := tx.Create(&inserts).Error; err != nil {
+			return err
+		}
+	}
+	if len(increments) == 0 {
+		return nil
+	}
+
+	// Add to the current database values so concurrent nodes cannot overwrite
+	// each other's counters. CASE works on all three supported databases.
+	ids := slices.Sorted(maps.Keys(increments))
+	columns := [...]string{"count", "quota", "token_used", "cache_read_tokens", "cache_creation_tokens"}
+	var values [len(columns)][]any
+	for _, id := range ids {
+		q := increments[id]
+		for i, amount := range [...]any{q.Count, q.Quota, q.TokenUsed, q.CacheReadTokens, q.CacheCreationTokens} {
+			values[i] = append(values[i], id, amount)
+		}
+	}
+	updates := make(map[string]any, len(columns))
+	for i, column := range columns {
+		expr := "CASE id " + strings.Repeat("WHEN ? THEN COALESCE("+column+", 0) + ? ", len(ids)) + "END"
+		updates[column] = gorm.Expr(expr, values[i]...)
+	}
+	result := tx.Model(&QuotaData{}).Where("id IN ?", ids).Updates(updates)
+	if result.Error != nil {
+		return result.Error
+	}
+	if result.RowsAffected != int64(len(ids)) {
+		return fmt.Errorf("incomplete dashboard update: wrote %d of %d records", result.RowsAffected, len(ids))
+	}
+	return nil
 }
 
 func GetQuotaDataByUsername(username string, startTime int64, endTime int64) (quotaData []*QuotaData, err error) {
