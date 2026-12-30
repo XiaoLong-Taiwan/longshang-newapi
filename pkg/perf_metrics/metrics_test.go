@@ -3,6 +3,7 @@ package perfmetrics
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -15,6 +16,7 @@ import (
 	"github.com/samber/lo"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"gorm.io/gorm"
 )
 
 func TestClassifyRelayOutcome(t *testing.T) {
@@ -344,6 +346,8 @@ func TestPerformanceAggregationAndFlush(t *testing.T) {
 
 				denied, err := QuerySummaryAll(24, []string{}, "history-model", "history-hidden")
 				require.NoError(t, err)
+				assert.Nil(t, denied.Summary)
+				assert.Empty(t, denied.Models)
 				assert.Empty(t, denied.RecentSuccessSeries)
 				flushCompletedBuckets()
 				persisted, err := QuerySummaryAll(24, groups, "history-model", "history-hot")
@@ -374,6 +378,123 @@ func TestPerformanceAggregationAndFlush(t *testing.T) {
 				assert.Equal(t, []SuccessRatePoint{{Ts: historyStart, SuccessRate: 100}}, history.RecentSuccessSeries["history-hot-boundary"])
 				assert.Empty(t, history.RecentSuccessSeries["history-expired"])
 				assert.Empty(t, history.RecentSuccessSeries["history-hot-expired"])
+				summaries := lo.KeyBy(history.Models, func(m ModelSummary) string { return m.ModelName })
+				assert.Equal(t, int64(1), summaries["history-hot-boundary"].RequestCount)
+			})
+
+			t.Run("hourly summaries keep case-distinct models separate", func(t *testing.T) {
+				groups := []string{"case-a", "case-b"}
+				older := hour - 72*3600
+				rows := []model.PerfMetric{
+					{ModelName: "ABC", Group: "case-a", BucketTs: hour + 60, RequestCount: 1, SuccessCount: 1},
+					{ModelName: "abc", Group: "case-a", BucketTs: hour + 120, RequestCount: 2},
+					{ModelName: "ABC", Group: "case-a", BucketTs: older, RequestCount: 3},
+					{ModelName: "abc", Group: "case-b", BucketTs: older, RequestCount: 4, SuccessCount: 4},
+				}
+				require.NoError(t, db.Create(&rows).Error)
+				both, err := QuerySummaryAll(24, groups, "ABC", "abc")
+				require.NoError(t, err)
+				require.Len(t, both.Models, 2)
+				summaries := lo.KeyBy(both.Models, func(m ModelSummary) string { return m.ModelName })
+				assert.Equal(t, int64(4), summaries["ABC"].RequestCount)
+				assert.Equal(t, int64(6), summaries["abc"].RequestCount)
+				assert.Equal(t, []SuccessRatePoint{{Ts: older, SuccessRate: 0}, {Ts: hour, SuccessRate: 100}}, both.RecentSuccessSeries["ABC"])
+				assert.Equal(t, []SuccessRatePoint{{Ts: older, SuccessRate: 100}, {Ts: hour, SuccessRate: 0}}, both.RecentSuccessSeries["abc"])
+
+				upper, err := QuerySummaryAll(24, groups, "ABC")
+				require.NoError(t, err)
+				upperModels := lo.KeyBy(upper.Models, func(m ModelSummary) string { return m.ModelName })
+				assert.Equal(t, summaries["ABC"], upperModels["ABC"])
+				assert.Equal(t, int64(2), upperModels["abc"].RequestCount)
+				assert.NotContains(t, upper.RecentSuccessSeries, "abc")
+			})
+
+			t.Run("catalog loads only missing history in a bounded number of queries", func(t *testing.T) {
+				groups := []string{"catalog", "catalog-secondary"}
+				names := make([]string, 20)
+				var rows []model.PerfMetric
+				for i := range names {
+					names[i] = fmt.Sprintf("catalog-%d", i)
+					if i > 0 {
+						rows = append(rows, model.PerfMetric{ModelName: names[i], Group: "catalog", BucketTs: hour,
+							RequestCount: 2, SuccessCount: 1, TotalLatencyMs: 2000, OutputTokens: 20, GenerationMs: 2000})
+					}
+				}
+				for i := range 24 {
+					rows = append(rows, model.PerfMetric{ModelName: names[0], Group: "catalog", BucketTs: start + int64(i)*3600,
+						RequestCount: 1, SuccessCount: 1, TotalLatencyMs: 1000, OutputTokens: 10, GenerationMs: 1000})
+				}
+				older := hour - 72*3600
+				rows = append(rows,
+					model.PerfMetric{ModelName: names[0], Group: "catalog", BucketTs: older, RequestCount: 100},
+					model.PerfMetric{ModelName: names[1], Group: "catalog", BucketTs: older + 60, RequestCount: 4, SuccessCount: 2, TotalLatencyMs: 12000, OutputTokens: 40, GenerationMs: 8000},
+					model.PerfMetric{ModelName: names[1], Group: "catalog-secondary", BucketTs: older + 120, RequestCount: 1, SuccessCount: 1, TotalLatencyMs: 1000, OutputTokens: 5, GenerationMs: 1000},
+					model.PerfMetric{ModelName: names[1], Group: "hidden", BucketTs: older, RequestCount: 100},
+					model.PerfMetric{ModelName: names[1], Group: "catalog", BucketTs: hour - 8*24*3600, RequestCount: 100},
+					model.PerfMetric{ModelName: "ordinary", Group: "catalog", BucketTs: hour, RequestCount: 1, SuccessCount: 1, TotalLatencyMs: 1000, OutputTokens: 10, GenerationMs: 1000},
+					model.PerfMetric{ModelName: "ordinary", Group: "catalog", BucketTs: older, RequestCount: 100},
+					model.PerfMetric{ModelName: "older-only", Group: "catalog", BucketTs: hour - 8*24*3600, RequestCount: 3},
+					model.PerfMetric{ModelName: "CASE-MODEL", Group: "case-sensitive", BucketTs: older, RequestCount: 1},
+				)
+				require.NoError(t, db.Create(&rows).Error)
+				hot := &atomicBucket{}
+				hot.add(Sample{Success: true, LatencyMs: 1000, OutputTokens: 5, GenerationMs: 1000})
+				hotBuckets.Store(bucketKey{model: names[1], group: "catalog", bucketTs: older + 180}, hot)
+
+				queries, readRows := 0, int64(0)
+				const callback = "test:catalog_summary_queries"
+				require.NoError(t, db.Callback().Query().After("gorm:query").Register(callback, func(tx *gorm.DB) {
+					queries++
+					readRows += tx.RowsAffected
+				}))
+				t.Cleanup(func() { require.NoError(t, db.Callback().Query().Remove(callback)) })
+
+				result, err := QuerySummaryAll(24, groups, names...)
+				require.NoError(t, err)
+				t.Logf("20 requested models: %d queries, %d hourly rows", queries, readRows)
+				// 24 dense hours, 19 sparse hours, one ordinary hour and one older hour.
+				assert.LessOrEqual(t, queries, 2)
+				assert.Equal(t, int64(45), readRows)
+				assert.Equal(t, &Summary{SuccessRate: 69.57, AvgLatencyMs: 1115, AvgTps: 9.32}, result.Summary)
+				require.Len(t, result.RecentSuccessSeries, 20)
+				require.Len(t, result.Models, 21)
+				summaries := lo.KeyBy(result.Models, func(m ModelSummary) string { return m.ModelName })
+				assert.Equal(t, int64(24), summaries[names[0]].RequestCount)
+				assert.Equal(t, int64(1), summaries["ordinary"].RequestCount)
+				expected := []SuccessRatePoint{{Ts: older, SuccessRate: 66.67}, {Ts: hour, SuccessRate: 50}}
+				assert.Equal(t, expected, result.RecentSuccessSeries[names[1]])
+				assert.Equal(t, ModelSummary{ModelName: names[1], RequestCount: 8, SuccessRate: 62.5, AvgLatencyMs: 2000, AvgTps: 5.83, RecentSuccessSeries: expected}, summaries[names[1]])
+
+				queries = 0
+				wide, err := QuerySummaryAll(30*24, groups, names[1], names[1], "", "older-only")
+				require.NoError(t, err)
+				assert.Equal(t, 1, queries)
+				wideModels := lo.KeyBy(wide.Models, func(m ModelSummary) string { return m.ModelName })
+				assert.Equal(t, summaries[names[1]], wideModels[names[1]])
+				assert.Equal(t, int64(101), wideModels["ordinary"].RequestCount)
+				assert.Equal(t, int64(3), wideModels["older-only"].RequestCount)
+				assert.NotContains(t, wide.RecentSuccessSeries, "older-only")
+
+				narrow, err := QuerySummaryAll(1, groups, names[1])
+				require.NoError(t, err)
+				narrowModels := lo.KeyBy(narrow.Models, func(m ModelSummary) string { return m.ModelName })
+				assert.Equal(t, summaries[names[1]], narrowModels[names[1]])
+				assert.NotContains(t, narrowModels, "ordinary")
+
+				queries = 0
+				dense, err := QuerySummaryAll(24, groups, names[0])
+				require.NoError(t, err)
+				assert.Equal(t, 1, queries)
+				assert.Equal(t, result.RecentSuccessSeries[names[0]], dense.RecentSuccessSeries[names[0]])
+
+				mismatched, err := QuerySummaryAll(24, []string{"case-sensitive"}, "case-model")
+				require.NoError(t, err)
+				assert.Nil(t, mismatched.Summary)
+				assert.Empty(t, mismatched.Models)
+				assert.Empty(t, mismatched.RecentSuccessSeries)
+				unrestricted, err := QuerySummaryAll(24, nil, "CASE-MODEL")
+				require.NoError(t, err)
+				assert.Equal(t, []SuccessRatePoint{{Ts: older, SuccessRate: 0}}, unrestricted.RecentSuccessSeries["CASE-MODEL"])
 			})
 		})
 	}

@@ -3,6 +3,8 @@ package model
 import (
 	"time"
 
+	"github.com/QuantumNous/new-api/common"
+
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
@@ -96,41 +98,32 @@ func GetPerfMetricsSummaryAll(startTs int64, endTs int64, groups []string) ([]Pe
 	return summaries, err
 }
 
-func GetPerfMetricsSummaryBucketsAll(startTs int64, endTs int64, groups []string) ([]PerfMetricSummaryBucket, error) {
-	var summaries []PerfMetricSummaryBucket
-	query := DB.Model(&PerfMetric{}).
-		Select("model_name, bucket_ts, SUM(request_count) as request_count, SUM(success_count) as success_count, SUM(total_latency_ms) as total_latency_ms, SUM(output_tokens) as output_tokens, SUM(generation_ms) as generation_ms").
-		Where("bucket_ts >= ? AND bucket_ts <= ?", startTs, endTs)
-	if groups != nil {
-		if len(groups) == 0 {
-			return summaries, nil
-		}
-		query = query.Where(commonGroupCol+" IN ?", groups)
-	}
-	err := query.
-		Group("model_name, bucket_ts").
-		Having("SUM(request_count) > 0").
-		Order("bucket_ts ASC").
-		Find(&summaries).Error
-	return summaries, err
-}
-
-// GetRecentPerfMetricSuccessBuckets reads the latest nonempty hours within
-// the supplied history window, independently of the summary's reporting window.
-func GetRecentPerfMetricSuccessBuckets(modelName string, startTs int64, endTs int64, groups []string, limit int) ([]PerfMetricSummaryBucket, error) {
-	if modelName == "" || limit <= 0 || (groups != nil && len(groups) == 0) {
+// GetHourlyPerfMetricSummaries combines all visible groups and sub-hour buckets.
+// A nil filter allows all values, while an empty filter allows none.
+func GetHourlyPerfMetricSummaries(startTs, endTs int64, groups, models []string) ([]PerfMetricSummaryBucket, error) {
+	if (groups != nil && len(groups) == 0) || (models != nil && len(models) == 0) {
 		return nil, nil
 	}
 	const hourBucket = "bucket_ts - (bucket_ts % 3600)"
+	modelExpr := "model_name"
+	if common.UsingMainDatabase(common.DatabaseTypeMySQL) {
+		// Preserve the exact model names before aggregating across minutes
+		// and groups, even when the column's collation ignores case.
+		modelExpr = "CAST(model_name AS BINARY)"
+	}
 	query := DB.Model(&PerfMetric{}).
-		Select("model_name, "+hourBucket+" AS bucket_ts, SUM(request_count) AS request_count, SUM(success_count) AS success_count").
-		Where("model_name = ? AND bucket_ts >= ? AND bucket_ts <= ? AND request_count > 0", modelName, startTs, endTs)
+		Select(modelExpr+" AS model_name, "+hourBucket+" AS bucket_ts, "+
+			"SUM(request_count) AS request_count, SUM(success_count) AS success_count, "+
+			"SUM(total_latency_ms) AS total_latency_ms, SUM(output_tokens) AS output_tokens, SUM(generation_ms) AS generation_ms").
+		Where("bucket_ts >= ? AND bucket_ts <= ? AND request_count > 0", startTs, endTs)
 	if groups != nil {
 		query = query.Where(commonGroupCol+" IN ?", groups)
 	}
+	if models != nil {
+		query = query.Where("model_name IN ?", models)
+	}
 	var buckets []PerfMetricSummaryBucket
-	err := query.Group("model_name, " + hourBucket).
-		Order("bucket_ts DESC").Limit(limit).Find(&buckets).Error
+	err := query.Group(modelExpr + ", " + hourBucket).Find(&buckets).Error
 	return buckets, err
 }
 
