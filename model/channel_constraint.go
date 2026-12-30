@@ -41,53 +41,54 @@ func ChannelSatisfiesFilters(ch *Channel, modelName string, filters []dto.Channe
 // A missing id in channelsIDM is kept for request_path (downstream consistency
 // error) and dropped for the other filters.
 func filterCandidateIDs(ids []int, modelName string, filters []dto.ChannelFilter) (kept []int, emptiedBy dto.ChannelFilterKind) {
-	if len(ids) == 0 {
+	if len(ids) == 0 || len(filters) == 0 {
 		return ids, ""
 	}
 	kept = ids
+	private := false
 	for _, kind := range filterEvalOrder {
-		kindFilters := filtersByKind(filters, kind)
-		if len(kindFilters) == 0 {
-			continue
-		}
-		next := make([]int, 0, len(kept))
-		for _, id := range kept {
-			channel, exists := channelsIDM[id]
-			if candidatePassesKindFilters(channel, exists, modelName, kind, kindFilters) {
-				next = append(next, id)
+		for _, filter := range filters {
+			if filter.Kind != kind {
+				continue
+			}
+			n := 0
+			for i, id := range kept {
+				channel, exists := channelsIDM[id]
+				match := !exists && kind == dto.FilterRequestPath
+				if channel != nil {
+					match = cachedChannelMatchesFilter(channel, modelName, filter)
+				}
+				if !match {
+					// Most routes keep the entire tier. Only copy when the
+					// first rejection requires compacting the cached slice.
+					if !private {
+						kept = make([]int, len(ids))
+						copy(kept, ids[:i])
+						private = true
+					}
+					continue
+				}
+				if private {
+					kept[n] = id
+				}
+				n++
+			}
+			kept = kept[:n]
+			if n == 0 {
+				return kept, kind
 			}
 		}
-		if len(kept) > 0 && len(next) == 0 {
-			return next, kind
-		}
-		kept = next
 	}
 	return kept, ""
 }
 
-func filtersByKind(filters []dto.ChannelFilter, kind dto.ChannelFilterKind) []dto.ChannelFilter {
-	var matched []dto.ChannelFilter
-	for _, filter := range filters {
-		if filter.Kind == kind {
-			matched = append(matched, filter)
+func cachedChannelMatchesFilter(ch *Channel, modelName string, filter dto.ChannelFilter) bool {
+	if filter.Kind == dto.FilterRequestPath && filter.RequestPath != "" && ch.Type == constant.ChannelTypeAdvancedCustom {
+		if config := channel2advancedCustomConfig[ch.Id]; config != nil {
+			return config.SupportsPathForModel(filter.RequestPath, modelName)
 		}
 	}
-	return matched
-}
-
-func candidatePassesKindFilters(ch *Channel, exists bool, modelName string, kind dto.ChannelFilterKind, filters []dto.ChannelFilter) bool {
-	if kind == dto.FilterRequestPath && !exists {
-		return true
-	}
-	if !exists || ch == nil {
-		return false
-	}
-	for _, filter := range filters {
-		if !channelMatchesFilter(ch, modelName, filter) {
-			return false
-		}
-	}
-	return true
+	return channelMatchesFilter(ch, modelName, filter)
 }
 
 func channelMatchesFilter(ch *Channel, modelName string, filter dto.ChannelFilter) bool {

@@ -5,13 +5,16 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
+	hostdto "github.com/QuantumNous/new-api/dto"
 	"github.com/QuantumNous/new-api/pkg/jsplugin"
 	"github.com/QuantumNous/new-api/relaykit/dto"
+	"github.com/QuantumNous/new-api/relaykit/types"
 	"github.com/glebarez/sqlite"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -162,6 +165,158 @@ func TestUpdateChannelStatusPersistsMultiKeyState(t *testing.T) {
 	assert.Equal(t, "provider rejected key", stored.ChannelInfo.MultiKeyDisabledReason[0])
 	assert.NotZero(t, stored.ChannelInfo.MultiKeyDisabledTime[0])
 	assert.Equal(t, 1, stored.ChannelInfo.MultiKeyPollingIndex)
+}
+
+func TestCachedChannelSelectionSkipsEmptyPriorities(t *testing.T) {
+	resetPricingEndpointTestTables(t)
+	const base, exact = "deepseek-flash", "deepseek-flash@effort:max"
+	channels := []Channel{
+		{Models: exact, Priority: common.GetPointer(int64(50))},
+		{Models: base, Priority: common.GetPointer(int64(30))},
+		{Models: base, Priority: common.GetPointer(int64(20))},
+		{Models: base, Priority: common.GetPointer(int64(20)), Weight: common.GetPointer(uint(2))},
+		{Models: base, Priority: common.GetPointer(int64(-10))},
+		{Models: base, Priority: common.GetPointer(int64(20))},
+	}
+	for i := range channels {
+		ch := &channels[i]
+		ch.Key, ch.Status, ch.Group = "test", common.ChannelStatusEnabled, "default"
+		require.NoError(t, ch.Insert())
+	}
+	InitChannelCache()
+	selectID := func(name string, retry int, excluded ...int) int {
+		t.Helper()
+		var filters []hostdto.ChannelFilter
+		if len(excluded) > 0 {
+			filters = append(filters, hostdto.ChannelFilter{Kind: hostdto.FilterExcludeChannel, ExcludedChannelIDs: excluded})
+		}
+		selected, err := GetRandomSatisfiedChannel("default", name, retry, filters)
+		require.NoError(t, err)
+		if selected == nil {
+			return 0
+		}
+		return selected.Id
+	}
+	assert.Equal(t, channels[0].Id, selectID(exact, 1))
+	assert.Equal(t, channels[1].Id, selectID(exact, 0, channels[0].Id))
+	assert.Equal(t, channels[3].Id, selectID(base, 1), "a zero weight must not win over a positive one")
+	assert.Equal(t, channels[3].Id, selectID(base, 0, channels[1].Id))
+	assert.Contains(t, []int{channels[2].Id, channels[5].Id}, selectID(base, 1, channels[3].Id))
+	assert.Equal(t, channels[3].Id, selectID(base, 1, channels[2].Id))
+	assert.Equal(t, channels[4].Id, selectID(base, 1, channels[1].Id))
+	assert.Equal(t, channels[3].Id, selectID(base, 99, channels[4].Id))
+	assert.Zero(t, selectID(base, 0, channels[1].Id, channels[2].Id, channels[3].Id, channels[4].Id, channels[5].Id))
+
+	updated := channels[4]
+	updated.Priority = common.GetPointer(int64(40))
+	CacheUpdateChannel(&updated)
+	assert.Equal(t, updated.Id, selectID(base, 0))
+	CacheUpdateChannelStatus(updated.Id, common.ChannelStatusAutoDisabled)
+	assert.False(t, IsChannelEnabledForGroupModel("default", base, updated.Id))
+	assert.Equal(t, channels[1].Id, selectID(base, 0))
+}
+
+func TestMultiKeySelectionAcrossReload(t *testing.T) {
+	resetPricingEndpointTestTables(t)
+	channel := Channel{Key: "first\nsecond\nthird\nfourth", Models: "poll", Group: "default", Status: common.ChannelStatusEnabled,
+		ChannelInfo: ChannelInfo{IsMultiKey: true, MultiKeyMode: constant.MultiKeyModePolling, MultiKeySize: 4,
+			MultiKeyStatusList: map[int]int{0: common.ChannelStatusAutoDisabled, 2: common.ChannelStatusManuallyDisabled}}}
+	require.NoError(t, channel.Insert())
+	InitChannelCache()
+	before, err := CacheGetChannel(channel.Id)
+	require.NoError(t, err)
+	key, index, keyErr := before.GetNextEnabledKey()
+	require.Nil(t, keyErr)
+	assert.Equal(t, "second", key)
+	assert.Equal(t, 1, index)
+	InitChannelCache()
+	after, err := CacheGetChannel(channel.Id)
+	require.NoError(t, err)
+	// A request selected just before reload still advances the same cursor.
+	key, index, keyErr = before.GetNextEnabledKey()
+	require.Nil(t, keyErr)
+	assert.Equal(t, "fourth", key)
+	assert.Equal(t, 3, index)
+	key, index, keyErr = after.GetNextEnabledKey()
+	require.Nil(t, keyErr)
+	assert.Equal(t, "second", key)
+	assert.Equal(t, 1, index)
+
+	var workers sync.WaitGroup
+	picks := make(chan string, 4)
+	for _, snapshot := range []*Channel{before, after, before, after} {
+		workers.Go(func() {
+			key, _, _ := snapshot.GetNextEnabledKey()
+			picks <- key
+		})
+	}
+	workers.Wait()
+	close(picks)
+	var got []string
+	for key := range picks {
+		got = append(got, key)
+	}
+	assert.ElementsMatch(t, []string{"second", "fourth", "second", "fourth"}, got)
+	require.True(t, UpdateChannelStatus(channel.Id, "fourth", common.ChannelStatusAutoDisabled, "test"))
+	key, index, keyErr = before.GetNextEnabledKey()
+	require.Nil(t, keyErr)
+	assert.Equal(t, "second", key)
+	assert.Equal(t, 1, index)
+}
+
+func TestMultiKeyPollingWithoutCache(t *testing.T) {
+	setupChannelStatusTest(t)
+	channel := Channel{Key: "first\nsecond\nthird", Status: common.ChannelStatusEnabled,
+		ChannelInfo: ChannelInfo{IsMultiKey: true, MultiKeyMode: constant.MultiKeyModePolling, MultiKeySize: 3,
+			MultiKeyPollingIndex: 2, MultiKeyStatusList: map[int]int{2: common.ChannelStatusAutoDisabled}}}
+	require.NoError(t, DB.Create(&channel).Error)
+	for i, want := range []string{"first", "second"} {
+		var snapshot Channel
+		require.NoError(t, DB.First(&snapshot, channel.Id).Error)
+		key, index, keyErr := snapshot.GetNextEnabledKey()
+		require.Nil(t, keyErr)
+		assert.Equal(t, want, key)
+		assert.Equal(t, i, index)
+	}
+	channel.ChannelInfo.MultiKeyStatusList[0] = common.ChannelStatusManuallyDisabled
+	channel.ChannelInfo.MultiKeyStatusList[1] = common.ChannelStatusAutoDisabled
+	_, _, keyErr := channel.GetNextEnabledKey()
+	require.NotNil(t, keyErr)
+	assert.Equal(t, types.ErrorCodeChannelNoAvailableKey, keyErr.GetErrorCode())
+}
+
+func TestMultiKeyRandomTracksDisableAndRecovery(t *testing.T) {
+	resetPricingEndpointTestTables(t)
+	channel := Channel{Key: "first\nsecond", Models: "random", Group: "default", Status: common.ChannelStatusEnabled,
+		ChannelInfo: ChannelInfo{IsMultiKey: true, MultiKeyMode: constant.MultiKeyModeRandom, MultiKeySize: 2,
+			MultiKeyStatusList: map[int]int{0: common.ChannelStatusManuallyDisabled}}}
+	require.NoError(t, channel.Insert())
+	InitChannelCache()
+	cached, err := CacheGetChannel(channel.Id)
+	require.NoError(t, err)
+	key, index, keyErr := cached.GetNextEnabledKey()
+	require.Nil(t, keyErr)
+	assert.Equal(t, "second", key)
+	assert.Equal(t, 1, index)
+	InitChannelCache()
+	require.True(t, UpdateChannelStatus(channel.Id, "second", common.ChannelStatusAutoDisabled, "test"))
+	key, _, keyErr = cached.GetNextEnabledKey()
+	require.NotNil(t, keyErr)
+	assert.Equal(t, types.ErrorCodeChannelNoAvailableKey, keyErr.GetErrorCode())
+	assert.Empty(t, key)
+	require.True(t, UpdateChannelStatus(channel.Id, "first", common.ChannelStatusEnabled, "test"))
+	key, index, keyErr = cached.GetNextEnabledKey()
+	require.Nil(t, keyErr)
+	assert.Equal(t, "first", key)
+	assert.Equal(t, 0, index)
+
+	CacheUpdateChannelKey(channel.Id, "replacement")
+	rotated, err := CacheGetChannel(channel.Id)
+	require.NoError(t, err)
+	key, index, keyErr = rotated.GetNextEnabledKey()
+	require.Nil(t, keyErr)
+	assert.Equal(t, "replacement", key)
+	assert.Zero(t, index)
 }
 
 // writeAfterNextChannelRead stands for another node: right after the next

@@ -1,9 +1,11 @@
 package model
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"math/rand"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -17,8 +19,40 @@ import (
 	"github.com/QuantumNous/new-api/setting/ratio_setting"
 )
 
-var group2model2channels map[string]map[string][]int // enabled channel
-var channelsIDM map[int]*Channel                     // all channels include disabled
+// Each tier occupies a contiguous range of ids. Cumulative weights restart
+// at zero for each tier. Keep IDs, not channel pointers, so key rotations
+// that replace a Channel remain visible without rebuilding every route.
+type channelRoute struct {
+	ids               []int
+	tierEnds          []int
+	cumulativeWeights []int
+}
+
+func (route *channelRoute) index(channels map[int]*Channel) {
+	slices.SortFunc(route.ids, func(a, b int) int {
+		return cmp.Compare(channels[b].GetPriority(), channels[a].GetPriority())
+	})
+	route.tierEnds = route.tierEnds[:0]
+	route.cumulativeWeights = slices.Grow(route.cumulativeWeights[:0], len(route.ids))
+	var priority int64
+	weight := 0
+	for i, id := range route.ids {
+		ch := channels[id]
+		if i > 0 && ch.GetPriority() != priority {
+			route.tierEnds = append(route.tierEnds, i)
+			weight = 0
+		}
+		priority = ch.GetPriority()
+		weight += ch.GetWeight()
+		route.cumulativeWeights = append(route.cumulativeWeights, weight)
+	}
+	if len(route.ids) > 0 {
+		route.tierEnds = append(route.tierEnds, len(route.ids))
+	}
+}
+
+var group2model2channels map[string]map[string]channelRoute // enabled channels
+var channelsIDM map[int]*Channel                            // all channels include disabled
 // channel2advancedCustomConfig caches parsed Advanced Custom (type 58) configs so
 // path-aware selection avoids re-parsing JSON per request. Refreshed on full sync.
 var channel2advancedCustomConfig map[int]*kitdto.AdvancedCustomConfig
@@ -42,6 +76,10 @@ func InitChannelCache() {
 	DB.Find(&channels)
 	for _, channel := range channels {
 		newChannelId2channel[channel.Id] = channel
+		if channel.ChannelInfo.IsMultiKey {
+			channel.Keys = channel.GetKeys()
+			channel.indexRandomKeys()
+		}
 		if channel.Type == constant.ChannelTypeAdvancedCustom {
 			if config := channel.GetOtherSettings().AdvancedCustom; config != nil {
 				newChannel2advancedCustomConfig[channel.Id] = config
@@ -50,54 +88,46 @@ func InitChannelCache() {
 	}
 	var abilities []*Ability
 	DB.Find(&abilities)
-	groups := make(map[string]bool)
+	newGroup2model2channels := make(map[string]map[string]channelRoute)
 	for _, ability := range abilities {
-		groups[ability.Group] = true
-	}
-	newGroup2model2channels := make(map[string]map[string][]int)
-	for group := range groups {
-		newGroup2model2channels[group] = make(map[string][]int)
+		if newGroup2model2channels[ability.Group] == nil {
+			newGroup2model2channels[ability.Group] = make(map[string]channelRoute)
+		}
 	}
 	for _, channel := range channels {
 		if channel.Status != common.ChannelStatusEnabled {
 			continue // skip disabled channels
 		}
-		groups := strings.SplitSeq(channel.Group, ",")
-		for group := range groups {
-			models := channel.GetModels()
+		models := channel.GetModels()
+		for group := range strings.SplitSeq(channel.Group, ",") {
+			routes := newGroup2model2channels[group]
+			if routes == nil {
+				continue
+			}
 			for _, model := range models {
-				if _, ok := newGroup2model2channels[group][model]; !ok {
-					newGroup2model2channels[group][model] = make([]int, 0)
-				}
-				newGroup2model2channels[group][model] = append(newGroup2model2channels[group][model], channel.Id)
+				route := routes[model]
+				route.ids = append(route.ids, channel.Id)
+				routes[model] = route
 			}
 		}
 	}
 
-	// sort by priority
-	for group, model2channels := range newGroup2model2channels {
-		for model, channels := range model2channels {
-			sort.Slice(channels, func(i, j int) bool {
-				return newChannelId2channel[channels[i]].GetPriority() > newChannelId2channel[channels[j]].GetPriority()
-			})
-			newGroup2model2channels[group][model] = channels
+	for _, routes := range newGroup2model2channels {
+		for model, route := range routes {
+			route.index(newChannelId2channel)
+			routes[model] = route
 		}
 	}
 
 	channelSyncLock.Lock()
 	group2model2channels = newGroup2model2channels
-	//channelsIDM = newChannelId2channel
-	for i, channel := range newChannelId2channel {
-		if channel.ChannelInfo.IsMultiKey {
-			channel.Keys = channel.GetKeys()
-			if channel.ChannelInfo.MultiKeyMode == constant.MultiKeyModePolling {
-				if oldChannel, ok := channelsIDM[i]; ok {
-					// 存在旧的渠道，如果是多key且轮询，保留轮询索引信息
-					if oldChannel.ChannelInfo.IsMultiKey && oldChannel.ChannelInfo.MultiKeyMode == constant.MultiKeyModePolling {
-						channel.ChannelInfo.MultiKeyPollingIndex = oldChannel.ChannelInfo.MultiKeyPollingIndex
-					}
-				}
-			}
+	for id, channel := range newChannelId2channel {
+		if !channel.ChannelInfo.IsMultiKey || channel.ChannelInfo.MultiKeyMode != constant.MultiKeyModePolling {
+			continue
+		}
+		old := channelsIDM[id]
+		if old != nil && old.ChannelInfo.IsMultiKey && old.ChannelInfo.MultiKeyMode == constant.MultiKeyModePolling {
+			channel.ChannelInfo.MultiKeyPollingIndex = old.ChannelInfo.MultiKeyPollingIndex
 		}
 	}
 	channelsIDM = newChannelId2channel
@@ -134,62 +164,69 @@ func GetRandomSatisfiedChannel(
 	channelSyncLock.RLock()
 	defer channelSyncLock.RUnlock()
 
-	// First, try to find channels with the exact model name.
-	channels, _ := filterCandidateIDs(group2model2channels[group][model], model, filters)
-
-	// If no channels found, try to find channels with the normalized model name.
-	if len(channels) == 0 {
-		normalizedModel := ratio_setting.RoutingMatchModelName(model)
-		channels, _ = filterCandidateIDs(group2model2channels[group][normalizedModel], model, filters)
+	routes := group2model2channels[group]
+	selected, err := routes[model].pick(model, retry, filters)
+	if selected != nil || err != nil {
+		return selected, err
 	}
-
-	if len(channels) == 0 {
+	normalized := ratio_setting.RoutingMatchModelName(model)
+	if normalized == model {
 		return nil, nil
 	}
+	return routes[normalized].pick(model, retry, filters)
+}
 
-	if len(channels) == 1 {
-		if channel, ok := channelsIDM[channels[0]]; ok {
-			return channel, nil
-		}
-		return nil, fmt.Errorf("database consistency error: channel #%d does not exist, please contact the administrator", channels[0])
-	}
-
-	uniquePriorities := make(map[int]bool)
-	for _, channelId := range channels {
-		if channel, ok := channelsIDM[channelId]; ok {
-			uniquePriorities[int(channel.GetPriority())] = true
-		} else {
-			return nil, fmt.Errorf("database consistency error: channel #%d does not exist, please contact the administrator", channelId)
-		}
-	}
-	var sortedUniquePriorities []int
-	for priority := range uniquePriorities {
-		sortedUniquePriorities = append(sortedUniquePriorities, priority)
-	}
-	sort.Sort(sort.Reverse(sort.IntSlice(sortedUniquePriorities)))
-
-	if retry >= len(uniquePriorities) {
-		retry = len(uniquePriorities) - 1
-	}
-	targetPriority := int64(sortedUniquePriorities[retry])
-
-	// get the priority for the given retry number
-	var targetChannels []*Channel
-	for _, channelId := range channels {
-		if channel, ok := channelsIDM[channelId]; ok {
-			if channel.GetPriority() == targetPriority {
-				targetChannels = append(targetChannels, channel)
+// pick counts only priorities with at least one eligible channel. A retry
+// beyond the last nonempty tier stays there, even when lower tiers exist
+// but were filtered out. The caller holds channelSyncLock for reading.
+func (route channelRoute) pick(model string, retry int, filters []dto.ChannelFilter) (*Channel, error) {
+	var eligible, weights []int
+	start := 0
+	for _, end := range route.tierEnds {
+		ids := route.ids[start:end]
+		kept, _ := filterCandidateIDs(ids, model, filters)
+		if len(kept) > 0 {
+			eligible = kept
+			weights = route.cumulativeWeights[start:end]
+			if retry <= 0 {
+				break
 			}
-		} else {
-			return nil, fmt.Errorf("database consistency error: channel #%d does not exist, please contact the administrator", channelId)
+			retry--
 		}
+		start = end
+	}
+	if len(eligible) == 0 {
+		return nil, nil
+	}
+	if len(eligible) == 1 || len(eligible) == len(weights) {
+		// PickWeightedChannel's common scale factor cancels. Zero-total
+		// tiers are uniform; a positive total skips zero-weight entries.
+		idx := 0
+		if len(eligible) > 1 {
+			if sum := weights[len(weights)-1]; sum > 0 {
+				idx = sort.SearchInts(weights, rand.Intn(sum)+1)
+			} else {
+				idx = rand.Intn(len(eligible))
+			}
+		}
+		id := eligible[idx]
+		if ch := channelsIDM[id]; ch != nil {
+			return ch, nil
+		}
+		return nil, fmt.Errorf("database consistency error: channel #%d does not exist, please contact the administrator", id)
 	}
 
-	if len(targetChannels) == 0 {
-		return nil, errors.New(fmt.Sprintf("no channel found, group: %s, model: %s, priority: %d", group, model, targetPriority))
+	// Exclusions change the weight distribution. Only rebuild the winning
+	// tier, leaving the cached IDs and prefix sums untouched.
+	matches := make([]*Channel, 0, len(eligible))
+	for _, id := range eligible {
+		ch := channelsIDM[id]
+		if ch == nil {
+			return nil, fmt.Errorf("database consistency error: channel #%d does not exist, please contact the administrator", id)
+		}
+		matches = append(matches, ch)
 	}
-
-	return PickWeightedChannel(targetChannels)
+	return PickWeightedChannel(matches)
 }
 
 // PickWeightedChannel selects among channels at the same priority. A set
@@ -275,17 +312,51 @@ func CacheUpdateChannelStatus(id int, status int) {
 		channel.Status = status
 	}
 	if status != common.ChannelStatusEnabled {
-		// delete the channel from group2model2channels
-		for group, model2channels := range group2model2channels {
-			for model, channels := range model2channels {
-				for i, channelId := range channels {
-					if channelId == id {
-						// remove the channel from the slice
-						group2model2channels[group][model] = append(channels[:i], channels[i+1:]...)
-						break
-					}
-				}
+		refreshChannelRoutes(id, true)
+	}
+}
+
+// The caller serializes status changes with key selection using the channel's
+// polling lock. Also exclude cache copies and reloads while updating the status
+// map and its derived random-key index together.
+func applyCachedChannelStatus(id int, usingKey string, status int, reason string) bool {
+	channelSyncLock.Lock()
+	defer channelSyncLock.Unlock()
+	channel := channelsIDM[id]
+	if channel == nil {
+		return false
+	}
+	// A request failure must not replace an admin's manual disable.
+	before := channel.Status
+	if status == common.ChannelStatusAutoDisabled && before == common.ChannelStatusManuallyDisabled {
+		return false
+	}
+	if channel.ChannelInfo.IsMultiKey {
+		handlerMultiKeyUpdate(channel, usingKey, status, reason)
+	} else if before == status {
+		return false
+	} else {
+		channel.Status = status
+	}
+	if before != channel.Status && channel.Status != common.ChannelStatusEnabled {
+		refreshChannelRoutes(id, true)
+	}
+	return true
+}
+
+// refreshChannelRoutes runs under the cache write lock. Reindex even when
+// an update reused the old pointer and changed its priority or weight.
+func refreshChannelRoutes(id int, remove bool) {
+	for _, routes := range group2model2channels {
+		for model, route := range routes {
+			if !slices.Contains(route.ids, id) {
+				continue
 			}
+			if remove {
+				route.ids = slices.DeleteFunc(route.ids, func(candidate int) bool { return candidate == id })
+			}
+			route.index(channelsIDM)
+			routes[model] = route
 		}
 	}
 }
@@ -306,7 +377,17 @@ func CacheUpdateChannel(channel *Channel) {
 	if oldChannel, ok := channelsIDM[channel.Id]; ok {
 		logger.LogDebug(nil, "CacheUpdateChannel before: id=%d, name=%s, status=%d, polling_index=%d", channel.Id, channel.Name, channel.Status, oldChannel.ChannelInfo.MultiKeyPollingIndex)
 	}
+	if channel.ChannelInfo.IsMultiKey {
+		// A caller can pass the current snapshot back. Avoid rewriting the
+		// key slice while a request holding that snapshot is reading it.
+		updated := *channel
+		channel = &updated
+		channel.Keys = nil
+		channel.Keys = channel.GetKeys()
+		channel.indexRandomKeys()
+	}
 	channelsIDM[channel.Id] = channel
+	refreshChannelRoutes(channel.Id, channel.Status != common.ChannelStatusEnabled)
 	if channel2advancedCustomConfig == nil {
 		channel2advancedCustomConfig = make(map[int]*kitdto.AdvancedCustomConfig)
 	}

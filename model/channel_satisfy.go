@@ -22,12 +22,12 @@ func IsChannelEnabledForGroupModel(group string, modelName string, channelID int
 		return false
 	}
 
-	if isChannelIDInList(group2model2channels[group][modelName], channelID) {
+	if isChannelIDInList(group2model2channels[group][modelName].ids, channelID) {
 		return true
 	}
 	normalized := ratio_setting.RoutingMatchModelName(modelName)
 	if normalized != "" && normalized != modelName {
-		return isChannelIDInList(group2model2channels[group][normalized], channelID)
+		return isChannelIDInList(group2model2channels[group][normalized].ids, channelID)
 	}
 	return false
 }

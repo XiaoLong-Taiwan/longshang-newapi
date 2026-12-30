@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"slices"
-	"sort"
 	"strings"
 	"sync"
 
@@ -229,6 +228,7 @@ func CacheUpdateChannelKey(id int, key string) {
 	updated.Key = key
 	updated.Keys = nil
 	updated.Keys = updated.GetKeys()
+	updated.indexRandomKeys()
 	channelsIDM[id] = &updated
 }
 
@@ -325,6 +325,7 @@ func UpdateScheduledChannelLocked(ctx context.Context, channelID int, update fun
 			updated.ChannelInfo.MultiKeyPollingIndex = cached.ChannelInfo.MultiKeyPollingIndex
 			updated.OtherInfo = channel.OtherInfo
 			updated.Keys = updated.GetKeys()
+			updated.indexRandomKeys()
 			channelsIDM[channelID] = &updated
 		}
 		channelSyncLock.Unlock()
@@ -335,22 +336,20 @@ func UpdateScheduledChannelLocked(ctx context.Context, channelID int, update fun
 			channelSyncLock.Lock()
 			if cached, ok := channelsIDM[channelID]; ok {
 				if group2model2channels == nil {
-					group2model2channels = make(map[string]map[string][]int)
+					group2model2channels = make(map[string]map[string]channelRoute)
 				}
 				for group := range strings.SplitSeq(cached.Group, ",") {
 					if group2model2channels[group] == nil {
-						group2model2channels[group] = make(map[string][]int)
+						group2model2channels[group] = make(map[string]channelRoute)
 					}
 					for _, model := range cached.GetModels() {
-						ids := group2model2channels[group][model]
-						if slices.Contains(ids, channelID) {
+						route := group2model2channels[group][model]
+						if slices.Contains(route.ids, channelID) {
 							continue
 						}
-						ids = append(ids, channelID)
-						sort.Slice(ids, func(i, j int) bool {
-							return channelsIDM[ids[i]].GetPriority() > channelsIDM[ids[j]].GetPriority()
-						})
-						group2model2channels[group][model] = ids
+						route.ids = append(route.ids, channelID)
+						route.index(channelsIDM)
+						group2model2channels[group][model] = route
 					}
 				}
 			}
