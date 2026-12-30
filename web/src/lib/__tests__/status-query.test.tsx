@@ -17,6 +17,12 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import {
+  createMemoryHistory,
+  createRootRouteWithContext,
+  createRoute,
+  createRouter,
+} from '@tanstack/react-router'
 import { cleanup, renderHook, waitFor } from '@testing-library/react'
 import type { ReactNode } from 'react'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
@@ -38,6 +44,7 @@ import {
   ensureStatus,
   statusQueryOptions,
 } from '@/lib/status-query'
+import { Route as HomeRoute } from '@/routes/index'
 import { useSystemConfigStore } from '@/stores/system-config-store'
 
 /**
@@ -297,6 +304,36 @@ describe('module guard status freshness', () => {
       })
     }
   )
+})
+
+test('refreshes home content on entry and return but not when following a home anchor', async () => {
+  const client = createQueryClient()
+  const get = vi.spyOn(api, 'get').mockResolvedValue({
+    data: { success: true, data: '# Latest home' },
+  })
+  client.setQueryData(STATUS_QUERY_KEY, { setup: true })
+  const root = createRootRouteWithContext<{ queryClient: QueryClient }>()({
+    beforeLoad: async ({ context }) => {
+      await context.queryClient.ensureQueryData(statusQueryOptions)
+    },
+  })
+  const home = createRoute({
+    getParentRoute: () => root,
+    path: '/',
+    beforeLoad: HomeRoute.options.beforeLoad,
+  })
+  const other = createRoute({ getParentRoute: () => root, path: '/pricing' })
+  const router = createRouter({
+    routeTree: root.addChildren([home, other]),
+    history: createMemoryHistory({ initialEntries: ['/'] }),
+    context: { queryClient: client },
+  })
+  await router.load()
+  await router.navigate({ to: '/', hash: 'home-code-samples' })
+  expect(get).toHaveBeenCalledTimes(1)
+  await router.navigate({ to: '/pricing' })
+  await router.navigate({ to: '/' })
+  expect(get).toHaveBeenCalledTimes(2)
 })
 
 test('renders a completed home content request without fetching it twice on mount', async () => {

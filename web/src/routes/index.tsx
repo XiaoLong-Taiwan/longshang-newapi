@@ -22,8 +22,8 @@ import { Home } from '@/features/home'
 import { homePageQueryOptions } from '@/features/home/hooks/use-home-page-content'
 
 export const Route = createFileRoute('/')({
-  beforeLoad: ({ context, preload }) => {
-    if (!preload) {
+  beforeLoad: ({ context, cause, preload }) => {
+    if (cause === 'enter' && !preload) {
       void context.queryClient.prefetchQuery({
         ...homePageQueryOptions,
         staleTime: 0,
