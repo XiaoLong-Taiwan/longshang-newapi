@@ -6,9 +6,11 @@ import (
 	"maps"
 	"mime"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
+	"github.com/MoeForge/moego/ojson"
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
 	taskdto "github.com/QuantumNous/new-api/dto"
@@ -23,7 +25,6 @@ import (
 	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/gin-gonic/gin"
-	"github.com/tidwall/gjson"
 )
 
 const maxRelayCandidates = 64
@@ -44,31 +45,30 @@ type relayHTTPSelection struct {
 	attempts     int
 }
 
-func relayHTTP(c *gin.Context, info *relaycommon.RelayInfo, budget *service.HTTPRelayBudget, pingInterval time.Duration, policy operation_setting.RelayFirstOutputPolicy) *types.NewAPIError {
-	storage, err := common.GetBodyStorage(c)
-	if err != nil {
+func (route *relayHTTPSelection) relayHTTP(info *relaycommon.RelayInfo, pingInterval time.Duration, policy operation_setting.RelayFirstOutputPolicy) *types.NewAPIError {
+	c := route.c
+	if err := route.prepareRequest(info); err != nil {
 		return types.NewErrorWithStatusCode(err, types.ErrorCodeReadRequestBodyFailed, http.StatusBadRequest, types.ErrOptionWithSkipRetry())
 	}
-	bound := relayRequestBoundToSource(c.Request, storage, info.RelayFormat)
-	requirements := relayHTTPRequirements(storage, info, bound)
+	bound := route.requirements.NativeState
+	// The deadline decision may have inspected the body before pre-consumption.
+	route.requirements.InputTokens = int64(info.GetEstimatePromptTokens())
 	if service.HTTPRelayNeedsContextEstimate() && !constant.CountToken && info.Request != nil {
 		tokens, err := service.CountRequestToken(c, info.Request.GetTokenCountMeta(), info)
 		if err != nil {
 			return types.NewError(err, types.ErrorCodeCountTokenFailed, types.ErrOptionWithSkipRetry())
 		}
-		requirements.InputTokens = int64(tokens)
+		route.requirements.InputTokens = int64(tokens)
 	}
 	reason := "first_output_policy_disabled"
 	if policy.Enabled {
 		reason = relayHedgeExclusion(c, info, bound)
 	}
 	helper.StopStreamKeepAlive(c)
-	route := &relayHTTPSelection{
-		c: c, budget: budget, storage: storage, headers: c.Writer.Header().Clone(), requirements: requirements,
-		retry: &service.RetryParam{Ctx: c, TokenGroup: info.TokenGroup, ModelName: info.OriginModelName,
-			RequestPath: common.NormalizeRelayPath(c.Request.URL.Path), ExcludedChannelIDs: make([]int, 0, maxRelayCandidates)},
-		sources: make(map[[32]byte]bool),
-	}
+	route.headers = c.Writer.Header().Clone()
+	route.retry = &service.RetryParam{Ctx: c, TokenGroup: info.TokenGroup, ModelName: info.OriginModelName,
+		RequestPath: common.NormalizeRelayPath(c.Request.URL.Path), ExcludedChannelIDs: make([]int, 0, maxRelayCandidates)}
+	route.sources = make(map[[32]byte]bool)
 	defer route.traffic.Finish()
 	if reason == "" {
 		return route.relayHTTPHedged(info, pingInterval, policy)
@@ -449,76 +449,6 @@ func waitForRelaySource(ctx context.Context, ready time.Time) bool {
 	}
 }
 
-func relayRequestBoundToSource(request *http.Request, body common.BodyStorage, format types.RelayFormat) bool {
-	if request.Header.Get("X-Codex-Turn-State") != "" || request.Header.Get("Idempotency-Key") != "" {
-		return true
-	}
-	mediaType, _, _ := mime.ParseMediaType(request.Header.Get("Content-Type"))
-	if mediaType != "application/json" {
-		// Existing multipart adaptors can own temporary form files or rewrite
-		// the inbound boundary. Send those through the selected channel once.
-		return true
-	}
-	fields, err := common.ReadBodyJSONFields(body, "previous_response_id", "conversation", "background", "include",
-		"tools", "web_search_options", "cachedContent", "cached_content", "input", "messages", "contents")
-	if err != nil {
-		return true
-	}
-	for _, i := range []int{0, 1, 5, 6, 7} {
-		value := gjson.Parse(fields[i].Raw)
-		if value.Exists() && value.Type != gjson.Null && value.Raw != `""` {
-			return true
-		}
-	}
-	if gjson.Parse(fields[2].Raw).Bool() || strings.Contains(fields[3].Raw, "reasoning.encrypted_content") {
-		return true
-	}
-	for _, tool := range gjson.Parse(fields[4].Raw).Array() {
-		switch format {
-		case types.RelayFormatGemini:
-			portable := tool.IsObject()
-			tool.ForEach(func(key, _ gjson.Result) bool {
-				portable = key.Str == "functionDeclarations" || key.Str == "function_declarations"
-				return portable
-			})
-			if !portable {
-				return true
-			}
-		case types.RelayFormatClaude:
-			if tool.Get("type").Str != "" && tool.Get("type").Str != "custom" {
-				return true
-			}
-		default:
-			if typ := tool.Get("type").Str; typ != "function" && typ != "custom" && typ != "" {
-				return true
-			}
-		}
-	}
-	for _, i := range []int{8, 9} {
-		for _, item := range gjson.Parse(fields[i].Raw).Array() {
-			if item.Get("encrypted_content").Exists() || item.Get("type").Str == "item_reference" ||
-				item.Get("file_id").Exists() || item.Get("audio.id").Exists() {
-				return true
-			}
-			for _, part := range item.Get("content").Array() {
-				if part.Get("encrypted_content").Exists() || part.Get("type").Str == "redacted_thinking" ||
-					part.Get("signature").Exists() || part.Get("file_id").Exists() {
-					return true
-				}
-			}
-		}
-	}
-	for _, content := range gjson.Parse(fields[10].Raw).Array() {
-		for _, part := range content.Get("parts").Array() {
-			if part.Get("thoughtSignature").Exists() || part.Get("thought_signature").Exists() ||
-				part.Get("fileData").Exists() || part.Get("file_data").Exists() {
-				return true
-			}
-		}
-	}
-	return false
-}
-
 func publicHTTPRelayError(err *types.NewAPIError) *types.NewAPIError {
 	if service.IsUpstreamModelUnavailable(err) {
 		return service.NewChannelCandidatesExhaustedError()
@@ -559,45 +489,145 @@ func publicHTTPRelayError(err *types.NewAPIError) *types.NewAPIError {
 	return types.NewErrorWithStatusCode(errors.New(message), code, status)
 }
 
-// relayHTTPRequirements reads the immutable client body, before any adapter can
-// rewrite it. Unknown provider fields remain subject to strict conversion.
-func relayHTTPRequirements(storage common.BodyStorage, info *relaycommon.RelayInfo, bound bool) service.HTTPRelayRequirements {
-	req := service.HTTPRelayRequirements{Format: info.RelayFormat, Streaming: info.IsStream,
-		InputTokens: int64(info.GetEstimatePromptTokens()), NativeState: bound, InputModalities: map[string]bool{"text": true}}
-	fields, err := common.ReadBodyJSONFields(storage, "messages", "input", "contents", "tools", "functions", "response_format", "text", "generationConfig", "generation_config", "max_tokens", "max_completion_tokens", "max_output_tokens", "max_tokens_to_sample", "web_search_options")
+// prepareRequest shares the source-binding and capability checks between the
+// deadline decision and channel selection. BodyStorage is immutable; a rewrite
+// installs a new storage. Do not retain JSON values beyond this inspection.
+func (route *relayHTTPSelection) prepareRequest(info *relaycommon.RelayInfo) error {
+	storage, err := common.GetBodyStorage(route.c)
 	if err != nil {
-		return req
+		return err
 	}
-	req.Tools = len(gjson.Parse(fields[3].Raw).Array()) > 0 || len(gjson.Parse(fields[4].Raw).Array()) > 0
-	req.HostedTools = gjson.Parse(fields[13].Raw).IsObject()
-	for _, tool := range gjson.Parse(fields[3].Raw).Array() {
-		typ := tool.Get("type").Str
-		if typ != "" && typ != "function" && typ != "custom" {
-			req.HostedTools = true
+	if storage == route.storage {
+		return nil
+	}
+	route.storage = storage
+	header := route.c.Request.Header
+	mediaType, _, _ := mime.ParseMediaType(header.Get("Content-Type"))
+	route.requirements = service.HTTPRelayRequirements{
+		Format: info.RelayFormat, Streaming: info.IsStream, InputModalities: map[string]bool{"text": true},
+		NativeState: mediaType != "application/json" || header.Get("X-Codex-Turn-State") != "" || header.Get("Idempotency-Key") != "",
+	}
+
+	keys := [...]string{"messages", "input", "contents", "tools", "functions", "response_format", "text",
+		"generationConfig", "generation_config", "max_tokens", "max_completion_tokens", "max_output_tokens", "max_tokens_to_sample",
+		"web_search_options", "previous_response_id", "conversation", "background", "include", "cachedContent", "cached_content"}
+	if storage.IsDisk() || mediaType != "application/json" {
+		// Use the bounded reader for large files. Non-JSON forms are always
+		// source-bound and retain their existing capability inspection.
+		fields, err := common.ReadBodyJSONFields(storage, keys[:]...)
+		if err != nil {
+			route.requirements.NativeState = true
+			return nil
 		}
-		tool.ForEach(func(key, _ gjson.Result) bool {
-			if info.RelayFormat == types.RelayFormatGemini && key.Str != "functionDeclarations" && key.Str != "function_declarations" {
-				req.HostedTools = true
+		for i, field := range fields {
+			if field.Exists() {
+				inspectRelayField(&route.requirements, keys[i], field)
 			}
-			return true
-		})
+		}
+		return nil
 	}
-	req.StructuredOutput = gjson.Parse(fields[5].Raw).Get("type").Str != "" && gjson.Parse(fields[5].Raw).Get("type").Str != "text" || gjson.Parse(fields[6].Raw).Get("format.type").Str == "json_schema"
-	for _, i := range []int{9, 10, 11, 12} {
-		req.OutputTokens = max(req.OutputTokens, gjson.Parse(fields[i].Raw).Int())
+
+	data, err := storage.Bytes()
+	if err != nil {
+		route.requirements.NativeState = true
+		return nil
 	}
-	for _, i := range []int{7, 8} {
-		config := gjson.Parse(fields[i].Raw)
-		req.OutputTokens = max(req.OutputTokens, config.Get("maxOutputTokens").Int(), config.Get("max_output_tokens").Int())
-		req.StructuredOutput = req.StructuredOutput || config.Get("responseSchema").Exists() || config.Get("response_schema").Exists() || strings.Contains(config.Get("responseMimeType").Str, "json") || strings.Contains(config.Get("response_mime_type").Str, "json")
-	}
-	for _, i := range []int{0, 1, 2} {
-		inspectRelayInput(gjson.Parse(fields[i].Raw), req.InputModalities)
-	}
-	return req
+	// The request has already passed JSON validation. Borrow the immutable
+	// input during one top-level walk and preserve first-match semantics.
+	var seen [len(keys)]bool
+	ojson.GetBytesNoCopy(data, "@this").ForEach(func(key, value ojson.Result) bool {
+		if i := slices.Index(keys[:], key.Str); i >= 0 && !seen[i] {
+			seen[i] = true
+			inspectRelayField(&route.requirements, key.Str, value)
+		}
+		return true
+	})
+	return nil
 }
 
-func inspectRelayInput(value gjson.Result, modalities map[string]bool) {
+func inspectRelayField(req *service.HTTPRelayRequirements, key string, value ojson.Result) {
+	switch key {
+	case "previous_response_id", "conversation", "web_search_options", "cachedContent", "cached_content":
+		if value.Exists() && value.Type != ojson.Null && value.Raw != `""` {
+			req.NativeState = true
+		}
+		if key == "web_search_options" && value.IsObject() {
+			req.HostedTools = true
+		}
+	case "background":
+		req.NativeState = req.NativeState || value.Bool()
+	case "include":
+		req.NativeState = req.NativeState || strings.Contains(value.Raw, "reasoning.encrypted_content")
+	case "functions":
+		req.Tools = req.Tools || len(value.Array()) > 0
+	case "tools":
+		for _, tool := range value.Array() {
+			req.Tools = true
+			typ := tool.Get("type").Str
+			hosted := typ != "" && typ != "function" && typ != "custom"
+			req.HostedTools = req.HostedTools || hosted
+			switch req.Format {
+			case types.RelayFormatGemini:
+				if !tool.IsObject() {
+					req.NativeState = true
+				}
+				tool.ForEach(func(name, _ ojson.Result) bool {
+					if name.Str != "functionDeclarations" && name.Str != "function_declarations" {
+						req.HostedTools, req.NativeState = true, true
+						return false
+					}
+					return true
+				})
+			case types.RelayFormatClaude:
+				req.NativeState = req.NativeState || typ != "" && typ != "custom"
+			default:
+				req.NativeState = req.NativeState || hosted
+			}
+		}
+	case "response_format":
+		typ := value.Get("type").Str
+		req.StructuredOutput = req.StructuredOutput || typ != "" && typ != "text"
+	case "text":
+		req.StructuredOutput = req.StructuredOutput || value.Get("format.type").Str == "json_schema"
+	case "max_tokens", "max_completion_tokens", "max_output_tokens", "max_tokens_to_sample":
+		req.OutputTokens = max(req.OutputTokens, value.Int())
+	case "generationConfig", "generation_config":
+		req.OutputTokens = max(req.OutputTokens, value.Get("maxOutputTokens").Int(), value.Get("max_output_tokens").Int())
+		req.StructuredOutput = req.StructuredOutput || value.Get("responseSchema").Exists() || value.Get("response_schema").Exists() ||
+			strings.Contains(value.Get("responseMimeType").Str, "json") || strings.Contains(value.Get("response_mime_type").Str, "json")
+	case "input", "messages", "contents":
+		inspectRelayInput(value, req.InputModalities)
+		if req.NativeState {
+			return
+		}
+		for _, item := range value.Array() {
+			if key == "contents" {
+				for _, part := range item.Get("parts").Array() {
+					if part.Get("thoughtSignature").Exists() || part.Get("thought_signature").Exists() ||
+						part.Get("fileData").Exists() || part.Get("file_data").Exists() {
+						req.NativeState = true
+						return
+					}
+				}
+				continue
+			}
+			if item.Get("encrypted_content").Exists() || item.Get("type").Str == "item_reference" ||
+				item.Get("file_id").Exists() || item.Get("audio.id").Exists() {
+				req.NativeState = true
+				return
+			}
+			for _, part := range item.Get("content").Array() {
+				if part.Get("encrypted_content").Exists() || part.Get("type").Str == "redacted_thinking" ||
+					part.Get("signature").Exists() || part.Get("file_id").Exists() {
+					req.NativeState = true
+					return
+				}
+			}
+		}
+	}
+}
+
+func inspectRelayInput(value ojson.Result, modalities map[string]bool) {
 	if !value.IsArray() && !value.IsObject() {
 		return
 	}
@@ -625,7 +655,7 @@ func inspectRelayInput(value gjson.Result, modalities map[string]bool) {
 			modalities["file"] = true
 		}
 	}
-	value.ForEach(func(key, child gjson.Result) bool {
+	value.ForEach(func(key, child ojson.Result) bool {
 		// Restrict traversal to protocol content containers. Tool schemas and JSON
 		// text can contain arbitrary keys resembling modality descriptions.
 		if value.IsArray() || key.Str == "content" || key.Str == "parts" || key.Str == "inlineData" || key.Str == "inline_data" || key.Str == "fileData" || key.Str == "file_data" {

@@ -32,6 +32,82 @@ import (
 	"gorm.io/gorm"
 )
 
+type relayRoutingBody struct {
+	common.BodyStorage
+	reads, readers int
+}
+
+func (b *relayRoutingBody) Bytes() ([]byte, error) {
+	b.reads++
+	return b.BodyStorage.Bytes()
+}
+
+func (b *relayRoutingBody) NewReader() (io.ReadCloser, error) {
+	b.readers++
+	return b.BodyStorage.NewReader()
+}
+
+func TestHTTPRelayRequestRoutingAfterRewrite(t *testing.T) {
+	previous := common.GetDiskCacheConfig()
+	t.Cleanup(func() { common.SetDiskCacheConfig(previous) })
+	for _, disk := range []bool{false, true} {
+		common.SetDiskCacheConfig(common.DiskCacheConfig{Enabled: disk, MaxSizeMB: 16, Path: t.TempDir()})
+		c, _ := gin.CreateTestContext(httptest.NewRecorder())
+		c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", nil)
+		route := relayHTTPSelection{c: c}
+		for _, tc := range []struct {
+			format       types.RelayFormat
+			body, header string
+			want         service.HTTPRelayRequirements
+		}{
+			{types.RelayFormatOpenAIResponses, `{"input":[{"content":[{"type":"input_file","file_id":"file-1"}]}],"max_output_tokens":12}`, "",
+				service.HTTPRelayRequirements{NativeState: true, OutputTokens: 12, InputModalities: map[string]bool{"text": true, "file": true}}},
+			{types.RelayFormatOpenAI, `{"messages":[{"content":[{"type":"image_url"}]}],"tools":[{"type":"function","function":{"parameters":{"type":"audio"}}}],"max_completion_tokens":20,"max_tokens":10,"response_format":{"type":"json_object"}}`, "",
+				service.HTTPRelayRequirements{Tools: true, StructuredOutput: true, OutputTokens: 20, InputModalities: map[string]bool{"text": true, "image": true}}},
+			{types.RelayFormatOpenAIResponses, `{"input":"hi","convers\u0061tion":"turn","text":{"format":{"type":"json_schema"}}}`, "",
+				service.HTTPRelayRequirements{NativeState: true, StructuredOutput: true}},
+			{types.RelayFormatOpenAIResponses, `{"previous_response_id":null,"include":["reasoning.encrypted_content"]}`, "",
+				service.HTTPRelayRequirements{NativeState: true}},
+			{types.RelayFormatClaude, `{"messages":[{"content":[{"type":"redacted_thinking"}]}],"tools":[{"type":"custom"}]}`, "",
+				service.HTTPRelayRequirements{NativeState: true, Tools: true}},
+			{types.RelayFormatClaude, `{"tools":[{"type":"function"}]}`, "",
+				service.HTTPRelayRequirements{NativeState: true, Tools: true}},
+			{types.RelayFormatGemini, `{"tools":[{"functionDeclarations":[]}],"generation_config":{"response_mime_type":"application/json","max_output_tokens":9},"contents":[{"parts":[{"inlineData":{"mimeType":"audio/mp3"}}]}]}`, "",
+				service.HTTPRelayRequirements{Tools: true, StructuredOutput: true, OutputTokens: 9, InputModalities: map[string]bool{"text": true, "audio": true}}},
+			{types.RelayFormatGemini, `{"tools":[{"googleSearch":{}}]}`, "",
+				service.HTTPRelayRequirements{NativeState: true, Tools: true, HostedTools: true}},
+			{types.RelayFormatGemini, `{"contents":[{"parts":[{"thought_signature":"signature"}]}]}`, "",
+				service.HTTPRelayRequirements{NativeState: true}},
+			{types.RelayFormatOpenAI, `{"web_search_options":{}}`, "",
+				service.HTTPRelayRequirements{NativeState: true, HostedTools: true}},
+			{types.RelayFormatOpenAI, `{"messages":[]}`, "Idempotency-Key", service.HTTPRelayRequirements{NativeState: true}},
+			{types.RelayFormatOpenAIResponses, `{"input":"hi"}`, "X-Codex-Turn-State", service.HTTPRelayRequirements{NativeState: true}},
+			{types.RelayFormatOpenAIResponses, `{"input":"hi","background":false,"background":true}`, "", service.HTTPRelayRequirements{}},
+		} {
+			storage, err := common.CreateBodyStorage([]byte(tc.body))
+			require.NoError(t, err)
+			require.Equal(t, disk, storage.IsDisk())
+			body := &relayRoutingBody{BodyStorage: storage}
+			c.Set(common.KeyBodyStorage, body)
+			c.Request.Header = http.Header{"Content-Type": {"application/json; charset=utf-8"}}
+			if tc.header != "" {
+				c.Request.Header.Set(tc.header, "turn")
+			}
+			info := &relaycommon.RelayInfo{RelayFormat: tc.format, IsStream: true}
+			require.NoError(t, route.prepareRequest(info))
+			require.NoError(t, route.prepareRequest(info))
+			require.NoError(t, storage.Close())
+			tc.want.Format, tc.want.Streaming = tc.format, true
+			if tc.want.InputModalities == nil {
+				tc.want.InputModalities = map[string]bool{"text": true}
+			}
+			assert.Equal(t, tc.want, route.requirements, "disk=%t body=%s", disk, tc.body)
+			assert.Equal(t, 1, body.reads+body.readers)
+			assert.Equal(t, disk, body.readers == 1)
+		}
+	}
+}
+
 func TestRelayNotificationRequiresPersistedCommonLog(t *testing.T) {
 	t.Setenv("SITE_NOTIFICATION_OUTBOX_PATH", filepath.Join(t.TempDir(), "outbox.sqlite"))
 	database, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
