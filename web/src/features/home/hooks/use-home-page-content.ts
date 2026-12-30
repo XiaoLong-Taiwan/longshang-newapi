@@ -16,7 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { useQuery } from '@tanstack/react-query'
+import { queryOptions, useQuery } from '@tanstack/react-query'
 import { useEffect } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -54,6 +54,15 @@ async function loadHome(): Promise<string> {
   return content
 }
 
+export const homePageQueryOptions = queryOptions({
+  queryKey: homePageKey,
+  queryFn: loadHome,
+  initialData: readCachedHome,
+  initialDataUpdatedAt: 0,
+  refetchOnWindowFocus: false,
+  retry: false,
+})
+
 export function useHomePageContent(): HomePageContentResult {
   const { t } = useTranslation()
   const {
@@ -61,13 +70,10 @@ export function useHomePageContent(): HomePageContentResult {
     isPending,
     error,
   } = useQuery({
-    queryKey: homePageKey,
-    queryFn: loadHome,
-    initialData: readCachedHome,
-    initialDataUpdatedAt: 0,
-    refetchOnMount: 'always',
-    refetchOnWindowFocus: false,
-    retry: false,
+    ...homePageQueryOptions,
+    // The route refreshes on entry. Reuse a completed preload even when the
+    // page bundle arrives after the response.
+    refetchOnMount: (query) => query.state.dataUpdatedAt === 0,
   })
 
   useEffect(() => {

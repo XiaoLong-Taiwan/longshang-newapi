@@ -16,7 +16,11 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import { queryOptions } from '@tanstack/react-query'
+
 import { api } from '@/lib/api'
+import { requireServerSuccess } from '@/lib/server-error-message'
+import type { AuthUser } from '@/stores/auth-store'
 
 import type { PricingData } from './types'
 
@@ -28,4 +32,19 @@ import type { PricingData } from './types'
 export async function getPricing(): Promise<PricingData> {
   const res = await api.get('/api/pricing')
   return res.data
+}
+
+export function pricingQueryOptions(
+  user: AuthUser | null,
+  inlineErrors = false
+) {
+  return queryOptions({
+    // Catalogs vary by account and group, including after a sign-out.
+    queryKey: user ? ['pricing', user.id, user.group] : ['pricing'],
+    queryFn: async () => requireServerSuccess(await getPricing()),
+    meta: inlineErrors
+      ? { errorToast: false, errorRedirect: false }
+      : undefined,
+    staleTime: 5 * 60 * 1000,
+  })
 }

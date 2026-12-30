@@ -16,7 +16,10 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import type { QueryClient } from '@tanstack/react-query'
+
 import { api } from '@/lib/api'
+import { statusQueryOptions } from '@/lib/status-query'
 
 import type { SetupFormValues, SetupResponse } from './types'
 
@@ -28,6 +31,16 @@ export async function getSetupStatus(): Promise<SetupResponse> {
     },
   })
   return res.data
+}
+
+export async function getInstallationStatus(client: QueryClient) {
+  const status = await client.fetchQuery(statusQueryOptions).catch(() => null)
+  if (status?.setup === true) return true
+
+  // A cached false can outlive the setup wizard. Recheck the current
+  // instance, including older servers that don't return setup in status.
+  const result = await getSetupStatus()
+  return result.success ? result.data?.status : undefined
 }
 
 export async function submitSetup(

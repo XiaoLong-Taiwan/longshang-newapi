@@ -31,11 +31,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createJSONStorage } from 'zustand/middleware'
 
 import { api } from '@/lib/api'
+import { useAuthStore } from '@/stores/auth-store'
 import {
   DEFAULT_CURRENCY_CONFIG,
   useSystemConfigStore,
 } from '@/stores/system-config-store'
 
+import { pricingQueryOptions } from '../api'
 import { CachedPriceCell } from '../components/cached-price-cell'
 import { ModelCard } from '../components/model-card'
 import { ModelCardGrid } from '../components/model-card-grid'
@@ -90,6 +92,48 @@ afterEach(() => {
 })
 
 describe('pricing catalog', () => {
+  it('shares a route prefetch only with the same account and group', async () => {
+    const user = { id: 7, username: 'reader', role: 1, group: 'default' }
+    const auth = useAuthStore.getState().auth
+    auth.setUser(user)
+    queryClient.setQueryData(['status'], {})
+    const get = vi.spyOn(api, 'get')
+    for (const model_name of ['first', 'second', 'third', 'public']) {
+      get.mockResolvedValueOnce({
+        data: { success: true, data: [pricingModel({ model_name })] },
+      })
+    }
+    try {
+      await queryClient.prefetchQuery(pricingQueryOptions(user, true))
+      const hook = renderHook(() => usePricingData(), {
+        wrapper: ({ children }) => (
+          <QueryClientProvider client={queryClient}>
+            {children}
+          </QueryClientProvider>
+        ),
+      })
+      expect(hook.result.current.models[0]?.model_name).toBe('first')
+      expect(get).toHaveBeenCalledTimes(1)
+      act(() => auth.setUser({ ...user, group: 'premium' }))
+      await waitFor(() =>
+        expect(hook.result.current.models[0]?.model_name).toBe('second')
+      )
+      act(() => auth.setUser({ ...user, id: 8, group: 'premium' }))
+      await waitFor(() =>
+        expect(hook.result.current.models[0]?.model_name).toBe('third')
+      )
+      act(() => auth.setUser(null))
+      await waitFor(() =>
+        expect(hook.result.current.models[0]?.model_name).toBe('public')
+      )
+      expect(get).toHaveBeenCalledTimes(4)
+      hook.unmount()
+    } finally {
+      useAuthStore.setState(useAuthStore.getInitialState(), true)
+      get.mockRestore()
+    }
+  })
+
   it.each([
     { response: { data: { items: [] } }, available: false, count: 0 },
     { response: { data: [], vendors: [] }, available: true, count: 0 },

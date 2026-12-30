@@ -20,24 +20,16 @@ import { useQuery } from '@tanstack/react-query'
 import { useMemo } from 'react'
 
 import { useStatus } from '@/hooks/use-status'
-import { requireServerSuccess } from '@/lib/server-error-message'
 import { useAuthStore } from '@/stores/auth-store'
 
-import { getPricing } from '../api'
+import { pricingQueryOptions } from '../api'
 
 export function usePricingData(enabled = true, { inlineErrors = false } = {}) {
   const { status } = useStatus()
   const user = useAuthStore((state) => state.auth.user)
 
   const { data, isLoading, error, refetch } = useQuery({
-    // Groups and prices are account-specific. Never reuse a signed-in
-    // catalog for public visitors, even after signing out on this page.
-    queryKey: user ? ['pricing', user.id, user.group] : ['pricing'],
-    queryFn: async () => requireServerSuccess(await getPricing()),
-    meta: inlineErrors
-      ? { errorToast: false, errorRedirect: false }
-      : undefined,
-    staleTime: 5 * 60 * 1000,
+    ...pricingQueryOptions(user, inlineErrors),
     enabled,
   })
 

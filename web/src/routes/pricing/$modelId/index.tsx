@@ -18,6 +18,7 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { createFileRoute, redirect } from '@tanstack/react-router'
 
+import { pricingQueryOptions } from '@/features/pricing/api'
 import { ModelDetails } from '@/features/pricing/components/model-details'
 import { catalogSearchSchema } from '@/features/pricing/lib/catalog-search'
 import { getModuleAccessForGuard } from '@/lib/nav-modules'
@@ -25,19 +26,20 @@ import { useAuthStore } from '@/stores/auth-store'
 
 export const Route = createFileRoute('/pricing/$modelId/')({
   validateSearch: catalogSearchSchema,
-  beforeLoad: async ({ context, location }) => {
+  beforeLoad: async ({ context, location, preload }) => {
     const access = await getModuleAccessForGuard(context.queryClient, 'pricing')
     if (!access.enabled) {
       throw redirect({ to: '/' })
     }
-    if (access.requireAuth) {
-      const { auth } = useAuthStore.getState()
-      if (!auth.user) {
-        throw redirect({
-          to: '/sign-in',
-          search: { redirect: location.href },
-        })
-      }
+    const { user } = useAuthStore.getState().auth
+    if (access.requireAuth && !user) {
+      throw redirect({
+        to: '/sign-in',
+        search: { redirect: location.href },
+      })
+    }
+    if (!preload) {
+      void context.queryClient.prefetchQuery(pricingQueryOptions(user, true))
     }
   },
   component: ModelDetails,

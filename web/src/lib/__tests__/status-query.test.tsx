@@ -21,6 +21,11 @@ import { cleanup, renderHook, waitFor } from '@testing-library/react'
 import type { ReactNode } from 'react'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 
+import {
+  homePageQueryOptions,
+  useHomePageContent,
+} from '@/features/home/hooks/use-home-page-content'
+import { getInstallationStatus } from '@/features/setup/api'
 import { useStatus } from '@/hooks/use-status'
 import { api } from '@/lib/api'
 import {
@@ -290,6 +295,49 @@ describe('module guard status freshness', () => {
         enabled: false,
         requireAuth: true,
       })
+    }
+  )
+})
+
+test('renders a completed home content request without fetching it twice on mount', async () => {
+  const client = createQueryClient()
+  const get = vi.spyOn(api, 'get').mockResolvedValue({
+    data: { success: true, data: '# Latest home' },
+  })
+  await client.prefetchQuery(homePageQueryOptions)
+  const hook = renderHook(useHomePageContent, { wrapper: wrapper(client) })
+  expect(hook.result.current.content).toBe('# Latest home')
+  expect(get.mock.calls.map(([url]) => url)).toEqual(['/api/home_page_content'])
+})
+
+describe('installation status on entry', () => {
+  test('uses fresh status shared with startup instead of a second setup request', async () => {
+    const client = createQueryClient()
+    const get = vi.spyOn(api, 'get').mockResolvedValue({
+      data: { success: true, data: { setup: true } },
+    })
+    const boot = client.ensureQueryData(statusQueryOptions)
+    expect(await getInstallationStatus(client)).toBe(true)
+    await boot
+    expect(get.mock.calls.map(([url]) => url)).toEqual(['/api/status'])
+  })
+
+  test.each([{}, { setup: false }, { setup: 'true' }, null])(
+    'checks the setup endpoint when live status %j does not confirm installation',
+    async (status) => {
+      const client = createQueryClient()
+      client.setQueryData(STATUS_QUERY_KEY, { setup: true }, { updatedAt: 1 })
+      const get = vi.spyOn(api, 'get')
+      if (status === null) get.mockRejectedValueOnce(new Error('offline'))
+      else get.mockResolvedValueOnce({ data: { success: true, data: status } })
+      get.mockResolvedValueOnce({
+        data: { success: true, data: { status: false } },
+      })
+      expect(await getInstallationStatus(client)).toBe(false)
+      expect(get.mock.calls.map(([url]) => url)).toEqual([
+        '/api/status',
+        '/api/setup',
+      ])
     }
   )
 })
