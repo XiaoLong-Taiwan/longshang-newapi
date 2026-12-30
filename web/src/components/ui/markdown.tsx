@@ -17,11 +17,14 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import DOMPurify from 'dompurify'
-import * as katex from 'katex'
-
-import 'katex/dist/katex.min.css'
-import { Marked, Renderer, type MarkedExtension, type Tokens } from 'marked'
-import { useMemo } from 'react'
+import {
+  Marked,
+  Renderer,
+  type MarkedExtension,
+  type MarkedOptions,
+  type Tokens,
+} from 'marked'
+import { useEffect, useMemo, useState } from 'react'
 
 import { cn } from '@/lib/utils'
 
@@ -182,8 +185,21 @@ function normalizeMathSource(source: string): string {
     .replace(/\\\]$/, '')
 }
 
-function renderMath(source: string, displayMode: boolean): string {
-  return katex.renderToString(normalizeMathSource(source), {
+type MathEngine = typeof import('katex')
+type MathState = { engine?: MathEngine; needed: boolean }
+
+function renderMath(
+  options: MarkedOptions,
+  source: string,
+  displayMode: boolean
+): string {
+  // Marked passes per-document options to both fenced and extension renderers.
+  const { math } = options as MarkedOptions & { math: MathState }
+  if (!math.engine) {
+    math.needed = true
+    return `<code>${escapeHtml(source)}</code>`
+  }
+  return math.engine.renderToString(normalizeMathSource(source), {
     displayMode,
     output: 'htmlAndMathml',
     throwOnError: false,
@@ -607,11 +623,11 @@ function renderSequenceDiagram(source: string): string {
 const markdownRenderer = new Renderer()
 const renderDefaultCode = markdownRenderer.code.bind(markdownRenderer)
 
-markdownRenderer.code = (token: Tokens.Code): string => {
+markdownRenderer.code = function (token: Tokens.Code): string {
   const language = token.lang?.toLowerCase()
 
   if (language === 'math' || language === 'katex' || language === 'latex') {
-    return renderMath(token.text, true)
+    return renderMath(this.parser.options, token.text, true)
   }
 
   if (language === 'flow') {
@@ -661,7 +677,7 @@ const markdownExtensions: MarkedExtension[] = [
         level: 'block',
         name: 'blockMath',
         renderer(token) {
-          return renderMath(String(token.text), true)
+          return renderMath(this.parser.options, String(token.text), true)
         },
         start(source: string) {
           return source.match(/^\$\$/m)?.index
@@ -684,7 +700,7 @@ const markdownExtensions: MarkedExtension[] = [
         level: 'inline',
         name: 'inlineMath',
         renderer(token) {
-          return renderMath(String(token.text), false)
+          return renderMath(this.parser.options, String(token.text), false)
         },
         start(source: string) {
           const index = source.indexOf('$$')
@@ -751,22 +767,41 @@ function addExternalLinkAttributes(html: string, baseUrl?: string): string {
 function renderMarkdown(
   markdown: string,
   breaks = false,
-  baseUrl?: string
-): string {
-  const parsedHtml = markdownParser.parse(markdown, {
-    ...markdownOptions,
-    breaks,
-  })
+  baseUrl?: string,
+  engine?: MathEngine
+) {
+  const math: MathState = { engine, needed: false }
+  const options = { ...markdownOptions, breaks, math }
+  const parsedHtml = markdownParser.parse(markdown, options)
   const html = DOMPurify.sanitize(parsedHtml, sanitizeOptions)
 
-  return addExternalLinkAttributes(html, baseUrl)
+  return {
+    html: addExternalLinkAttributes(html, baseUrl),
+    needsMath: math.needed,
+  }
 }
 
 export function Markdown(props: MarkdownProps) {
-  const html = useMemo(
-    () => renderMarkdown(props.children, props.breaks, props.baseUrl),
-    [props.breaks, props.children, props.baseUrl]
+  const [engine, setEngine] = useState<MathEngine>()
+  const { html, needsMath } = useMemo(
+    () => renderMarkdown(props.children, props.breaks, props.baseUrl, engine),
+    [props.breaks, props.children, props.baseUrl, engine]
   )
+
+  useEffect(() => {
+    if (!needsMath) return
+    let active = true
+    void Promise.all([import('katex'), import('katex/dist/katex.min.css')])
+      .then(([katex]) => {
+        if (active) setEngine(katex)
+      })
+      .catch(() => {
+        // Keep the escaped source readable if either chunk cannot be fetched.
+      })
+    return () => {
+      active = false
+    }
+  }, [needsMath])
 
   return (
     <div
