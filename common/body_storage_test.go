@@ -209,6 +209,9 @@ func TestMultipartBodyStorageReplaysFilesAndFields(t *testing.T) {
 			c.Request = httptest.NewRequest(http.MethodPost, "/v1/images/edits", bytes.NewReader(payload.Bytes()))
 			c.Request.Header.Set("Content-Type", writer.FormDataContentType())
 			c.Set(KeyBodyStorage, storage)
+			t.Cleanup(func() { CleanupBodyStorage(c) })
+			shared, err := BorrowMultipartForm(c)
+			require.NoError(t, err)
 			form, err := ParseMultipartFormReusable(c)
 			require.NoError(t, err)
 			t.Cleanup(func() { require.NoError(t, form.RemoveAll()) })
@@ -220,15 +223,56 @@ func TestMultipartBodyStorageReplaysFilesAndFields(t *testing.T) {
 			require.NoError(t, err)
 			require.NoError(t, file.Close())
 			assert.Equal(t, fileContents, actual)
+			require.NoError(t, form.RemoveAll())
 			// Upstream rebuilding may have replaced the multipart boundary.
 			c.Request.Header.Set("Content-Type", "multipart/form-data; boundary=outbound")
 			var fields map[string]any
 			require.NoError(t, UnmarshalBodyReusableNoCopy(c, &fields))
 			assert.Equal(t, map[string]any{"tag": []any{"one", "two"}}, fields)
+			again, err := BorrowMultipartForm(c)
+			require.NoError(t, err)
+			require.Same(t, shared, again)
+			// Removing an independently owned form keeps the shared disk file
+			// available, and two consumers read it with independent cursors.
+			first, err := shared.File["image"][0].Open()
+			require.NoError(t, err)
+			second, err := again.File["image"][0].Open()
+			require.NoError(t, err)
+			head := make([]byte, 4)
+			_, err = io.ReadFull(first, head)
+			require.NoError(t, err)
+			require.NoError(t, first.Close())
+			actual, err = io.ReadAll(second)
+			require.NoError(t, err)
+			require.NoError(t, second.Close())
+			assert.Equal(t, fileContents, actual)
 			replay, err := io.ReadAll(c.Request.Body)
 			require.NoError(t, err)
 			assert.Equal(t, payload.Bytes(), replay)
+			CleanupBodyStorage(c)
+			_, err = shared.File["image"][0].Open()
+			assert.ErrorIs(t, err, os.ErrNotExist)
 		})
+	}
+}
+
+func TestMultipartFormRefreshesAfterBodyRewrite(t *testing.T) {
+	c, _ := gin.CreateTestContext(httptest.NewRecorder())
+	c.Request = httptest.NewRequest(http.MethodPost, "/v1/audio/transcriptions", nil)
+	t.Cleanup(func() { CleanupBodyStorage(c) })
+	for _, model := range []string{"original", "rewritten"} {
+		var payload bytes.Buffer
+		writer := multipart.NewWriter(&payload)
+		require.NoError(t, writer.WriteField("model", model))
+		require.NoError(t, writer.Close())
+		storage, err := CreateBodyStorage(payload.Bytes())
+		require.NoError(t, err)
+		c.Request.Header.Set("Content-Type", writer.FormDataContentType())
+		c.Set(KeyBodyStorage, storage)
+		form, err := BorrowMultipartForm(c)
+		require.NoError(t, err)
+		assert.Equal(t, []string{model}, form.Value["model"])
+		require.NoError(t, storage.Close())
 	}
 }
 

@@ -23,6 +23,7 @@ import (
 const KeyRequestBody = "key_request_body"
 const KeyBodyStorage = "key_body_storage"
 const keyBodyReadError = "key_body_read_error"
+const keyMultipartBody = "key_multipart_body"
 
 var ErrRequestBodyTooLarge = errors.New("request body too large")
 
@@ -117,6 +118,12 @@ func GetBodyStorage(c *gin.Context) (BodyStorage, error) {
 
 // CleanupBodyStorage 清理请求体存储（应在请求结束时调用）
 func CleanupBodyStorage(c *gin.Context) {
+	if value, ok := c.Get(keyMultipartBody); ok {
+		if cached, ok := value.(multipartBody); ok && cached.form != nil {
+			_ = cached.form.RemoveAll()
+		}
+		c.Set(keyMultipartBody, nil)
+	}
 	if storage, exists := c.Get(KeyBodyStorage); exists && storage != nil {
 		if bs, ok := storage.(BodyStorage); ok {
 			bs.Close()
@@ -371,21 +378,47 @@ func init() {
 	}
 }
 
+type multipartBody struct {
+	storage     BodyStorage
+	contentType string
+	form        *multipart.Form
+}
+
+// ParseMultipartFormReusable returns an independent, caller-owned form. Its
+// RemoveAll must never delete files still used by the request's other readers.
 func ParseMultipartFormReusable(c *gin.Context) (*multipart.Form, error) {
+	return parseMultipartForm(c, false)
+}
+
+// BorrowMultipartForm shares a read-only form for the current body. Open each
+// file separately and close it after use. Do not mutate the form or call
+// RemoveAll. Replacing the body or running CleanupBodyStorage ends the borrow.
+func BorrowMultipartForm(c *gin.Context) (*multipart.Form, error) {
+	return parseMultipartForm(c, true)
+}
+
+func parseMultipartForm(c *gin.Context, borrow bool) (*multipart.Form, error) {
 	storage, err := GetBodyStorage(c)
 	if err != nil {
 		return nil, err
 	}
-	// Use the original Content-Type saved on first call to avoid boundary
-	// mismatch when callers overwrite c.Request.Header after multipart rebuild.
-	var contentType string
-	if saved, ok := c.Get("_original_multipart_ct"); ok {
-		contentType = saved.(string)
-	} else {
-		contentType = c.Request.Header.Get("Content-Type")
-		c.Set("_original_multipart_ct", contentType)
+	// Rebuilding an outbound form can overwrite Content-Type. Remember the
+	// inbound boundary for this storage only, including across retries.
+	value, _ := c.Get(keyMultipartBody)
+	cached, _ := value.(multipartBody)
+	if cached.storage != storage {
+		if cached.form != nil {
+			_ = cached.form.RemoveAll()
+		}
+		cached = multipartBody{storage: storage, contentType: c.Request.Header.Get("Content-Type")}
+		c.Set(keyMultipartBody, cached)
 	}
-	boundary, err := parseBoundary(contentType)
+	if borrow && cached.form != nil {
+		// GetBodyStorage has already rewound the shared cursor.
+		c.Request.Body = io.NopCloser(storage)
+		return cached.form, nil
+	}
+	boundary, err := parseBoundary(cached.contentType)
 	if err != nil {
 		return nil, err
 	}
@@ -407,6 +440,10 @@ func ParseMultipartFormReusable(c *gin.Context) (*multipart.Form, error) {
 		return nil, seekErr
 	}
 	c.Request.Body = io.NopCloser(storage)
+	if borrow {
+		cached.form = form
+		c.Set(keyMultipartBody, cached)
+	}
 	return form, nil
 }
 
@@ -442,7 +479,7 @@ func parseFormData(data []byte, v any) error {
 }
 
 func parseMultipartFormData(c *gin.Context, v any) error {
-	form, err := ParseMultipartFormReusable(c)
+	form, err := BorrowMultipartForm(c)
 	if err != nil {
 		if errors.Is(err, errBoundaryNotFound) {
 			storage, err := GetBodyStorage(c)
@@ -458,7 +495,6 @@ func parseMultipartFormData(c *gin.Context, v any) error {
 		}
 		return err
 	}
-	defer form.RemoveAll()
 	formMap := make(map[string]any)
 	for key, vals := range form.Value {
 		if len(vals) == 1 {
