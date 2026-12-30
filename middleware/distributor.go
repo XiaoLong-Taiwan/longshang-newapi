@@ -1,6 +1,7 @@
 package middleware
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"io"
@@ -308,7 +309,7 @@ func getModelFromJSONBody(c *gin.Context) (*ModelRequest, error) {
 	if err != nil {
 		return nil, err
 	}
-	var keys jsonModelKeyCounter
+	var keys jsonRoutingFields
 	if storage.IsDisk() {
 		reader, err := storage.NewReader()
 		if err != nil {
@@ -332,20 +333,22 @@ func getModelFromJSONBody(c *gin.Context) (*ModelRequest, error) {
 		}
 		_, _ = keys.Write(requestBody)
 	}
-	if keys.count > 1 {
+	if keys.models > 1 {
 		return nil, errors.New("model must be provided once")
 	}
-	values, err := common.ReadBodyJSONFields(storage, "model", "group")
-	if err != nil {
-		return nil, err
-	}
-	model, err := getJSONStringValue(values[0], "model")
-	if err != nil {
-		return nil, err
-	}
-	group, err := getJSONStringValue(values[1], "group")
-	if err != nil {
-		return nil, err
+	if keys.fallback {
+		values, err := common.ReadBodyJSONFields(storage, "model", "group")
+		if err != nil {
+			return nil, err
+		}
+		keys.request.Model, err = getJSONStringValue(values[0], "model")
+		if err != nil {
+			return nil, err
+		}
+		keys.request.Group, err = getJSONStringValue(values[1], "group")
+		if err != nil {
+			return nil, err
+		}
 	}
 
 	if _, seekErr := storage.Seek(0, io.SeekStart); seekErr != nil {
@@ -353,64 +356,80 @@ func getModelFromJSONBody(c *gin.Context) (*ModelRequest, error) {
 	}
 	c.Request.Body = io.NopCloser(storage)
 
-	return &ModelRequest{
-		Model: model,
-		Group: group,
-	}, nil
+	request := keys.request
+	return &request, nil
 }
 
-// jsonModelKeyCounter counts top-level model keys while JSON validation reads
-// the body. An escaped spelling of "model" occupies at most 32 bytes with quotes.
-type jsonModelKeyCounter struct {
-	depth        int
-	rootObject   bool
-	inString     bool
-	escaped      bool
-	expectingKey bool
-	isKey        bool
-	key          [32]byte
-	keyLen       int
-	count        int
+// jsonRoutingFields collects short routing strings while validation streams
+// the body. Only top-level keys matter. Keep the first group, but reject a
+// second model even if its spelling uses Unicode escapes.
+type jsonRoutingFields struct {
+	request                  ModelRequest
+	depth                    int
+	rootObject, expectingKey bool
+	inString, escaped, isKey bool
+	field                    string
+	groupSeen, fallback      bool
+	models                   int
+	raw                      [256]byte
+	size                     int
 }
 
-func (c *jsonModelKeyCounter) Write(data []byte) (int, error) {
-	for _, current := range data {
+func (c *jsonRoutingFields) Write(data []byte) (int, error) {
+	size := len(data)
+	for len(data) > 0 {
 		if c.inString {
-			if c.isKey {
-				if c.keyLen < len(c.key) {
-					c.key[c.keyLen] = current
-				}
-				c.keyLen++
+			// Find the next quote with an even number of preceding backslashes.
+			// Only a trailing run of backslashes can escape the next chunk.
+			i := bytes.IndexByte(data, '"')
+			end := i
+			if i < 0 {
+				end = len(data)
 			}
-			if c.escaped {
-				c.escaped = false
-				continue
+			j := end
+			for j > 0 && data[j-1] == '\\' {
+				j--
 			}
-			if current == '\\' {
-				c.escaped = true
-				continue
+			escaped := (end-j)%2 != 0
+			if j == 0 && c.escaped {
+				escaped = !escaped
 			}
-			if current != '"' {
+			if i >= 0 {
+				end++
+			}
+			if (c.isKey || c.field != "") && c.size <= len(c.raw) {
+				copy(c.raw[c.size:], data[:end])
+				c.size += end
+			}
+			data = data[end:]
+			c.escaped = i < 0 && escaped
+			if i < 0 || escaped {
 				continue
 			}
 			c.inString = false
-			if c.isKey {
-				var key string
-				if c.keyLen <= len(c.key) && common.Unmarshal(c.key[:c.keyLen], &key) == nil && key == "model" {
-					c.count++
-				}
-				c.expectingKey = false
-				c.isKey = false
-			}
+			c.finishString()
 			continue
 		}
-		switch current {
+
+		ch := data[0]
+		data = data[1:]
+		switch ch {
+		case ' ', '\t', '\r', '\n', ':':
+			continue
 		case '"':
 			c.inString = true
 			c.isKey = c.rootObject && c.depth == 1 && c.expectingKey
-			if c.isKey {
-				c.key[0], c.keyLen = '"', 1
+			if c.isKey || c.field != "" {
+				c.raw[0], c.size = '"', 1
 			}
+			continue
+		}
+		if c.field != "" {
+			// Null and non-string values use the existing type checks.
+			c.fallback = true
+			c.field = ""
+		}
+		switch ch {
 		case '{':
 			c.depth++
 			if c.depth == 1 {
@@ -426,7 +445,51 @@ func (c *jsonModelKeyCounter) Write(data []byte) (int, error) {
 			}
 		}
 	}
-	return len(data), nil
+	return size, nil
+}
+
+func (c *jsonRoutingFields) finishString() {
+	if c.isKey {
+		c.expectingKey = false
+		// Even a fully escaped "model" or "group" fits in 32 bytes.
+		if c.size > 32 {
+			return
+		}
+		raw := c.raw[:c.size]
+		key := raw[1 : len(raw)-1]
+		if bytes.IndexByte(key, '\\') >= 0 {
+			var decoded string
+			if common.Unmarshal(raw, &decoded) != nil {
+				return
+			}
+			key = []byte(decoded)
+		}
+		switch string(key) {
+		case "model":
+			c.models++
+			c.field = "model"
+		case "group":
+			if !c.groupSeen {
+				c.groupSeen = true
+				c.field = "group"
+			}
+		}
+		return
+	}
+	if c.field == "" {
+		return
+	}
+	if c.size > len(c.raw) {
+		c.fallback = true
+	} else {
+		value := ojson.ParseBytes(c.raw[:c.size]).String()
+		if c.field == "model" {
+			c.request.Model = value
+		} else {
+			c.request.Group = value
+		}
+	}
+	c.field = ""
 }
 
 func getJSONStringValue(result ojson.Result, field string) (string, error) {

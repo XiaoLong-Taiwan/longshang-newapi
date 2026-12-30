@@ -54,6 +54,15 @@ func TestJSONModelRoutingUsesReadersForDiskBodies(t *testing.T) {
 				{"escaped model key", `{"\u006d\u006f\u0064\u0065\u006c":"model-a"}`, "model-a", "", ""},
 				{"nested models", `{"model":"model-a","nested":[{"model":"x"},{"model":"y"}],"text":"\"model\":false"}`, "model-a", "", ""},
 				{"long unrelated key", `{"` + large + `":"x","model":"model-a"}`, "model-a", "", ""},
+				{"escaped keys and values", `{"m\u006fdel":"gpt-\u0034o","grou\u0070":"a\"b"}`, "gpt-4o", "a\"b", ""},
+				{"first group wins", `{"model":"m","group":"","group":"ignored"}`, "m", "", ""},
+				{"group before model", `{"group":"dev","other":[null, {"group":"inner"}],"model":"m"}`, "m", "dev", ""},
+				{"oversized routing value", `{"model":"` + large + `","group":"g"}`, large, "g", ""},
+				{"null routing values", `{"model":null,"group":null}`, "", "", ""},
+				{"escaped quote across reads", strings.Repeat(" ", (64<<10)-len(`{"model":"a\`)) + `{"model":"a\"b","group":"g"}`, "a\"b", "g", ""},
+				{"backslash across reads", strings.Repeat(" ", (64<<10)-len(`{"input":"a\`)) + `{"input":"a\\","model":"b","group":"g"}`, "b", "g", ""},
+				{"nested wrong model", `{"model":{"model":"x"},"group":"g"}`, "", "", "field model must be a string"},
+				{"duplicate after invalid type", `{"model":[],"model":"x"}`, "", "", "model must be provided once"},
 				{"duplicate model", `{"model":"model-a","model":"model-b"}`, "", "", "model must be provided once"},
 				{"duplicate key across reads", acrossRead, "", "", "model must be provided once"},
 				{"wrong model type", `{"model":false}`, "", "", "field model must be a string"},
@@ -89,7 +98,12 @@ func TestJSONModelRoutingUsesReadersForDiskBodies(t *testing.T) {
 					}
 					var decoded ModelRequest
 					require.NoError(t, common.UnmarshalBodyReusableNoCopy(c, &decoded))
-					assert.Equal(t, *request, decoded)
+					assert.Equal(t, request.Model, decoded.Model)
+					// The DTO decoder takes the last duplicate. Routing has always
+					// used the first member returned by ReadBodyJSONFields.
+					if tt.name != "first group wins" {
+						assert.Equal(t, request.Group, decoded.Group)
+					}
 					replayed, err := io.ReadAll(c.Request.Body)
 					require.NoError(t, err)
 					assert.Equal(t, tt.body, string(replayed))
