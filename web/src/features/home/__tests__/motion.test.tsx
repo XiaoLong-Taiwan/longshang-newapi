@@ -16,9 +16,11 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { act, render, screen } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 
+import { DefaultHome } from '../components/default-home'
 import { Features } from '../components/sections/features'
 import { Hero } from '../components/sections/hero'
 import { HowItWorks } from '../components/sections/how-it-works'
@@ -30,6 +32,29 @@ function enableMotion() {
   const media = window.matchMedia('(prefers-reduced-motion: reduce)')
   Object.assign(media, { matches: false })
   vi.spyOn(window, 'matchMedia').mockReturnValue(media)
+}
+
+function mockViewport() {
+  const enter = new Map<Element, () => void>()
+  vi.stubGlobal(
+    'IntersectionObserver',
+    class {
+      constructor(private callback: IntersectionObserverCallback) {}
+      observe(target: Element) {
+        enter.set(target, () =>
+          this.callback(
+            [{ target, isIntersecting: true } as IntersectionObserverEntry],
+            this as unknown as IntersectionObserver
+          )
+        )
+      }
+      unobserve(target: Element) {
+        enter.delete(target)
+      }
+      disconnect() {}
+    }
+  )
+  return enter
 }
 
 afterEach(() => {
@@ -103,25 +128,7 @@ it('shows the full title and cards immediately with reduced motion', () => {
 
 it('reveals cards in sequence on entry and keeps keyboard navigation visible', () => {
   enableMotion()
-  const enter = new Map<Element, () => void>()
-  vi.stubGlobal(
-    'IntersectionObserver',
-    class {
-      constructor(private callback: IntersectionObserverCallback) {}
-      observe(target: Element) {
-        enter.set(target, () =>
-          this.callback(
-            [{ target, isIntersecting: true } as IntersectionObserverEntry],
-            this as unknown as IntersectionObserver
-          )
-        )
-      }
-      unobserve(target: Element) {
-        enter.delete(target)
-      }
-      disconnect() {}
-    }
-  )
+  const enter = mockViewport()
   render(
     <>
       <Features />
@@ -161,3 +168,48 @@ it('keeps content available without viewport observation', () => {
   const view = render(<Features />)
   expect(view.container.querySelector('.opacity-0')).toBeNull()
 })
+
+it.each(['viewport', 'focus'])(
+  'keeps the code sample anchor and loads its controls on %s',
+  async (trigger) => {
+    const client = new QueryClient()
+    client.setQueryData(['status'], {
+      server_address: 'https://gateway.example/',
+    })
+    const enter = mockViewport()
+    const layout = {
+      ...defaultHomeLayout,
+      hidden: defaultHomeLayout.sections.filter(
+        (section) => section !== 'examples'
+      ),
+    }
+    const view = render(
+      <QueryClientProvider client={client}>
+        <DefaultHome authenticated={false} layout={layout} />
+      </QueryClientProvider>
+    )
+    try {
+      const anchor =
+        view.container.querySelector<HTMLElement>('#home-code-samples')
+      if (!anchor) throw new Error('Missing code sample anchor')
+      expect(anchor).toHaveAttribute('tabindex', '-1')
+      expect(anchor).toContainElement(
+        screen.getByRole('heading', { name: 'Code samples' })
+      )
+      expect(screen.queryByRole('tab', { name: 'CURL' })).toBeNull()
+      if (trigger === 'focus') {
+        act(() => anchor.focus())
+      } else {
+        act(() => enter.get(anchor)?.())
+      }
+      expect(
+        await screen.findByRole('tab', { name: 'CURL' }, { timeout: 15_000 })
+      ).toBeVisible()
+      expect(view.container.querySelector('#home-code-samples')).toBe(anchor)
+      if (trigger === 'focus') expect(anchor).toHaveFocus()
+    } finally {
+      view.unmount()
+      client.clear()
+    }
+  }
+)

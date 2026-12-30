@@ -30,17 +30,11 @@ const exampleModel = {
   ],
 }
 
-export function HeroTerminalDemo(props: { embedded?: boolean }) {
+export function HeroTerminalDemo() {
   const { t } = useTranslation()
 
   return (
-    <section
-      tabIndex={-1}
-      id='home-code-samples'
-      className={
-        props.embedded ? 'min-w-0 scroll-mt-24' : 'scroll-mt-24 py-8 sm:py-10'
-      }
-    >
+    <>
       <div className='mb-5 flex flex-wrap items-center justify-between gap-3 max-lg:px-3'>
         <h2 className='text-2xl font-semibold tracking-tight sm:text-3xl'>
           {t('Code samples')}
@@ -57,6 +51,6 @@ export function HeroTerminalDemo(props: { embedded?: boolean }) {
           endpointMap={ENDPOINT_TEMPLATES}
         />
       </div>
-    </section>
+    </>
   )
 }

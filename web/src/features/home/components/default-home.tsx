@@ -22,6 +22,7 @@ import {
   Fragment,
   lazy,
   Suspense,
+  useCallback,
   useMemo,
   useState,
   type ReactNode,
@@ -64,6 +65,51 @@ const RecommendedModels = lazy(() =>
 const HeroTerminalDemo = lazy(() =>
   import('./hero-terminal-demo').then((m) => ({ default: m.HeroTerminalDemo }))
 )
+
+function HomeCodeSamples(props: { embedded: boolean }) {
+  const { t } = useTranslation()
+  const [ready, setReady] = useState(typeof IntersectionObserver !== 'function')
+  const observe = useCallback((section: HTMLElement | null) => {
+    if (!section) return
+    const observer = new IntersectionObserver(
+      ([entry]) => {
+        if (entry.isIntersecting) setReady(true)
+      },
+      { rootMargin: '320px 0px' }
+    )
+    observer.observe(section)
+    return () => observer.disconnect()
+  }, [])
+
+  const placeholder = (
+    <>
+      <h2 className='mb-5 text-2xl font-semibold tracking-tight max-lg:px-3 sm:text-3xl'>
+        {t('Code samples')}
+      </h2>
+      <Skeleton className='h-96 w-full motion-reduce:animate-none' />
+    </>
+  )
+
+  return (
+    <section
+      id='home-code-samples'
+      tabIndex={-1}
+      ref={ready ? undefined : observe}
+      onFocus={ready ? undefined : () => setReady(true)}
+      className={
+        props.embedded ? 'min-w-0 scroll-mt-24' : 'scroll-mt-24 py-8 sm:py-10'
+      }
+    >
+      {ready ? (
+        <Suspense fallback={placeholder}>
+          <HeroTerminalDemo />
+        </Suspense>
+      ) : (
+        placeholder
+      )}
+    </section>
+  )
+}
 
 const previewModels: PricingModel[] = [
   {
@@ -217,11 +263,7 @@ export function DefaultHome(props: {
   const guided = visible.some(
     (section, index) => section === 'steps' && visible[index + 1] === 'examples'
   )
-  const examples = (
-    <Suspense fallback={fallback}>
-      <HeroTerminalDemo embedded={guided} />
-    </Suspense>
-  )
+  const examples = <HomeCodeSamples embedded={guided} />
 
   const recent =
     user &&
