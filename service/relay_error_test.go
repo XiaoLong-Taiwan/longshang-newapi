@@ -711,3 +711,22 @@ func TestShouldDisableChannelIgnoresLocalErrors(t *testing.T) {
 		})
 	}
 }
+
+func TestRelayResponseBodyPreservesRemainingBytesAndReadErrors(t *testing.T) {
+	body := NewValidatedRelayBody([]byte("  {\"id\":9007199254740993}"))
+	t.Cleanup(func() { require.NoError(t, body.Close()) })
+	_, err := io.ReadFull(body, make([]byte, 2))
+	require.NoError(t, err)
+	data, err := ReadRelayResponseBody(body)
+	require.NoError(t, err)
+	assert.Equal(t, `{"id":9007199254740993}`, string(data))
+	remaining, err := io.ReadAll(body)
+	require.NoError(t, err)
+	assert.Empty(t, remaining)
+
+	reader, writer := io.Pipe()
+	require.NoError(t, writer.CloseWithError(io.ErrUnexpectedEOF))
+	_, err = ReadRelayResponseBody(reader)
+	assert.ErrorIs(t, err, io.ErrUnexpectedEOF)
+	require.NoError(t, reader.Close())
+}

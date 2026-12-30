@@ -1,6 +1,7 @@
 package service
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"io"
@@ -108,6 +109,24 @@ func (b *HTTPRelayBudget) FinishAttempt() time.Time {
 	retryAfter := b.retryAfter
 	b.retryAfter = time.Time{}
 	return retryAfter
+}
+
+// A winning non-stream attempt has already read and validated the complete
+// response under the relay budget. Keep a normal reader for adaptors that
+// stream or replace the body, and transfer the remaining bytes to JSON readers.
+type validatedRelayBody struct{ *bytes.Buffer }
+
+func NewValidatedRelayBody(data []byte) io.ReadCloser {
+	return validatedRelayBody{bytes.NewBuffer(data)}
+}
+
+func (validatedRelayBody) Close() error { return nil }
+
+func ReadRelayResponseBody(body io.Reader) ([]byte, error) {
+	if buffered, ok := body.(validatedRelayBody); ok {
+		return buffered.Next(buffered.Len()), nil
+	}
+	return io.ReadAll(body)
 }
 
 type relayResponseBody struct {

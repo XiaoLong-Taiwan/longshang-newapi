@@ -1,7 +1,6 @@
 package channel
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -680,19 +679,20 @@ func sendRequest(c *gin.Context, req *http.Request, info *common.RelayInfo, outp
 			if readErr != nil {
 				return nil, types.NewErrorWithStatusCode(readErr, types.ErrorCodeReadResponseBodyFailed, http.StatusBadGateway)
 			}
-			if payloadErr := service.HTTPRelayPayloadError("", string(data)); payloadErr != nil {
+			payload := string(data)
+			if payloadErr := service.HTTPRelayPayloadError("", payload); payloadErr != nil {
 				return nil, payloadErr
 			}
-			if !gjson.ValidBytes(data) {
+			if !gjson.Valid(payload) {
 				return nil, types.NewErrorWithStatusCode(errors.New("invalid upstream JSON"), types.ErrorCodeBadResponseBody, http.StatusBadGateway)
 			}
-			result := gjson.ParseBytes(data)
+			result := gjson.Parse(payload)
 			hasResult := len(result.Get("choices").Array()) > 0 || result.Get("output").IsArray() && result.Get("id").Str != "" ||
 				len(result.Get("content").Array()) > 0 && result.Get("type").Str == "message" || len(result.Get("candidates").Array()) > 0 || result.Get("promptFeedback.blockReason").Str != ""
 			if !hasResult || result.Get("status").Str == "failed" || result.Get("status").Str == "cancelled" {
 				return nil, types.NewErrorWithStatusCode(errors.New("upstream response contained no valid result"), types.ErrorCodeEmptyResponse, http.StatusBadGateway)
 			}
-			resp.Body = io.NopCloser(bytes.NewReader(data))
+			resp.Body = service.NewValidatedRelayBody(data)
 		}
 		if err := handoff(c.Request.Context()); err != nil {
 			_ = resp.Body.Close()

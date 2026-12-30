@@ -3,7 +3,6 @@ package claude
 import (
 	"cmp"
 	"fmt"
-	"io"
 	"net/http"
 	"strings"
 
@@ -517,7 +516,7 @@ func ClaudeHandler(c *gin.Context, resp *http.Response, info *relaycommon.RelayI
 		ResponseText: strings.Builder{},
 		Usage:        &dto.Usage{},
 	}
-	responseBody, err := io.ReadAll(resp.Body)
+	responseBody, err := service.ReadRelayResponseBody(resp.Body)
 	if err != nil {
 		return nil, types.NewError(err, types.ErrorCodeBadResponseBody)
 	}
