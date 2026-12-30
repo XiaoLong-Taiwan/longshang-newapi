@@ -148,3 +148,40 @@ it('does not reuse statistics after switching accounts or the selected time rang
   expect(screen.queryByText(/Last updated/)).toBeNull()
   expect(await screen.findByRole('button', { name: 'Retry' })).toBeVisible()
 })
+
+it('shares recent statistics across pages and page sizes but refreshes on demand', async () => {
+  const get = vi.spyOn(api, 'get').mockResolvedValue({
+    data: { success: true, data: { quota: 15, rpm: 817, tpm: 43 } },
+  })
+  const router = await show()
+  await screen.findByText('817')
+  const navigate = (page: number, model?: string) =>
+    act(async () => {
+      await router.navigate({
+        to: '/usage-logs/$section',
+        params: { section: 'common' },
+        search: {
+          startTime: 1700000000000,
+          endTime: 1700000100000,
+          page,
+          pageSize: page > 3 ? 50 : 20,
+          model,
+        },
+      })
+    })
+
+  for (const page of [2, 3, 4, 5]) await navigate(page)
+  expect(get).toHaveBeenCalledTimes(1)
+  const now = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 31_000)
+  try {
+    await navigate(6)
+    await waitFor(() => expect(get).toHaveBeenCalledTimes(2))
+  } finally {
+    now.mockRestore()
+  }
+  await act(() => client.invalidateQueries({ queryKey: ['usage-logs-stats'] }))
+  expect(get).toHaveBeenCalledTimes(3)
+  await navigate(1, 'gpt')
+  await waitFor(() => expect(get).toHaveBeenCalledTimes(4))
+  expect(get.mock.calls.at(-1)?.[0]).toContain('model_name=gpt')
+})

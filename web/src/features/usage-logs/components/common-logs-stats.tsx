@@ -18,6 +18,7 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { useQuery } from '@tanstack/react-query'
 import { getRouteApi } from '@tanstack/react-router'
+import { useEffect, useEffectEvent } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { ErrorState } from '@/components/error-state'
@@ -60,11 +61,12 @@ export function CommonLogsStats() {
   const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
   const userId = useAuthStore((state) => state.auth.user?.id)
   const { isAdminView: isAdmin, viewAccess } = useLogsViewScope()
-  const searchParams = route.useSearch()
+  const { page, pageSize, ...searchParams } = route.useSearch()
   const { sensitiveVisible } = useUsageLogsContext()
 
   const query = useQuery({
     queryKey: ['usage-logs-stats', userId, viewAccess, searchParams],
+    staleTime: 30_000,
     meta: { errorToast: false, errorRedirect: false },
     retry: false,
     queryFn: async () => {
@@ -91,6 +93,13 @@ export function CommonLogsStats() {
       return stats
     },
   })
+  // Refresh the moving RPM/TPM window on navigation without polling idle tabs.
+  const refreshStaleStats = useEffectEvent(() => {
+    if (query.isStale && !query.isFetching) void query.refetch()
+  })
+  useEffect(() => {
+    refreshStaleStats()
+  }, [page, pageSize])
   const stats = query.data
 
   if (query.isError && !stats) {
