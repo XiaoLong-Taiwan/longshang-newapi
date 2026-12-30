@@ -116,6 +116,20 @@ GOWORK=off go build ./...
 
 `image_test.go` 里的期望值是上游实测值。改动图片规则时，用同样的方法重新测量：同一个请求带图和不带图各发一次，两次 input token 的差就是这张图的消耗。
 
+### 可选的 Rust 长文本计数
+
+默认构建仅使用 Go。在 Linux amd64 上，可以安装 C 编译器和 Rust 1.70 或更高版本，在 `tokenkit` 目录生成静态库并测试。词表由当前 Go 依赖生成。更换词表、分词规则或 Rust 源码后需要重新生成静态库并重新链接应用。
+
+```bash
+(cd rust && GOWORK=off go run build.go)
+GOWORK=off CGO_ENABLED=1 TOKENKIT_RUST=1 go test -tags=rusttoken ./...
+GOWORK=off CGO_ENABLED=1 go build -tags=rusttoken ./...
+```
+
+调用方也要用 `CGO_ENABLED=1 go build -tags=rusttoken` 构建。启动时设置 `TOKENKIT_RUST=1` 才会启用。首次处理长度符合条件的文本时读取一次，修改后请重启进程。去掉该设置即可恢复 Go 计数。
+
+Go 保留模型选择、切段和预分词规则。Rust 只计算 4 KiB 到 1 MiB 之间有效 UTF-8 文本的 `o200k_base` BPE 数量。超出范围、并发已满或原生函数返回错误时使用 Go。两种词表实现可能同时驻留内存，已开始的同步原生调用不能中途取消。
+
 ## 版本与兼容性
 
 TokenKit 当前使用 `v0.x` 版本，公开 API 可能在小版本中调整。估算权重和图片规则会随上游模型更新重新校准，同样的输入在不同版本之间可能得到不同的结果。

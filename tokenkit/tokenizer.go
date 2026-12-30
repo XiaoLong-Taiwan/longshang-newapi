@@ -1,6 +1,7 @@
 package tokenkit
 
 import (
+	"iter"
 	"strings"
 	"sync"
 	"unicode"
@@ -32,27 +33,51 @@ func Count(model, text string) int {
 	if ModelFamily(model) != FamilyOpenAI {
 		return Estimate(model, text)
 	}
-	encoder := o200kBase()
 	if usesCl100k(model) {
-		encoder = cl100kBase()
+		return countRuns(cl100kBase(), text)
 	}
+	if n, ok := nativeCount(text); ok {
+		return n
+	}
+	return countRuns(o200kBase(), text)
+}
 
-	total, start := 0, 0
-	runClass, runStart := runNone, 0
-	for i, r := range text {
-		class := runClassOf(r)
-		if class != runClass {
-			runClass, runStart = class, i
-			continue
+func countRuns(encoder tokenizer.Codec, text string) int {
+	total := 0
+	var last string
+	var n int
+	for segment := range tokenRuns(text) {
+		// Adjacent cuts of long padding and repeated text often coincide.
+		// Never cache client text outside this call.
+		if segment != last {
+			n, _ = encoder.Count(segment)
+			last = segment
 		}
-		if class != runNumber && i-runStart >= maxRunBytes {
-			n, _ := encoder.Count(text[start:i])
-			total += n
-			start, runStart = i, i
-		}
+		total += n
 	}
-	n, _ := encoder.Count(text[start:])
-	return total + n
+	return total
+}
+
+// tokenRuns defines the exact same BPE cut points for both implementations.
+func tokenRuns(text string) iter.Seq[string] {
+	return func(yield func(string) bool) {
+		start := 0
+		class, runStart := runNone, 0
+		for i, r := range text {
+			next := runClassOf(r)
+			if next != class {
+				class, runStart = next, i
+				continue
+			}
+			if next != runNumber && i-runStart >= maxRunBytes {
+				if !yield(text[start:i]) {
+					return
+				}
+				start, runStart = i, i
+			}
+		}
+		yield(text[start:])
+	}
 }
 
 type runClass int
