@@ -2,6 +2,7 @@ package service
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"encoding/binary"
 	"fmt"
 	"image"
@@ -30,16 +31,17 @@ func getContextCacheKey(url string) string {
 	return fmt.Sprintf("file_cache_%s", common.GenerateHMAC(url))
 }
 
-// getBase64ContextCacheKey 生成 base64 context 缓存的 key
-// 使用 length + MIME + 前 128 字符作为输入，避免对整个 base64 数据做 hash
+// Equal-sized images can share their entire header. Hash every byte without
+// copying a large string into a second full-size buffer.
 func getBase64ContextCacheKey(data string, mimeType string) string {
-	keyMaterial := fmt.Sprintf("%d:%s:", len(data), mimeType)
-	if len(data) > 128 {
-		keyMaterial += data[:128]
-	} else {
-		keyMaterial += data
+	digest := sha256.New()
+	buf := make([]byte, min(len(data), 32<<10))
+	for len(data) > 0 {
+		n := copy(buf, data)
+		digest.Write(buf[:n])
+		data = data[n:]
 	}
-	return fmt.Sprintf("b64_cache_%s", common.GenerateHMAC(keyMaterial))
+	return "b64_cache_" + common.GenerateHMAC(fmt.Sprintf("%s:%x", mimeType, digest.Sum(nil)))
 }
 
 // LoadFileSource 加载文件源数据

@@ -14,6 +14,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/QuantumNous/new-api/common"
@@ -24,6 +25,23 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+func TestBase64CacheDistinguishesEqualLengthFiles(t *testing.T) {
+	previous := common.GetDiskCacheConfig()
+	common.SetDiskCacheConfig(common.DiskCacheConfig{})
+	t.Cleanup(func() { common.SetDiskCacheConfig(previous) })
+	c, _ := gin.CreateTestContext(httptest.NewRecorder())
+	t.Cleanup(func() { CleanupFileSources(c) })
+	prefix := strings.Repeat("A", 32<<10)
+	for _, suffix := range []string{"AAAA", "AQID", "AAAA"} {
+		raw := prefix + suffix
+		source := types.NewBase64FileSource(raw, "application/octet-stream")
+		got, mime, err := GetBase64Data(c, source)
+		require.NoError(t, err)
+		assert.Equal(t, raw, got)
+		assert.Equal(t, "application/octet-stream", mime)
+	}
+}
 
 func TestDownloadedFileCachePreservesImageAndBase64(t *testing.T) {
 	configureSSRFTestFetchSetting(t)
