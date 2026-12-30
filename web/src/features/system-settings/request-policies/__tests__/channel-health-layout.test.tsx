@@ -39,7 +39,7 @@ import { api } from '@/lib/api'
 import { SettingsPageProvider } from '../../components/settings-page-context'
 import { ChannelHealthSection } from '../channel-health-section'
 import { defaultRequestPolicySettings } from '../defaults'
-import { getPolicySectionContent } from '../section-registry'
+import { getPolicySectionContent } from '../section-content'
 
 const router = createRouter({
   routeTree: createRootRoute(),

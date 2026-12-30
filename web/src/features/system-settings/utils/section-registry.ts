@@ -19,25 +19,18 @@ For commercial licensing, please contact support@quantumnous.com
 import type { TFunction } from 'i18next'
 import type { ReactNode } from 'react'
 
-/**
- * Section definition for settings pages
- */
-export type SectionDefinition<TSettings, TExtraArgs extends unknown[] = []> = {
-  id: string
+// Routes and the sidebar need this metadata before any settings page is loaded.
+type SectionDefinition<TSectionId extends string> = {
+  id: TSectionId
   titleKey: string
   searchKeys?: readonly string[]
-  build: (settings: TSettings, ...extraArgs: TExtraArgs) => ReactNode
 }
 
 /**
  * Section registry configuration
  */
-export type SectionRegistryConfig<
-  TSectionId extends string,
-  TSettings,
-  TExtraArgs extends unknown[] = [],
-> = {
-  sections: readonly SectionDefinition<TSettings, TExtraArgs>[]
+type SectionRegistryConfig<TSectionId extends string> = {
+  sections: readonly SectionDefinition<TSectionId>[]
   defaultSection: TSectionId
   basePath: string
   /** 'query' = `${basePath}?section=${id}`, 'path' = `${basePath}/${id}` */
@@ -51,7 +44,7 @@ export function createSectionRegistry<
   TSectionId extends string,
   TSettings,
   TExtraArgs extends unknown[] = [],
->(config: SectionRegistryConfig<TSectionId, TSettings, TExtraArgs>) {
+>(config: SectionRegistryConfig<TSectionId>) {
   const { sections, defaultSection, basePath, urlStyle = 'query' } = config
 
   type SectionId = TSectionId
@@ -78,19 +71,22 @@ export function createSectionRegistry<
         urlStyle === 'path'
           ? `${basePath}/${section.id}`
           : `${basePath}?section=${section.id}`,
-      badge: badges?.[section.id as SectionId],
+      badge: badges?.[section.id],
     }))
   }
 
-  /**
-   * Get section content by section ID
-   */
-  function getSectionContent(
-    sectionId: SectionId,
-    settings: TSettings,
-    ...extraArgs: TExtraArgs
+  // Route components supply the complete set of renderers in their own chunk.
+  function defineContent(
+    builders: Record<
+      SectionId,
+      (settings: TSettings, ...extraArgs: TExtraArgs) => ReactNode
+    >
   ) {
-    return getSectionMeta(sectionId).build(settings, ...extraArgs)
+    return (
+      sectionId: SectionId,
+      settings: TSettings,
+      ...extraArgs: TExtraArgs
+    ) => builders[getSectionMeta(sectionId).id](settings, ...extraArgs)
   }
 
   function getSectionMeta(sectionId: SectionId) {
@@ -103,7 +99,7 @@ export function createSectionRegistry<
     sectionIds,
     defaultSection,
     getSectionNavItems,
-    getSectionContent,
+    defineContent,
     getSectionMeta,
   }
 }

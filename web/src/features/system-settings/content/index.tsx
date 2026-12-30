@@ -18,11 +18,11 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { SettingsPage } from '../components/settings-page'
 import type { ContentSettings, SystemOption } from '../types'
+import { getContentSectionContent } from './section-content'
 import {
   CONTENT_DEFAULT_SECTION,
-  getContentSectionContent,
   getContentSectionMeta,
-} from './section-registry.tsx'
+} from './section-registry'
 
 const defaultContentSettings: ContentSettings = {
   'console_setting.api_info': '[]',
