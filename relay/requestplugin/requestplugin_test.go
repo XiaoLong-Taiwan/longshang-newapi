@@ -37,6 +37,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/tidwall/gjson"
+	"golang.org/x/image/draw"
 	"golang.org/x/image/webp"
 	"golang.org/x/sync/semaphore"
 )
@@ -621,6 +622,66 @@ func TestMediaReencodePNG(t *testing.T) {
 			assert.Nil(t, change)
 		})
 	}
+}
+
+func TestMediaReencodeDownscale(t *testing.T) {
+	bounds := image.Rect(3, 5, 574, 472)
+	alpha := image.NewNRGBA(bounds)
+	alpha16 := image.NewNRGBA64(bounds)
+	gray := image.NewGray(bounds)
+	photo := image.NewYCbCr(bounds, image.YCbCrSubsampleRatio420)
+	for _, pixels := range [][]byte{alpha.Pix, alpha16.Pix, gray.Pix, photo.Y, photo.Cb, photo.Cr} {
+		for i := range pixels {
+			pixels[i] = byte(i*83 + i/71)
+		}
+	}
+	for _, tc := range []struct {
+		name string
+		src  image.Image
+	}{
+		{"alpha", alpha},
+		{"alpha16", alpha16},
+		{"gray", gray},
+		{"jpeg", photo},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			// A fractional reduction with nonzero origins exercises reuse of
+			// partially overlapping windows through both image boundaries.
+			dst := image.Rect(4, 1, 223, 180)
+			got, want := image.NewNRGBA(dst), image.NewNRGBA(dst)
+			draw.CatmullRom.Scale(want, dst, tc.src, bounds, draw.Src, nil)
+			require.NoError(t, downscaleImage(t.Context(), got, tc.src))
+			assert.True(t, bytes.Equal(want.Pix, got.Pix), "downscaled pixels differ")
+		})
+	}
+}
+
+func TestMediaReencodePixelBudget(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var data bytes.Buffer
+		require.NoError(t, png.Encode(&data, image.NewGray(image.Rect(0, 0, 2, 2))))
+		item := inlineMedia{path: "/photo", mime: "image/png", data: base64.StdEncoding.EncodeToString(data.Bytes())}
+		effect := requestpatch.Effect{Type: requestpatch.EffectMediaReencode, Format: "png"}
+
+		// With only three pixels left, a four-pixel image must wait. A
+		// canceled waiter must leave the budget available to the next job.
+		require.True(t, reencodePixels.TryAcquire(maxReencodePixels-3))
+		defer reencodePixels.Release(maxReencodePixels - 4)
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		done := make(chan error, 1)
+		go func() {
+			_, _, err := reencodeMedia(ctx, item, effect)
+			done <- err
+		}()
+		synctest.Wait()
+		assert.Empty(t, done)
+		cancel()
+		assert.ErrorIs(t, <-done, context.Canceled)
+		reencodePixels.Release(1)
+		_, _, err := reencodeMedia(t.Context(), item, effect)
+		require.NoError(t, err)
+	})
 }
 
 func TestMediaReencodeSharesCapacityAcrossRequests(t *testing.T) {

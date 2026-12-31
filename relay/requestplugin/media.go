@@ -6,9 +6,11 @@ import (
 	"errors"
 	"fmt"
 	"image"
+	"image/color"
 	_ "image/gif"
 	"image/jpeg"
 	"image/png"
+	"math"
 	"runtime"
 	"strings"
 	"sync"
@@ -33,6 +35,10 @@ const (
 	maxReencodeBytes  = 20 << 20
 	maxReencodePixels = 40_000_000
 )
+
+// Limit decoded pixels across requests as well as the number of workers.
+// One full-size image can run alone, while smaller images can share the budget.
+var reencodePixels = semaphore.NewWeighted(maxReencodePixels)
 
 type imageReencodePool struct {
 	slots  *semaphore.Weighted
@@ -258,7 +264,8 @@ func reencodeMedia(ctx context.Context, item inlineMedia, effect requestpatch.Ef
 	if err != nil {
 		return nil, nil, fmt.Errorf("media %s is not a jpeg, png, gif or webp image", item.path)
 	}
-	if int64(config.Width)*int64(config.Height) > maxReencodePixels || format == "gif" && gifAnimated(raw) {
+	pixels := int64(config.Width) * int64(config.Height)
+	if pixels > maxReencodePixels || format == "gif" && gifAnimated(raw) {
 		return nil, nil, nil
 	}
 	// With a VP8X chunk the size read above is the canvas the chunk declares,
@@ -269,19 +276,25 @@ func reencodeMedia(ctx context.Context, item inlineMedia, effect requestpatch.Ef
 			return nil, nil, fmt.Errorf("media %s cannot be decoded", item.path)
 		}
 	}
-	if err = ctx.Err(); err != nil {
+	if err = reencodePixels.Acquire(ctx, pixels); err != nil {
 		return nil, nil, err
 	}
+	defer reencodePixels.Release(pixels)
 	img, _, err := image.Decode(bytes.NewReader(raw))
 	if err != nil {
 		return nil, nil, fmt.Errorf("media %s cannot be decoded", item.path)
 	}
+	if err = ctx.Err(); err != nil {
+		return nil, nil, err
+	}
 	bounds := img.Bounds()
 	if longest := max(bounds.Dx(), bounds.Dy()); effect.MaxSide > 0 && longest > effect.MaxSide {
-		width := max(1, bounds.Dx()*effect.MaxSide/longest)
-		height := max(1, bounds.Dy()*effect.MaxSide/longest)
+		width := max(1, int(int64(bounds.Dx())*int64(effect.MaxSide)/int64(longest)))
+		height := max(1, int(int64(bounds.Dy())*int64(effect.MaxSide)/int64(longest)))
 		scaled := image.NewNRGBA(image.Rect(0, 0, width, height))
-		draw.CatmullRom.Scale(scaled, scaled.Bounds(), img, bounds, draw.Src, nil)
+		if err = downscaleImage(ctx, scaled, img); err != nil {
+			return nil, nil, err
+		}
 		img = scaled
 	}
 	var transparent bool
@@ -360,6 +373,134 @@ func reencodeMedia(ctx context.Context, item inlineMedia, effect requestpatch.Ef
 		To:       relaycommon.RequestPluginMediaForm{Mime: mime, Bytes: len(encoded)},
 		Lossless: target != "jpeg",
 	}, nil
+}
+
+type scaleSample struct {
+	start     int
+	weights   []float64
+	normalize float64
+}
+
+// catmullSamples maps destination pixel centers into the source image.
+// Use the same widened kernel and rounding as x/image/draw when shrinking.
+func catmullSamples(src, dst int) ([]scaleSample, int) {
+	scale := float64(src) / float64(dst)
+	radius, inv := draw.CatmullRom.Support*scale, 1/scale
+	weights := make([]float64, 0, 4*src+2*dst)
+	samples := make([]scaleSample, dst)
+	longest := 0
+	for i := range dst {
+		center := float64((float64(i)+0.5)*scale) - 0.5
+		first := max(0, int(math.Floor(center-radius)))
+		end := min(src, int(math.Ceil(center+radius)))
+		mark := len(weights)
+		sum := 0.0
+		for j := first; j < end; j++ {
+			d := math.Abs((center - float64(j)) * inv)
+			w := 0.0
+			if d < draw.CatmullRom.Support {
+				w = draw.CatmullRom.At(d)
+			}
+			weights = append(weights, w)
+			sum += w
+		}
+		samples[i] = scaleSample{first, weights[mark:], 1 / sum}
+		longest = max(longest, end-first)
+	}
+	return samples, longest
+}
+
+// downscaleImage keeps just the horizontally filtered rows needed by the
+// current output row. Windows advance monotonically, so each input row is
+// converted once, including when the scale ratio is fractional.
+func downscaleImage(ctx context.Context, dst *image.NRGBA, src image.Image) error {
+	sb, db := src.Bounds(), dst.Bounds()
+	sw, sh, dw, dh := sb.Dx(), sb.Dy(), db.Dx(), db.Dy()
+	input, ok := src.(image.RGBA64Image)
+	// Use the standard scaler for small scratch buffers (up to 1 MiB)
+	// and avoid caching very long scanlines for unusually thin images.
+	if !ok || max(sw, sh) > 65536 || int64(dw)*int64(sh) <= 1<<15 {
+		draw.CatmullRom.Scale(dst, db, src, sb, draw.Src, nil)
+		return ctx.Err()
+	}
+	cols, _ := catmullSamples(sw, dw)
+	rows, ringSize := catmullSamples(sh, dh)
+	strip := make([][4]float64, ringSize*dw)
+	line := make([]color.RGBA64, sw)
+	out := make([][4]float64, dw)
+	next := 0
+	for y, v := range rows {
+		clear(out)
+		for k, weight := range v.weights {
+			sy := v.start + k
+			at := (sy % ringSize) * dw
+			row := strip[at : at+dw]
+			if sy >= next {
+				if err := ctx.Err(); err != nil {
+					return err
+				}
+				downscaleRow(row, cols, line, input, sb.Min.Y+sy)
+				next = sy + 1
+			}
+			for x, p := range row {
+				out[x][0] += float64(p[0] * weight)
+				out[x][1] += float64(p[1] * weight)
+				out[x][2] += float64(p[2] * weight)
+				out[x][3] += float64(p[3] * weight)
+			}
+		}
+		for x, p := range out {
+			a := p[3]
+			dst.SetRGBA64(db.Min.X+x, db.Min.Y+y, color.RGBA64{
+				R: channel16(min(p[0], a) * v.normalize),
+				G: channel16(min(p[1], a) * v.normalize),
+				B: channel16(min(p[2], a) * v.normalize),
+				A: channel16(a * v.normalize),
+			})
+		}
+	}
+	return ctx.Err()
+}
+
+// Keep premultiplied colors at full precision until the vertical pass.
+func downscaleRow(row [][4]float64, cols []scaleSample, line []color.RGBA64, src image.RGBA64Image, y int) {
+	left := src.Bounds().Min.X
+	if gray, ok := src.(*image.Gray); ok {
+		line := gray.Pix[gray.PixOffset(left, y):]
+		for x, h := range cols {
+			var sum float64
+			for j, weight := range h.weights {
+				sum += float64(float64(uint16(line[h.start+j])*0x101) * weight)
+			}
+			level := sum * (h.normalize / 65535)
+			row[x] = [4]float64{level, level, level, 1}
+		}
+		return
+	}
+	for x := range line {
+		line[x] = src.RGBA64At(left+x, y)
+	}
+	_, opaque := src.(*image.YCbCr)
+	for x, h := range cols {
+		var r, g, b, a float64
+		pixels := line[h.start : h.start+len(h.weights)]
+		for j, w := range h.weights {
+			c := pixels[j]
+			r += float64(float64(c.R) * w)
+			g += float64(float64(c.G) * w)
+			b += float64(float64(c.B) * w)
+			a += float64(float64(c.A) * w)
+		}
+		mul := h.normalize / 65535
+		row[x] = [4]float64{r * mul, g * mul, b * mul, a * mul}
+		if opaque {
+			row[x][3] = 1
+		}
+	}
+}
+
+func channel16(value float64) uint16 {
+	return uint16(min(65535, max(0, int(float64(65535*value)+0.5))))
 }
 
 // webpFrameSize reads the size of a WebP image's frame from the header of
