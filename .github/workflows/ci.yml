@@ -78,14 +78,16 @@ jobs:
         run: go build ./...
 
       - name: Test optional Rust token counter
-        working-directory: tokenkit
         env:
           CGO_ENABLED: '1'
           TOKENKIT_RUST: '1'
         run: |
-          (cd rust && go run build.go)
-          go build -tags=rusttoken ./...
-          go test -tags=rusttoken ./...
+          (cd tokenkit/rust && go run build.go)
+          (cd tokenkit && go build -tags=rusttoken ./...)
+          (cd tokenkit && go test -count=1 -tags=rusttoken ./...)
+          (cd tokenkit && TOKENKIT_RUST=0 go test -count=1 -tags=rusttoken -run '^TestNativeRouting$' .)
+          go build -tags=rusttoken -o "$RUNNER_TEMP/new-api-rusttoken" .
+          "$RUNNER_TEMP/new-api-rusttoken" --version
 
       - name: Test root, relaykit, tokenkit, and pluginkit modules
         run: |

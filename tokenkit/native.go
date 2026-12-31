@@ -4,15 +4,18 @@ package tokenkit
 
 /*
 #cgo LDFLAGS: ${SRCDIR}/rust/libtokenkit.a -ldl -lpthread -lm
+#cgo noescape tokenkit_estimate_v1
 #include <stdint.h>
 #include <stdbool.h>
 #include <stddef.h>
 int64_t tokenkit_count_v2(const uint8_t*, size_t, const uint32_t*, size_t, bool);
 int64_t tokenkit_count_ascii_v1(const uint8_t*, size_t, size_t);
+double tokenkit_estimate_v1(const uint8_t*, size_t, const double*, size_t);
 */
 import "C"
 
 import (
+	"math"
 	"os"
 	"runtime"
 	"sync"
@@ -35,15 +38,40 @@ var (
 	nativeSlots   = make(chan struct{}, runtime.GOMAXPROCS(0))
 )
 
-func nativeCount(text string, cl100k bool) (int, bool) {
-	// Bound the temporary index buffers and outstanding synchronous cgo calls.
-	if len(text) < 4096 || len(text) > 1<<20 || !nativeEnabled() || !utf8.ValidString(text) {
-		return 0, false
+// Share the concurrency budget between exact counts and estimates.
+func acquireNativeSlot(text string) bool {
+	if len(text) < 4096 || len(text) > 1<<20 || !nativeEnabled() {
+		return false
 	}
 	select {
 	case nativeSlots <- struct{}{}:
-		defer func() { <-nativeSlots }()
+		return true
 	default:
+		return false
+	}
+}
+
+func nativeEstimate(text string, w weights) (float64, bool) {
+	if !acquireNativeSlot(text) {
+		return 0, false
+	}
+	defer func() { <-nativeSlots }()
+
+	// Rust validates UTF-8 and borrows only scalar arrays for this call.
+	n := C.tokenkit_estimate_v1(
+		(*C.uint8_t)(unsafe.Pointer(unsafe.StringData(text))), C.size_t(len(text)),
+		(*C.double)(unsafe.Pointer(&w[0])), C.size_t(len(w)),
+	)
+	// Zero is a real estimate for whitespace-only Gemini prompts.
+	return float64(n), n >= 0 && n <= math.MaxInt32
+}
+
+func nativeCount(text string, cl100k bool) (int, bool) {
+	if !acquireNativeSlot(text) {
+		return 0, false
+	}
+	defer func() { <-nativeSlots }()
+	if !utf8.ValidString(text) {
 		return 0, false
 	}
 	if !cl100k {

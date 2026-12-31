@@ -34,6 +34,7 @@ import (
 	"github.com/QuantumNous/new-api/service/authz"
 	_ "github.com/QuantumNous/new-api/setting/performance_setting"
 	"github.com/QuantumNous/new-api/setting/ratio_setting"
+	"github.com/QuantumNous/new-api/tokenkit"
 
 	"github.com/bytedance/gopkg/util/gopool"
 	"github.com/gin-gonic/gin"
@@ -65,6 +66,11 @@ func main() {
 	}
 
 	common.SysLog(common.LogText("New API %s started", common.Version))
+	if tokenkit.RustEnabled() {
+		common.SysLog(common.LogText("Rust token counting enabled for eligible long texts"))
+	} else if os.Getenv("TOKENKIT_RUST") == "1" {
+		common.SysLog(common.LogText("Rust token counting requested but unavailable in this build, using Go"))
+	}
 	if os.Getenv("GIN_MODE") != "debug" {
 		gin.SetMode(gin.ReleaseMode)
 	}

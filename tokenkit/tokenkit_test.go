@@ -49,6 +49,33 @@ func TestEstimateUsesFamilyWeights(t *testing.T) {
 	assert.Zero(t, Estimate("claude-sonnet-5", ""))
 }
 
+func TestEstimatePreservesLongTextCounts(t *testing.T) {
+	// Fixed results from the original Go estimator. The second input is
+	// sensitive to rounding if contributions are grouped instead of summed in order.
+	mixed := strings.Repeat("API123abc. https://a/b?x=10&y=0#%:;@\t\r\n中文かな한글 👩‍💻 ∑ √ ≥ ² Ⅷ\u0301\u00a0", 100)
+	repeated := strings.Repeat("a ", 2500)
+	for _, tc := range []struct {
+		model           string
+		mixed, repeated int
+	}{
+		{"gpt-4o", 4907, 2301},
+		{"claude-haiku-4-5", 6069, 3450},
+		{"claude-sonnet-5", 7420, 4326},
+		{"gemini-3-flash", 5184, 2226},
+		{"other-model", 5226, 3601},
+	} {
+		t.Run(tc.model, func(t *testing.T) {
+			assert.Equal(t, tc.mixed, Estimate(tc.model, mixed))
+			assert.Equal(t, tc.repeated, Estimate(tc.model, repeated))
+			if ModelFamily(tc.model) != FamilyOpenAI {
+				assert.Equal(t, tc.mixed, Count(tc.model, mixed))
+			}
+		})
+	}
+	assert.Zero(t, EstimateFamily(FamilyGemini, strings.Repeat(" ", 4096)))
+	assert.Equal(t, 3892, EstimateFamily(FamilyClaude, strings.Repeat("\xffa", 2048)))
+}
+
 func TestCountUsesTiktokenForOpenAIModels(t *testing.T) {
 	const text = "大语言模型按 token 计费；Large language models bill by token. 🙂"
 	o200k, _ := codec.NewO200kBase().Count(text)
@@ -61,6 +88,22 @@ func TestCountUsesTiktokenForOpenAIModels(t *testing.T) {
 	assert.Equal(t, cl100k, Count("gpt-4", text))
 	assert.Equal(t, cl100k, Count("gpt-3.5-turbo", text))
 	assert.Equal(t, Estimate("claude-sonnet-5", text), Count("claude-sonnet-5", text))
+}
+
+func TestCountKeepsEncodingWithProviderPrefix(t *testing.T) {
+	text := strings.Repeat("請核對模型 token 數。Testing HTTPServer 1234.\n", 100)
+	modern, err := codec.NewO200kBase().Count(text)
+	require.NoError(t, err)
+	legacy, err := codec.NewCl100kBase().Count(text)
+	require.NoError(t, err)
+	require.NotEqual(t, modern, legacy)
+
+	for _, model := range []string{"openai/gpt-4", "openai/gpt-4-0613", "openai/gpt-3.5-turbo", "azure/gpt-35-turbo", "openai/ft:gpt-4-0613:org"} {
+		assert.Equal(t, legacy, Count(model, text), model)
+	}
+	for _, model := range []string{"openai/gpt-4o", "openai/gpt-4.1", "openai/gpt-5"} {
+		assert.Equal(t, modern, Count(model, text), model)
+	}
 }
 
 // Long runs without separators are cut before encoding so BPE stays linear;

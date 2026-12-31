@@ -23,6 +23,12 @@ var (
 // runs, and a cut changes the count only inside the run (under 0.5% for CJK).
 const maxRunBytes = 1024
 
+// RustEnabled reports whether this build can use Rust for eligible long
+// texts and TOKENKIT_RUST was set to 1 when first checked.
+func RustEnabled() bool {
+	return nativeEnabled()
+}
+
 // Count returns the token count of text for model. GPT and o-series models
 // are counted with their tiktoken encoding; other models use Estimate.
 func Count(model, text string) int {
@@ -122,6 +128,10 @@ func runClassOf(r rune) runClass {
 // not GPT-4o, GPT-4.1, or GPT-4.5) and GPT-3.5. Every later model, including
 // GPT-5, GPT-6, and the o-series, uses o200k_base.
 func usesCl100k(model string) bool {
+	// A provider path is not part of the model's encoding name.
+	if i := strings.LastIndexByte(model, '/'); i >= 0 {
+		model = model[i+1:]
+	}
 	model = strings.TrimPrefix(model, "ft:")
 	return model == "gpt-4" || strings.HasPrefix(model, "gpt-4-") ||
 		strings.HasPrefix(model, "gpt-3.5") || strings.HasPrefix(model, "gpt-35")

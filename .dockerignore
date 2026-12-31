@@ -9,4 +9,7 @@ docs
 .gocache
 /web/node_modules
 /web/dist
+/tokenkit/rust/.build-*
+/tokenkit/rust/*.a
+/tokenkit/rust/*.bin
 !THIRD-PARTY-LICENSES.md

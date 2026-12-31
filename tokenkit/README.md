@@ -118,17 +118,23 @@ GOWORK=off go build ./...
 
 ### 可选的 Rust 长文本计数
 
-默认构建仅使用 Go。在 Linux amd64 上，可以安装 C 编译器和 Rust 1.70 或更高版本，在 `tokenkit` 目录生成静态库并测试。词表由当前 Go 依赖生成。更换词表、分词规则或 Rust 源码后需要重新生成静态库并重新链接应用。
+默认构建和标准 Docker 镜像仅使用 Go。在 Linux amd64 上，安装 C 编译器和 Rust 1.70 或更高版本后，在 `tokenkit` 目录生成静态库并测试。构建时从当前 Go 依赖生成词表，从 Go 的 Unicode 分类规则生成字符表。每次构建使用独立的临时目录，编译成功后才替换静态库。
 
 ```bash
 (cd rust && GOWORK=off go run build.go)
-GOWORK=off CGO_ENABLED=1 TOKENKIT_RUST=1 go test -tags=rusttoken ./...
+GOWORK=off CGO_ENABLED=1 TOKENKIT_RUST=1 go test -count=1 -tags=rusttoken ./...
+GOWORK=off CGO_ENABLED=1 TOKENKIT_RUST=0 go test -count=1 -tags=rusttoken -run '^TestNativeRouting$' .
 GOWORK=off CGO_ENABLED=1 go build -tags=rusttoken ./...
 ```
 
-调用方也要用 `CGO_ENABLED=1 go build -tags=rusttoken` 构建。启动时设置 `TOKENKIT_RUST=1` 才会启用。首次处理长度符合条件的文本时读取一次，修改后请重启进程。去掉该设置即可恢复 Go 计数。
+应用也要链接静态库。已生成 `web/dist` 后，在项目根目录执行 `GOWORK=off CGO_ENABLED=1 go build -tags=rusttoken -o new-api .`。更换 Go 版本、词表、字符分类或 Rust 源码后，重新生成静态库并重新链接应用。Go 构建缓存不跟踪外部静态库，若只改了静态库，重新构建应用时加上 `-a`。
 
-Go 保留模型选择和切段规则。Rust 对 4 KiB 到 1 MiB 的有效 UTF-8 文本按需加载 `o200k_base` 或 `cl100k_base` 词表进行 BPE 计数。`o200k_base` 的部分 ASCII 文本在 Rust 内直接预分词。遇到非 ASCII、单引号、复杂换行或超长连续片段时仍由 Go 预分词，`cl100k_base` 始终由 Go 预分词。
+启动时设置 `TOKENKIT_RUST=1` 才会启用。网关会在启动日志中标明是否可用，其他调用方可使用 `tokenkit.RustEnabled()` 检查。首次检查时读取一次环境变量，去掉设置并重启即可恢复 Go 计数。
+
+Rust 仅处理 4 KiB 到 1 MiB 的有效 UTF-8 文本。
+
+- 精确计数时，Go 选择模型词表和切段规则。Rust 按需加载 `o200k_base` 或 `cl100k_base` 词表进行 BPE 计数。`o200k_base` 的部分 ASCII 文本由 Rust 直接预分词，其余文本由 Go 预分词。单个预分词超过 16 KiB 时回退到 Go，限制合并队列的内存。
+- 估算时，Claude、Gemini 等模型的 `Count` 以及所有模型的 `Estimate` 和 `EstimateFamily` 共用 Rust 字符扫描。模型权重和最终取整由 Go 控制，Rust 按原文顺序累加，无需加载 BPE 词表。
 
 超出范围、并发已满或原生计数失败时使用 Go。Go 和 Rust 中用过的词表可能同时驻留内存，已开始的同步原生调用不能中途取消。
 

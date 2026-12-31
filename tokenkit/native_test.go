@@ -3,12 +3,39 @@
 package tokenkit
 
 import (
+	"os"
 	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+func TestNativeRouting(t *testing.T) {
+	enabled := os.Getenv("TOKENKIT_RUST") == "1"
+	require.Equal(t, enabled, RustEnabled())
+	text := strings.Repeat("a123", 1024)
+	for _, cl100k := range []bool{false, true} {
+		got, ok := nativeCount(text, cl100k)
+		require.Equal(t, enabled, ok)
+		if ok {
+			assert.Equal(t, 2048, got)
+		}
+	}
+	for _, input := range []string{
+		text,
+		strings.Repeat("請查看 한글 日本語 🔥 code_42 = 1.5e7;\t\r\n", 120),
+		strings.Repeat(" ", 4096),
+	} {
+		for family, w := range familyWeights {
+			got, ok := nativeEstimate(input, w)
+			require.Equal(t, enabled, ok, family)
+			if ok {
+				assert.Equal(t, estimateGo(input, w), got, family)
+			}
+		}
+	}
+}
 
 func TestNativeCountPreservesGoBoundaries(t *testing.T) {
 	enc := o200kBase()
@@ -39,6 +66,21 @@ func TestNativeCountPreservesGoBoundaries(t *testing.T) {
 	}
 }
 
+func TestNativeCountsMixedRunsInOnePiece(t *testing.T) {
+	// Different run classes can still form a single tokenizer match.
+	for _, tc := range []struct {
+		text   string
+		cl100k bool
+	}{
+		{strings.Repeat("/\n", 2048), false},
+		{strings.Repeat("!\ufe0f", 1024), true},
+	} {
+		got, ok := countNativePieces(tc.text, tc.cl100k)
+		assert.True(t, ok, "cl100k=%v", tc.cl100k)
+		assert.Equal(t, 2048, got)
+	}
+}
+
 func TestNativeASCIIPreservesO200k(t *testing.T) {
 	for _, text := range []string{
 		"system\nReviewCode\nuser\n" + strings.Repeat("HTTPServer.StatusCode   x01 -30003  !B../, ", 128),
@@ -58,6 +100,8 @@ func TestNativeASCIIPreservesO200k(t *testing.T) {
 
 func TestNativeFallback(t *testing.T) {
 	for _, text := range []string{"hello", strings.Repeat("a", 4095) + "\xff", strings.Repeat("x", 1<<20+1)} {
+		_, ok := nativeEstimate(text, familyWeights[FamilyClaude])
+		assert.False(t, ok)
 		for _, cl100k := range []bool{false, true} {
 			_, ok := nativeCount(text, cl100k)
 			assert.False(t, ok)

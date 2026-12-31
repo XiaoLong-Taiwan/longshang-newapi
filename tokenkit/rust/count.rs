@@ -6,15 +6,32 @@ use std::panic::catch_unwind;
 use std::slice;
 use std::sync::OnceLock;
 
+mod estimate;
+
+const MAX_TEXT_BYTES: usize = 1 << 20;
+// A single regex match can span multiple runs, e.g. alternating '/' and LF.
+// Bound the pair heap per worker independently of the input size.
+const MAX_PIECE_BYTES: usize = 16 * 1024;
+
 type Vocab = HashMap<&'static [u8], u32>;
 static O200K: OnceLock<Vocab> = OnceLock::new();
 static CL100K: OnceLock<Vocab> = OnceLock::new();
 
 fn vocabulary(cl100k: bool) -> &'static Vocab {
     if cl100k {
-        CL100K.get_or_init(|| load_ranks(include_bytes!("cl100k.bin"), 100256))
+        CL100K.get_or_init(|| {
+            load_ranks(
+                include_bytes!(concat!(env!("OUT_DIR"), "/cl100k.bin")),
+                100256,
+            )
+        })
     } else {
-        O200K.get_or_init(|| load_ranks(include_bytes!("o200k.bin"), 199998))
+        O200K.get_or_init(|| {
+            load_ranks(
+                include_bytes!(concat!(env!("OUT_DIR"), "/o200k.bin")),
+                199998,
+            )
+        })
     }
 }
 
@@ -86,7 +103,7 @@ fn count_pieces(bytes: &[u8], cuts: impl Iterator<Item = usize>, vocab: &Vocab) 
     let mut start = 0;
     let mut count = 0;
     for end in cuts {
-        if end <= start || end > len || end - start > 2048 {
+        if end <= start || end > len || end - start > MAX_PIECE_BYTES {
             return -1;
         }
         let piece = &bytes[start..end];
@@ -121,7 +138,7 @@ pub unsafe extern "C" fn tokenkit_count_v2(
     n: usize,
     cl100k: bool,
 ) -> i64 {
-    if data.is_null() || ends.is_null() || n == 0 || n > len || len > isize::MAX as usize / 4 {
+    if data.is_null() || ends.is_null() || n == 0 || n > len || len > MAX_TEXT_BYTES {
         return -1;
     }
     catch_unwind(|| {
@@ -224,7 +241,7 @@ pub unsafe extern "C" fn tokenkit_count_ascii_v1(
     len: usize,
     max_run: usize,
 ) -> i64 {
-    if data.is_null() || len == 0 || len > 1 << 20 {
+    if data.is_null() || len == 0 || len > MAX_TEXT_BYTES {
         return -1;
     }
     catch_unwind(|| {

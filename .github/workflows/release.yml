@@ -84,7 +84,7 @@ jobs:
         run: |
           rustc --version
           (cd tokenkit/rust && go run build.go)
-          (cd tokenkit && go test -tags=rusttoken ./...)
+          (cd tokenkit && go test -count=1 -tags=rusttoken ./...)
           go build -tags=rusttoken -pgo="$(go list -m -f '{{.Dir}}' github.com/MoeForge/moejs)/default.pgo" -ldflags "-s -w -X 'github.com/QuantumNous/new-api/common.Version=$VERSION' -extldflags '-static'" -o "new-api-rusttoken-$VERSION"
           "./new-api-rusttoken-$VERSION" --version
           sha256sum "new-api-rusttoken-$VERSION" > checksums-rusttoken.txt
