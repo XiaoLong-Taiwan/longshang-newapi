@@ -217,6 +217,13 @@ func verifyDatabaseOutageResponses(t *testing.T, query string) {
 		assert.Equal(t, want, callLogHandler(t, GetAllLogs, 3, common.RoleAdminUser, query)[0])
 		assert.Equal(t, want, callLogHandler(t, GetUserQuotaDates, 1, common.RoleCommonUser, query)[0])
 		assert.Equal(t, want, callLogHandler(t, GetDashboardPerfMetricsSummary, 3, common.RoleAdminUser, query)[0])
+
+		all := callLogHandler(t, ExportAllLogs, 3, common.RoleAdminUser, query+"&channel=9")
+		require.Len(t, all, 3)
+		assert.Equal(t, []any{"b-1", "a-1"}, exportedRequestIds(all))
+		assert.Empty(t, all[0]["channel_name"])
+		assert.Empty(t, all[1]["channel_name"])
+		assert.Equal(t, true, all[2]["success"])
 	}
 	model.DB, model.LOG_DB = mainDB, unavailable
 	assert.Equal(t, want, callLogHandler(t, GetAllLogs, 3, common.RoleAdminUser, query)[0])
@@ -241,6 +248,30 @@ func TestLogExportRules(t *testing.T) {
 	t.Cleanup(func() { *logSetting = previousSetting })
 	recent := fmt.Sprintf("start_timestamp=%d&end_timestamp=%d", now-2*24*3600, now)
 	tooLong := fmt.Sprintf("start_timestamp=%d&end_timestamp=%d", now-366*24*3600, now)
+
+	t.Run("admin export with a shared single connection", func(t *testing.T) {
+		pool, err := db.DB()
+		require.NoError(t, err)
+		previousLimit := pool.Stats().MaxOpenConnections
+		pool.SetMaxOpenConns(1)
+		defer pool.SetMaxOpenConns(previousLimit)
+		ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+		defer cancel()
+		var labels []string
+		err = model.StreamAllLogs(ctx, model.LogFilter{Channel: 9, StartTimestamp: now - 7200}, common.RoleAdminUser, func(log *model.Log) error {
+			labels = append(labels, log.RequestId+"/"+log.ChannelName)
+			return nil
+		})
+		require.NoError(t, err)
+		assert.Equal(t, []string{"b-1/primary", "a-1/primary"}, labels)
+
+		cancel()
+		err = model.StreamAllLogs(ctx, model.LogFilter{Channel: 9}, common.RoleAdminUser, func(*model.Log) error {
+			t.Fatal("canceled export emitted a log")
+			return nil
+		})
+		assert.ErrorIs(t, err, context.Canceled)
+	})
 
 	t.Run("time range", func(t *testing.T) {
 		rejected := callLogHandler(t, ExportAllLogs, 3, common.RoleAdminUser, tooLong)

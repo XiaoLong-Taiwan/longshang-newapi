@@ -2,6 +2,7 @@ package model
 
 import (
 	"context"
+	"database/sql"
 	"strings"
 	"time"
 
@@ -625,6 +626,34 @@ func GetUserLogs(userId int, filter LogFilter, startIdx int, num int) (logs []*L
 	return logs, total, err
 }
 
+// Read just the channel labels before opening the log cursor. Main and log
+// storage may share a single connection, or live on different servers. Labels
+// are optional, so a primary database outage must not block a log export.
+func exportChannelNames(ctx context.Context, channelID int) map[int]string {
+	query := DB.WithContext(ctx).Model(&Channel{}).Select("id", "name")
+	if channelID != 0 {
+		query = query.Where("id = ?", channelID)
+	}
+	rows, err := query.Rows()
+	if err != nil {
+		return nil
+	}
+	defer rows.Close()
+	names := make(map[int]string)
+	for rows.Next() {
+		var id int
+		var name sql.NullString
+		if err := rows.Scan(&id, &name); err != nil {
+			return nil
+		}
+		names[id] = name.String
+	}
+	if rows.Err() != nil {
+		return nil
+	}
+	return names
+}
+
 // StreamAllLogs calls fn with each log matching filter, newest first, as an
 // administrator with role sees it. Rows are read one at a time, so an export
 // never holds the whole result in memory.
@@ -637,11 +666,20 @@ func StreamAllLogs(ctx context.Context, filter LogFilter, role int, fn func(*Log
 	if role >= common.RoleRootUser {
 		visibility = logOtherVisibilityRoot
 	}
-	channelNames := make(map[int]string)
+	var channelNames map[int]string
+	fromCache := common.MemoryCacheEnabled
+	if fromCache {
+		channelNames = make(map[int]string)
+	} else {
+		channelNames = exportChannelNames(ctx, filter.Channel)
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+	}
 	return streamLogs(tx, "logs.created_at desc, logs.id desc", func(log *Log) error {
 		if log.ChannelId != 0 {
 			name, ok := channelNames[log.ChannelId]
-			if !ok {
+			if !ok && fromCache {
 				if channel, err := CacheGetChannel(log.ChannelId); err == nil {
 					name = channel.Name
 				}
