@@ -1,5 +1,5 @@
-// A count-only BPE kernel. Go owns model selection, input validation and
-// pre-tokenization. Ranks come from exactly the Go vocabulary used to build it.
+// A count-only BPE kernel. Go selects the vocabulary, validates the input
+// and supplies the cuts outside the bounded ASCII subset of o200k.
 use std::cmp::Reverse;
 use std::collections::{BinaryHeap, HashMap};
 use std::panic::catch_unwind;
@@ -7,17 +7,25 @@ use std::slice;
 use std::sync::OnceLock;
 
 type Vocab = HashMap<&'static [u8], u32>;
-static RANKS: OnceLock<Vocab> = OnceLock::new();
+static O200K: OnceLock<Vocab> = OnceLock::new();
+static CL100K: OnceLock<Vocab> = OnceLock::new();
 
-fn vocabulary() -> Vocab {
-    let mut bytes = &include_bytes!("o200k.bin")[..];
-    let mut vocab = Vocab::with_capacity(199998);
+fn vocabulary(cl100k: bool) -> &'static Vocab {
+    if cl100k {
+        CL100K.get_or_init(|| load_ranks(include_bytes!("cl100k.bin"), 100256))
+    } else {
+        O200K.get_or_init(|| load_ranks(include_bytes!("o200k.bin"), 199998))
+    }
+}
+
+fn load_ranks(mut bytes: &'static [u8], size: usize) -> Vocab {
+    let mut vocab = Vocab::with_capacity(size);
     while let Some((&size, rest)) = bytes.split_first() {
         let (token, tail) = rest.split_at(size as usize);
         vocab.insert(token, vocab.len() as u32);
         bytes = tail;
     }
-    assert_eq!(vocab.len(), 199998);
+    assert_eq!(vocab.len(), size);
     vocab
 }
 
@@ -71,14 +79,47 @@ impl Bpe {
     }
 }
 
+fn count_pieces(bytes: &[u8], cuts: impl Iterator<Item = usize>, vocab: &Vocab) -> i64 {
+    let len = bytes.len();
+    let mut bpe = Bpe::default();
+    let mut repeated = HashMap::new();
+    let mut start = 0;
+    let mut count = 0;
+    for end in cuts {
+        if end <= start || end > len || end - start > 2048 {
+            return -1;
+        }
+        let piece = &bytes[start..end];
+        // Bound both memory and lifetime of request-specific work.
+        count += if piece.len() < 8 {
+            bpe.count(piece, vocab)
+        } else if let Some(&n) = repeated.get(piece) {
+            n
+        } else {
+            let n = bpe.count(piece, vocab);
+            if repeated.len() < 512 {
+                repeated.insert(piece, n);
+            }
+            n
+        };
+        start = end;
+    }
+    if start == len {
+        count as i64
+    } else {
+        -1
+    }
+}
+
 // Safety: Go lends two immutable buffers for this call only. No borrowed
 // bytes cross the return boundary. Invalid cuts or a panic request a Go retry.
 #[no_mangle]
-pub unsafe extern "C" fn tokenkit_count_v1(
+pub unsafe extern "C" fn tokenkit_count_v2(
     data: *const u8,
     len: usize,
     ends: *const u32,
     n: usize,
+    cl100k: bool,
 ) -> i64 {
     if data.is_null() || ends.is_null() || n == 0 || n > len || len > isize::MAX as usize / 4 {
         return -1;
@@ -86,36 +127,112 @@ pub unsafe extern "C" fn tokenkit_count_v1(
     catch_unwind(|| {
         let bytes = slice::from_raw_parts(data, len);
         let cuts = slice::from_raw_parts(ends, n);
-        let vocab = RANKS.get_or_init(vocabulary);
-        let mut bpe = Bpe::default();
-        let mut repeated = HashMap::new();
-        let mut start = 0;
-        let mut count = 0;
-        for &offset in cuts {
-            let end = offset as usize;
-            if end <= start || end > len || end - start > 2048 {
-                return -1;
+        count_pieces(
+            bytes,
+            cuts.iter().map(|&end| end as usize),
+            vocabulary(cl100k),
+        )
+    })
+    .unwrap_or(-1)
+}
+
+// Check the complete input before counting. No contraction or Go tokenRuns
+// cut may cross a piece. A single LF between a role and content is safe when
+// neither side can absorb it into a punctuation or whitespace match.
+fn supports_ascii(text: &[u8], max_run: usize) -> bool {
+    let mut class = 0;
+    let mut run = 0;
+    for (i, &b) in text.iter().enumerate() {
+        let next = match b {
+            b'a'..=b'z' | b'A'..=b'Z' => 1,
+            b'0'..=b'9' => 2,
+            b' ' => 3,
+            b'\'' => return false,
+            b'!'..=b'~' => 4,
+            b'\n'
+                if i > 0
+                    && i + 1 < text.len()
+                    && text[i - 1].is_ascii_alphanumeric()
+                    && (text[i + 1].is_ascii_alphanumeric() || text[i + 1] == b'{') =>
+            {
+                5
             }
-            let piece = &bytes[start..end];
-            // Bound both memory and lifetime of request-specific work.
-            count += if piece.len() < 8 {
-                bpe.count(piece, vocab)
-            } else if let Some(&n) = repeated.get(piece) {
-                n
-            } else {
-                let n = bpe.count(piece, vocab);
-                if repeated.len() < 512 {
-                    repeated.insert(piece, n);
-                }
-                n
-            };
-            start = end;
+            _ => return false,
+        };
+        run = if next == class { run + 1 } else { 1 };
+        class = next;
+        // Digits are split into triples even across very long number runs.
+        if run > max_run && !b.is_ascii_digit() {
+            return false;
         }
-        if start == len {
-            count as i64
+    }
+    true
+}
+
+// Match o200kPattern in order, for validated ASCII only. Yield byte offsets
+// directly so memory does not grow with the number of matches.
+fn ascii_ends(text: &[u8]) -> impl Iterator<Item = usize> + '_ {
+    let mut i = 0;
+    std::iter::from_fn(move || {
+        let here = *text.get(i)?;
+        let after = text.get(i + 1).copied().unwrap_or(0);
+        if here == b'\n' {
+            i += 1;
+        } else if here.is_ascii_digit() {
+            let limit = (i + 3).min(text.len());
+            while i < limit && text[i].is_ascii_digit() {
+                i += 1;
+            }
+        } else if here.is_ascii_alphabetic() || after.is_ascii_alphabetic() {
+            // One optional space or punctuation mark, then capitals and lowercase.
+            if !here.is_ascii_alphabetic() {
+                i += 1;
+            }
+            while i < text.len() && text[i].is_ascii_uppercase() {
+                i += 1;
+            }
+            while i < text.len() && text[i].is_ascii_lowercase() {
+                i += 1;
+            }
+        } else if here.is_ascii_punctuation() || after.is_ascii_punctuation() {
+            if here == b' ' {
+                i += 1;
+            }
+            while i < text.len() && text[i].is_ascii_punctuation() {
+                i += 1;
+            }
         } else {
-            -1
+            // The lookahead in \s+(?!\S) leaves the last of multiple spaces
+            // for the next match except at end of input.
+            let start = i;
+            while i < text.len() && text[i] == b' ' {
+                i += 1;
+            }
+            if i < text.len() && i > start + 1 {
+                i -= 1;
+            }
         }
+        Some(i)
+    })
+}
+
+// Safety: the caller lends one immutable byte slice for this call only.
+// Returning -1 requests exact Go pre-tokenization.
+#[no_mangle]
+pub unsafe extern "C" fn tokenkit_count_ascii_v1(
+    data: *const u8,
+    len: usize,
+    max_run: usize,
+) -> i64 {
+    if data.is_null() || len == 0 || len > 1 << 20 {
+        return -1;
+    }
+    catch_unwind(|| {
+        let text = slice::from_raw_parts(data, len);
+        if !supports_ascii(text, max_run) {
+            return -1;
+        }
+        count_pieces(text, ascii_ends(text), vocabulary(false))
     })
     .unwrap_or(-1)
 }

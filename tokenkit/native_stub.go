@@ -2,4 +2,4 @@
 
 package tokenkit
 
-func nativeCount(string) (int, bool) { return 0, false }
+func nativeCount(string, bool) (int, bool) { return 0, false }

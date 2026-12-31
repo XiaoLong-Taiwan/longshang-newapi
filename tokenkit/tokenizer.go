@@ -33,11 +33,12 @@ func Count(model, text string) int {
 	if ModelFamily(model) != FamilyOpenAI {
 		return Estimate(model, text)
 	}
-	if usesCl100k(model) {
-		return countRuns(cl100kBase(), text)
-	}
-	if n, ok := nativeCount(text); ok {
+	cl100k := usesCl100k(model)
+	if n, ok := nativeCount(text, cl100k); ok {
 		return n
+	}
+	if cl100k {
+		return countRuns(cl100kBase(), text)
 	}
 	return countRuns(o200kBase(), text)
 }

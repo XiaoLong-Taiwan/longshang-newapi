@@ -128,7 +128,9 @@ GOWORK=off CGO_ENABLED=1 go build -tags=rusttoken ./...
 
 调用方也要用 `CGO_ENABLED=1 go build -tags=rusttoken` 构建。启动时设置 `TOKENKIT_RUST=1` 才会启用。首次处理长度符合条件的文本时读取一次，修改后请重启进程。去掉该设置即可恢复 Go 计数。
 
-Go 保留模型选择、切段和预分词规则。Rust 只计算 4 KiB 到 1 MiB 之间有效 UTF-8 文本的 `o200k_base` BPE 数量。超出范围、并发已满或原生函数返回错误时使用 Go。两种词表实现可能同时驻留内存，已开始的同步原生调用不能中途取消。
+Go 保留模型选择和切段规则。Rust 对 4 KiB 到 1 MiB 的有效 UTF-8 文本按需加载 `o200k_base` 或 `cl100k_base` 词表进行 BPE 计数。`o200k_base` 的部分 ASCII 文本在 Rust 内直接预分词。遇到非 ASCII、单引号、复杂换行或超长连续片段时仍由 Go 预分词，`cl100k_base` 始终由 Go 预分词。
+
+超出范围、并发已满或原生计数失败时使用 Go。Go 和 Rust 中用过的词表可能同时驻留内存，已开始的同步原生调用不能中途取消。
 
 ## 版本与兼容性
 
