@@ -73,7 +73,7 @@ const { EventEmitter } = require('node:events');
 const { readFileSync } = require('node:fs');
 const { runInNewContext } = require('node:vm');
 
-async function startDesktop({ first = true, fail = false, choice = 0 } = {}) {
+async function startDesktop({ first = true, fail = false, choice = 0, http } = {}) {
   const state = { starts: 0, quits: 0, hints: [], errors: [], windows: [], signals: [] };
   const app = Object.assign(new EventEmitter(), {
     requestSingleInstanceLock: () => first,
@@ -141,7 +141,7 @@ async function startDesktop({ first = true, fail = false, choice = 0 } = {}) {
         return child;
       }
     },
-    http: {
+    http: http ?? {
       get(_options, callback) {
         queueMicrotask(() => callback({statusCode: 200}));
         return Object.assign(new EventEmitter(), {destroy() {}});
@@ -154,7 +154,7 @@ async function startDesktop({ first = true, fail = false, choice = 0 } = {}) {
     process: {env: {}, platform: 'linux', resourcesPath: '/test'}
   });
   await new Promise(resolve => setImmediate(resolve));
-  return { state, app, ipcMain, screen };
+  return { state, app, ipcMain, screen, child };
 }
 
 test('close hides once, language follows the local main frame and reactivation never restarts the server', async () => {
@@ -206,4 +206,62 @@ test('startup errors use the saved language before any renderer opens', async ()
   assert.match(state.errors[0].detail, /連接埠 3000/);
   assert.equal(state.errors[0].buttons[1], '檢視完整日誌');
   assert.equal(state.quits, 1);
+});
+
+function pendingServer(t) {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const requests = [];
+  return {
+    requests,
+    get(_options, respond) {
+      const request = Object.assign(new EventEmitter(), {
+        respond,
+        destroy() { this.destroyed = true; },
+      });
+      requests.push(request);
+      return request;
+    },
+  };
+}
+
+test('a timeout followed by a socket error retries once and success stops the backoff', async (t) => {
+  const http = pendingServer(t);
+  const { state } = await startDesktop({ http });
+  const [first] = http.requests;
+  first.emit('timeout');
+  first.emit('error', new Error('reset'));
+  assert.equal(first.destroyed, true);
+  t.mock.timers.tick(100);
+  assert.equal(http.requests.length, 2);
+  http.requests[1].respond({ statusCode: 200 });
+  await new Promise(resolve => setImmediate(resolve));
+  t.mock.timers.tick(30_000);
+  assert.equal(http.requests.length, 2);
+  assert.equal(state.windows.length, 1);
+  assert.equal(state.errors.length, 0);
+});
+
+test('startup deadline closes an unresponsive request and reports one failure', async (t) => {
+  const http = pendingServer(t);
+  const { state } = await startDesktop({ http });
+  t.mock.timers.tick(30_000);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(http.requests[0].destroyed, true);
+  assert.equal(state.errors.length, 1);
+  assert.equal(state.quits, 1);
+});
+
+test('a child exit or app quit cancels the pending startup retry', async (t) => {
+  const http = pendingServer(t);
+  const first = await startDesktop({ http });
+  http.requests[0].emit('error', new Error('not ready'));
+  first.child.emit('close', 1);
+  const second = await startDesktop({ http });
+  second.app.quit();
+  await new Promise(resolve => setImmediate(resolve));
+  t.mock.timers.tick(30_000);
+  assert.equal(http.requests.length, 2);
+  assert.equal(http.requests[1].destroyed, true);
+  assert.equal(first.state.errors.length, 1);
+  assert.equal(second.state.errors.length, 0);
 });

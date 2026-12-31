@@ -243,48 +243,58 @@ function getBinaryPath() {
   return path.join(process.resourcesPath, 'bin', binaryName);
 }
 
-// Check if a server is available with retry logic
-function checkServerAvailability(port, maxRetries = 30, retryDelay = 1000) {
+// Probe promptly on cold start, then back off while migrations are running.
+function checkServerAvailability(port) {
   return new Promise((resolve, reject) => {
-    let currentAttempt = 0;
-    
-    const tryConnect = () => {
-      currentAttempt++;
-      
-      if (currentAttempt % 5 === 1 && currentAttempt > 1) {
-        console.log(`Attempting to connect to port ${port}... (attempt ${currentAttempt}/${maxRetries})`);
+    const child = serverProcess;
+    let pending;
+    let retry;
+    let delay = 100;
+    let finished = false;
+    const deadline = setTimeout(() => {
+      finish(new Error(`Connection timeout on port ${port} after 30 seconds`));
+    }, 30_000);
+
+    function cancel() {
+      finish(new Error('Server startup cancelled'));
+    }
+
+    function finish(error) {
+      if (finished) return;
+      finished = true;
+      clearTimeout(deadline);
+      clearTimeout(retry);
+      app.off('before-quit', cancel);
+      child?.off('close', cancel);
+      child?.off('error', cancel);
+      pending?.destroy();
+      if (error) reject(error);
+      else resolve();
+    }
+
+    function probe() {
+      if (finished) return;
+      const req = http.get({ hostname: '127.0.0.1', port, timeout: 10_000 }, () => {
+        if (pending === req) finish();
+      });
+      pending = req;
+
+      // destroy() on timeout may itself emit an error for the same socket.
+      function retryOnce() {
+        if (finished || pending !== req) return;
+        pending = undefined;
+        req.destroy();
+        retry = setTimeout(probe, delay);
+        delay = Math.min(delay * 2, 1000);
       }
-      
-      const req = http.get({
-        hostname: '127.0.0.1', // Use IPv4 explicitly instead of 'localhost' to avoid IPv6 issues
-        port: port,
-        timeout: 10000
-      }, (res) => {
-        // Server responded, connection successful
-        req.destroy();
-        console.log(`✓ Successfully connected to port ${port} (status: ${res.statusCode})`);
-        resolve();
-      });
+      req.on('error', retryOnce);
+      req.once('timeout', retryOnce);
+    }
 
-      req.on('error', (err) => {
-        if (currentAttempt >= maxRetries) {
-          reject(new Error(`Failed to connect to port ${port} after ${maxRetries} attempts: ${err.message}`));
-        } else {
-          setTimeout(tryConnect, retryDelay);
-        }
-      });
-
-      req.on('timeout', () => {
-        req.destroy();
-        if (currentAttempt >= maxRetries) {
-          reject(new Error(`Connection timeout on port ${port} after ${maxRetries} attempts`));
-        } else {
-          setTimeout(tryConnect, retryDelay);
-        }
-      });
-    };
-    
-    tryConnect();
+    app.once('before-quit', cancel);
+    child?.once('close', cancel);
+    child?.once('error', cancel);
+    probe();
   });
 }
 
