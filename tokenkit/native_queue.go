@@ -141,11 +141,12 @@ func (q *nativeQueue) acquire(ctx context.Context, op, bytes int) (nativeJob, er
 	// Acquire memory before CPU so queued large inputs never occupy slots.
 	reserved := weight == 0 || q.large.TryAcquire(weight)
 	if reserved {
+		if weight != 0 {
+			// Reserved input bytes include jobs waiting for a CPU slot.
+			q.reserved.Add(weight)
+		}
 		select {
 		case q.slots <- struct{}{}:
-			if weight != 0 {
-				q.reserved.Add(weight)
-			}
 			return nativeJob{q, meter, weight, time.Now()}, nil
 		default:
 		}
@@ -161,19 +162,18 @@ func (q *nativeQueue) acquire(ctx context.Context, op, bytes int) (nativeJob, er
 			meter.canceled.Add(1)
 			return nativeJob{}, err
 		}
+		q.reserved.Add(weight)
 	}
 	select {
 	case q.slots <- struct{}{}:
 		if err := ctx.Err(); err == nil {
-			if weight != 0 {
-				q.reserved.Add(weight)
-			}
 			return nativeJob{q, meter, weight, time.Now()}, nil
 		}
 		<-q.slots
 	case <-ctx.Done():
 	}
 	if weight != 0 {
+		q.reserved.Add(-weight)
 		q.large.Release(weight)
 	}
 	meter.canceled.Add(1)

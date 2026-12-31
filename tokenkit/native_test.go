@@ -151,3 +151,28 @@ func TestNativeAdmission(t *testing.T) {
 		assert.Equal(t, uint64(1), estimates)
 	})
 }
+
+func TestLargeReservationWhileWaitingForCPU(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		previous := workers
+		workers = newNativeQueue(1)
+		defer func() { workers = previous }()
+		active, err := workers.acquire(t.Context(), operationO200k, 32)
+		require.NoError(t, err)
+		defer active.release()
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		result := make(chan error, 1)
+		go func() {
+			_, err := workers.acquire(ctx, operationO200k, 32<<20)
+			result <- err
+		}()
+		synctest.Wait()
+		snapshot := NativeStats()
+		assert.Equal(t, int64(1), snapshot.Waiting)
+		assert.Equal(t, snapshot.LargeBudgetBytes, snapshot.LargeReservedBytes)
+		cancel()
+		require.ErrorIs(t, <-result, context.Canceled)
+		assert.Zero(t, NativeStats().LargeReservedBytes)
+	})
+}
