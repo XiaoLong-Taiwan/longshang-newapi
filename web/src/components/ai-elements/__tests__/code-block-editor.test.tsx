@@ -16,10 +16,11 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { cleanup, render } from '@testing-library/react'
-import { afterEach, describe, expect, test } from 'vitest'
+import { act, cleanup, render } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { afterEach, describe, expect, test, vi } from 'vitest'
 
-import { CodeBlockEditor } from '../code-block'
+import { CodeBlock, CodeBlockCopyButton, CodeBlockEditor } from '../code-block'
 
 afterEach(() => {
   cleanup()
@@ -39,8 +40,26 @@ function editorTree(value: string) {
   )
 }
 
+test('keeps the original source and copy action available as highlighting loads', async () => {
+  const user = userEvent.setup()
+  const code = 'const hello = "world"'
+  const view = render(
+    <CodeBlock code={code} language='javascript' showToolbar>
+      <CodeBlockCopyButton />
+    </CodeBlock>
+  )
+  const copy = view.getByRole('button', { name: 'Copy code' })
+  expect(view.container).toHaveTextContent(code)
+  await act(async () => vi.dynamicImportSettled())
+  expect(view.getByRole('textbox', { name: 'javascript' })).toHaveTextContent(
+    code
+  )
+  await user.click(copy)
+  expect(await navigator.clipboard.readText()).toBe(code)
+})
+
 describe('CodeBlockEditor', () => {
-  test('does not add a second vertical inset to the line-number gutter for multiline source', () => {
+  test('does not add a second vertical inset to the line-number gutter for multiline source', async () => {
     const { getByRole } = render(
       <CodeBlockEditor
         ariaLabel='Plugin source'
@@ -51,6 +70,7 @@ describe('CodeBlockEditor', () => {
       />
     )
 
+    await act(async () => vi.dynamicImportSettled())
     const editor = getByRole('textbox', { name: 'Plugin source' })
     const gutters = editor.querySelector('.cm-gutters')
 
@@ -59,9 +79,10 @@ describe('CodeBlockEditor', () => {
     expect(gutters).toHaveStyle({ paddingTop: '0px', paddingBottom: '0px' })
   })
 
-  test('keeps the same editor instance when value and onKeyDown change on rerender', () => {
+  test('keeps the same editor instance when value and onKeyDown change on rerender', async () => {
     const { rerender } = render(editorTree('h'))
 
+    await act(async () => vi.dynamicImportSettled())
     const contentBefore = document.querySelector('.cm-content')
     expect(contentBefore).not.toBeNull()
 

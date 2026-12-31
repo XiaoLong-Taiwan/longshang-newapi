@@ -30,7 +30,7 @@ import type {
   MarketplaceSource,
   TaskPluginListItem,
 } from '../types'
-import { pluginProtocolClaimsSchema } from './plugin-meta-preview'
+import { pluginProtocolClaimsSchema } from './plugin-protocol-claims'
 import { fetchFromPluginSite } from './plugin-site'
 import { getPluginWebsite } from './plugin-website'
 

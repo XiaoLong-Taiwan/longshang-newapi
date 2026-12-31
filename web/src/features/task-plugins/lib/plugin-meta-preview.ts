@@ -26,19 +26,10 @@ import type {
   PluginPreviewField,
   PluginPreviewValues,
 } from '../types'
+import { pluginProtocolClaimsSchema } from './plugin-protocol-claims'
 import { MAX_PLUGIN_SOURCE_BYTES, pluginSourceByteLength } from './plugin-url'
 
 const nonemptyString = z.string().min(1)
-export const pluginProtocolClaimsSchema = z.array(
-  z.union([
-    nonemptyString,
-    z.object({
-      name: nonemptyString,
-      models: z.array(nonemptyString).optional(),
-      supports: z.array(z.enum(['stream', 'sync', 'background'])).optional(),
-    }),
-  ])
-)
 
 const previewSchemas = {
   key: nonemptyString,

@@ -55,10 +55,8 @@ import type {
   MarketplacePlugin,
   MarketplaceSource,
 } from '../types'
-import {
-  MarketplaceInstallDialog,
-  type MarketplaceInstallTarget,
-} from './marketplace-install-dialog'
+import { DeferredInstallDialog } from './deferred-install-dialog'
+import type { MarketplaceInstallTarget } from './marketplace-install-dialog'
 import { MarketplacePluginCard } from './marketplace-plugin-card'
 import { MarketplaceSourceMenu } from './marketplace-source-menu'
 import { MarketplaceSourcesDialog } from './marketplace-sources-dialog'
@@ -341,7 +339,7 @@ export function MarketplacePanel(props: MarketplacePanelProps) {
           onClose={() => setUpdateSelection(null)}
         />
       )}
-      <MarketplaceInstallDialog
+      <DeferredInstallDialog
         key={`${installTarget?.plugin.key ?? ''}-${installTarget?.version ?? ''}`}
         target={installTarget}
         onOpenChange={(open) => {

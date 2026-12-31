@@ -18,12 +18,20 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { AlertTriangle, CircleCheck, Power, Upload } from 'lucide-react'
-import { useDeferredValue, useEffect, useRef, useState } from 'react'
+import {
+  lazy,
+  Suspense,
+  useDeferredValue,
+  useEffect,
+  useRef,
+  useState,
+} from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
 import { CodeBlockEditor } from '@/components/ai-elements/code-block'
 import { Dialog } from '@/components/dialog'
+import { LoadingState } from '@/components/loading-state'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import {
@@ -47,11 +55,16 @@ import {
   pluginSourceByteLength,
 } from '../lib/plugin-url'
 import type { TaskPluginDetail } from '../types'
-import { MarketplaceCapabilities } from './marketplace-capabilities'
 import { PluginIcon } from './plugin-icon'
 import { PluginSourcePicker } from './plugin-source-picker'
 import { PluginUrlImportField } from './plugin-url-import-field'
 import { PricingIssueList } from './pricing-issue-list'
+
+const MarketplaceCapabilities = lazy(() =>
+  import('./marketplace-capabilities').then((module) => ({
+    default: module.MarketplaceCapabilities,
+  }))
+)
 
 type UploadDialogProps = {
   open: boolean
@@ -335,7 +348,9 @@ export function UploadDialog(props: UploadDialogProps) {
         />
 
         {deferredSource.trim() ? (
-          <MarketplaceCapabilities source={deferredSource} />
+          <Suspense fallback={<LoadingState inline />}>
+            <MarketplaceCapabilities source={deferredSource} />
+          </Suspense>
         ) : null}
 
         <Field>

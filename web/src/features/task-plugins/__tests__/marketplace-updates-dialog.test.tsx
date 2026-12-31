@@ -19,7 +19,7 @@ For commercial licensing, please contact support@quantumnous.com
 import { createHash, webcrypto } from 'node:crypto'
 
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, expect, test, vi } from 'vitest'
 
@@ -136,6 +136,7 @@ test('opens one review for the whole source, including other plugin kinds, and l
   expect(skips).toHaveAttribute('aria-expanded', 'true')
   expect(within(bulk).getByText('Plugin is disabled')).toBeVisible()
   await user.click(within(bulk).getByRole('button', { name: 'Review alpha' }))
+  await act(async () => vi.dynamicImportSettled())
   const review = screen.getByRole('dialog', { name: 'alpha' })
   expect(
     within(review).getByRole('tab', { name: 'Changelog' })

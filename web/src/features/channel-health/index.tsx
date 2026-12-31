@@ -99,14 +99,20 @@ function MonitorList({ report: live }: { report: Report }) {
       pending: 0,
       delayed: 0,
     }
-    const rows = report.groups.map((monitor, index) => {
+    // Only identical monitors need a tie-breaker. Inserting a different
+    // monitor ahead of a row must not remount its slider or move focus.
+    const occurrences = new Map<string, number>()
+    const rows = report.groups.map((monitor) => {
+      const identity = JSON.stringify([monitor.name, monitor.model])
+      const occurrence = occurrences.get(identity) ?? 0
+      occurrences.set(identity, occurrence + 1)
       counts[monitor.status]++
       const slow =
         monitor.status === 'up' && responseStatus(monitor.latency_ms) !== 'up'
       if (slow) counts.delayed++
       return {
         monitor,
-        key: JSON.stringify([monitor.name, monitor.model, index]),
+        key: `${identity}:${occurrence}`,
         name: monitor.name.toLowerCase(),
         model: monitor.model.toLowerCase(),
         slow,

@@ -18,6 +18,7 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { ChevronLeft, ChevronRight, X } from 'lucide-react'
 import {
+  memo,
   type PointerEvent,
   useCallback,
   useEffect,
@@ -40,6 +41,31 @@ import { cn } from '@/lib/utils'
 
 import { segmentColors, segmentStatus } from './latency'
 import type { MonitorProps } from './monitor'
+
+// React Query retains the same history array when only the report clock
+// advances. Keep the accessible timestamp live without rebuilding the bars.
+const HistoryBars = memo(function HistoryBars({
+  history,
+  active,
+}: {
+  history: MonitorProps['monitor']['history']
+  active: number | null
+}) {
+  const last = history.length - 1
+  const step = 86400 / history.length
+  return history.map((item, i) => (
+    <span
+      key={(last - i) * step}
+      aria-hidden='true'
+      className={cn(
+        'h-6 flex-1 rounded-[3px] motion-safe:transition-[height,opacity] sm:h-7',
+        segmentColors[segmentStatus(item)],
+        active === i && 'h-9 sm:h-9',
+        active !== null && active !== i && 'opacity-65'
+      )}
+    />
+  ))
+})
 
 // A single range control makes the whole strip one keyboard stop and allows
 // touch scrubbing. Missing observations are distinct from 0% availability.
@@ -192,19 +218,7 @@ export function HistoryStrip(props: MonitorProps) {
       }}
     >
       <div className='focus-within:ring-ring/70 relative flex h-9 items-center gap-0.5 rounded-md focus-within:ring-2 focus-within:ring-offset-2 @3xl/monitors:gap-1'>
-        {/* The bars represent fixed positions in a rolling 24-hour window. */}
-        {history.map((item, i) => (
-          <span
-            key={(last - i) * step}
-            aria-hidden='true'
-            className={cn(
-              'h-6 flex-1 rounded-[3px] motion-safe:transition-[height,opacity] sm:h-7',
-              segmentColors[segmentStatus(item)],
-              active !== null && index === i && 'h-9 sm:h-9',
-              active !== null && index !== i && 'opacity-65'
-            )}
-          />
-        ))}
+        <HistoryBars history={history} active={inspecting ? index : null} />
         <Tooltip
           open={showTooltip}
           trackCursorAxis='x'

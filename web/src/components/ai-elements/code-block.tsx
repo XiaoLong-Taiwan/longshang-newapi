@@ -19,22 +19,6 @@ For commercial licensing, please contact support@quantumnous.com
 /* eslint-disable react-refresh/only-export-components */
 'use client'
 
-import { javascript } from '@codemirror/lang-javascript'
-import { markdown } from '@codemirror/lang-markdown'
-import {
-  HighlightStyle,
-  StreamLanguage,
-  syntaxHighlighting,
-} from '@codemirror/language'
-import { python } from '@codemirror/legacy-modes/mode/python'
-import { shell } from '@codemirror/legacy-modes/mode/shell'
-import { EditorState, type Extension } from '@codemirror/state'
-import {
-  EditorView,
-  lineNumbers,
-  placeholder as placeholderExtension,
-} from '@codemirror/view'
-import { tags as highlightTags } from '@lezer/highlight'
 import {
   CheckIcon,
   ChevronDownIcon,
@@ -45,25 +29,78 @@ import {
 import {
   type ComponentProps,
   createContext,
-  type CSSProperties,
+  lazy,
   type HTMLAttributes,
   type ReactNode,
   useContext,
-  useEffect,
+  Suspense,
   useMemo,
-  useRef,
   useState,
 } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { BundledLanguage } from 'shiki'
 
+import { LoadingState } from '@/components/loading-state'
 import { Button } from '@/components/ui/button'
+import { Textarea } from '@/components/ui/textarea'
 import {
   Tooltip,
   TooltipContent,
   TooltipTrigger,
 } from '@/components/ui/tooltip'
 import { cn } from '@/lib/utils'
+
+import type { CodeMirrorCodeViewProps } from './code-mirror-view'
+
+// Keep the toolbar, copy and download actions usable while the editor loads.
+// A failed chunk must still leave the original text readable and editable.
+function PlainCodeView(props: CodeMirrorCodeViewProps) {
+  if (props.readOnly) {
+    return (
+      <pre
+        aria-label={props.ariaLabel}
+        className='overflow-auto p-4 font-mono text-sm leading-6'
+      >
+        {props.value}
+      </pre>
+    )
+  }
+  return (
+    <Textarea
+      aria-label={props.ariaLabel}
+      autoFocus={props.autoFocus}
+      className='font-mono'
+      onChange={(event) => props.onChange?.(event.target.value)}
+      onKeyDown={(event) => props.onKeyDown?.(event.nativeEvent)}
+      placeholder={props.placeholder}
+      rows={props.rows}
+      value={props.value}
+    />
+  )
+}
+
+const LazyCodeMirrorView = lazy(() =>
+  import('./code-mirror-view').catch(() => ({ default: PlainCodeView }))
+)
+
+function CodeMirrorCodeView(props: CodeMirrorCodeViewProps) {
+  return (
+    <Suspense
+      fallback={
+        props.readOnly ? <PlainCodeView {...props} /> : <LoadingState inline />
+      }
+    >
+      <LazyCodeMirrorView
+        {...props}
+        language={
+          props.language === 'curl'
+            ? 'curl'
+            : getRequestedCodeLanguage(props.language)
+        }
+      />
+    </Suspense>
+  )
+}
 
 type CodeBlockProps = HTMLAttributes<HTMLDivElement> & {
   code: string
@@ -93,19 +130,6 @@ type CodeBlockEditorProps = Omit<
   placeholder?: string
   rows?: number
   title?: ReactNode
-  value: string
-}
-
-type CodeMirrorCodeViewProps = {
-  ariaLabel: string
-  autoFocus?: boolean
-  language: BundledLanguage | string
-  onChange?: (value: string) => void
-  onKeyDown?: (event: globalThis.KeyboardEvent) => void
-  placeholder?: string
-  readOnly?: boolean
-  rows?: number
-  showLineNumbers?: boolean
   value: string
 }
 
@@ -140,112 +164,6 @@ const LANGUAGE_ALIASES: Record<string, BundledLanguage> = {
 }
 
 const LANGUAGE_PATTERN = /^[a-z0-9][a-z0-9+#._-]{0,31}$/i
-const codeMirrorTheme = EditorView.theme({
-  '&': {
-    background: 'transparent',
-    color: 'var(--foreground)',
-    fontSize: '13px',
-  },
-  '.cm-content': {
-    caretColor: 'var(--foreground)',
-    fontFamily: 'var(--font-mono)',
-    lineHeight: '1.5rem',
-    minHeight: 'var(--code-editor-min-height)',
-    minWidth: 'max-content',
-    padding: '1rem 1rem 1rem 0',
-  },
-  '.cm-editor': {
-    background: 'transparent',
-    width: '100%',
-  },
-  '.cm-focused': {
-    outline: 'none',
-  },
-  '.cm-gutters': {
-    background: 'transparent',
-    borderRight: '0',
-    color: 'var(--muted-foreground)',
-    fontFamily: 'var(--font-mono)',
-    fontSize: '13px',
-    lineHeight: '1.5rem',
-    // CodeMirror already accounts for the content's vertical padding.
-    padding: '0 1rem 0 0',
-  },
-  '.cm-gutters:empty': {
-    display: 'none',
-  },
-  '.cm-lineNumbers .cm-gutterElement': {
-    minWidth: '2.5rem',
-    padding: '0 1rem 0 0',
-    textAlign: 'right',
-  },
-  '.cm-line': {
-    padding: '0',
-  },
-  '.cm-scroller': {
-    fontFamily: 'var(--font-mono)',
-    lineHeight: '1.5rem',
-    minHeight: 'var(--code-editor-min-height)',
-    overflow: 'auto',
-  },
-  '.cm-selectionBackground': {
-    background:
-      'color-mix(in oklch, var(--primary) 28%, transparent) !important',
-  },
-})
-
-const codeMirrorHighlightStyle = syntaxHighlighting(
-  HighlightStyle.define([
-    { tag: highlightTags.heading, color: '#e06c75', fontWeight: '600' },
-    { tag: [highlightTags.strong, highlightTags.emphasis], color: '#d19a66' },
-    {
-      tag: [highlightTags.link, highlightTags.url],
-      class: 'text-indigo-700 dark:text-indigo-300',
-    },
-    {
-      tag: [highlightTags.monospace, highlightTags.contentSeparator],
-      color: '#98c379',
-    },
-    {
-      tag: [
-        highlightTags.keyword,
-        highlightTags.processingInstruction,
-        highlightTags.attributeName,
-      ],
-      class: 'text-violet-800 dark:text-violet-300',
-    },
-    {
-      tag: [highlightTags.atom, highlightTags.bool, highlightTags.number],
-      class: 'text-orange-800 dark:text-orange-300',
-    },
-    {
-      tag: [highlightTags.string, highlightTags.inserted],
-      class: 'text-emerald-800 dark:text-emerald-300',
-    },
-    {
-      tag: [
-        highlightTags.standard(highlightTags.variableName),
-        highlightTags.function(highlightTags.variableName),
-        highlightTags.function(highlightTags.propertyName),
-      ],
-      class: 'text-blue-700 dark:text-blue-300',
-    },
-    {
-      tag: highlightTags.definition(highlightTags.variableName),
-      class: 'text-pink-800 dark:text-pink-300',
-    },
-    {
-      tag: highlightTags.propertyName,
-      class: 'text-cyan-800 dark:text-cyan-300',
-    },
-    { tag: [highlightTags.deleted, highlightTags.invalid], color: '#e06c75' },
-    {
-      tag: [highlightTags.meta, highlightTags.comment],
-      color: 'var(--muted-foreground)',
-    },
-  ])
-)
-
 function getRequestedCodeLanguage(language?: string) {
   const normalized = language?.trim().toLowerCase() || 'plaintext'
   if (!LANGUAGE_PATTERN.test(normalized)) {
@@ -253,45 +171,6 @@ function getRequestedCodeLanguage(language?: string) {
   }
 
   return LANGUAGE_ALIASES[normalized] ?? normalized
-}
-
-const pythonLanguage = StreamLanguage.define(python)
-// The generated cURL samples wrap the full JSON body in single quotes.
-// Let the shell mode see its individual strings instead of one large literal.
-const curlLanguage = StreamLanguage.define({
-  ...shell,
-  name: 'curl',
-  token(stream, state) {
-    if (stream.match(/^'?https?:\/\/[^\s']+'?/) !== null) return 'url'
-    if (stream.match(/^'(?=\{)|^'$/) !== null) return null
-    if (stream.match(/^-?\d+(?:\.\d+)?/) !== null) return 'number'
-    const type = shell.token(stream, state)
-    if (type === 'string' && stream.peek() === ':') return 'propertyName'
-    return type
-  },
-})
-
-function getCodeMirrorLanguageExtension(language: BundledLanguage | string) {
-  if (language === 'curl') return curlLanguage
-  const requestedLanguage = getRequestedCodeLanguage(language)
-  if (requestedLanguage === 'python') return pythonLanguage
-  if (
-    requestedLanguage === 'markdown' ||
-    requestedLanguage === 'md' ||
-    requestedLanguage === 'mdx'
-  ) {
-    return markdown()
-  }
-
-  if (requestedLanguage === 'javascript' || requestedLanguage === 'jsx') {
-    return javascript({ jsx: requestedLanguage === 'jsx' })
-  }
-
-  if (requestedLanguage === 'typescript' || requestedLanguage === 'tsx') {
-    return javascript({ jsx: requestedLanguage === 'tsx', typescript: true })
-  }
-
-  return []
 }
 
 function getCodeLineCount(code: string) {
@@ -329,141 +208,6 @@ function getCodeBlockMaxHeight(
   }
 
   return undefined
-}
-
-function getCodeMirrorExtensions(options: {
-  language: BundledLanguage | string
-  onKeyDown: (event: globalThis.KeyboardEvent) => void
-  placeholder?: string
-  readOnly: boolean
-  showLineNumbers: boolean
-}): Extension[] {
-  const extensions: Extension[] = [
-    getCodeMirrorLanguageExtension(options.language),
-    codeMirrorHighlightStyle,
-    codeMirrorTheme,
-    EditorState.tabSize.of(2),
-    EditorState.readOnly.of(options.readOnly),
-    EditorView.editable.of(!options.readOnly),
-    EditorView.domEventHandlers({
-      keydown(event) {
-        options.onKeyDown(event)
-        return event.defaultPrevented
-      },
-    }),
-  ]
-
-  if (options.placeholder) {
-    extensions.push(placeholderExtension(options.placeholder))
-  }
-
-  if (options.showLineNumbers) {
-    extensions.unshift(lineNumbers())
-  }
-
-  return extensions
-}
-
-function CodeMirrorCodeView({
-  ariaLabel,
-  autoFocus = false,
-  language,
-  onChange,
-  onKeyDown,
-  placeholder,
-  readOnly = false,
-  rows = 8,
-  showLineNumbers = true,
-  value,
-}: CodeMirrorCodeViewProps) {
-  const editorHostRef = useRef<HTMLDivElement>(null)
-  const editorViewRef = useRef<EditorView | null>(null)
-  const initialValueRef = useRef(value)
-  const onChangeRef = useRef(onChange)
-  const onKeyDownRef = useRef(onKeyDown)
-  const editorMinHeight = `${Math.max(4, rows) * 1.5 + 2}rem`
-  // onKeyDown is delivered through a ref so a new handler identity from the
-  // parent (recreated on every keystroke-driven render) does not invalidate
-  // the extensions and tear down the EditorView, which would reset the cursor
-  // to the document start and make typing appear right-to-left.
-  useEffect(() => {
-    onChangeRef.current = onChange
-    onKeyDownRef.current = onKeyDown
-  }, [onChange, onKeyDown])
-
-  useEffect(() => {
-    const editorHost = editorHostRef.current
-    if (!editorHost) {
-      return
-    }
-
-    const editorView = new EditorView({
-      doc: initialValueRef.current,
-      extensions: [
-        ...getCodeMirrorExtensions({
-          language,
-          onKeyDown: (event) => onKeyDownRef.current?.(event),
-          placeholder,
-          readOnly,
-          showLineNumbers,
-        }),
-        EditorView.updateListener.of((update) => {
-          if (update.docChanged) {
-            onChangeRef.current?.(update.state.doc.toString())
-          }
-        }),
-      ],
-      parent: editorHost,
-    })
-    editorViewRef.current = editorView
-    if (autoFocus) {
-      editorView.focus()
-    }
-
-    return () => {
-      editorView.destroy()
-      editorViewRef.current = null
-    }
-  }, [autoFocus, language, placeholder, readOnly, showLineNumbers])
-
-  useEffect(() => {
-    // Track the latest value so a future editor rebuild (e.g. language change)
-    // starts from the current document instead of the mount-time snapshot.
-    initialValueRef.current = value
-
-    const editorView = editorViewRef.current
-    if (!editorView) {
-      return
-    }
-
-    const currentValue = editorView.state.doc.toString()
-    if (currentValue === value) {
-      return
-    }
-
-    editorView.dispatch({
-      changes: {
-        from: 0,
-        to: editorView.state.doc.length,
-        insert: value,
-      },
-    })
-  }, [value])
-
-  return (
-    <div
-      aria-label={ariaLabel}
-      aria-readonly={readOnly}
-      className='min-h-(--code-editor-min-height)'
-      ref={editorHostRef}
-      role='textbox'
-      style={
-        {
-          '--code-editor-min-height': editorMinHeight,
-        } as CSSProperties
-      }
-    />
-  )
 }
 
 export const CodeBlockFrame = ({

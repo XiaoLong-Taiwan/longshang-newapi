@@ -54,8 +54,10 @@ afterEach(() => {
   useUsagePrivacy.setState(useUsagePrivacy.getInitialState(), true)
 })
 
-async function renderDashboard(section: 'flow' | 'models', role: number) {
-  useAuthStore.getState().auth.setUser({ id: 1, username: 'tester', role })
+async function renderDashboard(section: 'flow' | 'models', role?: number) {
+  if (role !== undefined) {
+    useAuthStore.getState().auth.setUser({ id: 1, username: 'tester', role })
+  }
   vi.spyOn(api, 'get').mockResolvedValue({ data: { success: true, data: [] } })
   vi.spyOn(window, 'scrollTo').mockImplementation(() => {})
   const root = createRootRoute()
@@ -92,6 +94,24 @@ it('requests the canonical admin data URL once for both statistics and charts', 
     .mock.calls.map(([url]) => url)
     .filter((url) => /^\/api\/data\/?$/.test(url))
   expect(queries).toEqual(['/api/data/'])
+})
+
+it('waits for the current account before starting only its selected flow request', async () => {
+  await renderDashboard('flow')
+  const analytics = () =>
+    vi
+      .mocked(api.get)
+      .mock.calls.map(([url]) => url)
+      .filter((url) => url.startsWith('/api/data/'))
+  expect(analytics()).toEqual([])
+  act(() => {
+    useAuthStore
+      .getState()
+      .auth.setUser({ id: 1, username: 'tester', role: ROLE.ADMIN })
+  })
+  await waitFor(() => expect(analytics()).toEqual(['/api/data/flow']))
+  await act(async () => vi.dynamicImportSettled())
+  expect(analytics()).toEqual(['/api/data/flow'])
 })
 
 it('cancels the pending flow request when returning to model analytics', async () => {
@@ -155,6 +175,12 @@ it('reuses user analytics for a minute by account and moves the window when refr
       .auth.setUser({ id: 2, username: 'other', role: ROLE.ADMIN })
   })
   await waitFor(() => expect(requests()).toHaveLength(3))
+  act(() => {
+    useAuthStore
+      .getState()
+      .auth.setUser({ id: 2, username: 'other', role: ROLE.SUPER_ADMIN })
+  })
+  await waitFor(() => expect(requests()).toHaveLength(4))
 })
 
 it('keeps the privacy and filter buttons beside all three admin tabs on phones', async () => {

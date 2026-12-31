@@ -662,9 +662,10 @@ it('keeps a missing provider selected with zero matches on refresh until filters
   expect(screen.getByText('grok-4')).toBeVisible()
 })
 
-it('updates the history in place when the report clock advances', async () => {
-  renderPage([online])
-  const slider = screen.getByRole('slider')
+it('updates histories in place across clock changes and insertions, including duplicate monitors', async () => {
+  const duplicate = { ...online, latency_ms: 987 }
+  renderPage([online, duplicate])
+  const [slider, second] = screen.getAllByRole('slider')
   const bars =
     slider.parentElement?.querySelectorAll('span[aria-hidden="true"]') ?? []
   expect(bars.length).toBe(online.history.length)
@@ -673,10 +674,19 @@ it('updates the history in place when the report clock advances', async () => {
   await act(async () => {
     client.setQueryData(['group-health'], {
       as_of: asOf + 60,
-      groups: [{ ...online, history, latency_ms: 345 }],
+      groups: [
+        { ...online, name: 'Backup' },
+        { ...online, history, latency_ms: 345 },
+        duplicate,
+      ],
     })
   })
   expect(await screen.findByText('345ms')).toBeVisible()
+  const primary = screen.getAllByRole('slider', {
+    name: 'Availability history for Primary',
+  })
+  expect(primary[0]).toBe(slider)
+  expect(primary[1]).toBe(second)
   expect(slider).toHaveAttribute(
     'aria-valuetext',
     expect.stringContaining('0.00%')

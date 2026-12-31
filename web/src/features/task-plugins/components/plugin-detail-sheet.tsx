@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { RotateCcw, X } from 'lucide-react'
-import { useState } from 'react'
+import { lazy, Suspense, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { CopyButton } from '@/components/copy-button'
@@ -58,7 +58,6 @@ import { toastPluginChange } from '../lib/plugin-change-toast'
 import { localizedPluginName } from '../lib/plugin-name'
 import { resolvePluginParts } from '../lib/plugin-parts'
 import type { TaskPluginListItem } from '../types'
-import { JavaScriptViewer } from './javascript-viewer'
 import { PluginIcon } from './plugin-icon'
 import { PluginMetadataCard } from './plugin-metadata-card'
 import { PluginModelList } from './plugin-model-list'
@@ -67,6 +66,11 @@ import { PluginSandbox } from './plugin-sandbox'
 import { SourceDiff } from './source-diff'
 import { UsageSchemaTable } from './usage-schema-table'
 
+const JavaScriptViewer = lazy(() =>
+  import('./javascript-viewer').then((module) => ({
+    default: module.JavaScriptViewer,
+  }))
+)
 type PluginDetailSheetProps = {
   plugin: TaskPluginListItem | null
   onOpenChange: (open: boolean) => void
@@ -306,10 +310,12 @@ function PluginDetailContent(props: { plugin: TaskPluginListItem }) {
         <TabsContent value='source' className={panelClassName}>
           {detailState ??
             (detail?.source ? (
-              <JavaScriptViewer
-                value={detail.source}
-                className='bg-muted/20 h-full min-h-48 overflow-hidden rounded-lg border'
-              />
+              <Suspense fallback={<LoadingState />}>
+                <JavaScriptViewer
+                  value={detail.source}
+                  className='bg-muted/20 h-full min-h-48 overflow-hidden rounded-lg border'
+                />
+              </Suspense>
             ) : (
               <EmptyState title={t('No source available')} />
             ))}

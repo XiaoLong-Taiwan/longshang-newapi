@@ -479,6 +479,7 @@ test('mounts sandbox on first visit and preserves input when switching tabs', as
     screen.queryByRole('textbox', { name: 'Arguments JSON', hidden: true })
   ).toBeNull()
   await user.click(screen.getByRole('tab', { name: 'Plugin sandbox' }))
+  await act(async () => vi.dynamicImportSettled())
   const editor = screen.getByRole('textbox', { name: 'Arguments JSON' })
   const editable = editor.querySelector<HTMLElement>('[contenteditable=true]')
   if (!editable) throw new Error('Missing editable sandbox input')

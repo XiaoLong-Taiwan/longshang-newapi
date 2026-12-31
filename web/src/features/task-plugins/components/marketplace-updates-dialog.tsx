@@ -54,7 +54,7 @@ import {
   marketplaceErrorMessage,
 } from '../lib/marketplace-install'
 import type { MarketplaceSource } from '../types'
-import { MarketplaceInstallDialog } from './marketplace-install-dialog'
+import { DeferredInstallDialog } from './deferred-install-dialog'
 import {
   MarketplaceUpdateRow,
   type UpdateResult,
@@ -307,7 +307,7 @@ export function MarketplaceUpdatesDialog(
         </div>
       )}
       {review && (
-        <MarketplaceInstallDialog
+        <DeferredInstallDialog
           reviewOnly
           target={{
             source: props.source,

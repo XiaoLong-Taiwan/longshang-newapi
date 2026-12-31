@@ -251,9 +251,10 @@ function UserAnalytics(props: {
   onFiltersChange: (filters: UserChartsFilters) => void
 }) {
   const userId = useAuthStore((state) => state.auth.user?.id)
+  const role = useAuthStore((state) => state.auth.user?.role)
   const days = props.filters.selectedRange
   const query = useQuery({
-    queryKey: ['dashboard', 'user-quota', userId, days],
+    queryKey: ['dashboard', 'user-quota', userId, role, days],
     queryFn: async ({ signal }) => {
       // Anchor the rolling window to each fetch, not each mount.
       const { start, end } = getRollingDateRange(days)
@@ -349,6 +350,7 @@ export function Dashboard() {
   const navigate = useNavigate()
   const params = route.useParams()
   const userRole = useAuthStore((state) => state.auth.user?.role)
+  const accountReady = useAuthStore((state) => state.auth.user?.id != null)
   const activeSection = (params.section ??
     DASHBOARD_DEFAULT_SECTION) as DashboardSectionId
 
@@ -476,14 +478,16 @@ export function Dashboard() {
               </div>
             )}
           </div>
-          {activeSection === 'models' && (
+          {/* Resolve the account before mounting either a chart or its query. */}
+          {!accountReady && <ModelChartsFallback />}
+          {accountReady && activeSection === 'models' && (
             <ModelAnalytics
               filters={modelFilters}
               preferences={chartPreferences}
               isAdmin={isAdmin}
             />
           )}
-          {activeSection === 'users' && isAdmin && (
+          {accountReady && activeSection === 'users' && isAdmin && (
             <FadeIn>
               <UserAnalytics
                 filters={userChartsFilters}
@@ -491,7 +495,7 @@ export function Dashboard() {
               />
             </FadeIn>
           )}
-          {activeSection === 'flow' && (
+          {accountReady && activeSection === 'flow' && (
             <FadeIn>
               <FlowAnalytics
                 filters={modelFilters}

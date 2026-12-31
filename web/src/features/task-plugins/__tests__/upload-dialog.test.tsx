@@ -17,7 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, test, vi } from 'vitest'
 
@@ -118,8 +118,9 @@ afterEach(() => {
 })
 
 describe('UploadDialog layout', () => {
-  test('renders the source editor and hides the native file input from view', () => {
+  test('renders the source editor and hides the native file input from view', async () => {
     renderDialog()
+    await act(async () => vi.dynamicImportSettled())
 
     expect(sourceEditor()).toBeInTheDocument()
     // The unstyled native picker is the element that made this dialog look
@@ -143,8 +144,9 @@ describe('UploadDialog layout', () => {
     expect(body).toHaveClass('overflow-y-auto')
   })
 
-  test('does not steal focus into the mid-dialog source editor on open', () => {
+  test('does not steal focus into the mid-dialog source editor on open', async () => {
     renderDialog()
+    await act(async () => vi.dynamicImportSettled())
 
     expect(document.querySelector('.cm-content')).not.toHaveFocus()
   })
