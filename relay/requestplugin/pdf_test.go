@@ -310,3 +310,15 @@ func TestPDFToUnicodeBounds(t *testing.T) {
 	assert.Less(t, len(decoded), 1<<20)
 	assert.True(t, cmap.source.expired)
 }
+
+func TestPDFMixedCodeSpaces(t *testing.T) {
+	cmap := parseToUnicode([]byte(`6 begincodespacerange
+	<81F0> <81FF> <40> <44> <8130> <81A0> <8140> <8150> <4100> <41FF> <81A0> <81B0>
+	endcodespacerange
+	6 beginbfchar
+	<41> <0041> <4142> <0058> <42> <0042> <8190> <0043> <81AB> <0044> <81FF> <0045>
+	endbfchar`), &pdfSource{deadline: time.Now().Add(time.Minute)})
+	require.NotNil(t, cmap)
+	// Prefer shorter codes and recover at the first valid code after a gap.
+	assert.Equal(t, "ABCDEA", cmap.decode("AB\x81\x90\x81\xab\x81\xff\x80A\x81"))
+}

@@ -2,9 +2,12 @@ package requestplugin
 
 import (
 	"bytes"
+	"cmp"
 	"compress/zlib"
 	"errors"
 	"io"
+	"slices"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -409,10 +412,30 @@ func parseToUnicode(data []byte, source *pdfSource) *toUnicodeMap {
 			if len(cmap.codes) == 0 {
 				return nil
 			}
-			for length := 1; length <= 4 && cmap.fallback == 0; length++ {
-				if len(cmap.spaces[length-1]) > 0 {
-					cmap.fallback = length
+			for i, ranges := range cmap.spaces {
+				if len(ranges) == 0 {
+					continue
 				}
+				if cmap.fallback == 0 {
+					cmap.fallback = i + 1
+				}
+				// The decoder needs membership, not declaration order. Fold
+				// nested ranges before searching by their upper bounds.
+				slices.SortFunc(ranges, func(a, b [2]string) int {
+					return cmp.Compare(a[0], b[0])
+				})
+				merged := ranges[:0]
+				for _, span := range ranges {
+					if span[0] > span[1] {
+						continue
+					}
+					if n := len(merged); n != 0 && span[0] <= merged[n-1][1] {
+						merged[n-1][1] = max(merged[n-1][1], span[1])
+					} else {
+						merged = append(merged, span)
+					}
+				}
+				cmap.spaces[i] = merged
 			}
 			if cmap.fallback == 0 {
 				for code := range cmap.codes {
@@ -516,11 +539,20 @@ func (m *toUnicodeMap) decode(raw string) string {
 		}
 		length := 0
 		for candidate := 1; candidate <= 4 && candidate <= len(raw) && length == 0; candidate++ {
-			for _, space := range m.spaces[candidate-1] {
-				if code := raw[:candidate]; space[0] <= code && code <= space[1] {
-					length = candidate
-					break
+			spaces := m.spaces[candidate-1]
+			if len(spaces) == 0 {
+				continue
+			}
+			code := raw[:candidate]
+			i := 0
+			if code > spaces[0][1] {
+				if len(spaces) == 1 {
+					continue
 				}
+				i = sort.Search(len(spaces), func(i int) bool { return spaces[i][1] >= code })
+			}
+			if i < len(spaces) && spaces[i][0] <= code {
+				length = candidate
 			}
 		}
 		if length == 0 {

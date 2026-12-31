@@ -2318,3 +2318,25 @@ func TestMasterSwitchOffKeepsRequestProcessing(t *testing.T) {
 	require.NoError(t, err)
 	assert.JSONEq(t, `{"model":"gpt","messages":[],"patched":true}`, string(stored))
 }
+
+func TestReplyMasksPreserveUnicodeAndPartBoundaries(t *testing.T) {
+	output := jsplugin.ReplyOutput{Text: "甲😀乙丙DEF", Final: true}
+	marks := []int{3, 7, 10, 13, 14, 16}
+	released, held, units, masks := releaseReply(output, jsplugin.ReplyResult{Masks: []jsplugin.ReplyMask{
+		{Start: 6, End: 8}, {Start: 3, End: 5}, {Start: 2, End: 4},
+	}}, marks)
+	assert.Equal(t, "甲***D***", released)
+	assert.Empty(t, held)
+	assert.Equal(t, 8, units)
+	assert.Len(t, masks, 2)
+	assert.Equal(t, []int{3, 6, 6, 6, 7, 10}, marks)
+
+	released, held, units, _ = releaseReply(jsplugin.ReplyOutput{Text: "A😀B"}, jsplugin.ReplyResult{Hold: 2}, nil)
+	assert.Equal(t, "A", released)
+	assert.Equal(t, "😀B", held)
+	assert.Equal(t, 1, units)
+	released, held, units, _ = releaseReply(jsplugin.ReplyOutput{Text: "A😀B"}, jsplugin.ReplyResult{Hold: 2, Masks: []jsplugin.ReplyMask{{Start: 1, End: 2}}}, nil)
+	assert.Equal(t, "A***", released)
+	assert.Equal(t, "B", held)
+	assert.Equal(t, 3, units)
+}

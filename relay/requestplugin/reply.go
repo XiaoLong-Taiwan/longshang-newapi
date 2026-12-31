@@ -304,7 +304,7 @@ func (r *replyCheck) run(batch []*replyOutput) bool {
 			if batch[i].readonly {
 				release.Hold = 0
 			}
-			released, held, units, applied := releaseReply(outputs[k], release)
+			released, held, units, applied := releaseReply(outputs[k], release, batch[i].marks)
 			if batch[i].readonly && len(applied) > 0 {
 				// The audio of a transcript already went out, so a mask on it
 				// stops the answer.
@@ -320,10 +320,6 @@ func (r *replyCheck) run(batch []*replyOutput) bool {
 				}
 				r.stop = stop
 				return false
-			}
-			if batch[i].marks != nil {
-				// A whole answer holds nothing, so the call's text is the input.
-				batch[i].marks = shiftMarks(batch[i].marks, outputs[k].Text, applied)
 			}
 			batch[i].held[position], inputs[i] = held, released
 			batch[i].offset[position] += units
@@ -491,7 +487,7 @@ func (r *replyCheck) record() []relaycommon.RequestPluginRecord {
 // units stay back unless the output is final. A mask across that point is
 // released whole. It returns the released text, the held text, the code
 // units of the input released, and the masks it applied.
-func releaseReply(output jsplugin.ReplyOutput, result jsplugin.ReplyResult) (string, string, int, []jsplugin.ReplyMask) {
+func releaseReply(output jsplugin.ReplyOutput, result jsplugin.ReplyResult, marks []int) (string, string, int, []jsplugin.ReplyMask) {
 	var masks []jsplugin.ReplyMask
 	for _, mask := range result.Masks {
 		if mask.Index == output.Index {
@@ -499,7 +495,7 @@ func releaseReply(output jsplugin.ReplyOutput, result jsplugin.ReplyResult) (str
 		}
 	}
 	slices.SortFunc(masks, func(a, b jsplugin.ReplyMask) int { return cmp.Compare(a.Start, b.Start) })
-	var merged []jsplugin.ReplyMask
+	merged := masks[:0]
 	for _, mask := range masks {
 		if last := len(merged) - 1; last >= 0 && mask.Start < merged[last].End {
 			merged[last].End = max(merged[last].End, mask.End)
@@ -508,76 +504,81 @@ func releaseReply(output jsplugin.ReplyOutput, result jsplugin.ReplyResult) (str
 		merged = append(merged, mask)
 	}
 	text := output.Text
-	cut := jsplugin.UTF16Len(text)
+	units := jsplugin.UTF16Len(text)
+	cut := units
 	if !output.Final {
 		cut = max(0, cut-result.Hold)
 	}
-	for _, mask := range merged {
-		if mask.Start < cut && cut < mask.End {
-			cut = mask.End
-		}
+	if cut == units && len(merged) == 0 {
+		return text, "", units, nil
 	}
-	end := utf16Byte(text, cut, false)
+
+	var cursor replyTextCursor
 	var released strings.Builder
-	var applied []jsplugin.ReplyMask
-	from := 0
+	from, mark, applied := 0, 0, 0
 	for _, mask := range merged {
-		start, stop := utf16Byte(text, mask.Start, false), utf16Byte(text, mask.End, true)
-		if stop > end {
+		if mask.Start >= cut {
 			break
+		}
+		// A mask crossing the hold boundary is released in full. An
+		// endpoint inside a surrogate pair covers the complete character.
+		start := cursor.advance(text, mask.Start, false)
+		stop := cursor.advance(text, mask.End, true)
+		cut = max(cut, cursor.units)
+		if start == stop {
+			continue
+		}
+		// Part marks are sorted byte offsets. A mask spanning two parts
+		// belongs to the part where it starts.
+		for mark < len(marks) && marks[mark] <= start {
+			marks[mark] += released.Len() - from
+			mark++
 		}
 		released.WriteString(text[from:start])
 		released.WriteString(replyMask)
+		for mark < len(marks) && marks[mark] < stop {
+			marks[mark] = released.Len()
+			mark++
+		}
 		from = stop
-		applied = append(applied, mask)
+		merged[applied] = mask
+		applied++
+	}
+	for ; mark < len(marks); mark++ {
+		marks[mark] += released.Len() - from
+	}
+	end := len(text)
+	if cut < units {
+		end = cursor.advance(text, cut, false)
+		units = cursor.units
+	}
+	if applied == 0 {
+		return text[:end], text[end:], units, nil
 	}
 	released.WriteString(text[from:end])
-	return released.String(), text[end:], jsplugin.UTF16Len(text[:end]), applied
+	return released.String(), text[end:], units, merged[:applied]
 }
 
-// shiftMarks moves the part marks of text past the masks applied to it,
-// which releaseReply merged and sorted. A mask across a mark stays with the
-// part where it starts: the mark moves to the end of its replyMask.
-func shiftMarks(marks []int, text string, masks []jsplugin.ReplyMask) []int {
-	shifted := slices.Clone(marks)
-	// From the last mask back, so each mask's offsets still hold in text.
-	for m := len(masks) - 1; m >= 0; m-- {
-		start, stop := utf16Byte(text, masks[m].Start, false), utf16Byte(text, masks[m].End, true)
-		for i, mark := range marks {
-			switch {
-			case mark >= stop:
-				shifted[i] += len(replyMask) - (stop - start)
-			case mark > start:
-				shifted[i] = start + len(replyMask)
-			}
-		}
-	}
-	return shifted
+// replyTextCursor translates ordered UTF-16 offsets without rescanning the
+// prefix for every interval. A hold must not split a surrogate pair.
+type replyTextCursor struct {
+	offset, units int
 }
 
-// utf16Byte is the byte offset in text of a UTF-16 offset. Inside a
-// surrogate pair it rounds down, or up when up is set.
-func utf16Byte(text string, units int, up bool) int {
-	count := 0
-	for index := 0; index < len(text); {
-		if count >= units {
-			return index
-		}
-		r, size := utf8.DecodeRuneInString(text[index:])
+func (c *replyTextCursor) advance(text string, target int, roundUp bool) int {
+	for c.offset < len(text) && c.units < target {
+		r, size := utf8.DecodeRuneInString(text[c.offset:])
 		width := 1
 		if r >= 0x10000 {
 			width = 2
 		}
-		if count+width > units {
-			if up {
-				return index + size
-			}
-			return index
+		if !roundUp && c.units+width > target {
+			break
 		}
-		count += width
-		index += size
+		c.offset += size
+		c.units += width
 	}
-	return len(text)
+	return c.offset
 }
 
 // replyField is a text member of an answer or a stream event: Path in sjson
