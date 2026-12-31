@@ -16,10 +16,42 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import en from './locales/en.json'
+import englishSource from './locales/en.json'
 
 type Translation = Record<string, string>
 
+type PackedEnglish = [keys: string[], overrides: Translation]
+
+// English is also the key dictionary for the other locales. Only ship its
+// values when they differ from the key, including intentionally empty text.
+export function packEnglishLocale(source: string): {
+  translation: PackedEnglish
+} {
+  const { translation }: { translation: Translation } = JSON.parse(source)
+  const overrides = Object.entries(translation).filter(
+    ([key, value]) => key !== value
+  )
+  return {
+    translation: [Object.keys(translation), Object.fromEntries(overrides)],
+  }
+}
+
+export function unpackEnglishLocale(
+  translation: Translation | PackedEnglish
+): Translation {
+  if (!Array.isArray(translation)) return translation
+  const [keys, overrides] = translation
+  return Object.fromEntries(
+    keys.map((key) => [
+      key,
+      Object.hasOwn(overrides, key) ? overrides[key] : key,
+    ])
+  )
+}
+
+export const en = {
+  translation: unpackEnglishLocale(englishSource.translation),
+}
 const englishKeys = Object.keys(en.translation)
 
 // English is already present for fallback. Only omit keys at build time when

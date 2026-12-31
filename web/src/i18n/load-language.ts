@@ -19,8 +19,7 @@ For commercial licensing, please contact support@quantumnous.com
 import type { i18n } from 'i18next'
 
 import { normalizeInterfaceLanguage } from './languages'
-import { unpackLocale } from './locale-bundle'
-import en from './locales/en.json'
+import { en, unpackLocale } from './locale-bundle'
 
 const loaders = {
   en: async () => ({ default: en }),

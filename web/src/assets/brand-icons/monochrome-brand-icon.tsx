@@ -6,6 +6,7 @@ import { cn } from '@/lib/utils'
 /** Branded buttons use the same path as the sidebar, tinted with currentColor. */
 export function MonochromeBrandIcon({
   icon,
+  children,
   className,
   ...props
 }: SVGProps<SVGSVGElement> & { icon: SimpleIcon }) {
@@ -20,6 +21,7 @@ export function MonochromeBrandIcon({
       className={cn('fill-current', className)}
       {...props}
     >
+      {children}
       <path d={icon.path} />
     </svg>
   )

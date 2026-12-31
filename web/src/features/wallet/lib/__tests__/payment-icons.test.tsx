@@ -36,15 +36,25 @@ test.each([
   }
 )
 
-test('an admin-configured Simple Icon still resolves through the lazy icon loader', async () => {
+test.each(['SiAlipay', 'SiWechat', 'SiStripe', 'LuCreditCard'])(
+  'the configured %s icon is available on the initial render',
+  (name) => {
+    render(getPaymentIcon('custom', 'h-5 w-5', name, 'Configured payment'))
+    const icon = screen.getByTitle('Configured payment').closest('svg')
+    expect(icon).toHaveClass('h-5', 'w-5')
+    expect(icon).toHaveAccessibleName('Configured payment')
+  }
+)
+
+test('a custom Simple Icon still resolves through the lazy icon loader', async () => {
   render(
     getPaymentIcon(
       PAYMENT_TYPES.ALIPAY,
       'h-4 w-4',
-      'SiAlipay',
-      'Configured Alipay'
+      'SiBitcoin',
+      'Configured Bitcoin'
     )
   )
-  const title = await screen.findByTitle('Configured Alipay')
+  const title = await screen.findByTitle('Configured Bitcoin')
   expect(title.closest('svg')).toHaveClass('h-4', 'w-4')
 })

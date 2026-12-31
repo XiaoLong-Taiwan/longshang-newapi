@@ -6,7 +6,7 @@ import { pluginReact } from '@rsbuild/plugin-react'
 import { pluginTailwindcss } from '@rsbuild/plugin-tailwindcss'
 import { tanstackRouter } from '@tanstack/router-plugin/rspack'
 
-import { packLocale } from './src/i18n/locale-bundle'
+import { packEnglishLocale, packLocale } from './src/i18n/locale-bundle'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 
@@ -99,6 +99,11 @@ export default defineConfig(({ envMode }) => {
         module: {
           rules: isProd
             ? [
+                {
+                  test: /[\\/]i18n[\\/]locales[\\/]en\.json$/,
+                  type: 'json',
+                  parser: { parse: packEnglishLocale },
+                },
                 {
                   test: /[\\/]i18n[\\/]locales[\\/](?!en\.json$)[^\\/]+\.json$/,
                   type: 'json',

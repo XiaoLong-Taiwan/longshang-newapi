@@ -16,13 +16,11 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { VChart } from '@visactor/react-vchart'
 import { PieChart } from 'lucide-react'
 import { useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { useChartTheme } from '@/lib/use-chart-theme'
-import { VCHART_OPTION } from '@/lib/vchart'
+import { useTheme } from '@/context/theme-provider'
 
 import { formatShare, formatTokens } from '../lib/format'
 import type { RankingPeriod, VendorRanking, VendorShareSeries } from '../types'
@@ -103,7 +101,7 @@ type MarketShareSectionProps = {
  */
 export function MarketShareSection(props: MarketShareSectionProps) {
   const { t } = useTranslation()
-  const { resolvedTheme, themeReady } = useChartTheme()
+  const { resolvedTheme } = useTheme()
   const chartTextColor =
     resolvedTheme === 'dark'
       ? 'rgba(255, 255, 255, 0.68)'
@@ -133,7 +131,6 @@ export function MarketShareSection(props: MarketShareSectionProps) {
     if (orderedPoints.length === 0) return null
     return {
       type: 'bar' as const,
-      data: [{ id: 'vendor-share', values: orderedPoints }],
       xField: 'label',
       yField: 'share',
       seriesField: 'vendor',
@@ -226,28 +223,11 @@ export function MarketShareSection(props: MarketShareSectionProps) {
       </header>
 
       <div className='px-5 pb-5'>
-        <HistoryExplorer key={props.period} points={orderedPoints}>
-          {(points) => (
-            <div className='h-60 sm:h-72'>
-              {themeReady && spec ? (
-                <VChart
-                  key={`vendor-share-${resolvedTheme}-${props.period}`}
-                  spec={{
-                    ...spec,
-                    data: [{ id: 'vendor-share', values: points }],
-                    theme: resolvedTheme === 'dark' ? 'dark' : 'light',
-                    background: 'transparent',
-                  }}
-                  option={VCHART_OPTION}
-                />
-              ) : (
-                <div className='text-muted-foreground flex h-full items-center justify-center text-xs'>
-                  {t('No history data available')}
-                </div>
-              )}
-            </div>
-          )}
-        </HistoryExplorer>
+        <HistoryExplorer
+          key={props.period}
+          points={orderedPoints}
+          spec={spec}
+        />
       </div>
 
       {/* Vendor list block ----------------------------------------------- */}

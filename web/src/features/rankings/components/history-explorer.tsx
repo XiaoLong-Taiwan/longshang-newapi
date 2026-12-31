@@ -16,16 +16,19 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { useMemo, useState, type ReactNode } from 'react'
+import { lazy, Suspense, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { StaticDataTable } from '@/components/data-table'
 import { Button } from '@/components/ui/button'
 import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select'
+import { Skeleton } from '@/components/ui/skeleton'
 import { toIntlLocale } from '@/i18n/languages'
 import { formatNumber } from '@/lib/format'
 
 import type { ModelHistoryPoint, VendorSharePoint } from '../types'
+
+const HistoryChart = lazy(() => import('./history-chart'))
 
 type HistoryPoint = ModelHistoryPoint | VendorSharePoint
 
@@ -34,9 +37,9 @@ function seriesLabel(point: HistoryPoint) {
 }
 
 /** Chart and keyboard-accessible figures always share the same series and period. */
-export function HistoryExplorer<T extends HistoryPoint>(props: {
-  points: T[]
-  children: (points: T[]) => ReactNode
+export function HistoryExplorer(props: {
+  points: HistoryPoint[]
+  spec: Record<string, unknown> | null
 }) {
   const { t, i18n } = useTranslation()
   const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
@@ -59,7 +62,7 @@ export function HistoryExplorer<T extends HistoryPoint>(props: {
     () => new Map(filtered.map((point) => [point.ts, point.label])),
     [filtered]
   )
-  if (!props.points.length) {
+  if (!props.points.length || !props.spec) {
     return (
       <p className='text-muted-foreground py-6 text-center text-sm'>
         {t('No history data available')}
@@ -155,7 +158,21 @@ export function HistoryExplorer<T extends HistoryPoint>(props: {
           ]}
         />
       ) : (
-        props.children(filtered)
+        <div className='h-60 sm:h-72'>
+          <Suspense fallback={<Skeleton className='h-full' />}>
+            <HistoryChart
+              spec={{
+                ...props.spec,
+                data: [
+                  {
+                    id: isVendor ? 'vendor-share' : 'models-history',
+                    values: filtered,
+                  },
+                ],
+              }}
+            />
+          </Suspense>
+        </div>
       )}
     </>
   )

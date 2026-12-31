@@ -16,18 +16,22 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { useQuery } from '@tanstack/react-query'
+import { queryOptions, useQuery } from '@tanstack/react-query'
 
 import { requireServerSuccess } from '@/lib/server-error-message'
 
 import { getRankings } from '../api'
 import type { RankingPeriod } from '../types'
 
-export function useRankings(period: RankingPeriod) {
-  return useQuery({
+export function rankingsQueryOptions(period: RankingPeriod) {
+  return queryOptions({
     queryKey: ['rankings', period],
     queryFn: async () => requireServerSuccess(await getRankings(period)),
     meta: { errorToast: false, errorRedirect: false },
     staleTime: 5 * 60 * 1000,
   })
+}
+
+export function useRankings(period: RankingPeriod) {
+  return useQuery(rankingsQueryOptions(period))
 }

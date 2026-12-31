@@ -22,6 +22,7 @@ import {
   createRootRouteWithContext,
   createRoute,
   createRouter,
+  lazyRouteComponent,
 } from '@tanstack/react-router'
 import { cleanup, renderHook, waitFor } from '@testing-library/react'
 import type { ReactNode } from 'react'
@@ -38,6 +39,7 @@ import {
   getModuleAccessForGuard,
   type HeaderNavModule,
 } from '@/lib/nav-modules'
+import { preloadPublicPage } from '@/lib/preload-public-page'
 import {
   STATUS_QUERY_KEY,
   STATUS_STORAGE_KEY,
@@ -45,6 +47,7 @@ import {
   statusQueryOptions,
 } from '@/lib/status-query'
 import { Route as HomeRoute } from '@/routes/index'
+import { Route as RankingsRoute } from '@/routes/rankings/index'
 import { useSystemConfigStore } from '@/stores/system-config-store'
 
 /**
@@ -305,6 +308,87 @@ describe('module guard status freshness', () => {
     }
   )
 })
+
+test.each([
+  ['/', 1],
+  ['/about/', 1],
+  ['/wallet', 0],
+] as const)(
+  'warming %s only loads the active public page code',
+  (path, expected) => {
+    const loaded: string[] = []
+    const requests: string[] = []
+    const root = createRootRouteWithContext<{ queryClient: QueryClient }>()({
+      beforeLoad: () => {
+        requests.push('setup')
+      },
+    })
+    const pages = ['/', '/about/', '/wallet'].map((page) =>
+      createRoute({
+        getParentRoute: () => root,
+        path: page,
+        component: lazyRouteComponent(async () => {
+          loaded.push(page)
+          return { default: () => null }
+        }),
+        loader: () => requests.push(page),
+      })
+    )
+    const router = createRouter({
+      routeTree: root.addChildren(pages),
+      history: createMemoryHistory({ initialEntries: [path] }),
+      context: { queryClient: createQueryClient() },
+    })
+    preloadPublicPage(router)
+    expect(loaded).toEqual(expected ? [path] : [])
+    expect(requests).toEqual([])
+  }
+)
+
+test.each([
+  [true, false, 1],
+  [false, false, 0],
+  [true, true, 0],
+] as const)(
+  'prefetches rankings after access checks (enabled=%s, protected=%s)',
+  async (enabled, requireAuth, expected) => {
+    const client = createQueryClient()
+    client.setQueryData(STATUS_QUERY_KEY, {
+      HeaderNavModules: { rankings: { enabled, requireAuth } },
+    })
+    const get = vi
+      .spyOn(api, 'get')
+      .mockResolvedValue({ data: { success: true, data: {} } })
+    const root = createRootRouteWithContext<{ queryClient: QueryClient }>()()
+    const rankings = createRoute({
+      getParentRoute: () => root,
+      path: '/rankings/',
+      beforeLoad: RankingsRoute.options.beforeLoad,
+      validateSearch: RankingsRoute.options.validateSearch,
+    })
+    const router = createRouter({
+      routeTree: root.addChildren([
+        rankings,
+        createRoute({ getParentRoute: () => root, path: '/' }),
+        createRoute({ getParentRoute: () => root, path: '/sign-in' }),
+      ]),
+      defaultPreloadStaleTime: 0,
+      history: createMemoryHistory({
+        initialEntries: ['/rankings?period=month'],
+      }),
+      context: { queryClient: client },
+    })
+    await router.preloadRoute({ to: '/rankings' })
+    expect(get).not.toHaveBeenCalled()
+    await router.load()
+    expect(get).toHaveBeenCalledTimes(expected)
+    if (expected) {
+      expect(get).toHaveBeenCalledWith('/api/rankings', {
+        params: { period: 'month' },
+      })
+    }
+  }
+)
 
 test('refreshes home content on entry and return but not when following a home anchor', async () => {
   const client = createQueryClient()

@@ -16,13 +16,11 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { VChart } from '@visactor/react-vchart'
 import { BarChart3, Trophy } from 'lucide-react'
 import { useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { useChartTheme } from '@/lib/use-chart-theme'
-import { VCHART_OPTION } from '@/lib/vchart'
+import { useTheme } from '@/context/theme-provider'
 
 import { formatTokens } from '../lib/format'
 import type { ModelHistorySeries, ModelRanking, RankingPeriod } from '../types'
@@ -51,7 +49,7 @@ type ModelsSectionProps = {
  */
 export function ModelsSection(props: ModelsSectionProps) {
   const { t } = useTranslation()
-  const { resolvedTheme, themeReady } = useChartTheme()
+  const { resolvedTheme } = useTheme()
   const chartTextColor =
     resolvedTheme === 'dark'
       ? 'rgba(255, 255, 255, 0.68)'
@@ -82,7 +80,6 @@ export function ModelsSection(props: ModelsSectionProps) {
     if (orderedPoints.length === 0) return null
     return {
       type: 'bar' as const,
-      data: [{ id: 'models-history', values: orderedPoints }],
       xField: 'label',
       yField: 'tokens',
       seriesField: 'model',
@@ -188,28 +185,11 @@ export function ModelsSection(props: ModelsSectionProps) {
       </header>
 
       <div className='px-5 pb-5'>
-        <HistoryExplorer key={props.period} points={orderedPoints}>
-          {(points) => (
-            <div className='h-60 sm:h-72'>
-              {themeReady && spec ? (
-                <VChart
-                  key={`models-history-${resolvedTheme}-${props.period}`}
-                  spec={{
-                    ...spec,
-                    data: [{ id: 'models-history', values: points }],
-                    theme: resolvedTheme === 'dark' ? 'dark' : 'light',
-                    background: 'transparent',
-                  }}
-                  option={VCHART_OPTION}
-                />
-              ) : (
-                <div className='text-muted-foreground flex h-full items-center justify-center text-xs'>
-                  {t('No history data available')}
-                </div>
-              )}
-            </div>
-          )}
-        </HistoryExplorer>
+        <HistoryExplorer
+          key={props.period}
+          points={orderedPoints}
+          spec={spec}
+        />
       </div>
 
       {/* Leaderboard block ----------------------------------------------- */}

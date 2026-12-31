@@ -22,7 +22,7 @@ import { initReactI18next } from 'react-i18next'
 
 import { convertDetectedLanguage } from './languages'
 import { loadLanguage } from './load-language'
-import en from './locales/en.json'
+import { en } from './locale-bundle'
 
 const translations: BackendModule = {
   type: 'backend',

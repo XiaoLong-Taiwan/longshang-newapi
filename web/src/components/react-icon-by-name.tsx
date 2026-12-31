@@ -16,8 +16,20 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import { CreditCard } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import type { IconBaseProps, IconType } from 'react-icons'
+
+import { IconAlipay, IconStripe, IconWeChat } from '@/assets/brand-icons'
+
+// Saved payment settings use react-icons names. These four glyphs are
+// already part of the wallet, so they need no catalog download.
+const paymentIcons = {
+  SiAlipay: IconAlipay,
+  SiStripe: IconStripe,
+  SiWechat: IconWeChat,
+  LuCreditCard: CreditCard,
+}
 
 type IconPackModule = Record<string, unknown>
 type IconPackLoader = () => Promise<IconPackModule>
@@ -145,6 +157,10 @@ type ResolvedIconState = {
 
 export function ReactIconByName({ name, ...props }: ReactIconByNameProps) {
   const iconName = normalizeIconName(name)
+  const PaymentIcon =
+    iconName && Object.hasOwn(paymentIcons, iconName)
+      ? paymentIcons[iconName as keyof typeof paymentIcons]
+      : null
   const [resolvedIcon, setResolvedIcon] = useState<ResolvedIconState | null>(
     null
   )
@@ -152,7 +168,7 @@ export function ReactIconByName({ name, ...props }: ReactIconByNameProps) {
   useEffect(() => {
     let cancelled = false
 
-    if (!iconName) return
+    if (!iconName || PaymentIcon) return
 
     void resolveReactIcon(iconName).then((Icon) => {
       if (!cancelled) setResolvedIcon({ iconName, Icon })
@@ -161,7 +177,22 @@ export function ReactIconByName({ name, ...props }: ReactIconByNameProps) {
     return () => {
       cancelled = true
     }
-  }, [iconName])
+  }, [iconName, PaymentIcon])
+
+  if (PaymentIcon) {
+    const { size = '1em', title, ...svgProps } = props
+    return (
+      <PaymentIcon
+        width={size}
+        height={size}
+        role='img'
+        aria-label={title}
+        {...svgProps}
+      >
+        {title && <title>{title}</title>}
+      </PaymentIcon>
+    )
+  }
 
   if (!iconName || resolvedIcon?.iconName !== iconName || !resolvedIcon.Icon) {
     return null

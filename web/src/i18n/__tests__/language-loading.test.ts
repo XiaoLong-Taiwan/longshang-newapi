@@ -20,7 +20,12 @@ import { createInstance } from 'i18next'
 import { expect, it, vi } from 'vitest'
 
 import { switchInterfaceLanguage } from '../load-language'
-import { packLocale, unpackLocale } from '../locale-bundle'
+import {
+  packEnglishLocale,
+  packLocale,
+  unpackEnglishLocale,
+  unpackLocale,
+} from '../locale-bundle'
 import { documentTitle } from '../page-title'
 import { resources } from '../testing-resources'
 
@@ -98,4 +103,19 @@ it('preserves unknown and missing keys when a language diverges from English', (
   const translation = { Home: '', 'Only here': 'Text' }
   const packed = packLocale(JSON.stringify({ translation }))
   expect(unpackLocale(packed.translation)).toEqual(translation)
+})
+
+it('retains English fallback values and key order used by all language packs', () => {
+  const { translation } = packEnglishLocale(JSON.stringify(resources.en))
+  const english = unpackEnglishLocale(translation)
+  expect(english).toEqual(resources.en.translation)
+  expect(Object.keys(english)).toEqual(Object.keys(resources.en.translation))
+})
+
+it('preserves empty English overrides and keys also present on Object.prototype', () => {
+  const source = {
+    translation: { constructor: 'constructor', Home: '', toString: 'Label' },
+  }
+  const { translation } = packEnglishLocale(JSON.stringify(source))
+  expect(unpackEnglishLocale(translation)).toEqual(source.translation)
 })

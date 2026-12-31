@@ -20,6 +20,7 @@ import { createFileRoute, redirect } from '@tanstack/react-router'
 import z from 'zod'
 
 import { Rankings } from '@/features/rankings'
+import { rankingsQueryOptions } from '@/features/rankings/hooks/use-rankings'
 import { getModuleAccessForGuard } from '@/lib/nav-modules'
 import { useAuthStore } from '@/stores/auth-store'
 
@@ -32,7 +33,7 @@ const rankingsSearchSchema = z.object({
 
 export const Route = createFileRoute('/rankings/')({
   validateSearch: rankingsSearchSchema,
-  beforeLoad: async ({ context, location }) => {
+  beforeLoad: async ({ context, location, preload, search }) => {
     const access = await getModuleAccessForGuard(
       context.queryClient,
       'rankings'
@@ -48,6 +49,11 @@ export const Route = createFileRoute('/rankings/')({
           search: { redirect: location.href },
         })
       }
+    }
+    if (!preload) {
+      void context.queryClient.prefetchQuery(
+        rankingsQueryOptions(search.period ?? 'week')
+      )
     }
   },
   component: Rankings,
