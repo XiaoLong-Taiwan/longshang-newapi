@@ -256,8 +256,8 @@ func TestTaskListsOmitPersistedSnapshot(t *testing.T) {
 func TestAdminListQueriesBatchOwnersAndOrderedTags(t *testing.T) {
 	task := setupGenericTaskTest(t)
 	db := model.DB
-	other := model.User{Id: 8, Username: "other", Status: common.UserStatusEnabled}
-	removed := model.User{Id: 9, Username: "deleted"}
+	other := model.User{Id: 8, Username: "other", AffCode: "other", Status: common.UserStatusEnabled}
+	removed := model.User{Id: 9, Username: "deleted", AffCode: "deleted"}
 	require.NoError(t, db.Create(&other).Error)
 	require.NoError(t, db.Create(&removed).Error)
 	require.NoError(t, db.Delete(&removed).Error)
