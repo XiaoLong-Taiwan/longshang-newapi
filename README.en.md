@@ -259,7 +259,7 @@ See [how to sync with upstream and publish](./README.md#upstream-sync) for the f
 
 The backend uses Go and Gin. The web console uses React 19, TypeScript, Rsbuild, TanStack, and Tailwind CSS 4. Use Bun for frontend dependencies and scripts; see [go.mod](./go.mod) for the Go language baseline and [Dockerfile](./Dockerfile) for the container build toolchain.
 
-Build the frontend before starting the backend, which embeds `web/dist`:
+Install a C compiler and Rust 1.70 or later for [TokenKit](./tokenkit/README.md). Build the frontend and the Rust library before starting the backend, which embeds `web/dist`.
 
 ```bash
 # Repository root
@@ -267,7 +267,8 @@ cd web
 bun install --frozen-lockfile
 bun run build
 cd ..
-go run .
+make build-tokenkit
+CGO_ENABLED=1 go run .
 ```
 
 In a second terminal, start the frontend development server:

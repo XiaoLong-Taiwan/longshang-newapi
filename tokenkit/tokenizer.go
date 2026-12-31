@@ -3,31 +3,13 @@ package tokenkit
 import (
 	"iter"
 	"strings"
-	"sync"
 	"unicode"
 	"unicode/utf8"
-
-	"github.com/tiktoken-go/tokenizer"
-	"github.com/tiktoken-go/tokenizer/codec"
 )
 
-var (
-	o200kBase  = sync.OnceValue(func() tokenizer.Codec { return codec.NewO200kBase() })
-	cl100kBase = sync.OnceValue(func() tokenizer.Codec { return codec.NewCl100kBase() })
-)
-
-// maxRunBytes bounds a run of letters, whitespace, or symbols passed to the
-// encoder in one piece. BPE cost grows with the square of a pre-tokenized
-// piece: 100,000 Chinese characters without punctuation take about 20 s in one
-// piece. Cutting longer runs keeps counting linear; ordinary text has no such
-// runs, and a cut changes the count only inside the run (under 0.5% for CJK).
+// Preserve the original byte-based cuts for long runs of letters, spaces,
+// or symbols, so switching engines does not change token counts.
 const maxRunBytes = 1024
-
-// RustEnabled reports whether this build can use Rust for eligible long
-// texts and TOKENKIT_RUST was set to 1 when first checked.
-func RustEnabled() bool {
-	return nativeEnabled()
-}
 
 // Count returns the token count of text for model. GPT and o-series models
 // are counted with their tiktoken encoding; other models use Estimate.
@@ -39,33 +21,10 @@ func Count(model, text string) int {
 	if ModelFamily(model) != FamilyOpenAI {
 		return Estimate(model, text)
 	}
-	cl100k := usesCl100k(model)
-	if n, ok := nativeCount(text, cl100k); ok {
-		return n
-	}
-	if cl100k {
-		return countRuns(cl100kBase(), text)
-	}
-	return countRuns(o200kBase(), text)
+	return nativeCount(text, usesCl100k(model))
 }
 
-func countRuns(encoder tokenizer.Codec, text string) int {
-	total := 0
-	var last string
-	var n int
-	for segment := range tokenRuns(text) {
-		// Adjacent cuts of long padding and repeated text often coincide.
-		// Never cache client text outside this call.
-		if segment != last {
-			n, _ = encoder.Count(segment)
-			last = segment
-		}
-		total += n
-	}
-	return total
-}
-
-// tokenRuns defines the exact same BPE cut points for both implementations.
+// tokenRuns preserves the original run boundaries before pre-tokenization.
 func tokenRuns(text string) iter.Seq[string] {
 	return func(yield func(string) bool) {
 		start := 0

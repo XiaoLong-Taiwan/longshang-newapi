@@ -264,7 +264,7 @@ git push --no-follow-tags origin refs/tags/v1.0.0-rc.52.1
 
 後端使用 Go 和 Gin；控制台使用 React 19、TypeScript、Rsbuild、TanStack 與 Tailwind CSS 4。前端相依套件和指令碼使用 Bun；Go 語言基線見 [go.mod](./go.mod)，容器建置工具鏈見 [Dockerfile](./Dockerfile)。
 
-後端會嵌入 `web/dist`，首次啟動前先建置前端：
+從原始碼建置 [TokenKit](./tokenkit/README.md) 需要 C 編譯器與 Rust 1.70 以上版本。後端會嵌入 `web/dist`，啟動前請先建置前端與 Rust 靜態函式庫。
 
 ```bash
 # 儲存庫根目錄
@@ -272,7 +272,8 @@ cd web
 bun install --frozen-lockfile
 bun run build
 cd ..
-go run .
+make build-tokenkit
+CGO_ENABLED=1 go run .
 ```
 
 在另一個終端機啟動前端開發伺服器：

@@ -13,8 +13,14 @@ The Electron app requires the compiled Go binary to function. You have two optio
 cp ../new-api-macos ../new-api
 ```
 
-**Option B: Build from source (requires Go)**
-TODO
+**Option B: Build from source**
+
+Install Go, a C compiler and Rust 1.70 or later. On Windows amd64 use MinGW and run `rustup target add x86_64-pc-windows-gnu`. From the repository root, build the frontend and [TokenKit](../tokenkit/README.md) before linking the backend.
+
+```bash
+make build-web build-tokenkit
+CGO_ENABLED=1 go build -o new-api .
+```
 
 ### 2. Electron Dependencies
 ```bash
@@ -27,7 +33,8 @@ npm install
 Start the backend, the frontend, and Electron in separate terminals:
 ```bash
 # Repository root
-go run main.go
+make build-tokenkit
+CGO_ENABLED=1 go run main.go
 
 # Repository root
 make dev-web

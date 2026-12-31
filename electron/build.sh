@@ -20,6 +20,7 @@ bun install --frozen-lockfile
 DISABLE_ESLINT_PLUGIN='true' VITE_REACT_APP_VERSION="$VERSION" bun run build
 cd ..
 
+ldflags="-s -w -X 'github.com/QuantumNous/new-api/common.Version=$VERSION'"
 if [[ "$OSTYPE" == "darwin"* ]]; then
     TARGET=mac
     BINARY=new-api
@@ -29,12 +30,15 @@ elif [[ "$OSTYPE" == "linux-gnu"* ]]; then
 elif [[ "$OSTYPE" == "msys" || "$OSTYPE" == "cygwin" || "$OSTYPE" == "win32" ]]; then
     TARGET=win
     BINARY=new-api.exe
+    ldflags+=" -extldflags '-static'"
 else
     TARGET=''
     BINARY=new-api
 fi
 
-CGO_ENABLED=1 go build -pgo="$(go list -m -f '{{.Dir}}' github.com/MoeForge/moejs)/default.pgo" -ldflags "-s -w -X 'github.com/QuantumNous/new-api/common.Version=$VERSION'" -o "$BINARY"
+(cd tokenkit/rust && GOWORK=off go run build.go)
+CGO_ENABLED=1 go build -pgo="$(go list -m -f '{{.Dir}}' github.com/MoeForge/moejs)/default.pgo" -ldflags "$ldflags" -o "$BINARY"
+"./$BINARY" --version
 cd electron
 npm version "$ELECTRON_VERSION" --no-git-tag-version --allow-same-version
 npm ci

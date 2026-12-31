@@ -65,12 +65,12 @@ func main() {
 		return
 	}
 
-	common.SysLog(common.LogText("New API %s started", common.Version))
-	if tokenkit.RustEnabled() {
-		common.SysLog(common.LogText("Rust token counting enabled for eligible long texts"))
-	} else if os.Getenv("TOKENKIT_RUST") == "1" {
-		common.SysLog(common.LogText("Rust token counting requested but unavailable in this build, using Go"))
+	if !tokenkit.RustEnabled() {
+		common.FatalLog(common.LogText("Rust token counter self-check failed"))
+		return
 	}
+	common.SysLog(common.LogText("New API %s started", common.Version))
+	common.SysLog(common.LogText("Rust text token counting and estimation enabled"))
 	if os.Getenv("GIN_MODE") != "debug" {
 		gin.SetMode(gin.ReleaseMode)
 	}

@@ -7,11 +7,11 @@ use std::slice;
 use std::sync::OnceLock;
 
 mod estimate;
+mod long_piece;
 
-const MAX_TEXT_BYTES: usize = 1 << 20;
-// A single regex match can span multiple runs, e.g. alternating '/' and LF.
-// Bound the pair heap per worker independently of the input size.
-const MAX_PIECE_BYTES: usize = 16 * 1024;
+// Some regex matches span multiple runs (alternating '/' and LF, for
+// example). Keep their merge order intact without growing the pair heap.
+const MAX_HEAP_PIECE_BYTES: usize = 16 * 1024;
 
 type Vocab = HashMap<&'static [u8], u32>;
 static O200K: OnceLock<Vocab> = OnceLock::new();
@@ -67,6 +67,9 @@ impl Bpe {
     }
 
     fn count(&mut self, piece: &[u8], vocab: &Vocab) -> usize {
+        if piece.len() > MAX_HEAP_PIECE_BYTES {
+            return long_piece::count(piece, vocab);
+        }
         if piece.len() == 1 || vocab.contains_key(piece) {
             return 1;
         }
@@ -103,7 +106,7 @@ fn count_pieces(bytes: &[u8], cuts: impl Iterator<Item = usize>, vocab: &Vocab) 
     let mut start = 0;
     let mut count = 0;
     for end in cuts {
-        if end <= start || end > len || end - start > MAX_PIECE_BYTES {
+        if end <= start || end > len {
             return -1;
         }
         let piece = &bytes[start..end];
@@ -129,26 +132,28 @@ fn count_pieces(bytes: &[u8], cuts: impl Iterator<Item = usize>, vocab: &Vocab) 
 }
 
 // Safety: Go lends two immutable buffers for this call only. No borrowed
-// bytes cross the return boundary. Invalid cuts or a panic request a Go retry.
+// bytes cross the return boundary. Invalid cuts or a panic are fatal errors.
 #[no_mangle]
-pub unsafe extern "C" fn tokenkit_count_v2(
+pub unsafe extern "C" fn tokenkit_count_v3(
     data: *const u8,
     len: usize,
-    ends: *const u32,
+    ends: *const usize,
     n: usize,
     cl100k: bool,
 ) -> i64 {
-    if data.is_null() || ends.is_null() || n == 0 || n > len || len > MAX_TEXT_BYTES {
+    if data.is_null()
+        || ends.is_null()
+        || n == 0
+        || n > len
+        || len > isize::MAX as usize
+        || n > isize::MAX as usize / std::mem::size_of::<usize>()
+    {
         return -1;
     }
     catch_unwind(|| {
         let bytes = slice::from_raw_parts(data, len);
         let cuts = slice::from_raw_parts(ends, n);
-        count_pieces(
-            bytes,
-            cuts.iter().map(|&end| end as usize),
-            vocabulary(cl100k),
-        )
+        count_pieces(bytes, cuts.iter().copied(), vocabulary(cl100k))
     })
     .unwrap_or(-1)
 }
@@ -234,20 +239,21 @@ fn ascii_ends(text: &[u8]) -> impl Iterator<Item = usize> + '_ {
 }
 
 // Safety: the caller lends one immutable byte slice for this call only.
-// Returning -1 requests exact Go pre-tokenization.
+// Zero means the text needs the general pre-tokenizer. A negative result
+// indicates a failure, never a reason to switch counting implementations.
 #[no_mangle]
-pub unsafe extern "C" fn tokenkit_count_ascii_v1(
+pub unsafe extern "C" fn tokenkit_count_ascii_v2(
     data: *const u8,
     len: usize,
     max_run: usize,
 ) -> i64 {
-    if data.is_null() || len == 0 || len > MAX_TEXT_BYTES {
+    if data.is_null() || len == 0 || len > isize::MAX as usize {
         return -1;
     }
     catch_unwind(|| {
         let text = slice::from_raw_parts(data, len);
         if !supports_ascii(text, max_run) {
-            return -1;
+            return 0;
         }
         count_pieces(text, ascii_ends(text), vocabulary(false))
     })

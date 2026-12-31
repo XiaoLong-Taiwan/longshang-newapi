@@ -24,6 +24,7 @@ jobs:
     timeout-minutes: 15
     env:
       GOWORK: 'off'
+      CGO_ENABLED: '1'
 
     steps:
       - name: Checkout
@@ -47,6 +48,10 @@ jobs:
           mkdir -p web/dist
           touch web/dist/index.html
 
+      - name: Build Rust token counter
+        working-directory: tokenkit/rust
+        run: go run build.go
+
       - name: Vet root module
         run: go vet ./...
 
@@ -63,7 +68,10 @@ jobs:
         run: go vet ./...
 
       - name: Build root module
-        run: go build ./...
+        run: |
+          go build ./...
+          go build -o "$RUNNER_TEMP/new-api" .
+          "$RUNNER_TEMP/new-api" --version
 
       - name: Build relaykit independently
         working-directory: relaykit
@@ -71,29 +79,24 @@ jobs:
 
       - name: Build tokenkit independently
         working-directory: tokenkit
-        run: go build ./...
+        run: |
+          go build ./...
+          go list -deps . > "$RUNNER_TEMP/tokenkit-deps"
+          if grep -Fxq 'github.com/tiktoken-go/tokenizer/codec' "$RUNNER_TEMP/tokenkit-deps"; then
+            echo '::error::The Go tokenizer is only for vocabulary generation and test comparisons.'
+            exit 1
+          fi
 
       - name: Build pluginkit independently
         working-directory: pluginkit
         run: go build ./...
 
-      - name: Test optional Rust token counter
-        env:
-          CGO_ENABLED: '1'
-          TOKENKIT_RUST: '1'
-        run: |
-          (cd tokenkit/rust && go run build.go)
-          (cd tokenkit && go build -tags=rusttoken ./...)
-          (cd tokenkit && go test -count=1 -tags=rusttoken ./...)
-          (cd tokenkit && TOKENKIT_RUST=0 go test -count=1 -tags=rusttoken -run '^TestNativeRouting$' .)
-          go build -tags=rusttoken -o "$RUNNER_TEMP/new-api-rusttoken" .
-          "$RUNNER_TEMP/new-api-rusttoken" --version
-
       - name: Test root, relaykit, tokenkit, and pluginkit modules
         run: |
           go test ./...
           (cd relaykit && go test ./...)
-          (cd tokenkit && go test ./...)
+          # The old opt-out must not disable Rust.
+          (cd tokenkit && TOKENKIT_RUST=0 go test -count=1 ./...)
           (cd pluginkit && go test ./...)
 
   frontend:

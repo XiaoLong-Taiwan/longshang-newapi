@@ -8,6 +8,8 @@
 // Codex sessions).
 package tokenkit
 
+//go:generate go -C rust run build.go
+
 import (
 	"math"
 	"strconv"
@@ -151,23 +153,15 @@ func EstimateFamily(family Family, text string) int {
 	if !ok {
 		w = familyWeights[FamilyUnknown]
 	}
-	count, ok := nativeEstimate(text, w)
-	if !ok {
-		count = estimateGo(text, w)
+	if text == "" {
+		return 0
 	}
-	return int(math.Ceil(count))
+	return int(math.Ceil(nativeEstimate(text, w)))
 }
 
-func estimateGo(text string, w weights) float64 {
-	var count float64
-	previous := feature.Count
-	for _, r := range text {
-		kind := feature.Classify(r)
-		if kind == previous && (kind == feature.Word || kind == feature.Number) {
-			continue
-		}
-		count += w[kind]
-		previous = kind
-	}
-	return count
+// RustEnabled checks that the linked estimator recognizes the Go weight
+// layout without forcing either BPE vocabulary into memory at startup.
+func RustEnabled() bool {
+	w := familyWeights[FamilyOpenAI]
+	return nativeEstimate("a", w) == w[feature.Word]
 }

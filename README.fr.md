@@ -243,7 +243,7 @@ Pour la synchronisation avec le projet d’origine et le versionnage du fork, co
 
 Le backend utilise Go et Gin ; la console utilise React 19, TypeScript, Rsbuild, TanStack et Tailwind CSS 4. Utilisez Bun pour le frontend. Consultez [go.mod](./go.mod) pour la version de référence du langage Go et [Dockerfile](./Dockerfile) pour la chaîne de compilation du conteneur.
 
-Compilez le frontend avant de démarrer le backend, qui intègre `web/dist` :
+Installez un compilateur C et Rust 1.70 ou une version ultérieure pour [TokenKit](./tokenkit/README.md). Compilez le frontend et la bibliothèque Rust avant de démarrer le backend, qui intègre `web/dist`.
 
 ```bash
 # Racine du dépôt
@@ -251,7 +251,8 @@ cd web
 bun install --frozen-lockfile
 bun run build
 cd ..
-go run .
+make build-tokenkit
+CGO_ENABLED=1 go run .
 ```
 
 Dans un second terminal, démarrez le serveur de développement frontend :

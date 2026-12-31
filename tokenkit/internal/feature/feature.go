@@ -1,4 +1,4 @@
-// Package feature classifies text for both the Go and Rust token estimators.
+// Package feature defines the classes used to generate Rust's Unicode table.
 package feature
 
 import (

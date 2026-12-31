@@ -9,12 +9,9 @@ COPY ./VERSION /build/VERSION
 RUN DISABLE_ESLINT_PLUGIN='true' VITE_REACT_APP_VERSION=$(cat /build/VERSION) bun run build
 
 FROM golang:1.26.12-alpine@sha256:d8fb4fff81351d1107e8cf6e1e542e556dcb78bb55e70631c65813e4a4e685dd AS builder2
-ENV GO111MODULE=on CGO_ENABLED=0 GOWORK=off
-
-ARG TARGETOS
-ARG TARGETARCH
-ENV GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH:-amd64}
+ENV GO111MODULE=on CGO_ENABLED=1 GOWORK=off
 ENV GOEXPERIMENT=greenteagc
+RUN apk add --no-cache build-base rust
 
 WORKDIR /build
 
@@ -27,9 +24,14 @@ ADD tokenkit/go.mod ./tokenkit/go.mod
 ADD pluginkit/go.mod ./pluginkit/go.mod
 RUN go mod download
 
+# BuildKit runs this stage on the target platform for both supported architectures.
+COPY tokenkit/ ./tokenkit/
+RUN cd tokenkit/rust && go run build.go
+
 COPY . .
 COPY --from=builder /build/web/dist ./web/dist
-RUN go build -pgo="$(go list -m -f '{{.Dir}}' github.com/MoeForge/moejs)/default.pgo" -ldflags "-s -w -X 'github.com/QuantumNous/new-api/common.Version=$(cat VERSION)'" -o new-api
+# Only TokenKit needs cgo. Keep DNS and user lookup independent of libc.
+RUN go build -tags=netgo,osusergo -pgo="$(go list -m -f '{{.Dir}}' github.com/MoeForge/moejs)/default.pgo" -ldflags "-s -w -X 'github.com/QuantumNous/new-api/common.Version=$(cat VERSION)' -linkmode=external -extldflags=-static" -o new-api
 
 FROM debian:bookworm-slim@sha256:f06537653ac770703bc45b4b113475bd402f451e85223f0f2837acbf89ab020a
 
@@ -42,6 +44,7 @@ RUN apt-get update \
     && update-ca-certificates
 
 COPY --from=builder2 /build/new-api /
+RUN /new-api --version
 COPY LICENSE NOTICE THIRD-PARTY-LICENSES.md /licenses/
 EXPOSE 3000
 WORKDIR /data

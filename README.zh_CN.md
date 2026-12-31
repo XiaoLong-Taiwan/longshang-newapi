@@ -258,7 +258,7 @@ docker compose logs -f new-api
 
 后端使用 Go 和 Gin；控制台使用 React 19、TypeScript、Rsbuild、TanStack 与 Tailwind CSS 4。前端依赖和脚本使用 Bun；Go 语言基线见 [go.mod](./go.mod)，容器构建工具链见 [Dockerfile](./Dockerfile)。
 
-后端会嵌入 `web/dist`，首次启动前先构建前端：
+从源码构建 [TokenKit](./tokenkit/README.md) 需要 C 编译器和 Rust 1.70 或更高版本。后端会嵌入 `web/dist`，启动前先构建前端和 Rust 静态库。
 
 ```bash
 # 仓库根目录
@@ -266,7 +266,8 @@ cd web
 bun install --frozen-lockfile
 bun run build
 cd ..
-go run .
+make build-tokenkit
+CGO_ENABLED=1 go run .
 ```
 
 在另一个终端启动前端开发服务器：

@@ -23,10 +23,9 @@ fn estimate(text: &str, weights: &[f64]) -> f64 {
 }
 
 // Safety: the caller lends valid, immutable buffers for this call only.
-// Go owns model selection, weights and rounding. A negative result requests
-// Go's fallback, including its handling of malformed UTF-8.
+// Go owns model selection, weights and rounding. Negative results are errors.
 #[no_mangle]
-pub unsafe extern "C" fn tokenkit_estimate_v1(
+pub unsafe extern "C" fn tokenkit_estimate_v2(
     data: *const u8,
     len: usize,
     weights: *const f64,
@@ -35,7 +34,7 @@ pub unsafe extern "C" fn tokenkit_estimate_v1(
     if data.is_null()
         || weights.is_null()
         || len == 0
-        || len > super::MAX_TEXT_BYTES
+        || len > isize::MAX as usize
         || n == 0
         || n > 256
     {

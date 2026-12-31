@@ -24,7 +24,7 @@ TokenKit 是从 [new-api](https://github.com/QuantumNous/new-api) 中拆分出�
 
 GPT 用 `Count` 时和 tiktoken 基本一致。有两处已知差异：
 - 只含缩进空格的空行会多算 1 个 token，来自 tiktoken-go v0.8.1 的分词正则，1.2 MB 的 agent 文本上一共多 3 个。
-- 超过 1024 字节、中间没有分隔的连续片段（例如没有标点的长段汉字、长串空格）会被切开再计数，误差不到 0.5%。不切的话，BPE 的耗时随片段长度平方增长：10 万个连续汉字要 20 秒左右，切开后约 0.1 秒。
+- 保留原有的 1024 字节连续片段切分规则。例如长段汉字、长串空格会被切开再计数。连续数字仍由分词规则按每组最多三个数字处理。
 
 估算适合 agent 流量：代码、JSON、命令输出和中英文混排。几百 token 的短文本误差会大一些。
 
@@ -32,10 +32,19 @@ GPT 用 `Count` 时和 tiktoken 基本一致。有两处已知差异：
 
 ## 安装
 
-TokenKit 要求 Go 1.26 或更高版本。
+从源码构建需要 Go 1.26 或更高版本、Rust 1.70 或更高版本（`rustc`）、C 编译器和启用 cgo 的 Go 工具链。使用已编译的网关或 Docker 镜像无需另装 Rust。
+
+在 new-api 根目录运行 `make build-tokenkit`，或在独立的 `tokenkit` 目录运行以下命令生成本机的 `rust/libtokenkit.a`。
 
 ```bash
-go get github.com/QuantumNous/new-api/tokenkit@latest
+GOWORK=off go generate .
+```
+
+静态库按平台生成，不随 Go 模块分发。在其他 Go 项目中使用时，先在本地源码中生成静态库，再将依赖指向该目录。
+
+```bash
+go mod edit -replace=github.com/QuantumNous/new-api/tokenkit=/path/to/tokenkit
+go get github.com/QuantumNous/new-api/tokenkit
 ```
 
 ## 快速开始
@@ -107,36 +116,26 @@ Claude 4.7 及以后的 tokenizer 对同样的文本多出约 30% 的 token，�
 
 ## 开发
 
-TokenKit 必须始终保持独立可构建，不依赖 new-api 主模块或 RelayKit。修改模块后，在 `tokenkit` 目录运行：
+TokenKit 可独立构建，不依赖 new-api 主模块或 RelayKit。在 `tokenkit` 目录运行以下命令。
 
 ```bash
-GOWORK=off go test ./...
-GOWORK=off go build ./...
+export GOWORK=off CGO_ENABLED=1
+go generate .
+go build ./...
+go test -count=1 ./...
 ```
 
-`image_test.go` 里的期望值是上游实测值。改动图片规则时，用同样的方法重新测量：同一个请求带图和不带图各发一次，两次 input token 的差就是这张图的消耗。
+构建时从固定版本的 Go 依赖生成词表，从 Go 的 Unicode 分类规则生成字符表。更换 Go 版本、词表、字符分类、Rust 源码或目标平台后，重新生成静态库并重新链接应用。Go 构建缓存不跟踪外部静态库，若只改了静态库，可用 `go build -a` 强制重新链接。交叉编译时，在构建机上执行 `(cd rust && GOWORK=off go run build.go -target <目标三元组>)`，然后为应用设置匹配的 `GOOS`、`GOARCH` 和 `CC`。Windows amd64 默认使用 `x86_64-pc-windows-gnu`，需安装相应的 Rust 目标和 MinGW。
 
-### 可选的 Rust 长文本计数
+`image_test.go` 里的期望值是上游实测值。改动图片规则时，用同样的方法重新测量。同一个请求带图和不带图各发一次，两次 input token 的差就是这张图的消耗。
 
-默认构建和标准 Docker 镜像仅使用 Go。在 Linux amd64 上，安装 C 编译器和 Rust 1.70 或更高版本后，在 `tokenkit` 目录生成静态库并测试。构建时从当前 Go 依赖生成词表，从 Go 的 Unicode 分类规则生成字符表。每次构建使用独立的临时目录，编译成功后才替换静态库。
+### Rust 文本计数
 
-```bash
-(cd rust && GOWORK=off go run build.go)
-GOWORK=off CGO_ENABLED=1 TOKENKIT_RUST=1 go test -count=1 -tags=rusttoken ./...
-GOWORK=off CGO_ENABLED=1 TOKENKIT_RUST=0 go test -count=1 -tags=rusttoken -run '^TestNativeRouting$' .
-GOWORK=off CGO_ENABLED=1 go build -tags=rusttoken ./...
-```
+所有构建都需要 Rust 静态库。网关启动时调用 `tokenkit.RustEnabled()` 做自检。旧的 `TOKENKIT_RUST` 环境变量和 `rusttoken` 构建标签不再控制计数方式。
 
-应用也要链接静态库。已生成 `web/dist` 后，在项目根目录执行 `GOWORK=off CGO_ENABLED=1 go build -tags=rusttoken -o new-api .`。更换 Go 版本、词表、字符分类或 Rust 源码后，重新生成静态库并重新链接应用。Go 构建缓存不跟踪外部静态库，若只改了静态库，重新构建应用时加上 `-a`。
-
-启动时设置 `TOKENKIT_RUST=1` 才会启用。网关会在启动日志中标明是否可用，其他调用方可使用 `tokenkit.RustEnabled()` 检查。首次检查时读取一次环境变量，去掉设置并重启即可恢复 Go 计数。
-
-Rust 仅处理 4 KiB 到 1 MiB 的有效 UTF-8 文本。
-
-- 精确计数时，Go 选择模型词表和切段规则。Rust 按需加载 `o200k_base` 或 `cl100k_base` 词表进行 BPE 计数。`o200k_base` 的部分 ASCII 文本由 Rust 直接预分词，其余文本由 Go 预分词。单个预分词超过 16 KiB 时回退到 Go，限制合并队列的内存。
-- 估算时，Claude、Gemini 等模型的 `Count` 以及所有模型的 `Estimate` 和 `EstimateFamily` 共用 Rust 字符扫描。模型权重和最终取整由 Go 控制，Rust 按原文顺序累加，无需加载 BPE 词表。
-
-超出范围、并发已满或原生计数失败时使用 Go。Go 和 Rust 中用过的词表可能同时驻留内存，已开始的同步原生调用不能中途取消。
+- 非空的 GPT 和 o 系列文本由 Rust 使用 `o200k_base` 或 `cl100k_base` 词表执行 BPE。Rust 直接预分词符合规则的 `o200k_base` ASCII 文本。其余文本由 Go 按原有正则提供边界，Rust 按完整分词计数。超过 16 KiB 的单个分词仍在 Rust 中合并。
+- Claude、Gemini 等模型的 `Count` 以及所有模型的 `Estimate` 和 `EstimateFamily` 由 Rust 扫描字符并按原文顺序加权。Go 负责模型选择、权重和最终取整。图片计算保持原有逻辑。
+- 空文本直接返回 0。非空文本不限于特定长度。并发槽位已满时等待，原生计数失败时报告错误，不会切换到 Go 计数器。原有 Go 编码器仅在构建词表和测试对照时使用。
 
 ## 版本与兼容性
 

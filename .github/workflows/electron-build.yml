@@ -70,10 +70,17 @@ jobs:
           bun install --frozen-lockfile
           DISABLE_ESLINT_PLUGIN='true' VITE_REACT_APP_VERSION="$VERSION" bun run build
 
-      - name: Build Go binary (Windows)
+      - name: Build backend with Rust token counter (Windows)
+        env:
+          CC: gcc
+          CGO_ENABLED: '1'
+          GOWORK: 'off'
         run: |
           go mod download
-          go build -pgo="$(go list -m -f '{{.Dir}}' github.com/MoeForge/moejs)/default.pgo" -ldflags "-s -w -X 'github.com/QuantumNous/new-api/common.Version=$VERSION'" -o new-api.exe
+          rustup target add x86_64-pc-windows-gnu
+          (cd tokenkit/rust && go run build.go)
+          go build -pgo="$(go list -m -f '{{.Dir}}' github.com/MoeForge/moejs)/default.pgo" -ldflags "-s -w -X 'github.com/QuantumNous/new-api/common.Version=$VERSION' -extldflags '-static'" -o new-api.exe
+          ./new-api.exe --version
 
       - name: Update Electron version
         working-directory: electron

@@ -1,15 +1,17 @@
 //go:build ignore
 
-// Run in tokenkit/rust with go run build.go. Only the optional native build
-// needs the Rust compiler. Generate ranks from the module's pinned Go codec.
+// Run on the build host, even for cross-compiles. The target applies only
+// to rustc, not to the Go program generating the vocabulary.
 package main
 
 import (
 	"bufio"
+	"flag"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"unicode/utf8"
 
 	"github.com/QuantumNous/new-api/tokenkit/internal/feature"
@@ -43,6 +45,17 @@ func writeRanks(file string, enc *codec.Codec, size uint) {
 }
 
 func main() {
+	target := flag.String("target", "", "Rust target triple (defaults to the host)")
+	flag.Parse()
+	if *target == "" && runtime.GOOS == "windows" && runtime.GOARCH == "amd64" {
+		// cgo uses MinGW, whereas rustup on Windows defaults to MSVC.
+		*target = "x86_64-pc-windows-gnu"
+	}
+	compiler, err := exec.LookPath("rustc")
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "tokenkit requires rustc on PATH to build its Rust library")
+		os.Exit(1)
+	}
 	// Keep simultaneous builds isolated. Publish the archive only after
 	// rustc succeeds, on the same filesystem as the destination.
 	dir, err := os.MkdirTemp(".", ".build-")
@@ -54,7 +67,7 @@ func main() {
 	writeRanks(filepath.Join(dir, "cl100k.bin"), codec.NewCl100kBase(), 100256)
 
 	// Use the host Go version's Unicode data and the same classification
-	// order as the Go estimator, independent of the Rust compiler version.
+	// order for every target, independent of the Rust compiler version.
 	classes := make([]byte, utf8.MaxRune+1)
 	for r := range classes {
 		classes[r] = byte(feature.Classify(rune(r)))
@@ -63,7 +76,11 @@ func main() {
 		panic(err)
 	}
 	archive := filepath.Join(dir, "libtokenkit.a")
-	cmd := exec.Command("rustc", "--edition=2021", "--crate-type=staticlib", "-O", "-o", archive, "count.rs")
+	args := []string{"--edition=2021", "--crate-type=staticlib", "-O", "-o", archive}
+	if *target != "" {
+		args = append(args, "--target", *target)
+	}
+	cmd := exec.Command(compiler, append(args, "count.rs")...)
 	cmd.Env = append(os.Environ(), "OUT_DIR="+dir)
 	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
 	if err := cmd.Run(); err != nil {

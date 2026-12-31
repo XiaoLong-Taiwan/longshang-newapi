@@ -243,7 +243,7 @@ docker compose logs -f new-api
 
 バックエンドは Go と Gin、管理画面は React 19、TypeScript、Rsbuild、TanStack、Tailwind CSS 4 を使用します。フロントエンドの依存関係とスクリプトには Bun を使います。Go 言語の基準バージョンは [go.mod](./go.mod)、コンテナのビルドツールチェーンは [Dockerfile](./Dockerfile) を参照してください。
 
-バックエンドは `web/dist` を埋め込むため、先にフロントエンドをビルドします。
+[TokenKit](./tokenkit/README.md) には C コンパイラと Rust 1.70 以降が必要です。バックエンドは `web/dist` を埋め込むため、起動前にフロントエンドと Rust ライブラリをビルドします。
 
 ```bash
 # リポジトリのルート
@@ -251,7 +251,8 @@ cd web
 bun install --frozen-lockfile
 bun run build
 cd ..
-go run .
+make build-tokenkit
+CGO_ENABLED=1 go run .
 ```
 
 別のターミナルでフロントエンド開発サーバーを起動します。
