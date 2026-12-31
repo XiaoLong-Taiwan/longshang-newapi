@@ -359,7 +359,11 @@ test.each([
     const get = vi
       .spyOn(api, 'get')
       .mockResolvedValue({ data: { success: true, data: {} } })
-    const root = createRootRouteWithContext<{ queryClient: QueryClient }>()()
+    const root = createRootRouteWithContext<{ queryClient: QueryClient }>()({
+      beforeLoad: async ({ context }) => {
+        await context.queryClient.ensureQueryData(statusQueryOptions)
+      },
+    })
     const rankings = createRoute({
       getParentRoute: () => root,
       path: '/rankings/',

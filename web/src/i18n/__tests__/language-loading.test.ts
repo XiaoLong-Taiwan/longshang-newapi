@@ -114,7 +114,12 @@ it('retains English fallback values and key order used by all language packs', (
 
 it('preserves empty English overrides and keys also present on Object.prototype', () => {
   const source = {
-    translation: { constructor: 'constructor', Home: '', toString: 'Label' },
+    translation: {
+      constructor: 'constructor',
+      Home: '',
+      toString: 'Label',
+      ['__proto__']: 'Prototype key',
+    },
   }
   const { translation } = packEnglishLocale(JSON.stringify(source))
   expect(unpackEnglishLocale(translation)).toEqual(source.translation)

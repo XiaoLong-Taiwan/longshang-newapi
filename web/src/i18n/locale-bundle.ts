@@ -41,12 +41,13 @@ export function unpackEnglishLocale(
 ): Translation {
   if (!Array.isArray(translation)) return translation
   const [keys, overrides] = translation
-  return Object.fromEntries(
-    keys.map((key) => [
-      key,
-      Object.hasOwn(overrides, key) ? overrides[key] : key,
-    ])
-  )
+  // Avoid an intermediate array of key/value pairs. A null prototype
+  // keeps "__proto__" and other inherited names ordinary dictionary keys.
+  const dictionary = Object.create(null) as Translation
+  for (const key of keys) {
+    dictionary[key] = key
+  }
+  return Object.assign(dictionary, overrides)
 }
 
 export const en = {
