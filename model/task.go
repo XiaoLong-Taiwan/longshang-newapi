@@ -441,24 +441,29 @@ func unfinishedTasks(tx *gorm.DB) *gorm.DB {
 }
 
 func GetTimedOutUnfinishedTasks(cutoffUnix int64, limit int) []*Task {
-	var tasks []*Task
-	err := DB.Scopes(unfinishedTasks).
-		Where("submit_time < ?", cutoffUnix).
-		Order("submit_time").
-		Limit(limit).
-		Find(&tasks).Error
-	if err != nil {
-		return nil
-	}
-	return tasks
+	return unfinishedTaskBatch(&cutoffUnix, limit)
 }
 
 func GetAllUnFinishSyncTasks(limit int) []*Task {
+	return unfinishedTaskBatch(nil, limit)
+}
+
+// Narrow the result to active IDs before fetching large task payloads. Ordering
+// by the numeric expression keeps the planner from preferring a scan in
+// primary-key or submit-time order through completed history just to skip a sort.
+func unfinishedTaskBatch(cutoff *int64, limit int) []*Task {
+	candidates := DB.Model(&Task{}).Select("id").Scopes(unfinishedTasks).Limit(limit)
+	order := "id"
+	if cutoff != nil {
+		order = "submit_time, id"
+		candidates = candidates.Where("submit_time + 0 < ?", *cutoff).Order("submit_time + 0, id")
+	} else {
+		candidates = candidates.Order("id + 0")
+	}
+	// MySQL 5.7 does not allow LIMIT directly in an IN subquery.
+	ids := DB.Table("(?) AS pending", candidates).Select("id")
 	var tasks []*Task
-	var err error
-	// Upstream progress can reach 100% before the task enters a terminal state.
-	err = DB.Scopes(unfinishedTasks).Limit(limit).Order("id").Find(&tasks).Error
-	if err != nil {
+	if err := DB.Where("id IN (?)", ids).Order(order).Find(&tasks).Error; err != nil {
 		return nil
 	}
 	return tasks

@@ -172,6 +172,21 @@ func TestUnfinishedTaskQueriesDatabaseMatrix(t *testing.T) {
 					})
 				}
 			}
+			waiting := []Task{
+				{TaskID: "first", Status: TaskStatusQueued, SubmitTime: cutoff - 1},
+				{TaskID: "done", Status: TaskStatusSuccess, SubmitTime: cutoff - 10},
+				{TaskID: "custom", Status: "VENDOR_PENDING", SubmitTime: cutoff - 2},
+				{TaskID: "recent", Status: TaskStatusInProgress, SubmitTime: cutoff},
+			}
+			require.NoError(t, db.Create(&waiting).Error)
+			pollBatch := GetAllUnFinishSyncTasks(2)
+			require.Len(t, pollBatch, 2)
+			assert.Equal(t, "first", pollBatch[0].TaskID)
+			assert.Equal(t, "custom", pollBatch[1].TaskID)
+			expired := GetTimedOutUnfinishedTasks(cutoff, 1)
+			require.Len(t, expired, 1)
+			assert.Equal(t, "custom", expired[0].TaskID)
+			assert.Empty(t, GetAllUnFinishSyncTasks(0))
 		})
 	}
 }
