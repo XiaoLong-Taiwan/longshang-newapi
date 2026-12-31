@@ -22,7 +22,7 @@ import { useTranslation } from 'react-i18next'
 
 import { EmptyState as EmptyCatalog } from '@/components/empty-state'
 import { ErrorState } from '@/components/error-state'
-import { PublicLayout } from '@/components/layout'
+import { PublicLayout } from '@/components/layout/components/public-layout'
 import { PageTransition } from '@/components/page-transition'
 import { Button } from '@/components/ui/button'
 

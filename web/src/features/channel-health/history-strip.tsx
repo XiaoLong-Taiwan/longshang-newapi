@@ -192,9 +192,10 @@ export function HistoryStrip(props: MonitorProps) {
       }}
     >
       <div className='focus-within:ring-ring/70 relative flex h-9 items-center gap-0.5 rounded-md focus-within:ring-2 focus-within:ring-offset-2 @3xl/monitors:gap-1'>
+        {/* The bars represent fixed positions in a rolling 24-hour window. */}
         {history.map((item, i) => (
           <span
-            key={asOf - (last - i) * step}
+            key={(last - i) * step}
             aria-hidden='true'
             className={cn(
               'h-6 flex-1 rounded-[3px] motion-safe:transition-[height,opacity] sm:h-7',

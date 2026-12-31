@@ -389,7 +389,11 @@ describe('model cards', () => {
     )
     await screen.findByText('99.80%')
     expect(request).toHaveBeenCalledWith('/api/perf-metrics/summary', {
-      params: { hours: 24, recent_model: ['active-model', 'idle-model'] },
+      params: {
+        hours: 24,
+        compact: 1,
+        recent_model: ['active-model', 'idle-model'],
+      },
       paramsSerializer: { indexes: null },
     })
     const [active, idle] = screen.getAllByLabelText(
@@ -773,7 +777,7 @@ describe('model cards', () => {
       ).toBe('error')
     )
     expect(request).toHaveBeenCalledWith('/api/perf-metrics/summary', {
-      params: { hours: 24, recent_model: ['example-model'] },
+      params: { hours: 24, compact: 1, recent_model: ['example-model'] },
       paramsSerializer: { indexes: null },
     })
     expect(
@@ -804,6 +808,7 @@ describe('model cards', () => {
     expect(request).toHaveBeenCalledWith('/api/perf-metrics/summary', {
       params: {
         hours: 24,
+        compact: 1,
         recent_model: models.slice(0, 20).map((model) => model.model_name),
       },
       paramsSerializer: { indexes: null },
@@ -812,7 +817,7 @@ describe('model cards', () => {
     expect(screen.getAllByRole('heading', { level: 3 })).toHaveLength(1)
     expect(screen.getByRole('heading', { name: 'model-21' })).toBeVisible()
     expect(request).toHaveBeenLastCalledWith('/api/perf-metrics/summary', {
-      params: { hours: 24, recent_model: ['model-21'] },
+      params: { hours: 24, compact: 1, recent_model: ['model-21'] },
       paramsSerializer: { indexes: null },
     })
     expect(screen.getByRole('button', { name: 'Next page' })).toBeDisabled()

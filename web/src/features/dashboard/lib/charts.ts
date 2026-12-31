@@ -712,12 +712,14 @@ export function processUserChartData(
     userQuotaTotal.set(username, prev + (Number(item.quota) || 0))
   })
 
-  const sorted = [...userQuotaTotal.entries()].sort((a, b) => b[1] - a[1])
-  const topUsers = sorted.slice(0, limit).map(([u]) => u)
+  const leaders = [...userQuotaTotal.entries()]
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, limit)
+  const topUsers = leaders.map(([u]) => u)
   const topUserSet = new Set(topUsers)
-  const totalQuota = sorted.slice(0, limit).reduce((s, [, q]) => s + q, 0)
+  const totalQuota = leaders.reduce((s, [, q]) => s + q, 0)
 
-  const rankValues = sorted.slice(0, limit).map(([username, quota]) => ({
+  const rankValues = leaders.map(([username, quota]) => ({
     User: username,
     rawQuota: quota,
     Usage: Number((quota / quotaPerUnit).toFixed(4)),
@@ -733,11 +735,21 @@ export function processUserChartData(
 
   const timeUserMap = new Map<string, Map<string, number>>()
   const timeTimestamps = new Map<string, number>()
+  const timeLabels = new Map<number, string>()
 
   data.forEach((item) => {
+    // All users in an hourly bucket share its timestamp. Format each once,
+    // preserving the time axis even for buckets without a top user.
     const ts = Number(item.created_at)
-    const timeKey = formatChartTime(ts, timeGranularity)
-    timeTimestamps.set(timeKey, Math.min(timeTimestamps.get(timeKey) ?? ts, ts))
+    let timeKey = timeLabels.get(ts)
+    if (timeKey === undefined) {
+      timeKey = formatChartTime(ts, timeGranularity)
+      timeLabels.set(ts, timeKey)
+      timeTimestamps.set(
+        timeKey,
+        Math.min(timeTimestamps.get(timeKey) ?? ts, ts)
+      )
+    }
     const user = item.username || 'unknown'
     if (!topUserSet.has(user)) return
     let map = timeUserMap.get(timeKey)

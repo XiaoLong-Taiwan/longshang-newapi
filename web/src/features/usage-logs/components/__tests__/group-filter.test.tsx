@@ -26,6 +26,7 @@ import {
 } from '@tanstack/react-router'
 import { getCoreRowModel, useReactTable } from '@tanstack/react-table'
 import {
+  act,
   cleanup,
   render,
   screen,
@@ -39,6 +40,7 @@ import { api } from '@/lib/api'
 import { useAuthStore } from '@/stores/auth-store'
 
 import { CommonLogsFilterBar } from '../common-logs-filter-bar'
+import { TaskLogsFilterBar } from '../task-logs-filter-bar'
 import { UsageLogsProvider } from '../usage-logs-provider'
 
 const pointerCaptureDescriptor = Object.getOwnPropertyDescriptor(
@@ -46,7 +48,11 @@ const pointerCaptureDescriptor = Object.getOwnPropertyDescriptor(
   'setPointerCapture'
 )
 
-function FilterFixture() {
+function FilterFixture({
+  category,
+}: {
+  category: 'task' | 'drawing' | 'common'
+}) {
   // eslint-disable-next-line react/incompatible-library -- React Table fixtures use the public hook.
   const table = useReactTable({
     data: [],
@@ -55,7 +61,11 @@ function FilterFixture() {
   })
   return (
     <UsageLogsProvider>
-      <CommonLogsFilterBar table={table} />
+      {category === 'common' ? (
+        <CommonLogsFilterBar table={table} />
+      ) : (
+        <TaskLogsFilterBar table={table} logCategory={category} />
+      )}
     </UsageLogsProvider>
   )
 }
@@ -80,11 +90,14 @@ async function renderFilter(
     return { data: { success: true, data: { quota: 0, rpm: 0, tpm: 0 } } }
   })
   const root = createRootRoute()
+  const section = initialEntry.split('/').at(-1)?.split('?')[0]
+  const category =
+    section === 'drawing' || section === 'task' ? section : 'common'
   const auth = createRoute({ getParentRoute: () => root, id: '_authenticated' })
   const logs = createRoute({
     getParentRoute: () => auth,
     path: '/usage-logs/$section',
-    component: FilterFixture,
+    component: () => <FilterFixture category={category} />,
     validateSearch: (search: Record<string, unknown>) => search,
   })
   const router = createRouter({
@@ -104,7 +117,9 @@ async function renderFilter(
       await screen.findByRole('button', { name: /^Filter/ })
     )
   }
-  await screen.findByRole('combobox', { name: 'Group' })
+  if (category === 'common') {
+    await screen.findByRole('combobox', { name: 'Group' })
+  }
   return router
 }
 
@@ -144,7 +159,46 @@ it('loads personal groups and filters choices without submitting until Search', 
   )
   expect(api.get).toHaveBeenCalledWith('/api/user/self/groups')
   expect(api.get).not.toHaveBeenCalledWith('/api/group/')
+
+  // Only the initial visit should query all groups. Reapplying identical
+  // filters is an explicit refresh of the selected group.
+  const statsGroups = () =>
+    vi
+      .mocked(api.get)
+      .mock.calls.flatMap(([url]) =>
+        url.startsWith('/api/log/self/stat?')
+          ? [new URL(url, 'http://localhost').searchParams.get('group')]
+          : []
+      )
+  await waitFor(() => expect(statsGroups()).toContain('premium'))
+  expect(statsGroups()).toEqual([null, 'premium'])
+  await userEvent.click(screen.getByRole('button', { name: 'Search' }))
+  await waitFor(() =>
+    expect(statsGroups()).toEqual([null, 'premium', 'premium'])
+  )
 })
+
+it.each(['task', 'drawing'])(
+  'keeps %s filters in sync with search and history navigation',
+  async (category) => {
+    const router = await renderFilter(
+      `/usage-logs/${category}?page=2&filter=original`
+    )
+    const field = await screen.findByRole('textbox', { name: 'Task ID' })
+    expect(field).toHaveValue('original')
+    const user = userEvent.setup()
+    await user.clear(field)
+    await user.type(field, 'revised{Enter}')
+    await waitFor(() =>
+      expect(router.state.location.search).toMatchObject({
+        page: 1,
+        filter: 'revised',
+      })
+    )
+    await act(async () => router.history.back())
+    await waitFor(() => expect(field).toHaveValue('original'))
+  }
+)
 
 it('loads all groups in the administrator view', async () => {
   useAuthStore.getState().auth.setUser({ id: 1, username: 'admin', role: 10 })

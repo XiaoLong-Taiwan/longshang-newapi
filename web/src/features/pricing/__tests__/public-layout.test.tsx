@@ -24,7 +24,14 @@ import {
   createRouter,
   RouterProvider,
 } from '@tanstack/react-router'
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
@@ -292,10 +299,11 @@ it('opens API details in a closable drawer without losing the catalog underneath
   const drawer = await screen.findByRole('dialog', { name: 'sample' })
   const tab = await screen.findByRole('tab', { name: 'API' })
   fireEvent.click(tab)
-  expect(drawer).toContainElement(
-    await screen.findByRole('button', { name: /response_format/ })
-  )
-  expect(router.history.location.href).toContain('tab=api')
+  await waitFor(() => expect(router.history.location.href).toContain('tab=api'))
+  await act(async () => vi.dynamicImportSettled())
+  expect(
+    await within(drawer).findByRole('button', { name: /response_format/ })
+  ).toBeVisible()
   await userEvent.setup().click(screen.getByRole('button', { name: 'Close' }))
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
   expect(details).toBeVisible()

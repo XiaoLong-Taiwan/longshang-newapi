@@ -89,17 +89,39 @@ function MonitorList({ report: live }: { report: Report }) {
       }),
     [locale]
   )
-  const rows = report.groups
-  const byProvider = useMemo(() => {
-    const groups = new Map<string, GroupMonitor[]>()
-    for (const row of rows) {
-      const name = monitorProvider(row)
-      const matches = groups.get(name)
-      if (matches) matches.push(row)
-      else groups.set(name, [row])
+  const labels = useMemo(() => segmentLabels(t), [t])
+  const { rows, byProvider, counts } = useMemo(() => {
+    const counts = {
+      paused: 0,
+      up: 0,
+      down: 0,
+      stale: 0,
+      pending: 0,
+      delayed: 0,
     }
-    return groups
-  }, [rows])
+    const rows = report.groups.map((monitor, index) => {
+      counts[monitor.status]++
+      const slow =
+        monitor.status === 'up' && responseStatus(monitor.latency_ms) !== 'up'
+      if (slow) counts.delayed++
+      return {
+        monitor,
+        key: JSON.stringify([monitor.name, monitor.model, index]),
+        name: monitor.name.toLowerCase(),
+        model: monitor.model.toLowerCase(),
+        slow,
+        issue: monitor.status === 'down' || monitor.status === 'stale' || slow,
+      }
+    })
+    const byProvider = new Map<string, typeof rows>()
+    for (const row of rows) {
+      const name = monitorProvider(row.monitor)
+      const matches = byProvider.get(name)
+      if (matches) matches.push(row)
+      else byProvider.set(name, [row])
+    }
+    return { rows, byProvider, counts }
+  }, [report.groups])
   if (!rows.length) {
     return (
       <EmptyState
@@ -123,22 +145,15 @@ function MonitorList({ report: live }: { report: Report }) {
     if (b === 'Other') return -1
     return a.localeCompare(b, locale)
   })
-  const slowGroup = (row: GroupMonitor) =>
-    row.status === 'up' && responseStatus(row.latency_ms) !== 'up'
-  const issue = (row: GroupMonitor) =>
-    row.status === 'down' || row.status === 'stale' || slowGroup(row)
   const providerRows =
     provider === 'all' ? rows : (byProvider.get(provider) ?? [])
   const filtered = providerRows.filter((row) => {
-    if (
-      !row.name.toLowerCase().includes(query) &&
-      !row.model.toLowerCase().includes(query)
-    ) {
+    if (query && !row.name.includes(query) && !row.model.includes(query)) {
       return false
     }
-    if (statusFilter === 'issues') return issue(row)
-    if (statusFilter === 'slow') return slowGroup(row)
-    return statusFilter === 'all' || row.status === statusFilter
+    if (statusFilter === 'issues') return row.issue
+    if (statusFilter === 'slow') return row.slow
+    return statusFilter === 'all' || row.monitor.status === statusFilter
   })
   const reset = () => {
     setStatusFilter('all')
@@ -146,14 +161,7 @@ function MonitorList({ report: live }: { report: Report }) {
     setSearch('')
     setSnapshot(null)
   }
-  const count = (status: string) =>
-    rows.filter((row) => row.status === status).length
-  const paused = count('paused')
-  const online = count('up')
-  const failed = count('down')
-  const stale = count('stale')
-  const delayed = rows.filter(slowGroup).length
-  const pending = count('pending')
+  const { paused, up: online, down: failed, stale, delayed, pending } = counts
   let summary = t('Waiting for fresh checks')
   let tone: IconBadgeTone = 'neutral'
   if (failed) {
@@ -176,7 +184,6 @@ function MonitorList({ report: live }: { report: Report }) {
       : t('All systems operational')
     tone = 'success'
   }
-  const labels = segmentLabels(t)
   const threshold = t('{{value}}s', {
     value: formatNumber(slowMs / 1000, locale),
   })
@@ -278,7 +285,10 @@ function MonitorList({ report: live }: { report: Report }) {
           <span role='status' className='text-sm'>
             {t('{{total}} matching groups · {{issues}} need attention', {
               total: formatNumber(filtered.length, locale),
-              issues: formatNumber(filtered.filter(issue).length, locale),
+              issues: formatNumber(
+                filtered.filter((row) => row.issue).length,
+                locale
+              ),
             })}
           </span>
         )}
@@ -290,13 +300,9 @@ function MonitorList({ report: live }: { report: Report }) {
       </div>
       {filtered.length ? (
         <ul className='divide-y'>
-          {filtered.map((monitor) => (
+          {filtered.map(({ monitor, key }) => (
             <MonitorRow
-              key={JSON.stringify([
-                monitor.name,
-                monitor.model,
-                rows.indexOf(monitor),
-              ])}
+              key={key}
               onInspect={onInspect}
               monitor={monitor}
               asOf={report.as_of}

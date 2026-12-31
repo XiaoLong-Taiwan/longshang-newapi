@@ -104,3 +104,69 @@ func TestServeFrontendFilesCompressesEachFileOnce(t *testing.T) {
 	assert.Equal(t, http.StatusTeapot, missing.Code)
 	assert.Equal(t, "fallback", missing.Body.String())
 }
+
+func TestFrontendCacheRevalidatesOnlyExistingHashedAssets(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	root := t.TempDir()
+	const script = "/static/js/async/app.3acfe871ab.js"
+	const source = "export const answer = 42;"
+	for _, asset := range []string{script, "/static/css/index.abcde012.css", "/static/font/font.3119fba3bc10.woff2", "/static/js/plain.js", "/index.html"} {
+		name := filepath.Join(root, asset)
+		require.NoError(t, os.MkdirAll(filepath.Dir(name), 0o755))
+		require.NoError(t, os.WriteFile(name, []byte(source), 0o644))
+	}
+	files := &countingFrontendFS{ServeFileSystem: static.LocalFile(root, false)}
+	router := gin.New()
+	router.NoRoute(Cache(), ServeFrontendFiles(files), func(c *gin.Context) {
+		c.String(http.StatusNotFound, "missing")
+	})
+
+	plain := performFrontendRequest(router, http.MethodGet, script+"?v=1", "")
+	require.Equal(t, http.StatusOK, plain.Code)
+	assert.Equal(t, source, plain.Body.String())
+	assert.Contains(t, plain.Header().Get("Cache-Control"), "immutable")
+	assert.Equal(t, "Accept-Encoding", plain.Header().Get("Vary"))
+	etag := plain.Header().Get("ETag")
+	require.NotEmpty(t, etag)
+
+	// A cached browser reload can skip both opening and compressing the body,
+	// even on a replica that has not served this script before.
+	files.opens.Store(0)
+	for _, method := range []string{http.MethodGet, http.MethodHead} {
+		req := httptest.NewRequest(method, script, nil)
+		req.Header.Set("Accept-Encoding", "gzip")
+		req.Header.Set("If-None-Match", `"old", `+etag)
+		res := httptest.NewRecorder()
+		router.ServeHTTP(res, req)
+		assert.Equal(t, http.StatusNotModified, res.Code)
+		assert.Empty(t, res.Body.Bytes())
+		assert.Equal(t, etag, res.Header().Get("ETag"))
+		assert.Equal(t, plain.Header().Get("Cache-Control"), res.Header().Get("Cache-Control"))
+		assert.Equal(t, "Accept-Encoding", res.Header().Get("Vary"))
+	}
+	assert.Zero(t, files.opens.Load())
+
+	for _, addr := range []string{"/static/css/index.abcde012.css", "/static/font/font.3119fba3bc10.woff2"} {
+		res := performFrontendRequest(router, http.MethodGet, addr, "")
+		assert.Contains(t, res.Header().Get("Cache-Control"), "immutable")
+		assert.NotEqual(t, etag, res.Header().Get("ETag"))
+	}
+	for _, addr := range []string{"/static/js/plain.js", "/index.html", "/?ref=abc", "/static/js/missing.3acfe871ab.js"} {
+		res := performFrontendRequest(router, http.MethodGet, addr, "")
+		assert.NotContains(t, res.Header().Get("Cache-Control"), "immutable")
+		assert.Empty(t, res.Header().Get("ETag"))
+		if addr != "/static/js/plain.js" {
+			assert.Equal(t, "no-cache", res.Header().Get("Cache-Control"))
+		}
+	}
+	for _, accept := range []string{"br, gzip;q=0", "*;q=1, gzip;q=0.0", "identity;q=1, gzip;q=0.5"} {
+		disabled := performFrontendRequest(router, http.MethodGet, script, accept)
+		assert.Empty(t, disabled.Header().Get("Content-Encoding"), accept)
+		assert.Equal(t, source, disabled.Body.String())
+	}
+	for _, accept := range []string{"gzip", "GZIP;q=0.9", "br, *;q=0.8"} {
+		encoded := performFrontendRequest(router, http.MethodGet, script, accept)
+		assert.Equal(t, etag, encoded.Header().Get("ETag"))
+		assert.Equal(t, "gzip", encoded.Header().Get("Content-Encoding"), accept)
+	}
+}

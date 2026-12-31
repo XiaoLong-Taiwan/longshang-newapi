@@ -24,6 +24,7 @@ import {
   Pause,
   Timer,
 } from 'lucide-react'
+import { memo } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { StatusBadge } from '@/components/status-badge'
@@ -82,7 +83,7 @@ export type MonitorProps = {
   labels: SegmentLabels
 }
 
-export function MonitorRow(props: MonitorProps) {
+export const MonitorRow = memo(function MonitorRow(props: MonitorProps) {
   const { t } = useTranslation()
   const { monitor } = props
   return (
@@ -143,4 +144,4 @@ export function MonitorRow(props: MonitorProps) {
       </div>
     </li>
   )
-}
+})

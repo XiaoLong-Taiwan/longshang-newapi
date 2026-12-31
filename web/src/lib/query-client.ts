@@ -39,12 +39,11 @@ declare module '@tanstack/react-query' {
 }
 
 export function canRetryQuery(error: unknown): boolean {
-  // A real HTTP 499 still reaches the caller's error handler. Only local
-  // cancellations are silent, but neither should replay the request.
-  return (
-    !isServerErrorCancelled(error) &&
-    ![401, 403, 499].includes(getServerErrorStatus(error) ?? 0)
-  )
+  if (isServerErrorCancelled(error)) return false
+  const status = getServerErrorStatus(error)
+  // Retrying the same invalid request or rate limit only adds load.
+  // Network failures, request timeouts and transient server errors can recover.
+  return status == null || status === 0 || status === 408 || status >= 500
 }
 
 export function createAppQueryClient(
@@ -54,7 +53,7 @@ export function createAppQueryClient(
     defaultOptions: {
       queries: {
         retry: (failureCount, error) => {
-          if (import.meta.env.DEV || failureCount > 3) return false
+          if (import.meta.env.DEV || failureCount >= 2) return false
           return canRetryQuery(error)
         },
         refetchOnWindowFocus: false,

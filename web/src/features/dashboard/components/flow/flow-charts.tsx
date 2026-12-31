@@ -16,7 +16,6 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { useQuery } from '@tanstack/react-query'
 import { VChart } from '@visactor/react-vchart'
 import type { EventParamsDefinition, IVChart } from '@visactor/vchart'
 import {
@@ -60,24 +59,20 @@ import {
   TooltipProvider,
   TooltipTrigger,
 } from '@/components/ui/tooltip'
-import { getFlowQuotaDates } from '@/features/dashboard/api'
 import {
   buildDashboardFlowData,
   buildFlowSankeySpec,
-  buildQueryParams,
   flowNodeFilterFromSankeyDatum,
   flowSankeyDatumValue,
-  getDefaultDays,
   getFlowStages,
 } from '@/features/dashboard/lib'
 import { FLOW_COLUMN_WIDTH } from '@/features/dashboard/lib/flow'
 import {
   compactFlowSelectionLabel,
   flowDisplayState,
-  requireSuccessfulFlowRows,
 } from '@/features/dashboard/lib/flow-selection'
 import type {
-  DashboardFilters,
+  FlowQuotaDataItem,
   FlowLinkSelection,
   FlowMetric,
   FlowNodeFilter,
@@ -88,19 +83,18 @@ import type {
 import { useMediaQuery } from '@/hooks/use-media-query'
 import { toIntlLocale } from '@/i18n/languages'
 import { formatNumber, formatQuota } from '@/lib/format'
-import { ROLE } from '@/lib/roles'
-import { requireServerSuccess } from '@/lib/server-error-message'
 import { useThemeColor } from '@/lib/theme-color'
-import { computeTimeRange } from '@/lib/time'
 import { useChartTheme } from '@/lib/use-chart-theme'
 import { cn } from '@/lib/utils'
 import { VCHART_OPTION } from '@/lib/vchart'
-import { useAuthStore } from '@/stores/auth-store'
 
 import { FlowNodeFilterControl } from './flow-node-filter'
 
 interface FlowChartsProps {
-  filters?: DashboardFilters
+  flowRole: FlowRole
+  flowRows: FlowQuotaDataItem[]
+  isLoading: boolean
+  flowError: Error | null
   // When false, sensitive node labels are masked in the rendered Sankey.
   sensitiveVisible?: boolean
 }
@@ -277,15 +271,8 @@ export function FlowCharts(props: FlowChartsProps) {
   const chartInstanceRef = useRef<IVChart | null>(null)
   const scrolledSincePress = useRef(false)
   const stageToFocus = useRef<FlowNodeKind | null>(null)
-  const user = useAuthStore((state) => state.auth.user)
-  const isRoot = Boolean(user?.role && user.role >= ROLE.SUPER_ADMIN)
-  const isAdmin = Boolean(user?.role && user.role >= ROLE.ADMIN)
-  let flowRole: FlowRole = 'user'
-  if (isRoot) {
-    flowRole = 'root'
-  } else if (isAdmin) {
-    flowRole = 'admin'
-  }
+  const { flowRole, flowRows, isLoading, flowError } = props
+  const isAdmin = flowRole !== 'user'
   const [metric, setMetric] = useState<FlowMetric>('quota')
   const [topNodeLimit, setTopNodeLimit] = useState(DEFAULT_FLOW_TOP_NODE_LIMIT)
   const [overflowMode, setOverflowMode] =
@@ -336,42 +323,10 @@ export function FlowCharts(props: FlowChartsProps) {
     })
   }
 
-  const timeRange = useMemo(
-    () =>
-      computeTimeRange(
-        getDefaultDays(props.filters?.time_granularity),
-        props.filters?.start_timestamp,
-        props.filters?.end_timestamp
-      ),
-    [
-      props.filters?.end_timestamp,
-      props.filters?.start_timestamp,
-      props.filters?.time_granularity,
-    ]
-  )
-  const flowQueryParams = useMemo(
-    () => buildQueryParams(timeRange, props.filters),
-    [props.filters, timeRange]
-  )
-
-  const {
-    data: flowRows,
-    error: flowError,
-    isError,
-    isLoading,
-  } = useQuery({
-    queryKey: ['dashboard', 'flow', flowQueryParams, flowRole, user?.id],
-    queryFn: async () =>
-      requireServerSuccess(await getFlowQuotaDates(flowQueryParams, isAdmin)),
-    select: (res) =>
-      requireSuccessfulFlowRows(res, t('Please try again later.')),
-    staleTime: 60_000,
-  })
-
   const maskSensitive = props.sensitiveVisible === false
   const flowData = useMemo(
     () =>
-      buildDashboardFlowData(isLoading ? [] : (flowRows ?? []), metric, {
+      buildDashboardFlowData(flowRows, metric, {
         role: flowRole,
         selectedUsers,
         selectedNodes,
@@ -387,7 +342,6 @@ export function FlowCharts(props: FlowChartsProps) {
     [
       flowRole,
       flowRows,
-      isLoading,
       metric,
       overflowMode,
       activeFlowNode,
@@ -519,13 +473,13 @@ export function FlowCharts(props: FlowChartsProps) {
     selectedUsers.join(','),
     visibleStages.join(','),
     maskSensitive ? 'masked' : 'plain',
-    flowRows?.length ?? 0,
+    flowRows.length,
     resolvedTheme,
     limitCanvasDpr,
   ].join('-')
   const displayState = flowDisplayState({
     isLoading,
-    isError,
+    isError: !!flowError,
     linkCount: flowData.flow.links.length,
     themeReady:
       themeReady && textColor !== undefined && cardColor !== undefined,

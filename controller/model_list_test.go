@@ -257,7 +257,25 @@ func TestModelSquareGroupVisibility(t *testing.T) {
 			assert.Equal(t, "shared", summary.Models[0].ModelName)
 			assert.Equal(t, 100.0, summary.Models[0].SuccessRate)
 			assert.Nil(t, summary.Models[0].RequestCount)
+			require.Len(t, summary.Models[0].RecentSuccessSeries, 1)
 			assert.NotContains(t, summary.RecentSuccessSeries, "private-only")
+			const cardPath = summaryPath + "&compact=1"
+			hidden := modelSquareData[summaryResponse](t, GetPerfMetricsSummary, cardPath, "")
+			assert.Empty(t, hidden.Models)
+			assert.Empty(t, hidden.RecentSuccessSeries)
+			assert.Equal(t, summary.Summary, hidden.Summary)
+			memberCards := modelSquareData[summaryResponse](t, GetPerfMetricsSummary, cardPath, "internal")
+			require.Len(t, memberCards.Models, 1)
+			assert.Equal(t, "private-only", memberCards.Models[0].ModelName)
+			require.NotNil(t, memberCards.Summary)
+			assert.Equal(t, 33.33, memberCards.Summary.SuccessRate)
+			cards := modelSquareData[summaryResponse](t, GetPerfMetricsSummary, cardPath+"&recent_model=shared&recent_model=shared", "")
+			require.Len(t, cards.Models, 1)
+			assert.Equal(t, "shared", cards.Models[0].ModelName)
+			assert.Equal(t, 100.0, cards.Models[0].SuccessRate)
+			assert.Nil(t, cards.Models[0].RequestCount)
+			assert.Nil(t, cards.Models[0].RecentSuccessSeries)
+			assert.Equal(t, map[string][]perfmetrics.SuccessRatePoint{"shared": summary.Models[0].RecentSuccessSeries}, cards.RecentSuccessSeries)
 			allowed := modelSquareData[perfmetrics.QueryResult](t, GetPerfMetrics, detailPath+"&group=internal", "internal")
 			require.Len(t, allowed.Groups, 1)
 			assert.Equal(t, "internal", allowed.Groups[0].Group)
@@ -266,12 +284,19 @@ func TestModelSquareGroupVisibility(t *testing.T) {
 			assert.Empty(t, modelSquareData[[]model.Pricing](t, GetPricing, "/api/pricing", ""))
 			assert.Empty(t, modelSquareData[perfmetrics.QueryResult](t, GetPerfMetrics, detailPath, "").Groups)
 			assert.Empty(t, modelSquareData[perfmetrics.SummaryAllResult](t, GetPerfMetricsSummary, summaryPath, "").Models)
-			dashboard := modelSquareData[summaryResponse](t, GetDashboardPerfMetricsSummary, "/api/data/perf-metrics/summary", "")
+			const dashboardPath = "/api/data/perf-metrics/summary"
+			dashboard := modelSquareData[summaryResponse](t, GetDashboardPerfMetricsSummary, dashboardPath, "")
 			require.Len(t, dashboard.Models, 2)
+			compact := modelSquareData[summaryResponse](t, GetDashboardPerfMetricsSummary, dashboardPath+"?compact=1", "")
+			require.Len(t, compact.Models, len(dashboard.Models))
+			assert.Equal(t, dashboard.Summary, compact.Summary)
 			counts := make(map[string]int64)
-			for _, entry := range dashboard.Models {
+			for i, entry := range dashboard.Models {
 				require.NotNil(t, entry.RequestCount)
 				counts[entry.ModelName] = *entry.RequestCount
+				require.NotEmpty(t, entry.RecentSuccessSeries)
+				entry.RecentSuccessSeries = nil
+				assert.Equal(t, entry, compact.Models[i])
 			}
 			assert.Equal(t, map[string]int64{"shared": 2, "private-only": 1}, counts)
 			require.NotNil(t, dashboard.Summary)

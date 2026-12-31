@@ -168,7 +168,7 @@ describe('server performance summaries', () => {
       renderDashboard(Component)
       expect(await screen.findByText('99.01%')).toBeVisible()
       expect(request).toHaveBeenCalledWith('/api/data/perf-metrics/summary', {
-        params: { hours: 24 },
+        params: { hours: 24, compact: 1 },
       })
       expect(screen.queryByText('50.00%')).not.toBeInTheDocument()
       expect(screen.getByText('1.01s')).toBeVisible()

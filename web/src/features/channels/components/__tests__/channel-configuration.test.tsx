@@ -50,7 +50,8 @@ import {
 } from '../../constants'
 import { channelSchema, type Channel } from '../../types'
 import { ChannelPluginExtensions } from '../channel-plugin-extensions'
-import { ChannelsProvider } from '../channels-provider'
+import { ChannelsDialogs } from '../channels-dialogs'
+import { ChannelsProvider, useChannels } from '../channels-provider'
 import { ChannelMutateDrawer } from '../drawers/channel-mutate-drawer'
 
 const originalAuth = useAuthStore.getState().auth
@@ -175,6 +176,9 @@ beforeEach(() => {
     }
     if (url === '/api/channel/models') {
       return { data: { success: true, data: [{ id: 'custom-model' }] } }
+    }
+    if (url === '/api/channel/tag/models') {
+      return { data: { success: true, data: 'alpha,beta' } }
     }
     if (url === '/api/channel/default_base_urls') {
       return {
@@ -3871,3 +3875,83 @@ test.each([true, false])(
     }
   }
 )
+
+function renderListDialog(
+  action: 'update-channel' | 'tag-batch-edit' | 'balance-query'
+) {
+  const router = createRouter({
+    routeTree: createRootRoute(),
+    history: createMemoryHistory({ initialEntries: ['/'] }),
+  })
+  function ListAction() {
+    const { setCurrentRow, setCurrentTag, setOpen } = useChannels()
+    return (
+      <button
+        type='button'
+        onClick={() => {
+          if (action === 'tag-batch-edit') setCurrentTag('demo-tag')
+          else setCurrentRow(editingChannel)
+          setOpen(action)
+        }}
+      >
+        Open action
+      </button>
+    )
+  }
+
+  render(
+    <QueryClientProvider client={client}>
+      <RouterContextProvider router={router}>
+        <ChannelsProvider>
+          <ListAction />
+          <ChannelsDialogs />
+        </ChannelsProvider>
+      </RouterContextProvider>
+    </QueryClientProvider>
+  )
+  return screen.getByRole('button', { name: 'Open action' })
+}
+
+test('opening the editor from the channel list requests details on demand and restores the saved channel after closing', async () => {
+  const user = userEvent.setup()
+  const open = renderListDialog('update-channel')
+  const requests = vi.mocked(api.get).mock.calls.map(([url]) => url)
+  expect(requests).not.toContain('/api/channel/42')
+  expect(requests).not.toContain('/api/group/')
+  await user.click(open)
+  await act(async () => vi.dynamicImportSettled())
+  const field = await screen.findByDisplayValue('Existing channel')
+  fireEvent.change(field, { target: { value: 'Unsaved name' } })
+  await user.keyboard('{Escape}')
+  await waitFor(() =>
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  )
+  await user.click(open)
+  expect(await screen.findByDisplayValue('Existing channel')).toBeVisible()
+})
+
+test('batch editing from the channel list loads the tag without requesting the entire model catalog', async () => {
+  const user = userEvent.setup()
+  await user.click(renderListDialog('tag-batch-edit'))
+  await act(async () => vi.dynamicImportSettled())
+  expect(await screen.findByDisplayValue('demo-tag')).toBeVisible()
+  expect(screen.getByLabelText('Models')).toHaveValue('alpha,beta')
+  expect(vi.mocked(api.get).mock.calls.map(([url]) => url)).not.toContain(
+    '/api/channel/models'
+  )
+})
+
+test('balance queries from the channel list can still display unrecognized JSON on demand', async () => {
+  const user = userEvent.setup()
+  await user.click(renderListDialog('balance-query'))
+  const label = { name: 'Upstream JSON response' }
+  expect(screen.queryByRole('textbox', label)).toBeNull()
+  vi.mocked(api.get).mockResolvedValueOnce({
+    data: { success: true, raw_response: '{"credits":12}' },
+  })
+  await user.click(screen.getByRole('button', { name: 'Update Balance' }))
+  await act(async () => vi.dynamicImportSettled())
+  const response = await screen.findByRole('textbox', label)
+  expect(response).toBeVisible()
+  expect(response).toHaveTextContent('credits')
+})

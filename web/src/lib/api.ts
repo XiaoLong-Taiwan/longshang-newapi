@@ -73,7 +73,11 @@ export async function getUserGroups(): Promise<{
 // ============================================================================
 
 export async function getStatus() {
-  const res = await api.get('/api/status')
+  // This public response must revalidate on every network read. Let the
+  // browser retain its validator, without changing private API requests.
+  const res = await api.get('/api/status', {
+    headers: { 'Cache-Control': 'no-cache' },
+  })
   return requireServerSuccess(res.data)?.data as Record<string, unknown>
 }
 

@@ -18,23 +18,23 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import type { AnyRouter } from '@tanstack/react-router'
 
-// Only warm the component for this URL. Running a navigation here would
-// trigger the setup, session and route data loaders before languageReady.
+const publicPages = new Set([
+  '/',
+  '/about/',
+  '/privacy-policy',
+  '/user-agreement',
+  '/pricing/',
+  '/pricing/$modelId/',
+  '/rankings/',
+  '/channel-health/',
+])
+
+// Match the URL without running loaders or guards. Only the selected page's
+// code can run in parallel with translation and public status downloads.
 export function preloadPublicPage(router: AnyRouter): void {
-  const path = router.state.location.pathname
-  if (
-    path !== '/' &&
-    path !== '/about' &&
-    path !== '/about/' &&
-    path !== '/privacy-policy' &&
-    path !== '/user-agreement'
-  ) {
-    return
-  }
-  const route = router.routesById[path === '/about' ? '/about/' : path]
-  if (route) {
-    void router.loadRouteChunk(route)?.catch(() => {
-      // The regular navigation owns retries and the route error UI.
-    })
-  }
+  const [, , route] = router.getMatchedRoutes(router.state.location.pathname)
+  if (!route || !publicPages.has(route.id)) return
+  void router.loadRouteChunk(route)?.catch(() => {
+    // The regular navigation owns retries and the route error UI.
+  })
 }

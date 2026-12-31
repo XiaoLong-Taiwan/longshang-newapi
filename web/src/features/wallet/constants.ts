@@ -20,6 +20,10 @@ For commercial licensing, please contact support@quantumnous.com
 // Wallet Constants
 // ============================================================================
 
+export function platformRewardGuideKey(userId: number): string {
+  return `platform-reward-guide:${userId}`
+}
+
 /**
  * Default preset amount multipliers
  * Used to generate quick select amounts based on minimum topup

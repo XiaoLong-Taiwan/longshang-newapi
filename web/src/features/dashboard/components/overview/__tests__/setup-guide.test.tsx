@@ -88,6 +88,12 @@ let keys: {
 }[]
 let models: string[]
 let monitors: number[] | null
+let rewards: {
+  provider: string
+  name: string
+  quota: number
+  claimed: boolean
+}[]
 let usage: { created_at: number; count: number; quota: number }[]
 
 beforeEach(() => {
@@ -108,6 +114,7 @@ beforeEach(() => {
   keys = [{ id: 1, name: 'App key', key: 'masked', status: 1 }]
   models = ['gpt-4o-mini']
   monitors = null
+  rewards = []
   usage = []
   vi.spyOn(api, 'get').mockImplementation(async (url) => {
     switch (url) {
@@ -134,7 +141,9 @@ beforeEach(() => {
           },
         }
       case '/api/user/topup/info':
-        return { data: { success: true, data: { social_binding_rewards: [] } } }
+        return {
+          data: { success: true, data: { social_binding_rewards: rewards } },
+        }
       case '/api/user/models':
         return { data: { success: true, data: models } }
       case '/api/uptime/status':
@@ -235,6 +244,57 @@ describe('overview usage summary', () => {
 })
 
 describe('overview setup guide', () => {
+  it('loads models and hidden monitor data only when the completed guide is opened', async () => {
+    const user = userEvent.setup()
+    monitors = [1, 0]
+    window.localStorage.setItem(
+      'dashboard:overview-layout:v1:1',
+      JSON.stringify([{ id: 'uptime', hidden: true, full: false }])
+    )
+    await renderOverview()
+    const toggle = await screen.findByRole('button', { name: 'Setup guide' })
+    expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    const requests = () => vi.mocked(api.get).mock.calls.map(([url]) => url)
+    expect(requests()).not.toContain('/api/user/models')
+    expect(requests()).not.toContain('/api/uptime/status')
+
+    await user.click(toggle)
+    expect(await screen.findByText('1 / 2')).toBeVisible()
+    expect(await screen.findByText('gpt-4o-mini')).toBeVisible()
+    await user.click(toggle)
+    await user.click(toggle)
+    expect(screen.getByText('gpt-4o-mini')).toBeVisible()
+    expect(requests().filter((url) => url === '/api/user/models')).toHaveLength(
+      1
+    )
+    expect(
+      requests().filter((url) => url === '/api/uptime/status')
+    ).toHaveLength(1)
+  })
+
+  it('skips wallet configuration only for accounts that have seen their reward guide', async () => {
+    window.localStorage.setItem('platform-reward-guide:1', 'shown')
+    rewards = [
+      { provider: 'github', name: 'GitHub', quota: 500000, claimed: false },
+    ]
+    await renderOverview()
+    await screen.findByRole('button', { name: 'Setup guide' })
+    expect(api.get).not.toHaveBeenCalledWith('/api/user/topup/info')
+    act(() => {
+      useAuthStore
+        .getState()
+        .auth.setUser({ id: 2, username: 'other', role: 1 })
+    })
+    await waitFor(() =>
+      expect(api.get).toHaveBeenCalledWith('/api/user/topup/info')
+    )
+    await act(async () => {
+      await vi.dynamicImportSettled()
+    })
+    expect(await screen.findByText('GitHub')).toBeVisible()
+    expect(window.localStorage.getItem('platform-reward-guide:2')).toBe('shown')
+  })
+
   it('drops an expired key from the example at its deadline without waiting for a poll', async () => {
     vi.useFakeTimers()
     vi.setSystemTime(1_800_000_000_000)

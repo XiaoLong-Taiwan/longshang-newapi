@@ -23,7 +23,9 @@ import { LogStatCards } from '../log-stat-cards'
 
 it('insets the statistics grid and gives each metric room around its content', () => {
   const container = document.createElement('div')
-  container.innerHTML = renderToStaticMarkup(<LogStatCards />)
+  container.innerHTML = renderToStaticMarkup(
+    <LogStatCards rows={[]} loading error={false} timeRangeMinutes={60} />
+  )
 
   expect(container.firstElementChild).toHaveClass('p-2', 'sm:p-3', 'rounded-md')
   const metrics = container.querySelectorAll('[role=group]')

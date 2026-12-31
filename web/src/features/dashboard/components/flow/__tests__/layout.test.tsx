@@ -22,10 +22,9 @@ import userEvent from '@testing-library/user-event'
 import i18next from 'i18next'
 import { afterEach, expect, it, vi } from 'vitest'
 
+import { FlowAnalytics } from '@/features/dashboard'
 import { getFlowQuotaDates } from '@/features/dashboard/api'
 import type { buildFlowSankeySpec } from '@/features/dashboard/lib/flow'
-
-import { FlowCharts } from '../flow-charts'
 
 vi.mock('@/features/dashboard/api', () => ({ getFlowQuotaDates: vi.fn() }))
 vi.mock('@visactor/vchart', () => ({
@@ -73,14 +72,17 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
-function renderFlow() {
+async function renderFlow() {
   vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null)
   const client = new QueryClient()
   render(
     <QueryClientProvider client={client}>
-      <FlowCharts />
+      <FlowAnalytics />
     </QueryClientProvider>
   )
+  await act(async () => {
+    await vi.dynamicImportSettled()
+  })
 }
 
 it('keeps the headings and graph in one scrollable region and lets users restore a hidden column', async () => {
@@ -96,7 +98,7 @@ it('keeps the headings and graph in one scrollable region and lets users restore
       },
     ],
   })
-  renderFlow()
+  await renderFlow()
 
   const region = await screen.findByRole('region', { name: 'Flow' })
   expect(region).toHaveClass('overflow-auto')
@@ -138,7 +140,7 @@ it('replaces a zero-width graph with the empty state until a metric has flow', a
       },
     ],
   })
-  renderFlow()
+  await renderFlow()
 
   expect(await screen.findByText('No flow data available')).toBeVisible()
   expect(screen.queryByLabelText('Sankey')).not.toBeInTheDocument()
@@ -151,7 +153,7 @@ it('ignores a tap emitted after a scroll and highlights only the tapped path on 
     success: true,
     data: split,
   })
-  renderFlow()
+  await renderFlow()
   const chart = await screen.findByLabelText('Sankey')
   fireEvent.pointerDown(chart)
   fireEvent.scroll(screen.getByRole('region', { name: 'Flow' }))
@@ -172,7 +174,7 @@ it('updates the share label when the interface language changes and falls back f
     success: true,
     data: split,
   })
-  renderFlow()
+  await renderFlow()
   const chart = await screen.findByLabelText('Sankey')
   const original = i18next.language
   try {

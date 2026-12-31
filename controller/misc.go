@@ -1,12 +1,15 @@
 package controller
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
+	"sync/atomic"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
@@ -41,11 +44,36 @@ func TestStatus(c *gin.Context) {
 }
 
 func GetStatus(c *gin.Context) {
+	// Snapshot configuration before encoding or waiting on a slow client.
+	body, err := common.Marshal(gin.H{
+		"success": true,
+		"message": "",
+		"data":    publicStatusData(),
+	})
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"success": false, "message": err.Error()})
+		return
+	}
+	if publicContentUnchanged(c, common.ETagFor("status:v1", string(body))) {
+		return
+	}
+	c.Data(http.StatusOK, "application/json; charset=utf-8", body)
+}
 
-	cs := console_setting.GetConsoleSetting()
+// The three public panels are JSON settings. Keep one immutable decoded
+// snapshot so reading status does not parse and sort the same lists per visit.
+type statusPanels struct {
+	config                      console_setting.ConsoleSetting
+	apiInfo, announcements, faq []map[string]any
+}
+
+var currentStatusPanels atomic.Pointer[statusPanels]
+
+func publicStatusData() gin.H {
 	passkeySetting := system_setting.PasskeySettingsSnapshot()
 	common.OptionMapRWMutex.RLock()
 	defer common.OptionMapRWMutex.RUnlock()
+	cs := *console_setting.GetConsoleSetting()
 
 	legalSetting := system_setting.GetLegalSettings()
 
@@ -138,15 +166,28 @@ func GetStatus(c *gin.Context) {
 		"quota_remind_threshold":          common.QuotaRemindThreshold,
 	}
 
-	// 根据启用状态注入可选内容
+	panels := currentStatusPanels.Load()
+	if panels == nil || panels.config != cs {
+		panels = &statusPanels{config: cs}
+		if cs.ApiInfoEnabled {
+			panels.apiInfo = console_setting.GetApiInfo()
+		}
+		if cs.AnnouncementsEnabled {
+			panels.announcements = console_setting.GetAnnouncements()
+		}
+		if cs.FAQEnabled {
+			panels.faq = console_setting.GetFAQ()
+		}
+		currentStatusPanels.Store(panels)
+	}
 	if cs.ApiInfoEnabled {
-		data["api_info"] = console_setting.GetApiInfo()
+		data["api_info"] = panels.apiInfo
 	}
 	if cs.AnnouncementsEnabled {
-		data["announcements"] = console_setting.GetAnnouncements()
+		data["announcements"] = panels.announcements
 	}
 	if cs.FAQEnabled {
-		data["faq"] = console_setting.GetFAQ()
+		data["faq"] = panels.faq
 	}
 
 	// Add enabled custom OAuth providers
@@ -174,15 +215,13 @@ func GetStatus(c *gin.Context) {
 				Scopes:                config.Scopes,
 			})
 		}
+		// The registry is a map. Keep response order and validators stable.
+		slices.SortFunc(providersInfo, func(a, b CustomOAuthInfo) int {
+			return cmp.Compare(a.Id, b.Id)
+		})
 		data["custom_oauth_providers"] = providersInfo
 	}
-
-	c.JSON(http.StatusOK, gin.H{
-		"success": true,
-		"message": "",
-		"data":    data,
-	})
-	return
+	return data
 }
 
 func GetNotice(c *gin.Context) {

@@ -16,6 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import { useQuery } from '@tanstack/react-query'
 import { getRouteApi, useNavigate } from '@tanstack/react-router'
 import { useState, useCallback, useMemo, lazy, Suspense } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -26,20 +27,28 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { UsagePrivacyToggle } from '@/components/usage-privacy-toggle'
 import { ROLE } from '@/lib/roles'
+import { requireServerSuccess } from '@/lib/server-error-message'
+import { computeTimeRange, getRollingDateRange } from '@/lib/time'
 import { cn } from '@/lib/utils'
 import { useAuthStore } from '@/stores/auth-store'
 import { useUsagePrivacy } from '@/stores/usage-privacy-store'
 
+import {
+  getFlowQuotaDates,
+  getUserQuotaDataByUsers,
+  getUserQuotaDates,
+} from './api'
 import { ModelsChartPreferences } from './components/models/models-chart-preferences'
 import { ModelsFilter } from './components/models/models-filter-dialog'
 import { OverviewDashboard } from './components/overview/overview-dashboard'
 import {
   buildDefaultDashboardFilters,
+  buildQueryParams,
   getDefaultDays,
   getSavedChartPreferences,
-  getSavedGranularity,
   saveChartPreferences,
-} from './lib'
+} from './lib/filters'
+import { requireSuccessfulFlowRows } from './lib/flow-selection'
 import {
   type DashboardSectionId,
   DASHBOARD_DEFAULT_SECTION,
@@ -48,6 +57,8 @@ import {
 import type {
   DashboardChartPreferences,
   DashboardFilters,
+  FlowQuotaDataItem,
+  FlowRole,
   QuotaDataItem,
   UserChartsFilters,
 } from './types'
@@ -184,27 +195,125 @@ const SECTION_META: Record<DashboardSectionId, { titleKey: string }> = {
   },
 }
 
-// Keep filters across dashboard tabs, but release the raw rows on leaving Models.
+const EMPTY_ROWS: QuotaDataItem[] = []
+const EMPTY_FLOW_ROWS: FlowQuotaDataItem[] = []
+
+// Start the selected tab's request outside the lazy chart boundary so chart
+// code and data can download concurrently, even on the first visit.
+function useAnalyticsParams(filters?: DashboardFilters) {
+  return useMemo(() => {
+    const range = computeTimeRange(
+      getDefaultDays(filters?.time_granularity),
+      filters?.start_timestamp,
+      filters?.end_timestamp
+    )
+    return buildQueryParams(range, filters)
+  }, [filters])
+}
+
+export function FlowAnalytics(props: {
+  filters?: DashboardFilters
+  sensitiveVisible?: boolean
+}) {
+  const { t } = useTranslation()
+  const userId = useAuthStore((state) => state.auth.user?.id)
+  const role = useAuthStore((state) => state.auth.user?.role ?? ROLE.GUEST)
+  let flowRole: FlowRole = 'user'
+  if (role >= ROLE.SUPER_ADMIN) flowRole = 'root'
+  else if (role >= ROLE.ADMIN) flowRole = 'admin'
+  const params = useAnalyticsParams(props.filters)
+  const query = useQuery({
+    queryKey: ['dashboard', 'flow', params, flowRole, userId],
+    queryFn: async ({ signal }) =>
+      requireServerSuccess(
+        await getFlowQuotaDates(params, flowRole !== 'user', signal)
+      ),
+    select: (res) =>
+      requireSuccessfulFlowRows(res, t('Please try again later.')),
+    staleTime: 60_000,
+  })
+
+  return (
+    <Suspense fallback={<ModelChartsFallback />}>
+      <LazyFlowCharts
+        flowRole={flowRole}
+        flowRows={query.data ?? EMPTY_FLOW_ROWS}
+        isLoading={query.isLoading}
+        flowError={query.error}
+        sensitiveVisible={props.sensitiveVisible}
+      />
+    </Suspense>
+  )
+}
+
+function UserAnalytics(props: {
+  filters: UserChartsFilters
+  onFiltersChange: (filters: UserChartsFilters) => void
+}) {
+  const userId = useAuthStore((state) => state.auth.user?.id)
+  const days = props.filters.selectedRange
+  const query = useQuery({
+    queryKey: ['dashboard', 'user-quota', userId, days],
+    queryFn: async ({ signal }) => {
+      // Anchor the rolling window to each fetch, not each mount.
+      const { start, end } = getRollingDateRange(days)
+      const range = {
+        start_timestamp: Math.floor(start.getTime() / 1000),
+        end_timestamp: Math.floor(end.getTime() / 1000),
+      }
+      return (
+        requireServerSuccess(await getUserQuotaDataByUsers(range, signal))
+          .data ?? EMPTY_ROWS
+      )
+    },
+    staleTime: 60_000,
+  })
+  return (
+    <Suspense fallback={<ModelChartsFallback />}>
+      <LazyUserCharts
+        filters={props.filters}
+        onFiltersChange={props.onFiltersChange}
+        userData={query.data ?? EMPTY_ROWS}
+        isLoading={query.isLoading}
+      />
+    </Suspense>
+  )
+}
+
 function ModelAnalytics(props: {
   filters: DashboardFilters
   preferences: DashboardChartPreferences
   isAdmin: boolean
 }) {
-  const [data, setData] = useState<QuotaDataItem[] | null>(null)
-  const handleDataUpdate = useCallback(
-    (rows: QuotaDataItem[], loading: boolean) => {
-      setData(loading ? null : rows)
-    },
-    []
-  )
+  const userId = useAuthStore((state) => state.auth.user?.id)
+  const params = useAnalyticsParams(props.filters)
+  const {
+    data = EMPTY_ROWS,
+    isLoading,
+    isError,
+  } = useQuery({
+    queryKey: ['dashboard', 'model-quota', userId, props.isAdmin, params],
+    queryFn: async ({ signal }) =>
+      requireServerSuccess(
+        await getUserQuotaDates(params, props.isAdmin, signal)
+      ).data ?? EMPTY_ROWS,
+    // Keep filters across tabs, but release raw rows when leaving Models.
+    gcTime: 0,
+    retry: false,
+    meta: { errorToast: false, errorRedirect: false },
+  })
 
   return (
     <>
       <FadeIn>
         <Suspense fallback={<LogStatCardsFallback />}>
           <LazyLogStatCards
-            filters={props.filters}
-            onDataUpdate={handleDataUpdate}
+            rows={data}
+            loading={isLoading}
+            error={isError}
+            timeRangeMinutes={
+              (params.end_timestamp - params.start_timestamp) / 60
+            }
           />
         </Suspense>
       </FadeIn>
@@ -224,8 +333,8 @@ function ModelAnalytics(props: {
         }
       >
         <LazyModelCharts
-          data={data ?? []}
-          loading={data === null}
+          data={data}
+          loading={isLoading}
           defaultChartType={props.preferences.consumptionDistributionChart}
           defaultChartTab={props.preferences.modelAnalyticsChart}
           timeGranularity={props.filters.time_granularity}
@@ -250,7 +359,7 @@ export function Dashboard() {
   )
   const [userChartsFilters, setUserChartsFilters] = useState<UserChartsFilters>(
     () => {
-      const granularity = getSavedGranularity()
+      const granularity = chartPreferences.defaultTimeGranularity
       return {
         timeGranularity: granularity,
         selectedRange: getDefaultDays(granularity),
@@ -374,24 +483,20 @@ export function Dashboard() {
               isAdmin={isAdmin}
             />
           )}
-          {activeSection === 'users' && (
+          {activeSection === 'users' && isAdmin && (
             <FadeIn>
-              <Suspense fallback={<ModelChartsFallback />}>
-                <LazyUserCharts
-                  filters={userChartsFilters}
-                  onFiltersChange={setUserChartsFilters}
-                />
-              </Suspense>
+              <UserAnalytics
+                filters={userChartsFilters}
+                onFiltersChange={setUserChartsFilters}
+              />
             </FadeIn>
           )}
           {activeSection === 'flow' && (
             <FadeIn>
-              <Suspense fallback={<ModelChartsFallback />}>
-                <LazyFlowCharts
-                  filters={modelFilters}
-                  sensitiveVisible={flowSensitiveVisible}
-                />
-              </Suspense>
+              <FlowAnalytics
+                filters={modelFilters}
+                sensitiveVisible={flowSensitiveVisible}
+              />
             </FadeIn>
           )}
         </div>

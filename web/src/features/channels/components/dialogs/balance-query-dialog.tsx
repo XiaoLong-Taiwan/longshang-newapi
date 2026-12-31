@@ -18,15 +18,12 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { useQueryClient } from '@tanstack/react-query'
 import { Loader2, RefreshCw, DollarSign } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { lazy, Suspense, useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
-import {
-  CodeBlock,
-  CodeBlockCopyButton,
-} from '@/components/ai-elements/code-block'
 import { Dialog } from '@/components/dialog'
+import { LoadingState } from '@/components/loading-state'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { IconBadge } from '@/components/ui/icon-badge'
@@ -44,6 +41,24 @@ import {
   CodexUsageDialog,
   type CodexUsageDialogData,
 } from './codex-usage-dialog'
+
+// The normal balance response never needs CodeMirror or its language packs.
+const RawBalanceResponse = lazy(async () => {
+  const { CodeBlock, CodeBlockCopyButton } =
+    await import('@/components/ai-elements/code-block')
+  return {
+    default: (props: { code: string; title: string }) => (
+      <CodeBlock
+        {...props}
+        language='json'
+        maxExpandedLines={24}
+        showLineNumbers
+      >
+        <CodeBlockCopyButton />
+      </CodeBlock>
+    ),
+  }
+})
 
 type BalanceQueryDialogProps = {
   initialRawResponse?: string
@@ -199,15 +214,12 @@ export function BalanceQueryDialog(props: BalanceQueryDialogProps) {
                 )}
               </AlertDescription>
             </Alert>
-            <CodeBlock
-              code={rawResponse}
-              language='json'
-              maxExpandedLines={24}
-              showLineNumbers
-              title={t('Upstream JSON response')}
-            >
-              <CodeBlockCopyButton />
-            </CodeBlock>
+            <Suspense fallback={<LoadingState />}>
+              <RawBalanceResponse
+                code={rawResponse}
+                title={t('Upstream JSON response')}
+              />
+            </Suspense>
           </>
         ) : (
           <>

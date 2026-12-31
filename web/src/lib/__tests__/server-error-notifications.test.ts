@@ -144,6 +144,11 @@ it('uses production mutation callbacks to report nested pricing failures only on
 })
 
 it.each([
+  ...[400, 404, 422, 429].map((status) => ({
+    name: `HTTP ${status}`,
+    error: new Error('Request rejected', { cause: { response: { status } } }),
+    notifications: 1,
+  })),
   {
     name: 'HTTP 499',
     error: new Error('Request closed', {
@@ -174,6 +179,20 @@ it.each([
     }
   }
 )
+
+it('stops automatic requests after two retries during a persistent outage', async () => {
+  vi.stubEnv('DEV', false)
+  const client = createAppQueryClient()
+  const queryFn = vi.fn().mockRejectedValue({ response: { status: 503 } })
+  try {
+    await expect(
+      client.fetchQuery({ queryKey: ['outage'], queryFn, retryDelay: 0 })
+    ).rejects.toMatchObject({ response: { status: 503 } })
+    expect(queryFn).toHaveBeenCalledTimes(3)
+  } finally {
+    client.clear()
+  }
+})
 
 it('still retries a temporary production query failure', async () => {
   vi.stubEnv('DEV', false)

@@ -69,7 +69,11 @@ func queryPerfMetricsSummary(c *gin.Context, groups []string) (perfmetrics.Summa
 		common.ApiErrorStatus(c, http.StatusBadRequest, common.NewMessage("Invalid parameters"))
 		return perfmetrics.SummaryAllResult{}, false
 	}
-	result, err := perfmetrics.QuerySummaryAll(hours, groups, recentModels...)
+	query := perfmetrics.QuerySummaryAll
+	if c.Query("compact") == "1" {
+		query = perfmetrics.QueryCompactSummary
+	}
+	result, err := query(hours, groups, recentModels...)
 	if err != nil {
 		common.ApiErrorStatus(c, http.StatusInternalServerError, err)
 		return perfmetrics.SummaryAllResult{}, false

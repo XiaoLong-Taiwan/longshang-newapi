@@ -26,7 +26,7 @@ export async function getDashboardPerfMetricsSummary(
   const res = await api.get<PerfSummaryAllData>(
     '/api/data/perf-metrics/summary',
     {
-      params: { hours },
+      params: { hours, compact: 1 },
     }
   )
   return res.data
@@ -37,7 +37,11 @@ export async function getPerfMetricsSummary(
   recentModels?: string[]
 ): Promise<PerfSummaryAllData> {
   const res = await api.get<PerfSummaryAllData>('/api/perf-metrics/summary', {
-    params: { hours, recent_model: recentModels },
+    params: {
+      hours,
+      recent_model: recentModels,
+      compact: recentModels?.length ? 1 : undefined,
+    },
     paramsSerializer: { indexes: null },
   })
   return res.data

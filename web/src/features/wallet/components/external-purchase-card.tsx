@@ -40,6 +40,7 @@ import { readGuidePreference, writeGuidePreference } from '@/lib/guide-storage'
 import { useAuthStore } from '@/stores/auth-store'
 
 import { topupInfoOptions } from '../api'
+import { platformRewardGuideKey } from '../constants'
 import type { TopupInfo } from '../types'
 
 type PlatformReward = NonNullable<TopupInfo['social_binding_rewards']>[number]
@@ -255,7 +256,7 @@ export function PlatformRewardGuide(props: {
   const rewards = props.info?.social_binding_rewards ?? []
   const availableRewards = rewards.filter((reward) => !reward.claimed)
   const hasAvailableReward = availableRewards.length > 0
-  const key = `platform-reward-guide:${props.userId}`
+  const key = platformRewardGuideKey(props.userId)
   const [openFor, setOpenFor] = useState<number | null>(null)
 
   useEffect(() => {

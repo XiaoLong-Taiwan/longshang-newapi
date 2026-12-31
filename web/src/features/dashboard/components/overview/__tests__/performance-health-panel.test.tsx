@@ -324,7 +324,7 @@ it('ranks only sufficient samples and scopes error links to the exact measured i
   expect(await screen.findByText('popular')).toBeVisible()
   expect(screen.getByText('rare')).toBeVisible()
   expect(get).toHaveBeenCalledWith('/api/data/perf-metrics/summary', {
-    params: { hours: 24 },
+    params: { hours: 24, compact: 1 },
   })
   const sort = screen.getByRole('combobox', { name: 'Sort' })
   await user.selectOptions(sort, 'Lowest success rate')
@@ -338,11 +338,11 @@ it('ranks only sufficient samples and scopes error links to the exact measured i
   ).toBeVisible()
   await user.click(screen.getByRole('button', { name: '1 hour' }))
   expect(get).toHaveBeenCalledWith('/api/data/perf-metrics/summary', {
-    params: { hours: 1 },
+    params: { hours: 1, compact: 1 },
   })
   await user.click(screen.getByRole('button', { name: 'Last 7 days' }))
   expect(get).toHaveBeenCalledWith('/api/data/perf-metrics/summary', {
-    params: { hours: 168 },
+    params: { hours: 168, compact: 1 },
   })
   const link = await screen.findByRole('link', {
     name: 'View errors for bad/model',

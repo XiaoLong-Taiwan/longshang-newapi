@@ -238,6 +238,17 @@ func Query(params QueryParams) (QueryResult, error) {
 }
 
 func QuerySummaryAll(hours int, groups []string, recentModels ...string) (SummaryAllResult, error) {
+	return querySummary(hours, groups, recentModels, false)
+}
+
+// QueryCompactSummary keeps the same weighted overview. The dashboard needs
+// all model totals without hourly points. Cards need only the requested
+// models and one copy of each history in the top-level series map.
+func QueryCompactSummary(hours int, groups []string, recentModels ...string) (SummaryAllResult, error) {
+	return querySummary(hours, groups, recentModels, true)
+}
+
+func querySummary(hours int, groups, recentModels []string, compact bool) (SummaryAllResult, error) {
 	if len(recentModels) > MaxRecentModels {
 		return SummaryAllResult{}, common.NewMessage("Invalid parameters")
 	}
@@ -290,11 +301,20 @@ func QuerySummaryAll(hours int, groups []string, recentModels ...string) (Summar
 	// Select hours after merging live samples so the status series and all
 	// summary counters cover exactly the same requests.
 	recentSeries := make(map[string][]SuccessRatePoint, len(requested))
-	models := make([]ModelSummary, 0, len(modelBuckets))
+	modelCount := len(modelBuckets)
+	cardsOnly := compact && len(recentModels) > 0
+	if cardsOnly {
+		modelCount = min(modelCount, len(requested))
+	}
+	models := make([]ModelSummary, 0, modelCount)
 	var all counters
 	for name, buckets := range modelBuckets {
-		points := recentSuccessSeries(buckets)
-		if _, ok := requested[name]; ok {
+		_, wantsHistory := requested[name]
+		var points []SuccessRatePoint
+		if !compact || wantsHistory {
+			points = recentSuccessSeries(buckets)
+		}
+		if wantsHistory {
 			recent := points[max(0, len(points)-recentSuccessSampleLimit):]
 			for len(recent) > 0 && recent[0].Ts < recentStartTs {
 				recent = recent[1:]
@@ -305,8 +325,23 @@ func QuerySummaryAll(hours int, groups []string, recentModels ...string) (Summar
 			}
 		}
 		var total counters
-		for _, point := range points {
-			total.add(buckets[point.Ts])
+		if compact && !wantsHistory {
+			// These buckets are already restricted to the reporting window.
+			// No need to build and sort a series just to sum their counters.
+			for _, bucket := range buckets {
+				total.add(bucket)
+			}
+			if cardsOnly {
+				all.add(total)
+				continue
+			}
+		} else {
+			for _, point := range points {
+				total.add(buckets[point.Ts])
+			}
+			if compact && len(recentSeries[name]) > 0 {
+				points = nil
+			}
 		}
 		summary := summarize(total)
 		if summary == nil {

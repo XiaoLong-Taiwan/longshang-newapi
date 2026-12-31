@@ -661,3 +661,25 @@ it('keeps a missing provider selected with zero matches on refresh until filters
   expect(within(provider).queryByRole('option', { name: /GPT/ })).toBeNull()
   expect(screen.getByText('grok-4')).toBeVisible()
 })
+
+it('updates the history in place when the report clock advances', async () => {
+  renderPage([online])
+  const slider = screen.getByRole('slider')
+  const bars =
+    slider.parentElement?.querySelectorAll('span[aria-hidden="true"]') ?? []
+  expect(bars.length).toBe(online.history.length)
+  const history = [...online.history]
+  history[history.length - 1] = { availability: 0 }
+  await act(async () => {
+    client.setQueryData(['group-health'], {
+      as_of: asOf + 60,
+      groups: [{ ...online, history, latency_ms: 345 }],
+    })
+  })
+  expect(await screen.findByText('345ms')).toBeVisible()
+  expect(slider).toHaveAttribute(
+    'aria-valuetext',
+    expect.stringContaining('0.00%')
+  )
+  expect([...bars].every((bar) => bar.isConnected)).toBe(true)
+})

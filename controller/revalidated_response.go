@@ -2,6 +2,7 @@ package controller
 
 import (
 	"net/http"
+	"slices"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/gin-gonic/gin"
@@ -26,6 +27,9 @@ type publicContentResponse struct {
 // Accept-Encoding keeps the gzip and identity encodings apart in shared
 // caches.
 func serveRevalidatedJSON(c *gin.Context, content string) {
+	if publicContentUnchanged(c, common.ETagFor(etagVersionPublicContent, content)) {
+		return
+	}
 	body, err := common.Marshal(publicContentResponse{
 		Success: true,
 		Message: "",
@@ -39,16 +43,21 @@ func serveRevalidatedJSON(c *gin.Context, content string) {
 		return
 	}
 
-	etag := common.ETagFor(etagVersionPublicContent, content)
+	c.Data(http.StatusOK, "application/json; charset=utf-8", body)
+}
 
+// All callers serve public, non-personalized data. Check the validator
+// before serializing large documents that haven't changed.
+func publicContentUnchanged(c *gin.Context, etag string) bool {
 	c.Header("ETag", etag)
 	c.Header("Cache-Control", "no-cache")
-	c.Header("Vary", "Accept-Encoding")
-
-	if common.ETagMatches(c.GetHeader("If-None-Match"), etag) {
-		c.Status(http.StatusNotModified)
-		return
+	header := c.Writer.Header()
+	if !slices.Contains(header.Values("Vary"), "Accept-Encoding") {
+		header.Add("Vary", "Accept-Encoding")
 	}
-
-	c.Data(http.StatusOK, "application/json; charset=utf-8", body)
+	if !common.ETagMatches(c.GetHeader("If-None-Match"), etag) {
+		return false
+	}
+	c.Status(http.StatusNotModified)
+	return true
 }

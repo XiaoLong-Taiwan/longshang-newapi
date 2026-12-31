@@ -97,6 +97,25 @@ test('keeps the same per-model totals, ranking and overflow groups across charts
   })
 })
 
+test('combines repeated user timestamps and retains empty buckets outside the top users', () => {
+  const first = new Date('2025-12-31T20:00:00').getTime() / 1000
+  const result = processUserChartData(
+    [
+      { username: 'alice', created_at: first, quota: 75 },
+      { username: 'alice', created_at: first, quota: 25 },
+      { username: 'bob', created_at: first, quota: 10 },
+      { username: 'bob', created_at: first + 3600, quota: 40 },
+    ],
+    'hour',
+    undefined,
+    1
+  )
+  expect(result.spec_user_trend.data[0].values).toMatchObject([
+    { User: 'alice', Time: '12-31 20:00', rawQuota: 100 },
+    { User: 'alice', Time: '12-31 21:00', rawQuota: 0 },
+  ])
+})
+
 const cases: Array<{
   granularity: TimeGranularity
   start: string

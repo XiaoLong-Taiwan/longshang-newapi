@@ -27,7 +27,7 @@ import { api } from '@/lib/api'
 
 import { PrivacyPolicy } from '../privacy-policy'
 
-vi.mock('@/components/layout', () => ({
+vi.mock('@/components/layout/components/public-layout', () => ({
   PublicLayout: ({ children }: { children: ReactNode }) => (
     <main>{children}</main>
   ),

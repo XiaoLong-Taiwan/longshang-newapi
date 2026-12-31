@@ -38,6 +38,8 @@ import {
 } from 'lucide-react'
 import { motion, useReducedMotion } from 'motion/react'
 import {
+  lazy,
+  Suspense,
   useCallback,
   useId,
   useMemo,
@@ -59,13 +61,14 @@ import { fetchTokenKey, getApiKeys } from '@/features/keys/api'
 import { API_KEY_STATUS } from '@/features/keys/constants'
 import type { ApiKey } from '@/features/keys/types'
 import { topupInfoOptions } from '@/features/wallet/api'
-import { PlatformRewardGuide } from '@/features/wallet/components/external-purchase-card'
+import { platformRewardGuideKey } from '@/features/wallet/constants'
 import { useCopyToClipboard } from '@/hooks/use-copy-to-clipboard'
 import { useSidebarConfig } from '@/hooks/use-sidebar-config'
 import { useStatus } from '@/hooks/use-status'
 import { hasPermission } from '@/lib/admin-permissions'
 import { getUserModels } from '@/lib/api'
 import { formatNumber } from '@/lib/format'
+import { readGuidePreference } from '@/lib/guide-storage'
 import { handleServerError } from '@/lib/handle-server-error'
 import { MOTION_TRANSITION } from '@/lib/motion'
 import { getModuleAccessFromStatus } from '@/lib/nav-modules'
@@ -457,6 +460,32 @@ function CompactQuickAction(props: { action: QuickAction }) {
   )
 }
 
+const LazyPlatformRewardGuide = lazy(() =>
+  import('@/features/wallet/components/external-purchase-card').then((m) => ({
+    default: m.PlatformRewardGuide,
+  }))
+)
+
+// The one-time reward prompt is the only part of this page that needs wallet
+// configuration. Keep the initial decision stable while the prompt is open.
+function OverviewRewardGuide({ userId }: { userId: number }) {
+  const [seen] = useState(
+    () => !!readGuidePreference(platformRewardGuideKey(userId))
+  )
+  const { data } = useQuery(topupInfoOptions(seen ? undefined : userId))
+  if (
+    seen ||
+    !data?.social_binding_rewards?.some((reward) => !reward.claimed)
+  ) {
+    return null
+  }
+  return (
+    <Suspense fallback={null}>
+      <LazyPlatformRewardGuide userId={userId} info={data} />
+    </Suspense>
+  )
+}
+
 export function OverviewDashboard() {
   const { t } = useTranslation()
   const setupGuideId = useId()
@@ -467,9 +496,6 @@ export function OverviewDashboard() {
   const paths = new Set(modules[0]?.items.map((item) => item.url))
   const keysVisible = paths.has('/keys')
   const walletVisible = paths.has('/wallet')
-  const topupInfoQuery = useQuery(
-    topupInfoOptions(walletVisible ? user?.id : undefined)
-  )
   const { items: apiInfoItems } = useApiInfo()
   const {
     apiInfo: showApiInfoPanel,
@@ -502,26 +528,6 @@ export function OverviewDashboard() {
   const preferredKey = usePreferredKey(
     lookupKeys && !apiKeysQuery.isError ? apiKeysQuery.data : undefined
   )
-  const group = preferredKey?.group || user?.group
-  const modelsQuery = useQuery({
-    enabled: lookupKeys && apiKeysQuery.isFetched,
-    queryKey: ['dashboard', 'overview', 'user-models', user?.id, group],
-    queryFn: async () => {
-      const result = requireServerSuccess(await getUserModels(group))
-      return result.success ? (result.data ?? []) : []
-    },
-    staleTime: 5 * 60 * 1000,
-  })
-
-  const limits = preferredKey?.model_limits_enabled
-    ? new Set(preferredKey.model_limits?.split(',').map((name) => name.trim()))
-    : null
-  const model =
-    !modelsQuery.isError &&
-    modelsQuery.data?.find(
-      (name) => name.trim() && (!limits || limits.has(name))
-    )
-
   const allSteps = useMemo<StartStep[]>(
     () => [
       {
@@ -591,7 +597,36 @@ export function OverviewDashboard() {
     )
   })
 
-  const uptime = useUptimeStatus(showUptimePanel && lookupKeys)
+  const completedStepCount = startSteps.filter((step) => step.completed).length
+  const setupComplete = completedStepCount === startSteps.length
+  const setupStatusReady =
+    (!keysVisible || apiKeysQuery.isFetched) && Boolean(user)
+  const setupGuideDismissed = !guide.visible
+  const setupGuideExpanded =
+    !setupGuideDismissed &&
+    (guide.expanded ?? (setupStatusReady && !setupComplete))
+  const previewVisible = setupGuideExpanded && lookupKeys
+  const group = preferredKey?.group || user?.group
+  const modelsQuery = useQuery({
+    enabled: previewVisible && apiKeysQuery.isFetched,
+    queryKey: ['dashboard', 'overview', 'user-models', user?.id, group],
+    queryFn: async () => {
+      const result = requireServerSuccess(await getUserModels(group))
+      return result.success ? (result.data ?? []) : []
+    },
+    staleTime: 5 * 60 * 1000,
+  })
+
+  const limits = preferredKey?.model_limits_enabled
+    ? new Set(preferredKey.model_limits?.split(',').map((name) => name.trim()))
+    : null
+  const model =
+    !modelsQuery.isError &&
+    modelsQuery.data?.find(
+      (name) => name.trim() && (!limits || limits.has(name))
+    )
+
+  const uptime = useUptimeStatus(showUptimePanel && previewVisible)
   const monitors =
     showUptimePanel && !uptime.error
       ? (uptime.data?.flatMap((item) => item.monitors ?? []) ?? [])
@@ -647,14 +682,6 @@ export function OverviewDashboard() {
     showCreateKey: apiKeysQuery.isSuccess && !preferredKey,
   }
 
-  const completedStepCount = startSteps.filter((step) => step.completed).length
-  const setupComplete = completedStepCount === startSteps.length
-  const setupStatusReady =
-    (!keysVisible || apiKeysQuery.isFetched) && Boolean(user)
-  const setupGuideDismissed = !guide.visible
-  const setupGuideExpanded =
-    !setupGuideDismissed &&
-    (guide.expanded ?? (setupStatusReady && !setupComplete))
   const handleSetupGuideToggle = () => {
     const nextExpanded = !setupGuideExpanded
     guide.setExpanded(nextExpanded)
@@ -891,10 +918,10 @@ export function OverviewDashboard() {
         guideVisible={guide.visible}
         setGuideVisible={guide.setVisible}
       />
-      {walletVisible && (
-        <PlatformRewardGuide
-          userId={user?.id ?? 0}
-          info={topupInfoQuery.data ?? null}
+      {walletVisible && !!user?.id && (
+        <OverviewRewardGuide
+          key={platformRewardGuideKey(user.id)}
+          userId={user.id}
         />
       )}
     </>

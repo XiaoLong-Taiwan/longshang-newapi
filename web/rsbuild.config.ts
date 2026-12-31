@@ -38,15 +38,10 @@ export default defineConfig(({ envMode }) => {
           priority: 0,
           enforce: true,
         },
-        'vendor-ui-primitives': {
-          test: /node_modules[\\/](@base-ui|@radix-ui)[\\/]/,
-          name: 'vendor-ui-primitives',
-          chunks: 'all',
-          priority: 0,
-          enforce: true,
-        },
+        // Keep dialogs, editors and table primitives in their route chunks.
+        // A single enforced UI bundle pulls every async control into the app entry.
         'vendor-tanstack': {
-          test: /node_modules[\\/]@tanstack[\\/]/,
+          test: /node_modules[\\/]@tanstack[\\/](?:query-core|react-query|router-core|react-router)[\\/]/,
           name: 'vendor-tanstack',
           chunks: 'all',
           priority: 0,

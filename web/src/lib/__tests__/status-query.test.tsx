@@ -312,6 +312,9 @@ describe('module guard status freshness', () => {
 test.each([
   ['/', 1],
   ['/about/', 1],
+  ['/pricing/', 1],
+  ['/channel-health/', 1],
+  ['/rankings/', 1],
   ['/wallet', 0],
 ] as const)(
   'warming %s only loads the active public page code',
@@ -323,7 +326,14 @@ test.each([
         requests.push('setup')
       },
     })
-    const pages = ['/', '/about/', '/wallet'].map((page) =>
+    const pages = [
+      '/',
+      '/about/',
+      '/pricing/',
+      '/channel-health/',
+      '/rankings/',
+      '/wallet',
+    ].map((page) =>
       createRoute({
         getParentRoute: () => root,
         path: page,

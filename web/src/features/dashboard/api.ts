@@ -32,6 +32,8 @@ import type {
 // Quota & Usage Data
 // ----------------------------------------------------------------------------
 
+// TanStack Query deduplicates these calls by account and filters. Keep a
+// caller-owned abort signal out of the HTTP client's shared in-flight map.
 // Get user quota data within a time range
 // Admin users get all users' data by default.
 export async function getUserQuotaDates(
@@ -41,12 +43,13 @@ export async function getUserQuotaDates(
     default_time?: string
     username?: string
   },
-  isAdmin = false
+  isAdmin = false,
+  signal?: AbortSignal
 ) {
-  const endpoint = isAdmin ? '/api/data' : '/api/data/self'
+  const endpoint = isAdmin ? '/api/data/' : '/api/data/self'
   const res = await api.get<{ success: boolean; data: QuotaDataItem[] }>(
     endpoint,
-    { params }
+    { params, ...(signal && { signal, disableDuplicate: true }) }
   )
   return res.data
 }
@@ -55,13 +58,16 @@ export async function getUserQuotaDates(
 // System Monitoring
 // ----------------------------------------------------------------------------
 
-export async function getUserQuotaDataByUsers(params: {
-  start_timestamp: number
-  end_timestamp: number
-}) {
+export async function getUserQuotaDataByUsers(
+  params: {
+    start_timestamp: number
+    end_timestamp: number
+  },
+  signal?: AbortSignal
+) {
   const res = await api.get<{ success: boolean; data: QuotaDataItem[] }>(
     '/api/data/users',
-    { params }
+    { params, ...(signal && { signal, disableDuplicate: true }) }
   )
   return res.data
 }
@@ -73,14 +79,15 @@ export async function getFlowQuotaDates(
     default_time?: string
     username?: string
   },
-  isAdmin = false
+  isAdmin = false,
+  signal?: AbortSignal
 ) {
   const endpoint = isAdmin ? '/api/data/flow' : '/api/data/flow/self'
   const res = await api.get<{
     success: boolean
     data?: FlowQuotaDataItem[]
     message?: string
-  }>(endpoint, { params })
+  }>(endpoint, { params, ...(signal && { signal, disableDuplicate: true }) })
   return res.data
 }
 
