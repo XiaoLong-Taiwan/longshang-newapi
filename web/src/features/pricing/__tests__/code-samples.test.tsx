@@ -64,17 +64,19 @@ it('wraps protocol and language tabs without scrolling when space is limited', (
   }
 })
 
-it('keeps the first command inset and below the copy button by default', () => {
+it('keeps the first command inset and below the copy button by default', async () => {
   const { client, view } = renderCodeSamples()
   try {
-    const sample = screen.getByRole('textbox', { name: 'bash' })
+    const sample = await screen.findByRole('textbox', { name: 'bash' })
     expect(screen.getByRole('button', { name: 'Copy code' })).toAppearBefore(
       sample
     )
     expect(sample.closest('[class~="group/code-block"]')).toHaveClass(
       '[&_.code-block-scroll]:pl-4'
     )
-    expect(sample.querySelector('.cm-line')?.textContent).toMatch(/^curl /)
+    await waitFor(() =>
+      expect(sample.querySelector('.cm-line')?.textContent).toMatch(/^curl /)
+    )
   } finally {
     view.unmount()
     client.clear()
@@ -96,7 +98,7 @@ it('distinguishes commands, options and JSON values in both themes while switchi
       ['JAVASCRIPT', ['const', '"text-model"', '0.7']],
     ] as const) {
       await user.click(screen.getByRole('tab', { name }))
-      const source = screen.getByRole('textbox', {
+      const source = await screen.findByRole('textbox', {
         name: name === 'CURL' ? 'bash' : name.toLowerCase(),
       })
       const copyButton = screen.getByRole('button', { name: 'Copy code' })
