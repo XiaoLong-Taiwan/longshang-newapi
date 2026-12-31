@@ -224,9 +224,15 @@ func updatePricing() {
 	// 预加载模型元数据与供应商一次，避免循环查询
 	var allMeta []Model
 	_ = DB.Find(&allMeta).Error
-	names := make([]string, 0, len(enableAbilities))
+	// A model can have many channel and group bindings. Resolve its metadata
+	// once, while preserving all bindings for the pricing result below.
+	seenNames := make(map[string]struct{})
+	var names []string
 	for _, ability := range enableAbilities {
-		names = append(names, ability.Model)
+		if _, seen := seenNames[ability.Model]; !seen {
+			seenNames[ability.Model] = struct{}{}
+			names = append(names, ability.Model)
+		}
 	}
 	metaMap := resolveModelMetadata(allMeta, names)
 

@@ -73,7 +73,10 @@ func InitChannelCache() {
 	newChannelId2channel := make(map[int]*Channel)
 	newChannel2advancedCustomConfig := make(map[int]*kitdto.AdvancedCustomConfig)
 	var channels []*Channel
-	DB.Find(&channels)
+	if err := DB.Find(&channels).Error; err != nil {
+		common.SysError(common.LogText("failed to load channels: %s", err.Error()))
+		return
+	}
 	for _, channel := range channels {
 		newChannelId2channel[channel.Id] = channel
 		if channel.ChannelInfo.IsMultiKey {
@@ -86,13 +89,24 @@ func InitChannelCache() {
 			}
 		}
 	}
-	var abilities []*Ability
-	DB.Find(&abilities)
-	newGroup2model2channels := make(map[string]map[string]channelRoute)
-	for _, ability := range abilities {
-		if newGroup2model2channels[ability.Group] == nil {
-			newGroup2model2channels[ability.Group] = make(map[string]channelRoute)
-		}
+	// Only the existence of an ability group is needed here. Preserve
+	// byte-distinct group names on case-insensitive MySQL installations.
+	var groups []string
+	groupExpr := commonGroupCol
+	if groupExpr == "" {
+		// Embedded callers can open a GORM handle without running InitDB.
+		groupExpr = DB.Statement.Quote("group")
+	}
+	if common.UsingMainDatabase(common.DatabaseTypeMySQL) {
+		groupExpr = "CAST(" + groupExpr + " AS BINARY)"
+	}
+	if err := DB.Model(&Ability{}).Select("DISTINCT " + groupExpr).Scan(&groups).Error; err != nil {
+		common.SysError(common.LogText("failed to load channel groups: %s", err.Error()))
+		return
+	}
+	newGroup2model2channels := make(map[string]map[string]channelRoute, len(groups))
+	for _, group := range groups {
+		newGroup2model2channels[group] = make(map[string]channelRoute)
 	}
 	for _, channel := range channels {
 		if channel.Status != common.ChannelStatusEnabled {

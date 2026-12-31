@@ -83,6 +83,44 @@ func TestBatchSetChannelTagDatabaseMatrix(t *testing.T) {
 				require.NoError(t, db.Create(channel).Error)
 				require.NoError(t, channel.AddAbilities(db))
 			}
+			t.Run("uncached selection reuses only this request's candidates", func(t *testing.T) {
+				queries := 0
+				const callback = "test:selection_queries"
+				require.NoError(t, db.Callback().Query().After("gorm:query").Register(callback, func(tx *gorm.DB) { queries++ }))
+				t.Cleanup(func() { require.NoError(t, db.Callback().Query().Remove(callback)) })
+				filters := []hostdto.ChannelFilter{{Kind: hostdto.FilterExcludeChannel, ExcludedChannelIDs: []int{channels[2].Id}}}
+				for _, name := range []string{"first", "rotated"} {
+					require.NoError(t, db.Model(&channels[0]).Update("name", name).Error)
+					queries = 0
+					ch, err := GetChannel("default", "model-a", 0, filters)
+					require.NoError(t, err)
+					require.NotNil(t, ch)
+					assert.Equal(t, name, ch.Name)
+					assert.Equal(t, 2, queries)
+				}
+				require.NoError(t, db.Model(&channels[0]).Update("status", common.ChannelStatusManuallyDisabled).Error)
+				ch, err := GetChannel("default", "model-a", 0, filters)
+				require.NoError(t, err)
+				assert.Nil(t, ch, "a stale ability cannot re-enable a disabled channel")
+				require.NoError(t, db.Model(&channels[0]).Updates(map[string]any{"name": "enabled", "status": common.ChannelStatusEnabled}).Error)
+			})
+			t.Run("cache keeps case-distinct groups", func(t *testing.T) {
+				oldCache, oldGroupCol := common.MemoryCacheEnabled, commonGroupCol
+				common.MemoryCacheEnabled, commonGroupCol = true, ""
+				t.Cleanup(func() { common.MemoryCacheEnabled, commonGroupCol = oldCache, oldGroupCol })
+				for i, name := range []string{"Mixed", "mixed"} {
+					channel := Channel{Name: name, Group: name, Models: fmt.Sprintf("case-%d", i), Status: common.ChannelStatusEnabled}
+					require.NoError(t, db.Create(&channel).Error)
+					require.NoError(t, channel.AddAbilities(db))
+				}
+				InitChannelCache()
+				for i, name := range []string{"Mixed", "mixed"} {
+					ch, err := GetRandomSatisfiedChannel(name, fmt.Sprintf("case-%d", i), 0, nil)
+					require.NoError(t, err)
+					require.NotNil(t, ch)
+					assert.Equal(t, name, ch.Name)
+				}
+			})
 			ids := []int{channels[0].Id, channels[1].Id}
 			for _, tc := range []struct {
 				name string
