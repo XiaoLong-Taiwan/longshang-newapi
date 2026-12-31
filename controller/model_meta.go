@@ -189,6 +189,28 @@ func UpdateModelMeta(c *gin.Context) {
 	common.ApiSuccess(c, &m)
 }
 
+func BatchUpdateModelStatus(c *gin.Context) {
+	var request struct {
+		IDs    []int `json:"ids"`
+		Status *int  `json:"status"`
+	}
+	body := http.MaxBytesReader(c.Writer, c.Request.Body, 8<<10)
+	if err := common.DecodeJsonBody(body, &request); err != nil || request.Status == nil {
+		common.ApiErrorT(c, "Invalid parameters")
+		return
+	}
+	result, err := model.BatchSetModelStatus(c.Request.Context(), request.IDs, *request.Status)
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	if len(result.Succeeded) > 0 {
+		model.RefreshPricing()
+	}
+	recordManageAudit(c, "model.update", map[string]any{"model_ids": result.Succeeded, "status": *request.Status, "failed_count": len(result.Failed)})
+	common.ApiSuccess(c, result)
+}
+
 // DeleteModelMeta 删除模型
 func DeleteModelMeta(c *gin.Context) {
 	idStr := c.Param("id")

@@ -1,13 +1,16 @@
 package model
 
 import (
+	"context"
 	"errors"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
 
 	"github.com/QuantumNous/new-api/common"
 
+	"github.com/samber/lo"
 	"gorm.io/gorm"
 )
 
@@ -272,6 +275,50 @@ func (mi *Model) Update() error {
 func (mi *Model) Delete() error {
 	_, err := DeleteModelMetadata([]int{mi.Id}, false, false)
 	return err
+}
+
+type ModelStatusResult struct {
+	Succeeded []int `json:"succeeded"`
+	Failed    []int `json:"failed"`
+}
+
+// BatchSetModelStatus changes catalog visibility only. Lock existing rows in
+// ID order so deletion cannot turn a selected model into a false success.
+// RowsAffected alone is insufficient: MySQL can report zero for a no-op.
+func BatchSetModelStatus(ctx context.Context, ids []int, status int) (ModelStatusResult, error) {
+	if len(ids) == 0 || len(ids) > 100 || (status != 0 && status != 1) {
+		return ModelStatusResult{}, common.NewMessage("Invalid parameters")
+	}
+	ids = lo.Uniq(ids)
+	var existing []int
+	err := DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := lockForUpdate(tx).Model(&Model{}).Where("id > 0 AND id IN ?", ids).
+			Order("id").Pluck("id", &existing).Error; err != nil {
+			return err
+		}
+		if len(existing) == 0 {
+			return nil
+		}
+		return tx.Model(&Model{}).Where("id IN ?", existing).Update("status", status).Error
+	})
+	if err != nil {
+		return ModelStatusResult{}, err
+	}
+	if len(existing) > 0 {
+		BumpSyncTopic(SyncTopicModels)
+	}
+	result := ModelStatusResult{
+		Succeeded: make([]int, 0, len(existing)),
+		Failed:    make([]int, 0, len(ids)-len(existing)),
+	}
+	for _, id := range ids {
+		if _, ok := slices.BinarySearch(existing, id); ok {
+			result.Succeeded = append(result.Succeeded, id)
+		} else {
+			result.Failed = append(result.Failed, id)
+		}
+	}
+	return result, nil
 }
 
 type ModelDeleteResult struct {

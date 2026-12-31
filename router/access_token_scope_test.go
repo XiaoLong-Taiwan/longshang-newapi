@@ -312,6 +312,59 @@ func TestGeoIPLookupUsesOnlyRootConfiguredSource(t *testing.T) {
 	}
 }
 
+func dashboardTestAccessToken(t *testing.T, name, scope string, role int, expiresAt int64) string {
+	t.Helper()
+	user := model.User{Username: name, AffCode: name, Role: role, Group: "default", Status: common.UserStatusEnabled}
+	require.NoError(t, model.DB.Create(&user).Error)
+	suffix, err := common.GenerateRandomCharsKey(43)
+	require.NoError(t, err)
+	raw := model.AccessTokenPrefix + suffix
+	token := model.UserAccessToken{Name: name, TokenHash: model.AccessTokenFingerprint(raw), TokenHint: model.AccessTokenHint(raw), ExpiresAt: expiresAt}
+	require.NoError(t, token.SetScopes([]string{scope}))
+	require.NoError(t, model.CreateUserAccessToken(user.Id, &token, service.AccessTokenMaxPerUser))
+	return raw
+}
+
+func TestBatchModelStatusRequiresAdminWriteAccess(t *testing.T) {
+	setupRelayRouterTestDB(t)
+	require.NoError(t, model.DB.AutoMigrate(&model.UserAccessToken{}, &model.AuditLog{}, &model.Model{}))
+	t.Cleanup(func() { require.NoError(t, model.DB.Migrator().DropTable(&model.Model{})) })
+	engine := gin.New()
+	SetApiRouter(engine)
+	for _, tc := range []struct {
+		name, scope string
+		role        int
+		expiresAt   int64
+		want        int
+	}{
+		{"guest", "", 0, 0, http.StatusUnauthorized},
+		{"member", "model:write", common.RoleCommonUser, 0, http.StatusForbidden},
+		{"reader", "model:read", common.RoleAdminUser, 0, http.StatusForbidden},
+		{"expired", "model:write", common.RoleAdminUser, 1, http.StatusUnauthorized},
+		{"writer", "model:write", common.RoleAdminUser, 0, http.StatusOK},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodPut, "/api/models/batch/status", strings.NewReader(`{"ids":[42],"status":0}`))
+			req.Header.Set("Content-Type", "application/json")
+			if tc.role != 0 {
+				req.Header.Set("Authorization", "Bearer "+dashboardTestAccessToken(t, tc.name, tc.scope, tc.role, tc.expiresAt))
+			}
+			recorder := httptest.NewRecorder()
+			engine.ServeHTTP(recorder, req)
+			require.Equal(t, tc.want, recorder.Code)
+			if tc.want == http.StatusOK {
+				var result struct {
+					Success bool
+					Data    model.ModelStatusResult
+				}
+				require.NoError(t, common.Unmarshal(recorder.Body.Bytes(), &result))
+				require.True(t, result.Success)
+				assert.Equal(t, []int{42}, result.Data.Failed)
+			}
+		})
+	}
+}
+
 func TestDashboardPerfMetricsRequiresAdminReadAccess(t *testing.T) {
 	setupRelayRouterTestDB(t)
 	require.NoError(t, model.DB.AutoMigrate(&model.UserAccessToken{}, &model.AuditLog{}, &model.PerfMetric{}))
@@ -329,15 +382,7 @@ func TestDashboardPerfMetricsRequiresAdminReadAccess(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			req := httptest.NewRequest(http.MethodGet, "/api/data/perf-metrics/summary", nil)
 			if tc.role != 0 {
-				user := model.User{Username: tc.name, AffCode: tc.name, Role: tc.role, Group: "default", Status: common.UserStatusEnabled}
-				require.NoError(t, model.DB.Create(&user).Error)
-				suffix, err := common.GenerateRandomCharsKey(43)
-				require.NoError(t, err)
-				raw := model.AccessTokenPrefix + suffix
-				token := model.UserAccessToken{Name: tc.name, TokenHash: model.AccessTokenFingerprint(raw), TokenHint: model.AccessTokenHint(raw)}
-				require.NoError(t, token.SetScopes([]string{tc.scope}))
-				require.NoError(t, model.CreateUserAccessToken(user.Id, &token, service.AccessTokenMaxPerUser))
-				req.Header.Set("Authorization", "Bearer "+raw)
+				req.Header.Set("Authorization", "Bearer "+dashboardTestAccessToken(t, tc.name, tc.scope, tc.role, 0))
 			}
 			recorder := httptest.NewRecorder()
 			engine.ServeHTTP(recorder, req)

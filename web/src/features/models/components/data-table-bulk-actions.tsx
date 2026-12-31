@@ -16,7 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQueryClient } from '@tanstack/react-query'
 import type { Table } from '@tanstack/react-table'
 import { Eye, EyeOff, Trash2, Copy, Building2, Unlink } from 'lucide-react'
 import { useState } from 'react'
@@ -32,7 +32,7 @@ import {
 } from '@/components/ui/tooltip'
 import { copyToClipboard } from '@/lib/copy-to-clipboard'
 
-import { handleBatchEnableModels, handleBatchDisableModels } from '../lib'
+import { handleBatchModelStatus } from '../lib'
 import type { Model } from '../types'
 import type { VendorOperation } from '../vendor-api'
 import { ModelDeleteDialog } from './dialogs/model-delete-dialog'
@@ -72,13 +72,22 @@ export function DataTableBulkActions<TData>({
     table.resetRowSelection()
   }
 
-  const handleEnableAll = () => {
-    handleBatchEnableModels(selectedIds, queryClient, handleClearSelection)
-  }
-
-  const handleDisableAll = () => {
-    handleBatchDisableModels(selectedIds, queryClient, handleClearSelection)
-  }
+  const visibility = useMutation({
+    mutationFn: (status: 0 | 1) =>
+      handleBatchModelStatus(selectedIds, status, queryClient),
+    onSuccess: (succeeded) => {
+      if (!succeeded.size) return
+      table.setRowSelection((current) => {
+        const remaining = { ...current }
+        for (const row of selectedRows) {
+          if (succeeded.has((row.original as Model).id)) {
+            delete remaining[row.id]
+          }
+        }
+        return remaining
+      })
+    },
+  })
 
   const handleCopyNames = async () => {
     const names = selectedModels.map((m) => m.model_name).join(',')
@@ -164,8 +173,8 @@ export function DataTableBulkActions<TData>({
               <Button
                 variant='outline'
                 size='icon'
-                disabled={hasMissingMetadata}
-                onClick={handleEnableAll}
+                disabled={hasMissingMetadata || visibility.isPending}
+                onClick={() => visibility.mutate(1)}
                 className='size-8'
                 aria-label={t('Show selected models in model square')}
                 title={t('Show selected models in model square')}
@@ -194,8 +203,8 @@ export function DataTableBulkActions<TData>({
               <Button
                 variant='outline'
                 size='icon'
-                disabled={hasMissingMetadata}
-                onClick={handleDisableAll}
+                disabled={hasMissingMetadata || visibility.isPending}
+                onClick={() => visibility.mutate(0)}
                 className='size-8'
                 aria-label={t('Hide selected models from model square')}
                 title={t('Hide selected models from model square')}

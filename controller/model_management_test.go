@@ -109,6 +109,51 @@ func modelManagementRequest(t *testing.T, handler gin.HandlerFunc, method, path 
 	return recorder
 }
 
+func TestBatchUpdateModelStatusDatabaseMatrix(t *testing.T) {
+	const path = "/api/models/batch/status"
+	for _, dialect := range []struct{ kind, env string }{{"sqlite", ""}, {"mysql", "TEST_MYSQL_DSN"}, {"postgres", "TEST_POSTGRES_DSN"}} {
+		t.Run(dialect.kind, func(t *testing.T) {
+			if dialect.env != "" && os.Getenv(dialect.env) == "" {
+				t.Skip("set " + dialect.env + " to run this database")
+			}
+			db := modelManagementDB(t, dialect.kind, os.Getenv(dialect.env))
+			require.NoError(t, db.AutoMigrate(&model.SystemTask{}))
+			records := []model.Model{{ModelName: "first", Description: "preserve"}, {ModelName: "second"}, {ModelName: "deleted"}}
+			require.NoError(t, db.Create(&records).Error)
+			require.NoError(t, db.Delete(&records[2]).Error)
+			first, second, deleted := records[0].Id, records[1].Id, records[2].Id
+			var result struct {
+				Success bool
+				Data    model.ModelStatusResult
+			}
+			for _, body := range []gin.H{
+				{"ids": []int{first}}, {"ids": []int{first}, "status": 2},
+				{"ids": []int{}, "status": 0}, {"ids": make([]int, 101), "status": 1},
+			} {
+				modelManagementRequest(t, BatchUpdateModelStatus, http.MethodPut, path, body, &result)
+				assert.False(t, result.Success)
+			}
+			ids := []int{second, deleted, first, second, 0, deleted}
+			for _, status := range []int{0, 0, 1} {
+				modelManagementRequest(t, BatchUpdateModelStatus, http.MethodPut, path, gin.H{"ids": ids, "status": status}, &result)
+				require.True(t, result.Success)
+				assert.Equal(t, []int{second, first}, result.Data.Succeeded)
+				assert.Equal(t, []int{deleted, 0}, result.Data.Failed)
+				var visible []model.Model
+				require.NoError(t, db.Where("id IN ?", ids).Order("id").Find(&visible).Error)
+				require.Len(t, visible, 2)
+				assert.Equal(t, "preserve", visible[0].Description)
+				assert.Equal(t, status, visible[0].Status)
+				assert.Equal(t, status, visible[1].Status)
+			}
+			var tombstone model.Model
+			require.NoError(t, db.Unscoped().First(&tombstone, deleted).Error)
+			assert.True(t, tombstone.DeletedAt.Valid)
+			assert.Equal(t, 1, tombstone.Status)
+		})
+	}
+}
+
 func TestModelPricingConversionDatabaseMatrix(t *testing.T) {
 	previousQuota := common.QuotaPerUnit
 	common.QuotaPerUnit = 500000

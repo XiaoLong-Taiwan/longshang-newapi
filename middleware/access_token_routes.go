@@ -306,6 +306,7 @@ var accessTokenRouteRules = map[string]accessTokenRouteRule{
 	"GET /api/models/:id":                   accessTokenScopeRule("model:read"),
 	"POST /api/models/":                     accessTokenScopeRule("model:write"),
 	"PUT /api/models/":                      accessTokenScopeRule("model:write"),
+	"PUT /api/models/batch/status":          accessTokenScopeRule("model:write"),
 	"DELETE /api/models/:id":                accessTokenScopeRule("model:write"),
 
 	// router/api-router.go: /api/deployments

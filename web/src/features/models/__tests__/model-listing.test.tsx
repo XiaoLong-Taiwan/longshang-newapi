@@ -60,6 +60,7 @@ import {
 import { ModelsDialogs } from '../components/models-dialogs'
 import { ModelsProvider } from '../components/models-provider'
 import { ModelsTable } from '../components/models-table'
+import { handleBatchModelStatus } from '../lib/model-actions'
 import type { Model } from '../types'
 
 const metadata: Model = {
@@ -856,3 +857,86 @@ it.each([
     }
   }
 )
+
+it('batches visibility updates and leaves only failed models selected for retry', async () => {
+  const { get } = await renderList([
+    metadata,
+    { ...metadata, id: 8, model_name: 'retry-me' },
+  ])
+  const user = userEvent.setup()
+  const first = screen.getByRole('checkbox', { name: 'Select catalog-only' })
+  const second = screen.getByRole('checkbox', { name: 'Select retry-me' })
+  await user.click(first)
+  await user.click(second)
+  const hide = screen.getByRole('button', {
+    name: 'Hide selected models from model square',
+  })
+  const show = screen.getByRole('button', {
+    name: 'Show selected models in model square',
+  })
+
+  let finish!: () => void
+  const pending = new Promise<void>((resolve) => {
+    finish = resolve
+  })
+  const put = vi
+    .spyOn(api, 'put')
+    .mockImplementationOnce(async () => {
+      await pending
+      return { data: { success: true, data: { succeeded: [7], failed: [8] } } }
+    })
+    .mockResolvedValueOnce({
+      data: { success: true, data: { succeeded: [8], failed: [] } },
+    })
+  get.mockClear()
+  await user.click(hide)
+  await waitFor(() => expect(hide).toBeDisabled())
+  expect(show).toBeDisabled()
+  expect(put).toHaveBeenCalledOnce()
+  expect(put).toHaveBeenCalledWith('/api/models/batch/status', {
+    ids: [7, 8],
+    status: 0,
+  })
+  finish()
+  await waitFor(() => expect(first).not.toBeChecked())
+  expect(second).toBeChecked()
+  expect(get.mock.calls.filter(([url]) => url === '/api/models/')).toHaveLength(
+    1
+  )
+
+  await user.click(show)
+  await waitFor(() => expect(second).not.toBeChecked())
+  expect(put).toHaveBeenLastCalledWith('/api/models/batch/status', {
+    ids: [8],
+    status: 1,
+  })
+})
+
+it('deduplicates IDs and refreshes acknowledged writes after the next batch fails', async () => {
+  const ids = Array.from({ length: 100 }, (_, i) => i + 1)
+  const client = new QueryClient()
+  clients.push(client)
+  const invalidate = vi.spyOn(client, 'invalidateQueries')
+  const put = vi
+    .spyOn(api, 'put')
+    .mockResolvedValueOnce({
+      data: { success: true, data: { succeeded: ids, failed: [] } },
+    })
+    .mockRejectedValueOnce(new Error('request interrupted'))
+  const updated = await handleBatchModelStatus([1, ...ids, 101], 1, client)
+  expect(put).toHaveBeenCalledTimes(2)
+  expect(put).toHaveBeenNthCalledWith(1, '/api/models/batch/status', {
+    ids,
+    status: 1,
+  })
+  expect(put).toHaveBeenNthCalledWith(2, '/api/models/batch/status', {
+    ids: [101],
+    status: 1,
+  })
+  expect(updated).toEqual(new Set(ids))
+  expect(
+    invalidate.mock.calls.filter(
+      ([filters]) => filters?.queryKey?.[0] === 'models'
+    )
+  ).toHaveLength(1)
+})

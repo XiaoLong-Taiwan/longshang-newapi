@@ -21,8 +21,9 @@ import i18next from 'i18next'
 import { toast } from 'sonner'
 
 import { handleServerError } from '@/lib/handle-server-error'
+import { createServerError } from '@/lib/server-error-message'
 
-import { updateModelStatus } from '../api'
+import { updateModelStatus, updateModelStatuses } from '../api'
 import { invalidateVendorData } from '../vendor-api'
 
 // ============================================================================
@@ -102,100 +103,57 @@ export async function handleToggleModelStatus(
 // Batch Status Actions
 // ============================================================================
 
-/**
- * Batch enable models
- */
-export async function handleBatchEnableModels(
+export async function handleBatchModelStatus(
   ids: number[],
-  queryClient?: QueryClient,
-  onSuccess?: () => void
-): Promise<void> {
+  status: 0 | 1,
+  queryClient: QueryClient
+): Promise<Set<number>> {
+  const succeeded = new Set<number>()
   if (ids.length === 0) {
     toast.error(i18next.t('Please select at least one model'))
-    return
+    return succeeded
   }
 
+  const unique = [...new Set(ids)]
+  const batchSize = 100
+  let failed = 0
+  // Bound the number of in-flight writes. A rejected batch must not discard
+  // acknowledgements from earlier batches, or cause them to be retried.
   try {
-    const enablePromises = ids.map((id) => updateModelStatus(id, 1))
-    const results = await Promise.all(enablePromises)
-
-    let successCount = 0
-    let failedCount = 0
-
-    results.forEach((res) => {
-      if (res.success) {
-        successCount++
-      } else {
-        failedCount++
-      }
-    })
-
-    if (successCount > 0) {
-      toast.success(
-        i18next.t('Shown {{count}} models in model square', {
-          count: successCount,
-        })
-      )
-      if (queryClient) await invalidateVendorData(queryClient)
-      onSuccess?.()
-    }
-
-    if (failedCount > 0) {
-      toast.error(
-        i18next.t('Failed to enable {{count}} model(s)', { count: failedCount })
-      )
+    for (let offset = 0; offset < unique.length; offset += batchSize) {
+      const batch = unique.slice(offset, offset + batchSize)
+      const response = await updateModelStatuses(batch, status)
+      if (!response.success || !response.data) throw createServerError(response)
+      for (const id of response.data.succeeded) succeeded.add(id)
+      failed += response.data.failed.length
     }
   } catch (error: unknown) {
-    handleServerError(error, i18next.t('Batch enable failed'))
-  }
-}
-
-/**
- * Batch disable models
- */
-export async function handleBatchDisableModels(
-  ids: number[],
-  queryClient?: QueryClient,
-  onSuccess?: () => void
-): Promise<void> {
-  if (ids.length === 0) {
-    toast.error(i18next.t('Please select at least one model'))
-    return
+    handleServerError(
+      error,
+      status === 1
+        ? i18next.t('Batch enable failed')
+        : i18next.t('Batch disable failed')
+    )
   }
 
-  try {
-    const disablePromises = ids.map((id) => updateModelStatus(id, 0))
-    const results = await Promise.all(disablePromises)
-
-    let successCount = 0
-    let failedCount = 0
-
-    results.forEach((res) => {
-      if (res.success) {
-        successCount++
-      } else {
-        failedCount++
-      }
-    })
-
-    if (successCount > 0) {
-      toast.success(
-        i18next.t('Hidden {{count}} models from model square', {
-          count: successCount,
-        })
-      )
-      if (queryClient) await invalidateVendorData(queryClient)
-      onSuccess?.()
-    }
-
-    if (failedCount > 0) {
-      toast.error(
-        i18next.t('Failed to disable {{count}} model(s)', {
-          count: failedCount,
-        })
-      )
-    }
-  } catch (error: unknown) {
-    handleServerError(error, i18next.t('Batch disable failed'))
+  if (failed) {
+    toast.error(
+      status === 1
+        ? i18next.t('Failed to enable {{count}} model(s)', { count: failed })
+        : i18next.t('Failed to disable {{count}} model(s)', { count: failed })
+    )
   }
+  if (succeeded.size) {
+    toast.success(
+      status === 1
+        ? i18next.t('Shown {{count}} models in model square', {
+            count: succeeded.size,
+          })
+        : i18next.t('Hidden {{count}} models from model square', {
+            count: succeeded.size,
+          })
+    )
+    await invalidateVendorData(queryClient)
+  }
+  return succeeded
 }

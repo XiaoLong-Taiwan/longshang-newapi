@@ -108,6 +108,18 @@ export async function updateModelStatus(
   return res.data
 }
 
+export async function updateModelStatuses(
+  ids: number[],
+  status: 0 | 1
+): Promise<{
+  success: boolean
+  message?: string
+  data: { succeeded: number[]; failed: number[] }
+}> {
+  const res = await api.put('/api/models/batch/status', { ids, status })
+  return res.data
+}
+
 /**
  * Delete model
  */
