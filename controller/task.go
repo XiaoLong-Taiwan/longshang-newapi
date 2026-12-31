@@ -438,27 +438,31 @@ func GetUserTask(c *gin.Context) {
 }
 
 func tasksToDto(tasks []*model.Task, fillUser bool, viewerRole int) []*dto.TaskDto {
-	var userIDMap map[int]*model.UserBase
-	if fillUser {
-		userIDMap = make(map[int]*model.UserBase)
+	var usernames map[int]string
+	if fillUser && len(tasks) > 0 {
 		userIDs := types.NewSet[int]()
 		for _, task := range tasks {
 			userIDs.Add(task.UserId)
 		}
-		for _, userID := range userIDs.Items() {
-			if cacheUser, err := model.GetUserCache(userID); err == nil {
-				userIDMap[userID] = cacheUser
+		// Listing owners needs only display names, never complete user or
+		// authentication cache records. GORM still excludes deleted users.
+		var owners []struct {
+			Id       int
+			Username string
+		}
+		if err := model.DB.Model(&model.User{}).Select("id", "username").Where("id IN ?", userIDs.Items()).Find(&owners).Error; err == nil {
+			usernames = make(map[int]string, len(owners))
+			for _, owner := range owners {
+				usernames[owner.Id] = owner.Username
 			}
 		}
 	}
 	result := make([]*dto.TaskDto, len(tasks))
 	for i, task := range tasks {
-		if fillUser {
-			if user, ok := userIDMap[task.UserId]; ok {
-				task.Username = user.Username
-			}
-		}
 		item := relay.TaskModel2Dto(task)
+		if username, ok := usernames[task.UserId]; ok {
+			item.Username = username
+		}
 		item.LegacyVideoAvailable = legacyVideoAvailable(task)
 		item.ResultDiscarded = task.PrivateData.ResultDiscarded
 		if task.Status == model.TaskStatusSuccess {

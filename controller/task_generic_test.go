@@ -22,6 +22,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"gorm.io/gorm"
 )
 
 func setupGenericTaskTest(t *testing.T) *model.Task {
@@ -250,6 +251,57 @@ func TestTaskListsOmitPersistedSnapshot(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, exists)
 	assert.JSONEq(t, string(task.Data), string(stored.Data), "single-task lookups keep the snapshot")
+}
+
+func TestAdminListQueriesBatchOwnersAndOrderedTags(t *testing.T) {
+	task := setupGenericTaskTest(t)
+	db := model.DB
+	other := model.User{Id: 8, Username: "other", Status: common.UserStatusEnabled}
+	removed := model.User{Id: 9, Username: "deleted"}
+	require.NoError(t, db.Create(&other).Error)
+	require.NoError(t, db.Create(&removed).Error)
+	require.NoError(t, db.Delete(&removed).Error)
+	for i, tag := range []string{"B", "A", "A", "C"} {
+		channel := model.Channel{Id: i + 2, Name: tag, Tag: &tag, Key: "test-hidden", Status: common.ChannelStatusEnabled}
+		require.NoError(t, db.Create(&channel).Error)
+	}
+	queries := 0
+	const callback = "test:admin_list_queries"
+	require.NoError(t, db.Callback().Query().After("gorm:query").Register(callback, func(tx *gorm.DB) { queries++ }))
+	t.Cleanup(func() { require.NoError(t, db.Callback().Query().Remove(callback)) })
+	inputs := []*model.Task{task, {UserId: 8}, {UserId: 7}, {UserId: 9}}
+	result := tasksToDto(inputs, true, common.RoleAdminUser)
+	require.Len(t, result, 4)
+	assert.Equal(t, "artifact-owner", result[0].Username)
+	assert.Equal(t, "other", result[1].Username)
+	assert.Equal(t, "artifact-owner", result[2].Username)
+	assert.Empty(t, result[3].Username)
+	assert.Equal(t, 1, queries)
+	for _, item := range tasksToDto(inputs, false, common.RoleCommonUser) {
+		assert.Empty(t, item.Username)
+	}
+	assert.Equal(t, 1, queries)
+	queries = 0
+	recorder := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(recorder)
+	c.Request = httptest.NewRequest(http.MethodGet, "/api/channel/?tag_mode=true&page_size=2&id_sort=true", nil)
+	GetAllChannels(c)
+	var response struct {
+		Success bool
+		Data    struct {
+			Total int
+			Items []model.Channel
+		}
+	}
+	require.NoError(t, common.Unmarshal(recorder.Body.Bytes(), &response))
+	require.True(t, response.Success)
+	assert.Equal(t, 3, response.Data.Total)
+	assert.Equal(t, 4, queries)
+	require.Len(t, response.Data.Items, 3)
+	for i, id := range []int{4, 3, 2} {
+		assert.Equal(t, id, response.Data.Items[i].Id)
+		assert.Empty(t, response.Data.Items[i].Key)
+	}
 }
 
 func TestTaskArtifactAccessRequiresActiveOwner(t *testing.T) {

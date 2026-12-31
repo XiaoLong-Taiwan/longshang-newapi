@@ -308,20 +308,16 @@ func GetAllChannels(c *gin.Context) {
 			common.ApiErrorT(c, "Failed to count tags. Please try again later")
 			return
 		}
-		for _, tag := range tags {
-			if tag == nil || *tag == "" {
-				continue
-			}
-			var tagChannels []*model.Channel
-			err := sortOptions.Apply(buildChannelListQuery(groupFilter, statusFilter, typeFilter).Where("tag = ?", *tag)).
-				Omit("key").
-				Find(&tagChannels).Error
-			if err != nil {
+		if len(tags) > 0 {
+			// Use the same collation and tag order as the page query, then
+			// apply the requested ordering within each tag.
+			query := buildChannelListQuery(groupFilter, statusFilter, typeFilter).
+				Where("tag IN ?", tags).Order("tag ASC")
+			if err := sortOptions.Apply(query).Omit("key").Find(&channelData).Error; err != nil {
 				common.SysError(common.LogText("failed to get channels by tag: %s", err.Error()))
 				common.ApiErrorT(c, "Failed to fetch channels with this tag. Please try again later")
 				return
 			}
-			channelData = append(channelData, tagChannels...)
 		}
 	} else {
 		if err := buildChannelListQuery(groupFilter, statusFilter, typeFilter).Count(&total).Error; err != nil {
