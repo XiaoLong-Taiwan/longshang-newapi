@@ -183,6 +183,25 @@ func TestRedisFixedWindowResetsAtBoundary(t *testing.T) {
 	}
 }
 
+func TestRedisFixedWindowSurvivesScriptEviction(t *testing.T) {
+	server, client := useRateLimitMiniRedis(t)
+	ctx := t.Context()
+	key := redisIPRateLimitKey("EVICTION", "192.0.2.52")
+	allowed, count, ttl, err := redisFixedWindowTake(ctx, key, 1, 30)
+	require.NoError(t, err)
+	require.True(t, allowed)
+	assert.Equal(t, int64(1), count)
+	assert.Equal(t, int64(30), ttl)
+
+	server.FastForward(7 * time.Second)
+	require.NoError(t, client.ScriptFlush(ctx).Err())
+	allowed, count, ttl, err = redisFixedWindowTake(ctx, key, 1, 30)
+	require.NoError(t, err)
+	assert.False(t, allowed)
+	assert.Equal(t, int64(2), count)
+	assert.Equal(t, int64(23), ttl)
+}
+
 func TestRedisFixedWindowRepairsCounterWithoutTTL(t *testing.T) {
 	redisServer, _ := useRateLimitMiniRedis(t)
 	const duration = int64(29)
