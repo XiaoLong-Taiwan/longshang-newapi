@@ -419,7 +419,7 @@ func ClaudeStreamHandler(c *gin.Context, resp *http.Response, info *relaycommon.
 
 func HandleClaudeResponseData(c *gin.Context, info *relaycommon.RelayInfo, claudeInfo *ClaudeResponseInfo, httpResp *http.Response, data []byte) *types.NewAPIError {
 	if service.HTTPRelayBudgetFromRequest(c.Request) != nil {
-		if apiErr := service.HTTPRelayPayloadError("", string(data)); apiErr != nil {
+		if apiErr := service.HTTPRelayPayloadErrorBytes(data); apiErr != nil {
 			return apiErr
 		}
 	}

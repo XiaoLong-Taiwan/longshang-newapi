@@ -32,7 +32,7 @@ func OaiResponsesHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http
 		return nil, types.NewOpenAIError(err, types.ErrorCodeBadResponseBody, http.StatusInternalServerError)
 	}
 	if service.HTTPRelayBudgetFromRequest(c.Request) != nil {
-		if payloadErr := service.HTTPRelayPayloadError("", string(responseBody)); payloadErr != nil {
+		if payloadErr := service.HTTPRelayPayloadErrorBytes(responseBody); payloadErr != nil {
 			return nil, payloadErr
 		}
 		if responsesResponse.ID == "" || !gjson.GetBytes(responseBody, "output").IsArray() {

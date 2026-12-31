@@ -563,7 +563,7 @@ func readGeminiResponse(c *gin.Context, resp *http.Response) ([]byte, *types.New
 		return nil, types.NewOpenAIError(err, types.ErrorCodeBadResponseBody, http.StatusInternalServerError)
 	}
 	if service.HTTPRelayBudgetFromRequest(c.Request) != nil {
-		if apiErr := service.HTTPRelayPayloadError("", string(responseBody)); apiErr != nil {
+		if apiErr := service.HTTPRelayPayloadErrorBytes(responseBody); apiErr != nil {
 			return nil, apiErr
 		}
 	}

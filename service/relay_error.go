@@ -1,6 +1,7 @@
 package service
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -22,9 +23,31 @@ import (
 	"github.com/tidwall/gjson"
 )
 
+// HTTPRelayPayloadErrorBytes checks a non-stream envelope. Escaped keys
+// and event names must take the full path. Only build an owned string when
+// the payload might carry an error that outlives the response buffer.
+func HTTPRelayPayloadErrorBytes(data []byte) *types.NewAPIError {
+	if !mayContainRelayError(data) {
+		return nil
+	}
+	return relayPayloadError("", string(data))
+}
+
+func mayContainRelayError(data []byte) bool {
+	return bytes.Contains(data, []byte("error")) || bytes.Contains(data, []byte("response.failed")) ||
+		bytes.Contains(data, []byte("response.cancelled")) || bytes.Contains(data, []byte(`\u`))
+}
+
 // HTTPRelayPayloadError recognizes error envelopes carried inside a successful
 // HTTP status. The adaptor still owns the successful response schema.
 func HTTPRelayPayloadError(event, payload string) *types.NewAPIError {
+	if event == "" && !mayContainRelayError([]byte(payload)) {
+		return nil
+	}
+	return relayPayloadError(event, payload)
+}
+
+func relayPayloadError(event, payload string) *types.NewAPIError {
 	chunk := gjson.Parse(payload)
 	if kind := chunk.Get("type").Str; kind != "" {
 		event = kind

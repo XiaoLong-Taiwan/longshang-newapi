@@ -10,6 +10,7 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"sync"
 )
 
 // Server-Sent Events
@@ -28,6 +29,12 @@ type CustomEvent struct {
 	Data  any
 }
 
+// ResponseWriter.Write consumes the bytes before returning. Only small
+// frames get reusable storage, so large tool results cannot grow the pool.
+type sseFrame [4096]byte
+
+var sseFrames = sync.Pool{New: func() any { return new(sseFrame) }}
+
 // WriteSSEData sends an optional event name, data and terminator together.
 // The caller retains control of flushing and write deadlines.
 func WriteSSEData(w http.ResponseWriter, name *string, payload string) error {
@@ -36,7 +43,14 @@ func WriteSSEData(w http.ResponseWriter, name *string, payload string) error {
 	if name != nil {
 		size += len("event: \n") + len(*name)
 	}
-	frame := make([]byte, 0, size)
+	var frame []byte
+	var scratch *sseFrame
+	if size <= len(sseFrame{}) {
+		scratch = sseFrames.Get().(*sseFrame)
+		frame = scratch[:0]
+	} else {
+		frame = make([]byte, 0, size)
+	}
 	if name != nil {
 		frame = append(frame, "event: "...)
 		frame = append(frame, strings.ReplaceAll(*name, "\r", `\r`)...)
@@ -49,7 +63,13 @@ func WriteSSEData(w http.ResponseWriter, name *string, payload string) error {
 		frame = append(frame[:start], clientErrorLine(frame[start:])...)
 	}
 	frame = append(frame, '\n', '\n')
-	return writeEvent(w, frame)
+	err := writeEvent(w, frame)
+	if scratch != nil {
+		// Clear the original frame even if translation shortened or moved it.
+		clear(scratch[:])
+		sseFrames.Put(scratch)
+	}
+	return err
 }
 
 func writeEvent(w http.ResponseWriter, frame []byte) error {

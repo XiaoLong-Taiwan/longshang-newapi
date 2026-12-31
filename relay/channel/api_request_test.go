@@ -217,3 +217,23 @@ func TestToWebSocketURL(t *testing.T) {
 		assert.Equal(t, want, toWebSocketURL(input), input)
 	}
 }
+
+func TestFirstOutputCandidateEnvelopes(t *testing.T) {
+	for _, tc := range []struct {
+		body  string
+		valid bool
+	}{
+		{`{"choices":[{"index":0}]}`, true},
+		{`{"choices":[],"candidates":[{}]}`, true},
+		{`{"choices":null,"content":[{}],"type":"message"}`, true},
+		{`{"output":[],"id":"resp_1"}`, true},
+		{`{"output":[]}`, false},
+		{`{"output":{},"id":"resp_1"}`, false},
+		{`{"choices":[],"content":[{}]}`, false},
+		{`{"choices":[{}],"status":"failed"}`, false},
+		{`{"candidates":[{}],"status":"cancelled"}`, false},
+		{`{"promptFeedback":{"blockReason":"SAFETY"}}`, true},
+	} {
+		assert.Equal(t, tc.valid, hasRelayResult([]byte(tc.body)), tc.body)
+	}
+}

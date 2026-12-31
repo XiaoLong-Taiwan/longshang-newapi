@@ -686,17 +686,13 @@ func sendRequest(c *gin.Context, req *http.Request, info *common.RelayInfo, outp
 			if readErr != nil {
 				return nil, types.NewErrorWithStatusCode(readErr, types.ErrorCodeReadResponseBodyFailed, http.StatusBadGateway)
 			}
-			payload := string(data)
-			if payloadErr := service.HTTPRelayPayloadError("", payload); payloadErr != nil {
+			if payloadErr := service.HTTPRelayPayloadErrorBytes(data); payloadErr != nil {
 				return nil, payloadErr
 			}
-			if !gjson.Valid(payload) {
+			if !gjson.ValidBytes(data) {
 				return nil, types.NewErrorWithStatusCode(errors.New("invalid upstream JSON"), types.ErrorCodeBadResponseBody, http.StatusBadGateway)
 			}
-			result := gjson.Parse(payload)
-			hasResult := len(result.Get("choices").Array()) > 0 || result.Get("output").IsArray() && result.Get("id").Str != "" ||
-				len(result.Get("content").Array()) > 0 && result.Get("type").Str == "message" || len(result.Get("candidates").Array()) > 0 || result.Get("promptFeedback.blockReason").Str != ""
-			if !hasResult || result.Get("status").Str == "failed" || result.Get("status").Str == "cancelled" {
+			if !hasRelayResult(data) {
 				return nil, types.NewErrorWithStatusCode(errors.New("upstream response contained no valid result"), types.ErrorCodeEmptyResponse, http.StatusBadGateway)
 			}
 			resp.Body = service.NewValidatedRelayBody(data)
@@ -730,6 +726,27 @@ func sendRequest(c *gin.Context, req *http.Request, info *common.RelayInfo, outp
 	// make the transport drop the connection that carries the response.
 	_ = c.Request.Body.Close()
 	return resp, nil
+}
+
+// A non-stream candidate can win only after result and status validation.
+// Query array counts without copying their contents. Retain the existing
+// single-value semantics of Array for nonstandard provider envelopes.
+func hasRelayResult(data []byte) bool {
+	switch gjson.GetBytes(data, "status").Str {
+	case "failed", "cancelled":
+		return false
+	}
+	for _, path := range []string{"choices", "candidates", "content"} {
+		count := gjson.GetBytes(data, path+".#")
+		if count.Int() <= 0 && len(gjson.GetBytes(data, path).Array()) == 0 {
+			continue
+		}
+		if path != "content" || gjson.GetBytes(data, "type").Str == "message" {
+			return true
+		}
+	}
+	return gjson.GetBytes(data, "promptFeedback.blockReason").Str != "" ||
+		gjson.GetBytes(data, "id").Str != "" && gjson.GetBytes(data, "output").IsArray()
 }
 
 func DoTaskApiRequest(a TaskAdaptor, c *gin.Context, info *common.RelayInfo, requestBody io.Reader) (*http.Response, error) {

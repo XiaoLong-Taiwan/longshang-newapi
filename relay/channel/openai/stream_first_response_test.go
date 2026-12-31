@@ -107,6 +107,7 @@ func TestOaiStreamHandler_TextDeliveryAndToolBuffering(t *testing.T) {
 	}{
 		{"text directly before DONE", text + done, first + text + done, relaycommon.ResponseOutcomeCompleted},
 		{"split tool arguments", tool + rest + done, first + tool + rest + done, relaycommon.ResponseOutcomeCompleted},
+		{"unfinished escaped tool key", strings.Replace(tool, "tool_calls", `tool_\u0063alls`, 1) + text + done, first, relaycommon.ResponseOutcomeFailed},
 		{"unfinished tool followed by text", tool + text + done, first, relaycommon.ResponseOutcomeFailed},
 		{"disconnect after text", text, first + text, relaycommon.ResponseOutcomeFailed},
 	} {

@@ -258,6 +258,29 @@ func TestDecideRelayRetryReasons(t *testing.T) {
 	}
 }
 
+func TestNonStreamPayloadErrorsMatchEventHandling(t *testing.T) {
+	for _, input := range []string{
+		`{"choices":[{"message":{"content":"ordinary output"}}]}`,
+		`{"choices":[{"message":{"content":"response.failed"}}]}`,
+		`{"error":null,"response":{"error":{"message":"nested","status":499}}}`,
+		`{"\u0065rror":{"message":"escaped","type":"rate_limit_error"}}`,
+		`{"type":"response.failed"}`,
+		`{"type":"response.cancelled"}`,
+		`{"type":"response.ca\u006ecelled"}`,
+	} {
+		want := relayPayloadError("", input)
+		for _, got := range []*types.NewAPIError{HTTPRelayPayloadError("", input), HTTPRelayPayloadErrorBytes([]byte(input))} {
+			if want == nil {
+				require.Nil(t, got)
+				continue
+			}
+			require.NotNil(t, got)
+			assert.Equal(t, want.StatusCode, got.StatusCode)
+			assert.Equal(t, want.Error(), got.Error())
+		}
+	}
+}
+
 func TestHTTPRelayPayloadError499(t *testing.T) {
 	for _, tc := range []struct {
 		payload string

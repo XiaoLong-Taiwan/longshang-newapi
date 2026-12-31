@@ -2,6 +2,7 @@ package middleware
 
 import (
 	"bytes"
+	"compress/gzip"
 	"encoding/binary"
 	"io"
 	"net/http"
@@ -12,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/QuantumNous/new-api/constant"
+	"github.com/andybalholm/brotli"
 	"github.com/gin-gonic/gin"
 	"github.com/klauspost/compress/zstd"
 	"github.com/stretchr/testify/assert"
@@ -170,4 +172,71 @@ func TestDecompressRequestZstdEarlyRejectionDoesNotReadBody(t *testing.T) {
 	require.NoError(t, request.Body.Close())
 	assert.Equal(t, http.StatusUnauthorized, response.Code)
 	assert.Zero(t, body.reads.Load(), "an early rejection must not consume the request body")
+}
+
+func TestDecodedBodyIsolationAfterEarlyCloseAndCorruption(t *testing.T) {
+	for _, encoding := range []string{"gzip", "br", "zstd"} {
+		t.Run(encoding, func(t *testing.T) {
+			router := gin.New()
+			var last io.ReadCloser
+			var payload []byte
+			var readErr error
+			router.POST("/", DecompressRequestMiddleware(), func(c *gin.Context) {
+				if last != nil {
+					_, err := last.Read(make([]byte, 1))
+					assert.Error(t, err)
+					assert.NoError(t, last.Close())
+				}
+				last = c.Request.Body
+				if c.Query("abort") == "1" {
+					_, readErr = last.Read(make([]byte, 1))
+					return
+				}
+				payload, readErr = io.ReadAll(last)
+			})
+			for _, tc := range []struct {
+				text            string
+				abort, truncate bool
+			}{
+				{"first request", true, false},
+				{"an incomplete request", false, true},
+				{"independent payload", false, false},
+			} {
+				var buf bytes.Buffer
+				var encoder io.WriteCloser
+				switch encoding {
+				case "gzip":
+					encoder = gzip.NewWriter(&buf)
+				case "br":
+					encoder = brotli.NewWriter(&buf)
+				case "zstd":
+					w, err := zstd.NewWriter(&buf, zstd.WithEncoderConcurrency(1))
+					require.NoError(t, err)
+					encoder = w
+				}
+				_, err := io.WriteString(encoder, tc.text)
+				require.NoError(t, err)
+				require.NoError(t, encoder.Close())
+				data := buf.Bytes()
+				if tc.truncate {
+					data = data[:len(data)-3]
+				}
+				path := "/"
+				if tc.abort {
+					path = "/?abort=1"
+				}
+				req := httptest.NewRequest(http.MethodPost, path, bytes.NewReader(data))
+				req.Header.Set("Content-Encoding", encoding)
+				w := httptest.NewRecorder()
+				router.ServeHTTP(w, req)
+				require.Equal(t, http.StatusOK, w.Code)
+				if tc.truncate {
+					require.Error(t, readErr)
+				} else if !tc.abort {
+					require.NoError(t, readErr)
+					assert.Equal(t, tc.text, string(payload))
+				}
+			}
+		})
+	}
 }

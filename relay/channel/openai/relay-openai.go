@@ -336,6 +336,11 @@ func isPlainChatTextChunk(data string) bool {
 type chatStreamToolArguments map[[2]int64]*strings.Builder
 
 func (tools *chatStreamToolArguments) observe(data string) bool {
+	// Most deltas contain neither kind of call. Escaped field names must
+	// still reach the structural parser before any pending frame is emitted.
+	if !strings.Contains(data, "tool_calls") && !strings.Contains(data, "function_call") && !strings.Contains(data, `\u`) {
+		return true
+	}
 	for _, choice := range gjson.Get(data, "choices").Array() {
 		delta := choice.Get("delta")
 		choiceIndex := choice.Get("index").Int()
@@ -420,7 +425,7 @@ func OpenaiHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http.Respo
 		return nil, types.NewOpenAIError(err, types.ErrorCodeBadResponseBody, http.StatusInternalServerError)
 	}
 	if service.HTTPRelayBudgetFromRequest(c.Request) != nil {
-		if payloadErr := service.HTTPRelayPayloadError("", string(responseBody)); payloadErr != nil {
+		if payloadErr := service.HTTPRelayPayloadErrorBytes(responseBody); payloadErr != nil {
 			return nil, payloadErr
 		}
 		if len(simpleResponse.Choices) == 0 && !gjson.GetBytes(responseBody, "data.0").Exists() && !gjson.GetBytes(responseBody, "results.0").Exists() {

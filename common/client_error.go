@@ -18,6 +18,11 @@ var TranslateClientMessage = func(key string, params map[string]any) string { re
 // ClientErrorJSON translates error messages without re-encoding the response.
 // Protocol fields, generated content, identifiers and numeric precision are preserved.
 func ClientErrorJSON(data []byte, status int) []byte {
+	// Successful JSON without an error marker cannot have a translatable
+	// field. Avoid validating and copying the entire generated response.
+	if status < http.StatusBadRequest && !mayContainEventError(data) {
+		return data
+	}
 	if !gjson.ValidBytes(data) {
 		return data
 	}
