@@ -15,6 +15,7 @@ import (
 	"net/http"
 	"os"
 	"strings"
+	"sync"
 
 	"github.com/MoeForge/moego/base64"
 	"github.com/QuantumNous/new-api/common"
@@ -94,7 +95,11 @@ func LoadFileSource(c *gin.Context, source types.FileSource, reason ...string) (
 				return data, nil
 			}
 		}
-		cachedData, err = loadFromURL(c, s.URL, reason...)
+		ctx := context.Background()
+		if c != nil && c.Request != nil {
+			ctx = c.Request.Context()
+		}
+		cachedData, err = loadFromURL(ctx, s.URL, reason...)
 	case *types.Base64Source:
 		if c != nil {
 			contextKey = getBase64ContextCacheKey(s.Base64Data, s.MimeType)
@@ -158,18 +163,73 @@ func CleanupFileSources(c *gin.Context) {
 	}
 }
 
-// loadFromURL 从 URL 加载文件
-func loadFromURL(c *gin.Context, url string, reason ...string) (*types.CachedFileData, error) {
-	// 下载文件
-	var maxFileSize = constant.MaxFileDownloadMB * 1024 * 1024
+// loadTokenURLPair overlaps only adjacent, uncached URL downloads. With
+// a larger configured file limit use serial loading so concurrent downloads
+// cannot exceed 128 MiB of raw data. The normal LoadFileSource calls below
+// still own MIME classification and reuse of previously cached sources.
+func loadTokenURLPair(c *gin.Context, first, second types.FileSource) error {
+	if c.Request == nil || MediaDownloadConcurrency() < 2 {
+		return nil
+	}
+	a, ok := first.(*types.URLSource)
+	if !ok {
+		return nil
+	}
+	b, ok := second.(*types.URLSource)
+	if !ok || b.HasCache() || a.URL == b.URL {
+		return nil
+	}
+	keyA, keyB := getContextCacheKey(a.URL), getContextCacheKey(b.URL)
+	if _, ok := c.Get(keyA); ok {
+		return nil
+	}
+	if _, ok := c.Get(keyB); ok {
+		return nil
+	}
 
-	if common.DebugEnabled {
-		logger.LogDebug(c, "loadFromURL: initiating download")
+	ctx, cancel := context.WithCancel(c.Request.Context())
+	defer cancel()
+	// Only the request goroutine mutates Gin, source caches and cleanup
+	// registration. Wait for both readers before returning an ordered error.
+	var next *types.CachedFileData
+	var nextErr error
+	var wg sync.WaitGroup
+	wg.Go(func() {
+		defer func() {
+			if r := recover(); r != nil {
+				nextErr = fmt.Errorf("media download failed: %v", r)
+			}
+		}()
+		next, nextErr = loadFromURL(ctx, b.URL, "token_counter")
+	})
+	data, err := loadFromURL(ctx, a.URL, "token_counter")
+	if err != nil {
+		cancel()
 	}
-	ctx := context.Background()
-	if c != nil && c.Request != nil {
-		ctx = c.Request.Context()
+	wg.Wait()
+	if err != nil || nextErr != nil {
+		if data != nil {
+			_ = data.Close()
+		}
+		if next != nil {
+			_ = next.Close()
+		}
+		if err != nil {
+			return err
+		}
+		return nextErr
 	}
+	c.Set(keyA, data)
+	c.Set(keyB, next)
+	a.SetCache(data)
+	b.SetCache(next)
+	registerSourceForCleanup(c, a)
+	registerSourceForCleanup(c, b)
+	return nil
+}
+
+func loadFromURL(ctx context.Context, url string, reason ...string) (*types.CachedFileData, error) {
+	maxFileSize := constant.MaxFileDownloadMB * 1024 * 1024
 	resp, err := doDownloadRequest(ctx, url, reason...)
 	if err != nil {
 		return nil, fmt.Errorf("failed to download file from %s: %w", url, err)

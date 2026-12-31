@@ -16,10 +16,13 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
+	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/relaykit/types"
 	"github.com/QuantumNous/new-api/setting/system_setting"
 	"github.com/gin-gonic/gin"
@@ -60,15 +63,32 @@ func TestDownloadedFileCachePreservesImageAndBase64(t *testing.T) {
 	// it, spans several writes and needs padding only in the final block.
 	payload := make([]byte, 810001)
 	copy(payload, buf.Bytes())
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/octet-stream")
 		_, _ = w.Write(payload)
+		if r.URL.Path == "/oversize" {
+			_, _ = w.Write(payload)
+		}
 	}))
 	t.Cleanup(server.Close)
 	ssrfProtectedHTTPClient = server.Client()
 	fetch := system_setting.GetFetchSetting()
 	fetch.AllowPrivateIp = true
 	fetch.AllowedPorts = []string{mustParseURL(t, server.URL).Port()}
+	t.Run("stream image as base64", func(t *testing.T) {
+		mime, data, err := GetImageFromURLContext(t.Context(), server.URL)
+		require.NoError(t, err)
+		assert.Equal(t, "image/png", mime)
+		assert.Equal(t, base64.StdEncoding.EncodeToString(payload), data)
+		_, data, err = GetImageFromURLContext(t.Context(), server.URL+"/oversize")
+		require.ErrorContains(t, err, "exceeds maximum allowed size")
+		assert.Empty(t, data)
+		ctx, cancel := context.WithCancel(t.Context())
+		cancel()
+		_, data, err = GetImageFromURLContext(ctx, server.URL)
+		require.ErrorIs(t, err, context.Canceled)
+		assert.Empty(t, data)
+	})
 	for _, tc := range []struct {
 		name string
 		disk bool
@@ -490,4 +510,54 @@ func TestProtectedFetchRoundTripperReusesTransportPerProxy(t *testing.T) {
 	require.NotSame(t, direct, proxied)
 	require.True(t, direct.ForceAttemptHTTP2)
 	require.False(t, direct.DisableKeepAlives)
+}
+
+func TestTokenMediaDownloadsOverlapAndShareRequestCache(t *testing.T) {
+	configureSSRFTestFetchSetting(t)
+	worker, limit, client := system_setting.WorkerUrl, constant.MaxFileDownloadMB, ssrfProtectedHTTPClient
+	media := constant.GetMediaToken
+	t.Cleanup(func() {
+		system_setting.WorkerUrl, constant.MaxFileDownloadMB, ssrfProtectedHTTPClient = worker, limit, client
+		constant.GetMediaToken = media
+	})
+	system_setting.WorkerUrl, constant.MaxFileDownloadMB, constant.GetMediaToken = "", 1, true
+	started := make(chan struct{})
+	var calls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		if r.URL.Path == "/a" {
+			select {
+			case <-started:
+			case <-r.Context().Done():
+				return
+			}
+		} else {
+			close(started)
+		}
+		w.Header().Set("Content-Type", "audio/mpeg")
+		_, _ = w.Write([]byte("test media"))
+	}))
+	t.Cleanup(server.Close)
+	ssrfProtectedHTTPClient = server.Client()
+	fetch := system_setting.GetFetchSetting()
+	fetch.AllowPrivateIp = true
+	fetch.AllowedPorts = []string{mustParseURL(t, server.URL).Port()}
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	c, _ := gin.CreateTestContext(httptest.NewRecorder())
+	c.Request = httptest.NewRequestWithContext(ctx, http.MethodPost, "/v1/chat/completions", nil)
+	t.Cleanup(func() { CleanupFileSources(c) })
+	meta := &types.TokenCountMeta{}
+	for _, path := range []string{"/a", "/b", "/a"} {
+		meta.Files = append(meta.Files, types.NewFileMeta(types.FileTypeFile, types.NewURLFileSource(server.URL+path)))
+	}
+	n, err := CountRequestToken(c, meta, &relaycommon.RelayInfo{IsStream: true})
+	require.NoError(t, err)
+	assert.Equal(t, 3*256, n)
+	assert.Equal(t, int32(2), calls.Load())
+	assert.Same(t, meta.Files[0].Source.GetCache(), meta.Files[2].Source.GetCache())
+	cancel()
+	meta.CombineText = "canceled"
+	_, err = CountRequestToken(c, meta, &relaycommon.RelayInfo{IsStream: true})
+	require.ErrorIs(t, err, context.Canceled)
 }

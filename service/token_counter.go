@@ -1,6 +1,7 @@
 package service
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"math"
@@ -100,7 +101,15 @@ func CountRequestToken(c *gin.Context, meta *types.TokenCountMeta, info *relayco
 	if meta.TokenType == types.TokenTypeTextNumber {
 		tkm += utf8.RuneCountInString(meta.CombineText)
 	} else {
-		tkm += tokenkit.Count(model, meta.CombineText)
+		ctx := context.Background()
+		if c.Request != nil {
+			ctx = c.Request.Context()
+		}
+		count, err := tokenkit.CountContext(ctx, model, meta.CombineText)
+		if err != nil {
+			return 0, err
+		}
+		tkm += count
 	}
 
 	if info.RelayFormat == types.RelayFormatOpenAI {
@@ -127,7 +136,7 @@ func CountRequestToken(c *gin.Context, meta *types.TokenCountMeta, info *relayco
 	}
 
 	// 使用统一的文件服务获取文件类型
-	for _, file := range meta.Files {
+	for i, file := range meta.Files {
 		if file.Source == nil {
 			continue
 		}
@@ -137,6 +146,11 @@ func CountRequestToken(c *gin.Context, meta *types.TokenCountMeta, info *relayco
 			// 注意：这里我们直接调用 LoadFileSource 而不是 GetMimeType
 			// 因为 GetMimeType 内部可能会调用 GetFileTypeFromUrl (HEAD 请求)
 			// 而我们这里既然要计算 token，通常需要完整数据
+			if shouldFetchFiles && i+1 < len(meta.Files) && !file.Source.HasCache() {
+				if err := loadTokenURLPair(c, file.Source, meta.Files[i+1].Source); err != nil {
+					return 0, fmt.Errorf("error getting file type: %v", err)
+				}
+			}
 			cachedData, err := LoadFileSource(c, file.Source, "token_counter")
 			if err != nil {
 				if shouldFetchFiles {

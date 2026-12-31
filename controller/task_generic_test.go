@@ -696,6 +696,7 @@ func TestProxyTaskMediaReadsArtifactFromJSONContentPath(t *testing.T) {
 		{name: "inline video", method: http.MethodGet, reply: `{"name":"op","done":true,"response":{"videos":[{"bytesBase64Encoded":"` + inline + `"}]}}`, status: http.StatusOK, body: "inline-video"},
 		{name: "headers only", method: http.MethodHead, reply: `{"name":"op","done":true,"response":{"videos":[{"bytesBase64Encoded":"` + inline + `"}]}}`, status: http.StatusOK},
 		{name: "URL-safe base64", method: http.MethodGet, reply: `{"done":true,"response":{"videos":[{"bytesBase64Encoded":"-_8="}]}}`, status: http.StatusOK, body: "\xfb\xff"},
+		{name: "invalid base64", method: http.MethodGet, reply: `{"done":true,"response":{"videos":[{"bytesBase64Encoded":"!"}]}}`, status: http.StatusBadGateway, code: "artifact_upstream_error"},
 		{name: "written to storage", method: http.MethodGet, reply: `{"done":true,"response":{"videos":[{"gcsUri":"gs://bucket/video.mp4"}]}}`, status: http.StatusGone, code: "artifact_gone"},
 		{name: "operation failed", method: http.MethodGet, reply: `{"done":true,"error":{"code":3,"message":"bad request"}}`, status: http.StatusBadGateway, code: "artifact_upstream_error"},
 		{name: "operation running", method: http.MethodGet, reply: `{"name":"op"}`, status: http.StatusConflict, code: "artifact_not_ready"},
@@ -737,6 +738,54 @@ func TestProxyTaskMediaReadsArtifactFromJSONContentPath(t *testing.T) {
 				return
 			}
 			assert.Equal(t, testCase.body, recorder.Body.String())
+		})
+	}
+}
+
+func TestTaskMediaContentLengthIsOnlyAHint(t *testing.T) {
+	previousLimit := constant.MaxFileDownloadMB
+	constant.MaxFileDownloadMB = 1
+	t.Cleanup(func() { constant.MaxFileDownloadMB = previousLimit })
+	const reply = `{"done":true,"video":"QUJD"}`
+	for _, tc := range []struct {
+		name                               string
+		size                               int64
+		uncompressed, cancelled, oversized bool
+	}{
+		{name: "short hint", size: 1},
+		{name: "long hint", size: 4096},
+		{name: "untrusted large hint", size: 1 << 40},
+		{name: "unknown", size: -1},
+		{name: "decompressed", size: 16, uncompressed: true},
+		{name: "cancelled", size: int64(len(reply)), cancelled: true},
+		{name: "short hint does not bypass the limit", size: 1, oversized: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			recorder := httptest.NewRecorder()
+			c, _ := gin.CreateTestContext(recorder)
+			c.Request = httptest.NewRequest(http.MethodGet, "/content", nil)
+			if tc.cancelled {
+				ctx, cancel := context.WithCancel(c.Request.Context())
+				cancel()
+				c.Request = c.Request.WithContext(ctx)
+			}
+			body := reply
+			if tc.oversized {
+				body += strings.Repeat(" ", 3<<20)
+			}
+			resp := &http.Response{
+				Body: io.NopCloser(strings.NewReader(body)), ContentLength: tc.size, Uncompressed: tc.uncompressed,
+			}
+			err := writeTaskMediaContentPath(c, resp, &relaychannel.TaskContentRequest{ContentPath: []any{"video"}})
+			switch {
+			case tc.cancelled:
+				require.ErrorIs(t, err, context.Canceled)
+			case tc.oversized:
+				require.ErrorIs(t, err, errTaskMediaRequestRejected)
+			default:
+				require.NoError(t, err)
+				assert.Equal(t, "ABC", recorder.Body.String())
+			}
 		})
 	}
 }

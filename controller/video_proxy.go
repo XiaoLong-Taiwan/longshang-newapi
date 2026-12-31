@@ -303,7 +303,7 @@ func proxyTaskMedia(c *gin.Context, task *model.Task, descriptor *relaychannel.T
 	defer resp.Body.Close()
 
 	if len(descriptor.ContentPath) > 0 && resp.StatusCode == http.StatusOK {
-		return writeTaskMediaContentPath(c, resp.Body, descriptor)
+		return writeTaskMediaContentPath(c, resp, descriptor)
 	}
 	switch resp.StatusCode {
 	case http.StatusOK, http.StatusPartialContent, http.StatusNotModified, http.StatusRequestedRangeNotSatisfiable:
@@ -355,14 +355,28 @@ type taskMediaHTTPResult struct {
 // ContentPath of the JSON reply. An operation that failed is an upstream
 // error, one not yet done is not ready, and one without the string, expired
 // or written to storage instead, no longer has the content.
-func writeTaskMediaContentPath(c *gin.Context, body io.Reader, descriptor *relaychannel.TaskContentRequest) error {
+func writeTaskMediaContentPath(c *gin.Context, resp *http.Response, descriptor *relaychannel.TaskContentRequest) error {
 	limitMB := constant.MaxFileDownloadMB
 	if limitMB <= 0 {
 		limitMB = 64
 	}
 	// Base64 makes the media a third larger; the rest of the reply is small.
 	limit := int64(limitMB)<<20*4/3 + 1<<20
-	raw, err := io.ReadAll(io.LimitReader(body, limit+1))
+	// Only use a modest, uncompressed length as a capacity hint. Always read
+	// through EOF or limit+1 so a wrong length cannot hide an oversized reply.
+	body := io.LimitReader(resp.Body, limit+1)
+	var raw []byte
+	err := c.Request.Context().Err()
+	if err == nil {
+		if size := resp.ContentLength; size > 0 && size <= min(limit, 16<<20) && !resp.Uncompressed && resp.Header.Get("Content-Encoding") == "" {
+			// Buffer.ReadFrom needs MinRead bytes free for its final EOF probe.
+			buffer := bytes.NewBuffer(make([]byte, 0, int(size)+bytes.MinRead))
+			_, err = buffer.ReadFrom(body)
+			raw = buffer.Bytes()
+		} else {
+			raw, err = io.ReadAll(body)
+		}
+	}
 	if err != nil {
 		return &taskMediaProxyError{
 			status: http.StatusBadGateway, code: "artifact_upstream_error",

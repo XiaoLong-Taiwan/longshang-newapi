@@ -4,8 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
+	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
@@ -151,6 +154,8 @@ func serveTaskPluginImageProtocol(c *gin.Context, pinned pluginruntime.PinnedEnd
 		respondPluginProtocolError(c, http.StatusInternalServerError, "task_protocol_error", "Task protocol request failed")
 		return
 	}
+	// Hook results may still be referenced by a pooled plugin runtime.
+	response = maps.Clone(response)
 	if _, present := response["created"]; !present {
 		createdAt := task.CreatedAt
 		if createdAt == 0 {
@@ -161,24 +166,75 @@ func serveTaskPluginImageProtocol(c *gin.Context, pinned pluginruntime.PinnedEnd
 	// response_format is host-owned: the plugin renders upstream URLs and the
 	// host inlines each image when the client asked for Base64.
 	if taskPluginImageResponseFormat(protocolRequest) == "b64_json" {
-		for _, entry := range data {
-			item, isObject := entry.(map[string]any)
-			if !isObject {
-				continue
-			}
-			url, _ := item["url"].(string)
-			if existing, _ := item["b64_json"].(string); strings.TrimSpace(url) == "" || existing != "" {
-				continue
-			}
-			_, encoded, downloadErr := deps.downloadImage(url)
-			if downloadErr != nil {
-				logger.LogWarn(c, common.LogText("task protocol image download failed; returning the upstream URL instead of b64_json: %s", common.MaskSensitiveInfo(downloadErr.Error(), common.UpstreamAddresses(c)...)))
-				continue
-			}
-			item["b64_json"] = encoded
+		response["data"] = inlineTaskPluginImages(c, data, deps)
+		if clientRequest.Context().Err() != nil {
+			return
 		}
 	}
 	c.JSON(http.StatusOK, response)
+}
+
+// inlineTaskPluginImages only runs after durable submission and settlement.
+// Download in bounded batches and merge on the request goroutine so repeated
+// item references, logging and the response order are safe.
+func inlineTaskPluginImages(c *gin.Context, data []any, deps pluginProtocolBridgeDeps) []any {
+	ctx := c.Request.Context()
+	type download struct {
+		index   int
+		url     string
+		encoded string
+		err     error
+	}
+	var pending []download
+	for i, entry := range data {
+		item, _ := entry.(map[string]any)
+		url, _ := item["url"].(string)
+		if existing, _ := item["b64_json"].(string); strings.TrimSpace(url) != "" && existing == "" {
+			pending = append(pending, download{index: i, url: url})
+		}
+	}
+	if len(pending) == 0 {
+		return data
+	}
+	out := slices.Clone(data)
+	for batch := range slices.Chunk(pending, service.MediaDownloadConcurrency()) {
+		if ctx.Err() != nil {
+			break
+		}
+		var wg sync.WaitGroup
+		for i := range batch {
+			job := &batch[i]
+			run := func() {
+				// A downloader running outside Gin's recovery middleware must
+				// still leave the original URL available on failure.
+				defer func() {
+					if recover() != nil {
+						job.err = errors.New("image download failed")
+					}
+				}()
+				_, job.encoded, job.err = deps.downloadImage(ctx, job.url)
+			}
+			if i == len(batch)-1 {
+				run()
+				break
+			}
+			wg.Go(run)
+		}
+		wg.Wait()
+		if ctx.Err() != nil {
+			break
+		}
+		for _, job := range batch {
+			if job.err != nil {
+				logger.LogWarn(c, common.LogText("task protocol image download failed; returning the upstream URL instead of b64_json: %s", common.MaskSensitiveInfo(job.err.Error(), common.UpstreamAddresses(c)...)))
+				continue
+			}
+			item := maps.Clone(data[job.index].(map[string]any))
+			item["b64_json"] = job.encoded
+			out[job.index] = item
+		}
+	}
+	return out
 }
 
 // waitTaskPluginImageTask polls an asynchronous image task inside the client

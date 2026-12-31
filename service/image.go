@@ -2,6 +2,7 @@ package service
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"image"
@@ -65,9 +66,27 @@ func DecodeBase64FileData(base64String string) (string, string, error) {
 	return mimeType, base64String, nil
 }
 
+// MediaDownloadConcurrency caps simultaneous downloads per request by the
+// worst-case size of their inputs. A single permitted file may exceed 128 MiB.
+func MediaDownloadConcurrency() int {
+	if constant.MaxFileDownloadMB <= 0 {
+		return 1
+	}
+	return min(3, max(1, 128/constant.MaxFileDownloadMB))
+}
+
 // GetImageFromUrl 获取图片的类型和base64编码的数据
 func GetImageFromUrl(url string) (mimeType string, data string, err error) {
-	resp, err := DoDownloadRequest(url)
+	return GetImageFromURLContext(context.Background(), url)
+}
+
+// GetImageFromURLContext downloads an image with the caller's cancellation
+// and returns its media type and standard padded Base64 data.
+func GetImageFromURLContext(ctx context.Context, url string) (mimeType string, data string, err error) {
+	if err := ctx.Err(); err != nil {
+		return "", "", err
+	}
+	resp, err := doDownloadRequest(ctx, url)
 	if err != nil {
 		return "", "", fmt.Errorf("failed to download image: %w", err)
 	}
@@ -82,18 +101,21 @@ func GetImageFromUrl(url string) (mimeType string, data string, err error) {
 	if contentType != "application/octet-stream" && !strings.HasPrefix(contentType, "image/") {
 		return "", "", fmt.Errorf("invalid content type: %s, required image/*", contentType)
 	}
-	maxImageSize := int64(constant.MaxFileDownloadMB * 1024 * 1024)
+	maxImageSize := int64(constant.MaxFileDownloadMB) << 20
 
 	// Check Content-Length if available
 	if resp.ContentLength > maxImageSize {
 		return "", "", fmt.Errorf("image size %d exceeds maximum allowed size of %d bytes", resp.ContentLength, maxImageSize)
 	}
 
-	// Use LimitReader to prevent reading oversized images
-	limitReader := io.LimitReader(resp.Body, maxImageSize)
-	buffer := &bytes.Buffer{}
-
-	written, err := io.Copy(buffer, limitReader)
+	// Keep the output only. A short or missing Content-Length never changes
+	// the read limit, and a large advertised size cannot force a large Grow.
+	var buffer strings.Builder
+	if size := resp.ContentLength; size > 0 && size <= 16<<20 && !resp.Uncompressed && resp.Header.Get("Content-Encoding") == "" {
+		buffer.Grow(base64.StdEncoding.EncodedLen(int(size)))
+	}
+	encoder := base64.NewEncoder(base64.StdEncoding, &buffer)
+	written, err := io.Copy(encoder, io.LimitReader(resp.Body, maxImageSize))
 	if err != nil {
 		return "", "", fmt.Errorf("failed to read image data: %w", err)
 	}
@@ -101,12 +123,20 @@ func GetImageFromUrl(url string) (mimeType string, data string, err error) {
 		return "", "", fmt.Errorf("image size exceeds maximum allowed size of %d bytes", maxImageSize)
 	}
 
-	data = base64.StdEncoding.EncodeToString(buffer.Bytes())
+	if err := encoder.Close(); err != nil {
+		return "", "", fmt.Errorf("failed to encode image data: %w", err)
+	}
+	data = buffer.String()
 	mimeType = contentType
 
 	// Handle application/octet-stream type
 	if mimeType == "application/octet-stream" {
-		_, format, _, err := DecodeBase64ImageData(data)
+		// Most image decoders only need a header. Fall back to the full
+		// format probes for formats such as HEIF.
+		_, format, err := image.DecodeConfig(base64.NewDecoder(base64.StdEncoding, strings.NewReader(data)))
+		if err != nil {
+			_, format, err = getImageConfig(base64.NewDecoder(base64.StdEncoding, strings.NewReader(data)))
+		}
 		if err != nil {
 			return "", "", err
 		}

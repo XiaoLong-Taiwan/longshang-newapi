@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -1683,9 +1684,9 @@ func TestServeTaskPluginImageProtocolRendersImmediateResultAndInlinesBase64(t *t
 			pinned := imageProtocolTestEndpoint(t)
 			c, recorder := newImageProtocolTestContext(tc.responseFormat)
 			deps := pluginProtocolTestDeps()
-			downloads := 0
-			deps.downloadImage = func(url string) (string, string, error) {
-				downloads++
+			var downloads atomic.Int32
+			deps.downloadImage = func(_ context.Context, url string) (string, string, error) {
+				downloads.Add(1)
 				if tc.downloadErr != nil {
 					return "", "", tc.downloadErr
 				}
@@ -1709,12 +1710,64 @@ func TestServeTaskPluginImageProtocolRendersImmediateResultAndInlinesBase64(t *t
 				assert.Equal(t, tc.wantB64[index], item["b64_json"])
 			}
 			if tc.responseFormat == "b64_json" {
-				assert.Equal(t, 2, downloads)
+				assert.Equal(t, int32(2), downloads.Load())
 			} else {
-				assert.Zero(t, downloads)
+				assert.Zero(t, downloads.Load())
 			}
 		})
 	}
+}
+
+func TestTaskPluginImagesKeepOrderAndRespectCancellation(t *testing.T) {
+	previous := constant.MaxFileDownloadMB
+	constant.MaxFileDownloadMB = 64
+	t.Cleanup(func() { constant.MaxFileDownloadMB = previous })
+	c, _ := newImageProtocolTestContext("b64_json")
+	one := map[string]any{"url": "one"}
+	existing := map[string]any{"url": "skip", "b64_json": "existing"}
+	data := []any{one, existing, map[string]any{"url": "two"}, nil, map[string]any{"url": "panic"}, map[string]any{"url": "failed"}}
+	second := make(chan struct{})
+	deps := pluginProtocolTestDeps()
+	deps.downloadImage = func(ctx context.Context, url string) (string, string, error) {
+		switch url {
+		case "one":
+			select {
+			case <-second:
+			case <-ctx.Done():
+				return "", "", ctx.Err()
+			}
+		case "two":
+			close(second)
+		case "panic":
+			panic("decoder failure")
+		case "failed":
+			return "", "", errors.New("blocked")
+		default:
+			t.Errorf("unexpected download: %q", url)
+		}
+		return "image/png", url + "-data", nil
+	}
+	ctx, cancel := context.WithTimeout(c.Request.Context(), 5*time.Second)
+	defer cancel()
+	c.Request = c.Request.WithContext(ctx)
+	out := inlineTaskPluginImages(c, data, deps)
+	require.NoError(t, ctx.Err())
+	assert.Equal(t, []any{
+		map[string]any{"url": "one", "b64_json": "one-data"}, existing,
+		map[string]any{"url": "two", "b64_json": "two-data"}, nil, map[string]any{"url": "panic"}, map[string]any{"url": "failed"},
+	}, out)
+	assert.NotContains(t, one, "b64_json", "do not mutate a hook's retained result")
+
+	// Cancel during the first pair. Their results must not be delivered and
+	// the remaining URLs must never be fetched.
+	deps.downloadImage = func(downloadCtx context.Context, url string) (string, string, error) {
+		assert.Same(t, ctx, downloadCtx)
+		assert.Contains(t, []string{"one", "two"}, url)
+		cancel()
+		return "", "", downloadCtx.Err()
+	}
+	assert.Equal(t, data, inlineTaskPluginImages(c, data, deps))
+	require.ErrorIs(t, ctx.Err(), context.Canceled)
 }
 
 func TestServeTaskPluginImageProtocolAppliesChannelOverrides(t *testing.T) {
@@ -1837,7 +1890,7 @@ func TestServeTaskPluginImageProtocolAppliesChannelOverrides(t *testing.T) {
 			deps := pluginProtocolTestDeps()
 			downloads, built, polls := 0, 0, 0
 			var finalAdaptor *taskjsplugin.TaskAdaptor
-			deps.downloadImage = func(string) (string, string, error) {
+			deps.downloadImage = func(context.Context, string) (string, string, error) {
 				downloads++
 				return "image/png", "QUFB", nil
 			}
