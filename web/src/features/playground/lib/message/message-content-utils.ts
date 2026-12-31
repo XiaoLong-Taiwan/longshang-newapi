@@ -69,11 +69,7 @@ function getDisplayContent(message: Message, versionContent: string): string {
     return versionContent
   }
 
-  if (!versionContent.includes('<think>')) {
-    return versionContent
-  }
-
-  return parseThinkTags(versionContent).visibleContent
+  return parseThinkTags(versionContent, message.versions[0]).visibleContent
 }
 
 export function getMessageContentState(

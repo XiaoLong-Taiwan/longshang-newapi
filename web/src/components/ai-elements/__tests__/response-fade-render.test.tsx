@@ -126,3 +126,34 @@ describe('Response streaming fade', () => {
     expect(document.querySelectorAll('[data-stream-fade]')).toHaveLength(0)
   })
 })
+
+test('isolates interleaved markdown streams and revalidates links when text changes', () => {
+  const first = render(<Response final={false}>{'**First**\n\nMore'}</Response>)
+  const other = render(
+    <Response final={false}>{'**Other**\n\nSecond'}</Response>
+  )
+  first.rerender(
+    <Response final={false}>
+      {'**First**\n\nMore text\n\n[unsafe](javascript:alert(1))'}
+    </Response>
+  )
+  expect(first.container.querySelector('strong')).toHaveTextContent('First')
+  expect(first.container.querySelector('a')).toBeNull()
+  expect(other.container.querySelector('strong')).toHaveTextContent('Other')
+  first.rerender(
+    <Response final={false}>
+      {'**Revised**\n\n[docs](https://example.org)'}
+    </Response>
+  )
+  expect(first.container.querySelector('strong')).toHaveTextContent('Revised')
+  expect(first.container).not.toHaveTextContent('First')
+  first.rerender(
+    <Response final>{'**Revised**\n\n[docs](https://example.org)'}</Response>
+  )
+  expect(screen.getByRole('link', { name: 'docs' })).toHaveAttribute(
+    'href',
+    'https://example.org'
+  )
+  expect(first.container.querySelector('[data-stream-fade]')).toBeNull()
+  expect(other.container).toHaveTextContent('Second')
+})

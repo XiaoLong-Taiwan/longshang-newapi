@@ -19,12 +19,16 @@ For commercial licensing, please contact support@quantumnous.com
 import { describe, expect, test } from 'vitest'
 
 import { parseStreamMessageUpdates } from '../../streaming/stream-utils'
+import { getMessageContentState } from '../message-content-utils'
 import {
   applyChatCompletionResponse,
   applyStreamingChunk,
   completeAssistantMessage,
 } from '../message-streaming-utils'
-import { createLoadingAssistantMessage } from '../message-utils'
+import {
+  createLoadingAssistantMessage,
+  updateCurrentVersionContent,
+} from '../message-utils'
 
 const reasoningCases = [
   {
@@ -125,5 +129,72 @@ describe('chat completion reasoning', () => {
       { type: 'reasoning', chunk: 'Thought' },
       { type: 'content', chunk: 'Answer' },
     ])
+  })
+})
+
+describe('incremental reasoning extraction', () => {
+  test('handles split tags, multiple reasoning spans and final visible content', () => {
+    let msg = createLoadingAssistantMessage(0)
+    for (const chunk of [
+      '  pre <thi',
+      'nk>why',
+      ' now</th',
+      'ink>next<think>',
+      'later</think> done  ',
+    ]) {
+      msg = applyStreamingChunk(msg, 'content', chunk)
+    }
+    const raw = msg.versions[0].content
+    expect(raw).toBe(
+      '  pre <think>why now</think>next<think>later</think> done  '
+    )
+    expect(getMessageContentState(msg, raw)).toMatchObject({
+      displayContent: 'pre next done',
+      reasoningContent: 'why now\n\nlater',
+    })
+    expect(completeAssistantMessage(msg).versions[0].content).toBe(
+      'pre next done'
+    )
+  })
+
+  test('keeps simultaneous streams and non-append edits independent', () => {
+    const start = applyStreamingChunk(
+      createLoadingAssistantMessage(0),
+      'content',
+      '<think>one'
+    )
+    const second = applyStreamingChunk(
+      start,
+      'content',
+      ' and two</think>answer'
+    )
+    const stopped = completeAssistantMessage(start)
+    expect(stopped.reasoning?.content).toBe('one')
+    expect(stopped.versions[0].content).toBe('')
+    expect(second.reasoning?.content).toBe('one and two')
+    expect(
+      getMessageContentState(second, '<think>edited</think>updated')
+        .displayContent
+    ).toBe('updated')
+    const replaced = updateCurrentVersionContent(second, '<think>new</th')
+    const resumed = applyStreamingChunk(replaced, 'content', 'ink>replacement')
+    expect(resumed.reasoning?.content).toBe('new')
+    expect(completeAssistantMessage(resumed).versions[0].content).toBe(
+      'replacement'
+    )
+  })
+
+  test('preserves whitespace on untagged text with native reasoning and cumulative deltas', () => {
+    const native = applyStreamingChunk(
+      createLoadingAssistantMessage(0),
+      'reasoning',
+      'native'
+    )
+    const start = applyStreamingChunk(native, 'content', ' text')
+    const end = applyStreamingChunk(start, 'content', ' text with <things>  ')
+    expect(completeAssistantMessage(end).versions[0].content).toBe(
+      ' text with <things>  '
+    )
+    expect(end.reasoning?.content).toBe('native')
   })
 })

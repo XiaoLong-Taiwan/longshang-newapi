@@ -57,7 +57,12 @@ export const Response = memo((props: ResponseProps) => {
   const isFinal = props.final ?? true
   const shouldAnimate = !isFinal
   const parserId = props.parserId ?? DEFAULT_PARSER_ID
-  const markdown = getCachedMarkdown(parserId)
+  // Stable-node reuse retains a stream prefix. Keep it local to the mounted
+  // response so simultaneous messages cannot overwrite each other's state.
+  const markdown = useMemo(
+    () => (isFinal ? getCachedMarkdown(parserId) : getMarkdown(parserId)),
+    [parserId, isFinal]
+  )
   const shouldParseMarkdown = content.length <= MAX_PARSED_MARKDOWN_CHARS
   const fadeStateRef = useRef<FadeState | null>(null)
   if (fadeStateRef.current == null) {
@@ -71,6 +76,7 @@ export const Response = memo((props: ResponseProps) => {
 
     return parseMarkdownToStructure(content, markdown, {
       final: isFinal,
+      reuseStableTopLevelNodes: !isFinal,
       validateLink: markdown.options.validateLink,
     })
   }, [content, isFinal, markdown, shouldParseMarkdown])

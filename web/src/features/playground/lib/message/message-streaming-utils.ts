@@ -20,7 +20,7 @@ import { t } from 'i18next'
 
 import { ERROR_MESSAGES, MESSAGE_ROLES, MESSAGE_STATUS } from '../../constants'
 import type { ChatCompletionResponse, Message } from '../../types'
-import { parseThinkTags } from './message-reasoning-utils'
+import { appendThinkTags, parseThinkTags } from './message-reasoning-utils'
 import {
   completeAssistantTiming,
   completeReasoningTiming,
@@ -46,14 +46,11 @@ export function processStreamingContent(
     ? currentVersion.content + contentChunk
     : currentVersion.content
 
-  if (!message.reasoning && !fullContent.includes('<think>')) {
-    return {
-      ...updateCurrentVersionContent(message, fullContent),
-      isReasoningStreaming: false,
-    }
-  }
-
-  const { reasoning, hasUnclosedTag } = parseThinkTags(fullContent)
+  const updated = updateCurrentVersionContent(message, fullContent)
+  const { reasoning, hasUnclosedTag } = appendThinkTags(
+    currentVersion,
+    getCurrentVersion(updated)
+  )
   const finalReasoning = reasoning
     ? {
         ...startReasoningTiming(message),
@@ -62,7 +59,7 @@ export function processStreamingContent(
     : message.reasoning
 
   return {
-    ...updateCurrentVersionContent(message, fullContent),
+    ...updated,
     reasoning: finalReasoning,
     isReasoningStreaming: hasUnclosedTag,
   }
@@ -123,16 +120,12 @@ export function finalizeMessage(
   apiReasoningContent?: string | null
 ): Message {
   const currentVersion = getCurrentVersion(message)
-  const parsedThinkTags = currentVersion.content.includes('<think>')
-    ? parseThinkTags(currentVersion.content)
-    : undefined
-  const visibleContent =
-    parsedThinkTags?.visibleContent ?? currentVersion.content
+  const { visibleContent, reasoning } = parseThinkTags(
+    currentVersion.content,
+    currentVersion
+  )
   const finalReasoning =
-    apiReasoningContent ||
-    message.reasoning?.content ||
-    parsedThinkTags?.reasoning ||
-    ''
+    apiReasoningContent || message.reasoning?.content || reasoning
 
   const finalized = {
     ...updateCurrentVersionContent(message, visibleContent),

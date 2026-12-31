@@ -16,55 +16,93 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import type { MessageVersion } from '../../types'
+
 interface ParsedThinkTags {
   visibleContent: string
   reasoning: string
   hasUnclosedTag: boolean
 }
 
-/**
- * Parse content to separate thinking from visible text.
- * Handles both complete and incomplete <think> tags.
- */
-export function parseThinkTags(content: string): ParsedThinkTags {
-  if (!content.includes('<think>')) {
-    return { visibleContent: content, reasoning: '', hasUnclosedTag: false }
-  }
+interface ThinkCursor {
+  source: string
+  // These are the settled spans before the last tag. The trailing text can
+  // still contain a partial tag and is only added to the displayed result.
+  visible: string
+  reasoning: string
+  start: number
+  result: ParsedThinkTags
+}
 
-  const visibleParts: string[] = []
-  const reasoningParts: string[] = []
-  let currentPos = 0
-  let hasUnclosedTag = false
+// Message versions are immutable. A weak key keeps parse state out of
+// persisted messages and lets old revisions disappear with the UI.
+const streams = new WeakMap<MessageVersion, ThinkCursor>()
 
+function scanThinkTags(source: string, previous?: ThinkCursor): ThinkCursor {
+  let visible = previous?.visible ?? ''
+  let reasoning = previous?.reasoning ?? ''
+  let start = previous?.start ?? 0
+  let open = previous?.result.hasUnclosedTag ?? false
+  // Revisit at most seven characters, enough for a split </think> marker.
+  const offset = Math.max(start, (previous?.source.length ?? 0) - 7)
+  const tail = source.slice(offset)
+  let from = 0
   while (true) {
-    const openPos = content.indexOf('<think>', currentPos)
-
-    if (openPos === -1) {
-      if (currentPos < content.length) {
-        visibleParts.push(content.slice(currentPos))
-      }
-      break
+    const marker = open ? '</think>' : '<think>'
+    const position = tail.indexOf(marker, from)
+    if (position < 0) break
+    const span = source.slice(start, offset + position)
+    if (open) {
+      reasoning += span
+    } else {
+      visible += span
+      if (start > 0) reasoning += '\n\n'
     }
-
-    if (openPos > currentPos) {
-      visibleParts.push(content.slice(currentPos, openPos))
-    }
-
-    const closePos = content.indexOf('</think>', openPos + 7)
-
-    if (closePos === -1) {
-      reasoningParts.push(content.slice(openPos + 7))
-      hasUnclosedTag = true
-      break
-    }
-
-    reasoningParts.push(content.slice(openPos + 7, closePos))
-    currentPos = closePos + 8
+    open = !open
+    from = position + marker.length
+    start = offset + from
   }
 
+  let visibleContent = source
+  let reasoningContent = reasoning
+  if (start > 0) {
+    visibleContent = visible
+    if (open) reasoningContent += source.slice(start)
+    else visibleContent += source.slice(start)
+    visibleContent = visibleContent.trim()
+    reasoningContent = reasoningContent.trim()
+  }
   return {
-    visibleContent: visibleParts.join('').trim(),
-    reasoning: reasoningParts.join('\n\n').trim(),
-    hasUnclosedTag,
+    source,
+    visible,
+    reasoning,
+    start,
+    result: {
+      visibleContent,
+      reasoning: reasoningContent,
+      hasUnclosedTag: open,
+    },
   }
+}
+
+export function appendThinkTags(
+  previous: MessageVersion,
+  next: MessageVersion
+): ParsedThinkTags {
+  const cached = streams.get(previous)
+  const cursor = scanThinkTags(
+    next.content,
+    cached?.source === previous.content ? cached : undefined
+  )
+  streams.set(next, cursor)
+  return cursor.result
+}
+
+export function parseThinkTags(
+  content: string,
+  version?: MessageVersion
+): ParsedThinkTags {
+  const cached = version && streams.get(version)
+  if (cached?.source === content) return cached.result
+  return scanThinkTags(content).result
 }
