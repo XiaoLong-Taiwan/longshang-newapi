@@ -28,11 +28,12 @@ func nativeEstimate(text string, w weights) float64 {
 }
 
 func nativeCount(text string, cl100k bool, meter *nativeMeter) int {
+	if n, ok := rust.CountDirect(text, maxRunBytes, cl100k); ok {
+		return n
+	}
 	split := splitO200k
 	if cl100k {
 		split = splitCl100k
-	} else if n, ok := rust.CountASCII(text, maxRunBytes); ok {
-		return n
 	}
 
 	// The general pre-tokenizer supplies cuts only. Rust always performs BPE.

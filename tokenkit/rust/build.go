@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/QuantumNous/new-api/tokenkit/internal/feature"
@@ -44,6 +45,28 @@ func writeRanks(file string, enc *codec.Codec, size uint) {
 	}
 }
 
+// splitClass encodes the character classes in native.go for rust/split.rs.
+// Marks and long s require the general regex (a mark can match an optional
+// prefix and long s can case-fold inside a contraction).
+func splitClass(r rune) byte {
+	switch {
+	case unicode.IsMark(r), r == 'ſ':
+		return 0
+	case unicode.Is(unicode.Lu, r), unicode.Is(unicode.Lt, r):
+		return 1
+	case unicode.Is(unicode.Ll, r):
+		return 2
+	case unicode.IsLetter(r):
+		return 3
+	case unicode.IsNumber(r):
+		return 4
+	case unicode.IsSpace(r):
+		return 5
+	default:
+		return 6
+	}
+}
+
 func main() {
 	target := flag.String("target", "", "Rust target triple (defaults to the host)")
 	flag.Parse()
@@ -68,9 +91,13 @@ func main() {
 
 	// Use the host Go version's Unicode data and the same classification
 	// order for every target, independent of the Rust compiler version.
+	// Share one table with the estimator without doubling the binary size.
+	if feature.Count > 16 {
+		panic("feature kinds must fit in the low nibble")
+	}
 	classes := make([]byte, utf8.MaxRune+1)
 	for r := range classes {
-		classes[r] = byte(feature.Classify(rune(r)))
+		classes[r] = splitClass(rune(r))<<4 | byte(feature.Classify(rune(r)))
 	}
 	if err := os.WriteFile(filepath.Join(dir, "features.bin"), classes, 0o600); err != nil {
 		panic(err)

@@ -1,5 +1,5 @@
-// A count-only BPE kernel. Go selects the vocabulary, validates the input
-// and supplies the cuts outside the bounded ASCII subset of o200k.
+// A count-only BPE kernel. Go selects the vocabulary and supplies the
+// general pattern boundaries for texts that need them.
 use std::cmp::Reverse;
 use std::collections::{BinaryHeap, HashMap};
 use std::panic::catch_unwind;
@@ -8,6 +8,9 @@ use std::sync::OnceLock;
 
 mod estimate;
 mod long_piece;
+mod split;
+
+static FEATURES: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/features.bin"));
 
 // Some regex matches span multiple runs (alternating '/' and LF, for
 // example). Keep their merge order intact without growing the pair heap.
@@ -117,7 +120,8 @@ fn count_pieces(bytes: &[u8], cuts: impl Iterator<Item = usize>, vocab: &Vocab) 
             n
         } else {
             let n = bpe.count(piece, vocab);
-            if repeated.len() < 512 {
+            // Skip allocating the table if the remaining bytes cannot hold a repeat.
+            if repeated.len() < 512 && len - end >= piece.len() {
                 repeated.insert(piece, n);
             }
             n
@@ -158,104 +162,28 @@ pub unsafe extern "C" fn tokenkit_count_v3(
     .unwrap_or(-1)
 }
 
-// Check the complete input before counting. No contraction or Go tokenRuns
-// cut may cross a piece. A single LF between a role and content is safe when
-// neither side can absorb it into a punctuation or whitespace match.
-fn supports_ascii(text: &[u8], max_run: usize) -> bool {
-    let mut class = 0;
-    let mut run = 0;
-    for (i, &b) in text.iter().enumerate() {
-        let next = match b {
-            b'a'..=b'z' | b'A'..=b'Z' => 1,
-            b'0'..=b'9' => 2,
-            b' ' => 3,
-            b'\'' => return false,
-            b'!'..=b'~' => 4,
-            b'\n'
-                if i > 0
-                    && i + 1 < text.len()
-                    && text[i - 1].is_ascii_alphanumeric()
-                    && (text[i + 1].is_ascii_alphanumeric() || text[i + 1] == b'{') =>
-            {
-                5
-            }
-            _ => return false,
-        };
-        run = if next == class { run + 1 } else { 1 };
-        class = next;
-        // Digits are split into triples even across very long number runs.
-        if run > max_run && !b.is_ascii_digit() {
-            return false;
-        }
-    }
-    true
-}
-
-// Match o200kPattern in order, for validated ASCII only. Yield byte offsets
-// directly so memory does not grow with the number of matches.
-fn ascii_ends(text: &[u8]) -> impl Iterator<Item = usize> + '_ {
-    let mut i = 0;
-    std::iter::from_fn(move || {
-        let here = *text.get(i)?;
-        let after = text.get(i + 1).copied().unwrap_or(0);
-        if here == b'\n' {
-            i += 1;
-        } else if here.is_ascii_digit() {
-            let limit = (i + 3).min(text.len());
-            while i < limit && text[i].is_ascii_digit() {
-                i += 1;
-            }
-        } else if here.is_ascii_alphabetic() || after.is_ascii_alphabetic() {
-            // One optional space or punctuation mark, then capitals and lowercase.
-            if !here.is_ascii_alphabetic() {
-                i += 1;
-            }
-            while i < text.len() && text[i].is_ascii_uppercase() {
-                i += 1;
-            }
-            while i < text.len() && text[i].is_ascii_lowercase() {
-                i += 1;
-            }
-        } else if here.is_ascii_punctuation() || after.is_ascii_punctuation() {
-            if here == b' ' {
-                i += 1;
-            }
-            while i < text.len() && text[i].is_ascii_punctuation() {
-                i += 1;
-            }
-        } else {
-            // The lookahead in \s+(?!\S) leaves the last of multiple spaces
-            // for the next match except at end of input.
-            let start = i;
-            while i < text.len() && text[i] == b' ' {
-                i += 1;
-            }
-            if i < text.len() && i > start + 1 {
-                i -= 1;
-            }
-        }
-        Some(i)
-    })
-}
-
 // Safety: the caller lends one immutable byte slice for this call only.
 // Zero means the text needs the general pre-tokenizer. A negative result
 // indicates a failure, never a reason to switch counting implementations.
 #[no_mangle]
-pub unsafe extern "C" fn tokenkit_count_ascii_v2(
+pub unsafe extern "C" fn tokenkit_count_direct_v1(
     data: *const u8,
     len: usize,
     max_run: usize,
+    cl100k: bool,
 ) -> i64 {
     if data.is_null() || len == 0 || len > isize::MAX as usize {
         return -1;
     }
     catch_unwind(|| {
-        let text = slice::from_raw_parts(data, len);
-        if !supports_ascii(text, max_run) {
+        let bytes = slice::from_raw_parts(data, len);
+        let Ok(text) = std::str::from_utf8(bytes) else {
+            return 0;
+        };
+        if !split::supported(text, max_run) {
             return 0;
         }
-        count_pieces(text, ascii_ends(text), vocabulary(false))
+        count_pieces(bytes, split::ends(text, cl100k), vocabulary(cl100k))
     })
     .unwrap_or(-1)
 }

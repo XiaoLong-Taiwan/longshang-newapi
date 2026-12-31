@@ -73,21 +73,38 @@ func TestNativeCountsMixedRunsInOnePiece(t *testing.T) {
 	}
 }
 
-func TestNativeASCIIPreservesO200k(t *testing.T) {
-	enc := codec.NewO200kBase()
-	for _, text := range []string{
-		"system\nReviewCode\nuser\n" + strings.Repeat("HTTPServer.StatusCode   x01 -30003  !B../, ", 128),
-		"user\n{" + strings.Repeat("\"name\":\"get_weather\",\"args\":[24, false],", 128) + "\"end\":true}",
-		strings.Repeat("1234567890", 512),
-		"word " + strings.Repeat("X", 1024) + strings.Repeat(".", 1024) + strings.Repeat(" ", 1024) + "end  ",
+func TestDirectCutsPreserveBothEncodings(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		cl100k bool
+		enc    *codec.Codec
+	}{
+		{"o200k", false, codec.NewO200kBase()},
+		{"cl100k", true, codec.NewCl100kBase()},
 	} {
-		got, ok := rust.CountASCII(text, maxRunBytes)
-		require.True(t, ok)
-		assert.Equal(t, referenceCount(t, enc, text), got)
-	}
-	for _, text := range []string{"we'll", "user\n中", "a\n\nb", "a\r\nb", "a\tb", "a!\nb", "a \nb", "a\n b", strings.Repeat("a", 1025)} {
-		_, ok := rust.CountASCII(text, maxRunBytes)
-		assert.False(t, ok)
+		t.Run(tc.name, func(t *testing.T) {
+			for _, text := range []string{
+				"system\nReviewCode\nuser\n" + strings.Repeat("HTTPServer.StatusCode   x01 -30003  !B../, ", 128),
+				"user\n{" + strings.Repeat("\"name\":\"get_weather\",\"args\":[24, false],", 128) + "\"end\":true}",
+				strings.Repeat("1234567890", 512),
+				"word " + strings.Repeat("X", 1024) + strings.Repeat(".", 1024) + strings.Repeat(" ", 1024) + "end  ",
+				"user\n請檢查這批資料，保留欄位順序。中文API中ABCdeA中文XYZ中文AZ。",
+				"we'll check DON'T I'M I'VE you're he'd it's foo'remark. 'read 'stuff '\n",
+				"if ready {\r\n    process(item)\n}\n  \t**/\r\n//\r/!  \tword\n ",
+				"a\n\nb a\r\nb a\tb a!\nb a \nb a\n b\u00a0\u2003  \n\u0085end",
+				"Ṁíchãel č Ÿ あｱ𠀀。👨‍👩‍👧‍👦👋 한국어 Ⅷ１2٤٥.2²",
+				"Hello world. " + strings.Repeat("Check these records. ", 400) + "中",
+				"emoji!\t" + strings.Repeat("Check these records. ", 400) + "🙂",
+			} {
+				got, ok := rust.CountDirect(text, maxRunBytes, tc.cl100k)
+				require.True(t, ok)
+				assert.Equal(t, referenceCount(t, tc.enc, text), got)
+			}
+			for _, text := range []string{"\n    \n ", "we'ſ", "cafe\u0301", "👩\ufe0f", "a\xff", strings.Repeat("a", 1025), strings.Repeat("中", 343)} {
+				_, ok := rust.CountDirect(text, maxRunBytes, tc.cl100k)
+				assert.False(t, ok)
+			}
+		})
 	}
 }
 

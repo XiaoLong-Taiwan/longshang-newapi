@@ -1,18 +1,17 @@
+use super::FEATURES;
 use std::panic::catch_unwind;
 use std::{slice, str};
 
 // Generated from the Go classifier. Repeated letters and repeated numbers
 // count once per run. All other features contribute once per character.
-const FEATURES: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/features.bin"));
-const WORD: u8 = FEATURES[b'a' as usize];
-const NUMBER: u8 = FEATURES[b'0' as usize];
-
 fn estimate(text: &str, weights: &[f64]) -> f64 {
+    let word = FEATURES[b'a' as usize] & 0xf;
+    let number = FEATURES[b'0' as usize] & 0xf;
     let mut sum = 0.0;
     let mut previous = u8::MAX;
     for ch in text.chars() {
-        let kind = FEATURES[ch as usize];
-        if kind == previous && (kind == WORD || kind == NUMBER) {
+        let kind = FEATURES[ch as usize] & 0xf;
+        if kind == previous && (kind == word || kind == number) {
             continue;
         }
         // Preserve addition order. Grouping by feature can change ceil(sum).

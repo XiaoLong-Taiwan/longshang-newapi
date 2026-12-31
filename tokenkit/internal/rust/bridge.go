@@ -7,14 +7,17 @@ package rust
 #cgo linux LDFLAGS: -ldl -lpthread -lm
 #cgo darwin LDFLAGS: -framework Security -framework CoreFoundation -liconv -lSystem
 #cgo windows LDFLAGS: -lws2_32 -luserenv -lbcrypt -lntdll -ladvapi32 -lkernel32 -luser32 -ldbghelp -lsynchronization
+#cgo nocallback tokenkit_estimate_v2
+#cgo nocallback tokenkit_count_direct_v1
+#cgo nocallback tokenkit_count_v3
 #cgo noescape tokenkit_estimate_v2
-#cgo noescape tokenkit_count_ascii_v2
+#cgo noescape tokenkit_count_direct_v1
 #cgo noescape tokenkit_count_v3
 #include <stdint.h>
 #include <stdbool.h>
 #include <stddef.h>
 int64_t tokenkit_count_v3(const uint8_t*, size_t, const size_t*, size_t, bool);
-int64_t tokenkit_count_ascii_v2(const uint8_t*, size_t, size_t);
+int64_t tokenkit_count_direct_v1(const uint8_t*, size_t, size_t, bool);
 double tokenkit_estimate_v2(const uint8_t*, size_t, const double*, size_t);
 */
 import "C"
@@ -40,11 +43,11 @@ func Estimate(text string, weights [feature.Count]float64) float64 {
 	return float64(n)
 }
 
-// CountASCII returns false only when general pre-tokenization is required.
-func CountASCII(text string, maxRun int) (int, bool) {
-	n := C.tokenkit_count_ascii_v2((*C.uint8_t)(unsafe.Pointer(unsafe.StringData(text))), C.size_t(len(text)), C.size_t(maxRun))
+// CountDirect returns false only when general pre-tokenization is required.
+func CountDirect(text string, maxRun int, cl100k bool) (int, bool) {
+	n := C.tokenkit_count_direct_v1((*C.uint8_t)(unsafe.Pointer(unsafe.StringData(text))), C.size_t(len(text)), C.size_t(maxRun), C.bool(cl100k))
 	if n < 0 || n > C.int64_t(len(text)) {
-		panic("tokenkit: invalid Rust ASCII count")
+		panic("tokenkit: invalid direct Rust count")
 	}
 	return int(n), n != 0
 }
