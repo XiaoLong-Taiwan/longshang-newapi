@@ -227,6 +227,22 @@ func TestAttachmentTextCacheAndBudget(t *testing.T) {
 	assert.Equal(t, "limit", outcome.Record[0].Attachments[4].Reason)
 }
 
+func TestAttachmentViewsRefreshAfterRewrite(t *testing.T) {
+	instances := []string{
+		attachmentInstance("first", `{"quiet":true,"read":["[media:0]"]}`),
+		attachmentInstance("edit", `{"quiet":true,"rewrite":[{"media":0,"text":"new text"}]}`),
+		attachmentInstance("last", `{"read":["[media:0]"],"list":true}`),
+	}
+	registerAttachmentPlugin(t, "["+strings.Join(instances, ",")+"]")
+	body := chatBody(chatFile("a.txt", dataURI("text/plain", []byte("old"))))
+	outcome := NewPlan().Run(t.Context(), Call{Stage: StageIngress, Body: []byte(body)})
+	require.Nil(t, outcome.Failed)
+	require.Len(t, outcome.Steps, 3)
+	seen := gjson.Parse(gjson.GetBytes(outcome.Body, "seen").Str)
+	assert.Equal(t, "new text", seen.Get("texts.0.text").Str)
+	assert.Equal(t, int64(len("new text")), seen.Get("attachments.0.size").Int())
+}
+
 func TestAttachmentTextFormatsAndCaps(t *testing.T) {
 	deadline := time.Now().Add(time.Minute)
 	assert.Equal(t, extractedText{text: "Hello PDF"}, pdfText(testPDF("Hello PDF", ""), 100, deadline))
@@ -314,6 +330,51 @@ func TestFormFileAttachments(t *testing.T) {
 	require.Len(t, record, 1)
 	assert.Equal(t, []relaycommon.RequestPluginAttachment{{Kind: "document", Mime: "text/plain", Status: "unchecked", Reason: "not_rewritable"}}, record[0].Attachments)
 	assert.Equal(t, raw.Bytes(), storedBody(t, c))
+}
+
+func TestFormAttachmentsSurviveFieldRewrites(t *testing.T) {
+	for _, eol := range []string{"\r\n", "\n"} {
+		t.Run(fmt.Sprintf("%q", eol), func(t *testing.T) {
+			const boundary = "form-boundary"
+			input := strings.Join([]string{
+				"preamble", "--" + boundary,
+				`Content-Disposition: form-data; name="tag"`, "", "one",
+				"--" + boundary,
+				`Content-Disposition: form-data; name="upload"; filename="same.bin"`, "", "\x00\xff--form-boundary",
+				"--" + boundary,
+				`Content-Disposition: form-data; name="tag"`, "", "two",
+				"--" + boundary,
+				`Content-Disposition: form-data; name="upload"; filename="same.bin"`, "", "second", "line",
+				"--" + boundary + "--", "epilogue",
+			}, eol)
+			form, view, err := readForm(boundary, []byte(input))
+			require.NoError(t, err)
+			require.Equal(t, `{"tag":["one","two"]}`, string(view))
+			checkFiles := func(f *formBody) {
+				call := newCallMedia(&requestMedia{}, view, nil, f)
+				require.Len(t, call.Attachments(), 2)
+				for i, want := range []string{"\x00\xff--form-boundary", "second" + eol + "line"} {
+					item, ok := call.item(mediaRef(i))
+					require.True(t, ok)
+					assert.Equal(t, "same.bin", item.filename)
+					assert.Equal(t, want, string(item.raw))
+				}
+			}
+			checkFiles(form)
+			patched, err := form.rebuild([]byte(`{"tag":["a longer value","two"]}`))
+			require.NoError(t, err)
+			assert.Equal(t, strings.Replace(input, "one", "a longer value", 1), string(patched))
+			updated, _, err := readForm(boundary, patched)
+			require.NoError(t, err)
+			checkFiles(updated)
+			checkFiles(form)
+			other, err := form.rebuild([]byte(`{"tag":["one","short"]}`))
+			require.NoError(t, err)
+			assert.Equal(t, strings.Replace(input, "two", "short", 1), string(other))
+			_, _, err = readForm(boundary, []byte(input[:strings.LastIndex(input, "--"+boundary+"--")]))
+			require.ErrorIs(t, err, errFormLayout)
+		})
+	}
 }
 
 // utils.fetch sends the data of each ref its body names, streamed from the

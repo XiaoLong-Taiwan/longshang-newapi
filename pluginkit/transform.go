@@ -282,17 +282,16 @@ func (e *TransformError) Unwrap() error {
 type transformContextKey struct{}
 
 // CallTransform runs one stage hook, tctx.Stage, and validates the result
-// shape. tctx.Config, req.Body and req.Headers are passed to JavaScript
-// without copies, so the caller must not change them afterwards. Every error
-// is a *TransformError. utils.fetch uses the Fetcher of ctx in ingress and
-// egress; request and outbound have no network.
+// shape. The caller must not change tctx.Config, req.Body or req.Headers
+// afterwards. Every error is a *TransformError. utils.fetch uses the Fetcher
+// of ctx in ingress and egress; request and outbound have no network.
 func (p *LoadedPlugin) CallTransform(ctx context.Context, tctx TransformContext, req TransformRequest) (TransformResult, error) {
 	failure := &TransformError{Plugin: p.Meta.Key, Hook: tctx.Stage, Class: TransformErrorFailed}
 	if !slices.Contains(TransformStages, tctx.Stage) || !slices.Contains(p.Meta.transformHooks, tctx.Stage) {
 		failure.reason = "the plugin does not export it"
 		return TransformResult{}, failure
 	}
-	request := map[string]any{"body": RawJSON(req.Body)}
+	request := map[string]any{"body": transformBody(req.Body)}
 	if req.Headers != nil {
 		request["headers"] = req.Headers
 	}
@@ -421,7 +420,7 @@ func (e *TransformError) classify(err error) {
 // findings?}. The reason it returns names the member at fault, never its
 // value.
 func decodeTransformResult(result any, effects json.RawMessage) (TransformResult, string) {
-	object, ok := result.(map[string]any)
+	object, ok := materializedJSON(result).(map[string]any)
 	if !ok {
 		return TransformResult{}, "the result must be an object"
 	}
@@ -437,7 +436,7 @@ func decodeTransformResult(result any, effects json.RawMessage) (TransformResult
 			return TransformResult{}, err.Error()
 		}
 		if object["effects"] != nil {
-			if _, isArray := object["effects"].([]any); !isArray {
+			if _, isArray := materializedJSON(object["effects"]).([]any); !isArray {
 				return TransformResult{}, "effects must be an array"
 			}
 			decoded.Effects = effects
@@ -474,7 +473,7 @@ func decodeNoticeAndFindings(object map[string]any) (LocalizedText, []TransformF
 	var findings []TransformFinding
 	if object["notice"] != nil {
 		var err error
-		notice, err = decodeLocalizedText(object["notice"], "notice", maxTransformNoticeRunes)
+		notice, err = decodeLocalizedText(materializedJSON(object["notice"]), "notice", maxTransformNoticeRunes)
 		if err != nil || len(notice) > maxTransformNoticeLocales {
 			return nil, nil, fmt.Sprintf(`notice must be a string or a locale object with "en", at most %d locales of at most %d characters`, maxTransformNoticeLocales, maxTransformNoticeRunes)
 		}
@@ -482,7 +481,7 @@ func decodeNoticeAndFindings(object map[string]any) (LocalizedText, []TransformF
 	if object["findings"] == nil {
 		return notice, nil, ""
 	}
-	items, isArray := object["findings"].([]any)
+	items, isArray := materializedJSON(object["findings"]).([]any)
 	if !isArray {
 		return nil, nil, "findings must be an array"
 	}
@@ -491,7 +490,7 @@ func decodeNoticeAndFindings(object map[string]any) (LocalizedText, []TransformF
 	}
 	for index, item := range items {
 		subject := fmt.Sprintf("findings[%d]", index)
-		finding, isObject := item.(map[string]any)
+		finding, isObject := materializedJSON(item).(map[string]any)
 		if !isObject {
 			return nil, nil, subject + " must be an object"
 		}

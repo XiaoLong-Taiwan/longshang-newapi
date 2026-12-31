@@ -9,6 +9,7 @@ import (
 	"mime/multipart"
 	"slices"
 	"strings"
+	"sync"
 	"unicode/utf8"
 
 	"github.com/QuantumNous/new-api/common"
@@ -26,6 +27,19 @@ type formBody struct {
 	files []formFile
 	// parts counts every part of the body, files included.
 	parts int
+	// All hooks see the same raw form. Each rewritten body gets its own
+	// formBody and index when the next stage reads it.
+	layout func() (*formLayout, error)
+}
+
+// formLayout indexes an immutable body. The segments and file contents
+// point into the original bytes and are never overwritten.
+type formLayout struct {
+	first    int
+	newline  []byte
+	segments [][]byte
+	files    [][]byte
+	filesErr error
 }
 
 // formFile is a file part with a field name and no transfer encoding; part is
@@ -131,6 +145,7 @@ func readForm(boundary string, raw []byte) (*formBody, []byte, error) {
 		view.Write(value)
 	}
 	view.WriteByte('}')
+	form.layout = sync.OnceValues(form.indexParts)
 	return form, view.Bytes(), nil
 }
 
@@ -202,48 +217,35 @@ func (f *formBody) rebuild(view []byte) ([]byte, error) {
 	if len(values) == 0 {
 		return f.raw, nil
 	}
-	first, newline, segments, err := f.segments()
+	layout, err := f.layout()
 	if err != nil {
 		return nil, err
 	}
-	delimiter := append(slices.Clone(newline), "--"+f.boundary...)
+	segments := slices.Clone(layout.segments)
+	delimiter := append(slices.Clone(layout.newline), "--"+f.boundary...)
 	for index, value := range values {
 		segment := segments[index+1]
-		start, err := contentStart(segment, newline)
+		start, err := contentStart(segment, layout.newline)
 		if err != nil {
 			return nil, err
 		}
 		segments[index+1] = append(segment[:start:start], value...)
 	}
 	rebuilt := bytes.Join(segments, delimiter)
-	return append(slices.Clone(f.raw[:first]), rebuilt[len(newline):]...), nil
+	return append(slices.Clone(f.raw[:layout.first]), rebuilt[len(layout.newline):]...), nil
 }
 
-// fileContent is the content of a file part, a slice of the raw body.
-func (f *formBody) fileContent(file formFile) ([]byte, error) {
-	_, newline, segments, err := f.segments()
-	if err != nil {
-		return nil, err
-	}
-	segment := segments[file.part+1]
-	start, err := contentStart(segment, newline)
-	if err != nil {
-		return nil, err
-	}
-	return segment[start:], nil
-}
-
-// segments splits the raw body at its delimiters: first is the offset of the
+// indexParts splits the raw body at its delimiters: first is the offset of the
 // first delimiter and newline the body's line break. Segment i+1 is part i,
 // from the end of its delimiter to the line break before the next one.
-func (f *formBody) segments() (int, []byte, [][]byte, error) {
+func (f *formBody) indexParts() (*formLayout, error) {
 	// The first delimiter starts a line; its line break is the body's.
 	dashBoundary := []byte("--" + f.boundary)
 	first := -1
 	for offset := 0; first < 0; {
 		index := bytes.Index(f.raw[offset:], dashBoundary)
 		if index < 0 {
-			return 0, nil, nil, errFormLayout
+			return nil, errFormLayout
 		}
 		if index += offset; index == 0 || f.raw[index-1] == '\n' {
 			first = index
@@ -252,7 +254,7 @@ func (f *formBody) segments() (int, []byte, [][]byte, error) {
 	}
 	lineEnd := bytes.IndexByte(f.raw[first:], '\n')
 	if lineEnd < 0 {
-		return 0, nil, nil, errFormLayout
+		return nil, errFormLayout
 	}
 	newline := []byte("\r\n")
 	if lineEnd == 0 || f.raw[first+lineEnd-1] != '\r' {
@@ -263,12 +265,31 @@ func (f *formBody) segments() (int, []byte, [][]byte, error) {
 	// Segment 0 is empty, before the first delimiter. The segments are
 	// slices of the raw body, not a copy.
 	delimiter := append(slices.Clone(newline), dashBoundary...)
-	segments := append([][]byte{nil}, bytes.Split(f.raw[first:], delimiter)...)
-	segments[1] = segments[1][len(dashBoundary):]
-	if len(segments) != f.parts+2 || !bytes.HasPrefix(segments[len(segments)-1], []byte("--")) {
-		return 0, nil, nil, errFormLayout
+	segments := make([][]byte, 1, f.parts+2)
+	for segment := range bytes.SplitSeq(f.raw[first+len(dashBoundary):], delimiter) {
+		if len(segments) == cap(segments) {
+			return nil, errFormLayout
+		}
+		segments = append(segments, segment)
 	}
-	return first, newline, segments, nil
+	if len(segments) != f.parts+2 || !bytes.HasPrefix(segments[len(segments)-1], []byte("--")) {
+		return nil, errFormLayout
+	}
+	layout := &formLayout{first: first, newline: newline, segments: segments}
+	files := make([][]byte, len(f.files))
+	for i, file := range f.files {
+		segment := segments[file.part+1]
+		start, err := contentStart(segment, newline)
+		if err != nil {
+			// A file with unreadable headers suppresses the file list, as
+			// before. Text edits need only the segments of fields they touch.
+			layout.filesErr = err
+			return layout, nil
+		}
+		files[i] = segment[start:]
+	}
+	layout.files = files
+	return layout, nil
 }
 
 // contentStart is the offset of a part's content in its segment: past the

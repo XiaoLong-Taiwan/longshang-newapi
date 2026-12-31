@@ -309,16 +309,12 @@ func (m *callMedia) readFiles() {
 	if m.files != nil || m.filesErr != nil || m.form == nil || len(m.form.files) == 0 {
 		return
 	}
-	files := make([][]byte, len(m.form.files))
-	for index, file := range m.form.files {
-		content, err := m.form.fileContent(file)
-		if err != nil {
-			m.filesErr = err
-			return
-		}
-		files[index] = content
+	layout, err := m.form.layout()
+	if err != nil {
+		m.filesErr = err
+		return
 	}
-	m.files = files
+	m.files, m.filesErr = layout.files, layout.filesErr
 }
 
 // item returns the media ref names.

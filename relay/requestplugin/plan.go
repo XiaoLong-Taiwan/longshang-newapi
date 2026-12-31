@@ -4,6 +4,7 @@
 package requestplugin
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -351,6 +352,10 @@ type Outcome struct {
 // rejection or failure of an instance whose plugin is not optional.
 func (p *Plan) Run(ctx context.Context, call Call) Outcome {
 	outcome := Outcome{Body: call.Body, Headers: call.Headers}
+	// A view belongs to one body version of this stage. Only immutable
+	// metadata and masked bytes are shared, never a JS object or audit state.
+	var request jsplugin.TransformRequest
+	var media []inlineMedia
 	for _, instance := range p.scope(call.Stage, call.Group, call.Model, call.channelType(), call.Bound) {
 		if call.Stage == StageIngress {
 			if call.Late && p.ingressRan[instance.ID] {
@@ -384,7 +389,10 @@ func (p *Plan) Run(ctx context.Context, call Call) Outcome {
 			continue
 		}
 		started := time.Now()
-		next, class, err := p.runInstance(ctx, call, instance, plugin, outcome.Body, outcome.Headers)
+		if request.Body == nil {
+			request, media = call.transformRequest(outcome.Body)
+		}
+		next, class, err := p.runInstance(ctx, call, instance, plugin, outcome.Body, outcome.Headers, request, media)
 		step.DurationMS = time.Since(started).Milliseconds()
 		for _, finding := range next.findings {
 			step.Findings = append(step.Findings, relaycommon.RequestPluginFinding{Rule: finding.Rule, Category: finding.Category, Count: finding.Count})
@@ -420,6 +428,9 @@ func (p *Plan) Run(ctx context.Context, call Call) Outcome {
 		if recorded(next.record) {
 			outcome.Record = append(outcome.Record, next.record)
 		}
+		if !bytes.Equal(outcome.Body, next.body) {
+			request, media = jsplugin.TransformRequest{}, nil
+		}
 		outcome.Body = next.body
 		outcome.Headers = append(outcome.Headers, next.headers...)
 		if next.reasoning != nil {
@@ -441,17 +452,14 @@ type change struct {
 	record    relaycommon.RequestPluginRecord
 }
 
-// runInstance calls one instance on body and checks its effects. The error
-// class names the failure for the audit.
-func (p *Plan) runInstance(ctx context.Context, call Call, instance *request_plugin_setting.Instance, plugin *jsplugin.LoadedPlugin, body []byte, headers []requestpatch.Effect) (change, string, error) {
+// transformRequest masks inline media and reads image headers once for
+// every instance that sees this version of the body.
+func (call Call) transformRequest(body []byte) (jsplugin.TransformRequest, []inlineMedia) {
 	view, media := body, []inlineMedia(nil)
 	if call.form == nil {
 		view, media = scanMedia(body)
 	}
 	request := jsplugin.TransformRequest{Body: view, Summary: call.Summary, Form: call.form != nil}
-	if call.Stage == StageOutbound || call.Stage == StageEgress {
-		request.Headers = queuedHeaders(headers)
-	}
 	for index, item := range media {
 		entry := jsplugin.TransformMedia{Index: index, Path: item.path, MimeType: item.mime, Bytes: item.size()}
 		if call.Stage == StageOutbound {
@@ -459,6 +467,16 @@ func (p *Plan) runInstance(ctx context.Context, call Call, instance *request_plu
 		}
 		request.Media = append(request.Media, entry)
 	}
+	return request, media
+}
+
+// runInstance calls one instance on body and checks its effects. The error
+// class names the failure for the audit.
+func (p *Plan) runInstance(ctx context.Context, call Call, instance *request_plugin_setting.Instance, plugin *jsplugin.LoadedPlugin, body []byte, headers []requestpatch.Effect, request jsplugin.TransformRequest, media []inlineMedia) (change, string, error) {
+	if call.Stage == StageOutbound || call.Stage == StageEgress {
+		request.Headers = queuedHeaders(headers)
+	}
+	view := request.Body
 	hookCtx := ctx
 	if call.Stage == StageIngress || call.Stage == StageEgress {
 		// They may reach the instance's own service, such as a moderation API.

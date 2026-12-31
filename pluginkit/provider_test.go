@@ -1075,6 +1075,50 @@ export function request(ctx, req) { return {action: "continue", effects: [{ctx, 
 			"summary":{"messageCount":1,"toolCount":0,"lastUserTextLength":0,"totalTextLength":0,"hasImages":true,"reasoningEffort":""}}}]`, string(result.Effects))
 }
 
+func TestTransformBodyOrderAndIsolation(t *testing.T) {
+	plugin, err := CompilePlugin(transformMeta+`
+export function request(ctx, req) {
+  if (ctx.instance.id === "summary") {
+    return {action:"continue", effects:[req.summary.messageCount, req.media[0].bytes]};
+  }
+  if (ctx.instance.id === "direct") return req.body;
+  if (ctx.instance.id === "notice") return {action: "continue", notice: req.body};
+  if (ctx.instance.id === "effects") return {action: "continue", effects: req.body};
+  const original = JSON.stringify(req.body);
+  const same = req.body === req.body;
+  req.body.a[0] = 2;
+  return {action:"continue", effects:[same, original, req.body, Object.keys(req)]};
+}`, Options{})
+	require.NoError(t, err)
+	request := TransformRequest{
+		Body:    json.RawMessage(`{"z":"[media:0]","a":[1],"enabled":false}`),
+		Media:   []TransformMedia{{Index: 0, Bytes: 7}},
+		Summary: &TransformSummary{MessageCount: 3},
+	}
+	ctx := TransformContext{Stage: "request", Instance: TransformInstance{ID: "summary"}}
+	result, err := plugin.CallTransform(t.Context(), ctx, request)
+	require.NoError(t, err)
+	assert.JSONEq(t, `[3,7]`, string(result.Effects))
+	for _, id := range []string{"first", "second"} {
+		ctx.Instance.ID = id
+		result, err = plugin.CallTransform(t.Context(), ctx, request)
+		require.NoError(t, err)
+		assert.JSONEq(t, `[true,"{\"z\":\"[media:0]\",\"a\":[1],\"enabled\":false}",{"z":"[media:0]","a":[2],"enabled":false},["body","media","summary"]]`, string(result.Effects))
+	}
+	ctx.Instance.ID = "direct"
+	result, err = plugin.CallTransform(t.Context(), ctx, TransformRequest{Body: json.RawMessage(`{"action":"continue","effects":[{"z":0,"a":1}]}`)})
+	require.NoError(t, err)
+	assert.Equal(t, `[{"z":0,"a":1}]`, string(result.Effects))
+	ctx.Instance.ID = "notice"
+	result, err = plugin.CallTransform(t.Context(), ctx, TransformRequest{Body: json.RawMessage(`{"en":"Hello"}`)})
+	require.NoError(t, err)
+	assert.Equal(t, "Hello", result.Notice["en"])
+	ctx.Instance.ID = "effects"
+	result, err = plugin.CallTransform(t.Context(), ctx, TransformRequest{Body: json.RawMessage(`[{"z":0,"a":1}]`)})
+	require.NoError(t, err)
+	assert.Equal(t, `[{"z":0,"a":1}]`, string(result.Effects))
+}
+
 func TestUtilsParamOverrideOnlyInOutbound(t *testing.T) {
 	t.Cleanup(func() { SetParamOverrideFunc(nil) })
 	plugin, err := CompilePlugin(transformMeta+`

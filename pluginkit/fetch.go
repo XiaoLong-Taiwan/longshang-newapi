@@ -223,7 +223,7 @@ func fetchRequest(r *moejs.Realm, argument moejs.Value, allowPost bool) (request
 	if err != nil {
 		return FetchRequest{}, "", false, err
 	}
-	members, ok := exported.(map[string]any)
+	members, ok := materializedJSON(exported).(map[string]any)
 	if !ok {
 		return FetchRequest{}, "", false, r.TypeError("utils.fetch request must be an object")
 	}
@@ -250,7 +250,7 @@ func fetchRequest(r *moejs.Realm, argument moejs.Value, allowPost bool) (request
 			if value == nil {
 				continue
 			}
-			headers, isObject := value.(map[string]any)
+			headers, isObject := materializedJSON(value).(map[string]any)
 			if !isObject {
 				return FetchRequest{}, "", false, r.TypeError("utils.fetch headers must be an object")
 			}

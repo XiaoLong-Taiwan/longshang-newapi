@@ -360,8 +360,14 @@ function firstMatch(config, rules, texts) {
   // A keyword is one line, so joining the texts by line breaks finds no
   // keyword that none of them holds.
   if (hasKeywords(config) && texts.length > 0) {
-    const found = utils.keywords("keywords", texts.join("\n"), { caseSensitive: config.keywordsCaseSensitive === true });
-    if (found.length > 0) return "keywords";
+    const options = { caseSensitive: config.keywordsCaseSensitive === true };
+    if (typeof utils.hasKeyword === "function") {
+      for (const text of texts) {
+        if (utils.hasKeyword("keywords", text, options)) return "keywords";
+      }
+    } else if (utils.keywords("keywords", texts.join("\n"), options).length > 0) {
+      return "keywords";
+    }
   }
   return "";
 }

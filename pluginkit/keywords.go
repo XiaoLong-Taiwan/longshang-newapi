@@ -4,10 +4,12 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"iter"
 	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
+	"unicode"
 	"unicode/utf8"
 	"unsafe"
 
@@ -103,43 +105,54 @@ func (l *keywordList) matcher(caseSensitive bool) *keywordMatcher {
 	return l.built[variant]
 }
 
+// matches scans overlapping chunks so every keyword spanning a boundary
+// appears in one of them. Fold case as we go so a hit near the beginning
+// doesn't need a lowercase copy of the rest of a document.
+func (m *keywordMatcher) matches(text string, firstOnly bool) iter.Seq[*goahocorasick.Term] {
+	return func(yield func(*goahocorasick.Term) bool) {
+		if m.machine == nil || text == "" {
+			return
+		}
+		chunk := make([]rune, 0, min(len(text), max(keywordSearchChunk, 2*m.longest)))
+		for rest := text; ; {
+			for len(chunk) < cap(chunk) && rest != "" {
+				char, size := utf8.DecodeRuneInString(rest)
+				if m.spelling != nil {
+					char = unicode.ToLower(char)
+				}
+				chunk = append(chunk, char)
+				rest = rest[size:]
+			}
+			for _, term := range m.machine.MultiPatternSearch(chunk, firstOnly) {
+				if !yield(term) {
+					return
+				}
+			}
+			if rest == "" {
+				return
+			}
+			chunk = append(chunk[:0], chunk[len(chunk)-(m.longest-1):]...)
+		}
+	}
+}
+
 // find returns the distinct keywords in text, as the list spells them, in
 // the order they first end in text; at most limit.
 func (m *keywordMatcher) find(text string, limit int) []string {
-	if m.machine == nil || text == "" {
-		return nil
-	}
-	if m.spelling != nil {
-		text = strings.ToLower(text)
-	}
 	var found []string
-	// Each chunk starts with the last runes of the one before, one fewer
-	// than the longest keyword, so a keyword across two chunks lies whole in
-	// the second; one that ends in those runes was found in the first.
-	chunk := make([]rune, 0, max(keywordSearchChunk, 2*m.longest))
-	for rest := text; ; {
-		for len(chunk) < cap(chunk) && rest != "" {
-			char, size := utf8.DecodeRuneInString(rest)
-			chunk = append(chunk, char)
-			rest = rest[size:]
+	for term := range m.matches(text, false) {
+		word := string(term.Word)
+		if m.spelling != nil {
+			word = m.spelling[word]
 		}
-		for _, term := range m.machine.MultiPatternSearch(chunk, false) {
-			word := string(term.Word)
-			if m.spelling != nil {
-				word = m.spelling[word]
-			}
-			if slices.Contains(found, word) {
-				continue
-			}
-			if found = append(found, word); len(found) == limit {
-				return found
-			}
+		if slices.Contains(found, word) {
+			continue
 		}
-		if rest == "" {
-			return found
+		if found = append(found, word); len(found) == limit {
+			break
 		}
-		chunk = append(chunk[:0], chunk[len(chunk)-(m.longest-1):]...)
 	}
+	return found
 }
 
 // instanceKeywords is what an instance config's keywords fields hold, for
@@ -223,9 +236,8 @@ func (p *LoadedPlugin) hookConfig(tctx *TransformContext) json.RawMessage {
 	return instanceKeywordsOf(p.Engine.key, tctx).view
 }
 
-// keywords is utils.keywords(field, text, {caseSensitive?}): the distinct
-// keywords of the instance config's keywords field that text contains.
-func (c *runtimeCall) keywords(r *moejs.Realm, fieldArgument, textArgument, optionsArgument moejs.Value) (moejs.Value, error) {
+// keywords serves both the list and predicate forms of a keyword search.
+func (c *runtimeCall) keywords(r *moejs.Realm, fieldArgument, textArgument, optionsArgument moejs.Value, firstOnly bool) (moejs.Value, error) {
 	if c.transform == nil {
 		return moejs.Undefined(), fmt.Errorf("utils.keywords is available in request processing hooks only")
 	}
@@ -255,7 +267,16 @@ func (c *runtimeCall) keywords(r *moejs.Realm, fieldArgument, textArgument, opti
 		caseSensitive = value.IsTrue()
 	}
 	var found []string
-	if list := instanceKeywordsOf(c.engine.key, c.transform).lists[field]; list != nil {
+	list := instanceKeywordsOf(c.engine.key, c.transform).lists[field]
+	if firstOnly {
+		if list != nil {
+			for range list.matcher(caseSensitive).matches(text, true) {
+				return moejs.Bool(true), nil
+			}
+		}
+		return moejs.Bool(false), nil
+	}
+	if list != nil {
 		found = list.matcher(caseSensitive).find(text, maxKeywordMatches)
 	}
 	items := make([]moejs.Value, len(found))

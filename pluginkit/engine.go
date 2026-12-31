@@ -327,6 +327,26 @@ func (e *Engine) HasCallablePath(ctx context.Context, exportName string, members
 // the caller must never change them once passed.
 type RawJSON []byte
 
+// transformBody uses moejs's lazy JSON containers only for a request hook's
+// masked body. All other RawJSON arguments keep their zero-copy parser.
+type transformBody []byte
+
+// moejs exports an untouched lazy body as json.RawMessage when a hook
+// forwards it directly to the host. Materialize it only where a host API
+// needs the object's members or array elements for validation.
+func materializedJSON(value any) any {
+	raw, ok := value.(json.RawMessage)
+	if !ok {
+		return value
+	}
+	var decoded any
+	if err := unmarshalJSON(raw, &decoded); err != nil {
+		// Keep the value invalid for the caller's normal type check.
+		return value
+	}
+	return decoded
+}
+
 // Call invokes one named module export and returns its JSON-compatible value.
 func (e *Engine) Call(ctx context.Context, exportName string, args ...any) (result any, err error) {
 	result, _, err = e.call(ctx, callOptions{}, exportName, nil, args...)
@@ -765,6 +785,16 @@ func pluginValue(rt *moejs.Runtime, v any, depth int) (converted any, changed bo
 		float32, float64, json.Number, *big.Int, []byte, []string, map[string]string, map[string][]string,
 		moejs.Value, moejs.NativeFunc:
 		return v, false
+	case transformBody:
+		// FromGo validates and snapshots the bytes now, but only constructs
+		// object members when the hook uses them. Preserve RawJSON's fallback
+		// for invalid input and documents beyond the JS parser's depth.
+		if len(typed) > 0 {
+			if value, err := rt.FromGo(json.RawMessage(typed)); err == nil {
+				return value, true
+			}
+		}
+		return pluginValue(rt, RawJSON(typed), depth)
 	case RawJSON:
 		if parsed, err := rt.ParseJSONString(unsafe.String(unsafe.SliceData(typed), len(typed))); err == nil {
 			return parsed, true

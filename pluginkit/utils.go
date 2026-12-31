@@ -105,7 +105,14 @@ func injectGlobals(runtime *moejs.Runtime, identity func() string, now func() ti
 			if call == nil {
 				return moejs.Undefined(), fmt.Errorf("utils.keywords is not available outside hooks")
 			}
-			return call.keywords(r, moejs.Arg(args, 0), moejs.Arg(args, 1), moejs.Arg(args, 2))
+			return call.keywords(r, moejs.Arg(args, 0), moejs.Arg(args, 1), moejs.Arg(args, 2), false)
+		}),
+		"hasKeyword": runtime.Function("hasKeyword", 3, func(r *moejs.Realm, _ moejs.Value, args []moejs.Value) (moejs.Value, error) {
+			call := currentCall()
+			if call == nil {
+				return moejs.Undefined(), fmt.Errorf("utils.hasKeyword is not available outside hooks")
+			}
+			return call.keywords(r, moejs.Arg(args, 0), moejs.Arg(args, 1), moejs.Arg(args, 2), true)
 		}),
 		"hasCapability": runtime.Function("hasCapability", 1, func(r *moejs.Realm, _ moejs.Value, args []moejs.Value) (moejs.Value, error) {
 			name, err := stringValue(r, moejs.Arg(args, 0))
@@ -126,7 +133,7 @@ func injectGlobals(runtime *moejs.Runtime, identity func() string, now func() ti
 					return moejs.Undefined(), err
 				}
 				var ok bool
-				if claims, ok = exported.(map[string]any); !ok {
+				if claims, ok = materializedJSON(exported).(map[string]any); !ok {
 					return moejs.Undefined(), r.TypeError("jwtSignHS256 claims must be an object")
 				}
 			}

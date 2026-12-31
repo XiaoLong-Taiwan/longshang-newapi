@@ -65,6 +65,35 @@ func TestKeywordsField(t *testing.T) {
 	require.ErrorContains(t, err, "format keywords applies to the properties of configSchema itself")
 }
 
+func TestHasKeyword(t *testing.T) {
+	plugin, err := CompilePlugin(strings.Replace(keywordPlugin, "utils.keywords(", "utils.hasKeyword(", 1), Options{})
+	require.NoError(t, err)
+	config := []byte(`{"words":"Foo\nFOO\n中文\nÄÖ"}`)
+	for _, tc := range []struct {
+		body string
+		hit  bool
+	}{
+		{`{"text":"fOo"}`, true},
+		{`{"text":"foo","options":{"caseSensitive":true}}`, false},
+		{`{"text":"FOO","options":{"caseSensitive":true}}`, true},
+		{`{"text":"äö"}`, true},
+		{`{"text":"` + strings.Repeat("x", keywordSearchChunk-1) + `中文"}`, true},
+		{`{"text":"no matches"}`, false},
+		{`{"text":""}`, false},
+	} {
+		seen, err := callKeywords(t, plugin, config, tc.body)
+		require.NoError(t, err)
+		assert.Equal(t, fmt.Sprint(tc.hit), seen.Get("found").Raw)
+	}
+	seen, err := callKeywords(t, plugin, []byte(`{"words":""}`), `{"text":"Foo"}`)
+	require.NoError(t, err)
+	assert.Equal(t, "false", seen.Get("found").Raw)
+	_, err = callKeywords(t, plugin, config, `{"text":"Foo","options":{"caseSensitive":1}}`)
+	var hookErr *HookError
+	require.ErrorAs(t, err, &hookErr)
+	assert.Contains(t, hookErr.Message, "caseSensitive must be a boolean")
+}
+
 // 10,000 keywords and a 20 KiB prompt: the matcher is built once, on the
 // first match, and every later call reuses the parsed list by address; a
 // reloaded config with the same words keeps it too.
