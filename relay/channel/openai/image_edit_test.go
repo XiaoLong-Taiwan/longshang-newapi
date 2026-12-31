@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/relay/channel"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	relayconstant "github.com/QuantumNous/new-api/relay/constant"
 	"github.com/QuantumNous/new-api/relaykit/dto"
@@ -61,10 +62,23 @@ func TestConvertImageEditRequestMultipart(t *testing.T) {
 
 		converted, err := (&Adaptor{}).ConvertImageRequest(c, info, request)
 		require.NoError(t, err)
-		convertedBody, ok := converted.(*bytes.Buffer)
+		convertedBody, ok := converted.(common.ReplayableBody)
 		require.True(t, ok)
-
-		replayedRequest := httptest.NewRequest(http.MethodPost, "/v1/images/edits", bytes.NewReader(convertedBody.Bytes()))
+		out, err := http.NewRequest(http.MethodPost, "https://provider.example/edits", convertedBody)
+		require.NoError(t, err)
+		channel.ApplyUpstreamBodyMetadata(out, convertedBody)
+		require.NotNil(t, out.GetBody)
+		replay, err := out.GetBody()
+		require.NoError(t, err)
+		defer replay.Close()
+		original, err := io.ReadAll(out.Body)
+		require.NoError(t, err)
+		require.NoError(t, out.Body.Close())
+		require.Equal(t, int64(len(original)), out.ContentLength)
+		again, err := io.ReadAll(replay)
+		require.NoError(t, err)
+		require.Equal(t, original, again)
+		replayedRequest := httptest.NewRequest(http.MethodPost, "/v1/images/edits", bytes.NewReader(again))
 		replayedRequest.Header.Set("Content-Type", c.Request.Header.Get("Content-Type"))
 		require.NoError(t, replayedRequest.ParseMultipartForm(32<<20))
 
@@ -88,7 +102,8 @@ func TestConvertImageEditRequestMultipart(t *testing.T) {
 	t.Run("with pre-parsed form", func(t *testing.T) {
 		prompt := "edit this image"
 		c := newMultipartContext(t, prompt)
-		require.NoError(t, c.Request.ParseMultipartForm(32<<20))
+		require.NoError(t, c.Request.ParseMultipartForm(0))
+		defer c.Request.MultipartForm.RemoveAll()
 
 		convertAndReplay(t, c, prompt)
 	})
@@ -96,6 +111,7 @@ func TestConvertImageEditRequestMultipart(t *testing.T) {
 	t.Run("re-parses reusable body when form is missing", func(t *testing.T) {
 		prompt := "edit without pre-parsed form"
 		c := newMultipartContext(t, prompt)
+		t.Cleanup(func() { common.CleanupBodyStorage(c) })
 
 		storage, err := common.GetBodyStorage(c)
 		require.NoError(t, err)
@@ -105,4 +121,44 @@ func TestConvertImageEditRequestMultipart(t *testing.T) {
 
 		convertAndReplay(t, c, prompt)
 	})
+}
+
+func TestAudioMultipartReplayAfterPartialRead(t *testing.T) {
+	var buf bytes.Buffer
+	w := multipart.NewWriter(&buf)
+	require.NoError(t, w.WriteField("model", "old"))
+	for _, value := range []string{"one", "two"} {
+		require.NoError(t, w.WriteField("timestamp_granularities[]", value))
+	}
+	part, err := w.CreateFormFile("file", "clip.mp3")
+	require.NoError(t, err)
+	_, err = part.Write([]byte("sample audio"))
+	require.NoError(t, err)
+	require.NoError(t, w.Close())
+	c, _ := gin.CreateTestContext(httptest.NewRecorder())
+	c.Request = httptest.NewRequest(http.MethodPost, "/v1/audio/transcriptions", &buf)
+	c.Request.Header.Set("Content-Type", w.FormDataContentType())
+	t.Cleanup(func() { common.CleanupBodyStorage(c) })
+	body, err := (&Adaptor{}).ConvertAudioRequest(c, &relaycommon.RelayInfo{RelayMode: relayconstant.RelayModeAudioTranscription}, dto.AudioRequest{Model: "mapped"})
+	require.NoError(t, err)
+	replay, ok := body.(common.ReplayableBody)
+	require.True(t, ok)
+	_, err = io.CopyN(io.Discard, body, replay.Size()-int64(len("\r\n--"+w.Boundary()+"--\r\n"))-2)
+	require.NoError(t, err)
+	require.NoError(t, body.(io.Closer).Close())
+	fresh, err := replay.NewReader()
+	require.NoError(t, err)
+	defer fresh.Close()
+	req := httptest.NewRequest(http.MethodPost, "/", fresh)
+	req.Header.Set("Content-Type", c.Request.Header.Get("Content-Type"))
+	require.NoError(t, req.ParseMultipartForm(0))
+	defer req.MultipartForm.RemoveAll()
+	require.Equal(t, []string{"mapped"}, req.PostForm["model"])
+	require.Equal(t, []string{"one", "two"}, req.PostForm["timestamp_granularities[]"])
+	file, _, err := req.FormFile("file")
+	require.NoError(t, err)
+	defer file.Close()
+	raw, err := io.ReadAll(file)
+	require.NoError(t, err)
+	require.Equal(t, "sample audio", string(raw))
 }

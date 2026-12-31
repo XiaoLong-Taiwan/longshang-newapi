@@ -1,7 +1,9 @@
 package service
 
 import (
+	"bufio"
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/binary"
 	"fmt"
@@ -11,6 +13,7 @@ import (
 	_ "image/png"
 	"io"
 	"net/http"
+	"os"
 	"strings"
 
 	"github.com/MoeForge/moego/base64"
@@ -163,7 +166,11 @@ func loadFromURL(c *gin.Context, url string, reason ...string) (*types.CachedFil
 	if common.DebugEnabled {
 		logger.LogDebug(c, "loadFromURL: initiating download")
 	}
-	resp, err := DoDownloadRequest(url, reason...)
+	ctx := context.Background()
+	if c != nil && c.Request != nil {
+		ctx = c.Request.Context()
+	}
+	resp, err := doDownloadRequest(ctx, url, reason...)
 	if err != nil {
 		return nil, fmt.Errorf("failed to download file from %s: %w", url, err)
 	}
@@ -173,63 +180,127 @@ func loadFromURL(c *gin.Context, url string, reason ...string) (*types.CachedFil
 		return nil, fmt.Errorf("failed to download file, status code: %d", resp.StatusCode)
 	}
 
-	// 读取文件内容（限制大小）
-	if common.DebugEnabled {
-		logger.LogDebug(c, "loadFromURL: reading response body")
-	}
-	fileBytes, err := io.ReadAll(io.LimitReader(resp.Body, int64(maxFileSize+1)))
-	if err != nil {
-		return nil, fmt.Errorf("failed to read file content: %w", err)
-	}
-	if len(fileBytes) > maxFileSize {
-		return nil, fmt.Errorf("file size exceeds maximum allowed size: %dMB", constant.MaxFileDownloadMB)
-	}
+	return cacheDownload(ctx, resp, url, int64(maxFileSize))
+}
 
-	// 智能获取 MIME 类型
-	mimeType := smartDetectMimeType(resp, url, fileBytes)
+// cacheDownload encodes complete groups of three input bytes. The disk
+// threshold and quota apply to the encoded bytes, even for chunked downloads.
+func cacheDownload(ctx context.Context, resp *http.Response, url string, limit int64) (*types.CachedFileData, error) {
+	const chunk = 48 << 10
+	reader := bufio.NewReaderSize(io.LimitReader(resp.Body, limit+1), chunk)
+	var encoded []byte
+	var memory strings.Builder
+	var file *os.File
+	var size, reserved int64
+	var mime, format string
+	var config *image.Config
+	disk := common.GetDiskCacheConfig()
+	threshold := int64(disk.ThresholdMB) << 20
+	defer func() {
+		if file != nil {
+			file.Close()
+			os.Remove(file.Name())
+			common.DecrementDiskFiles(reserved)
+		}
+	}()
 
-	// Choose the destination before allocating a full Base64 string.
-	base64Size := int64(base64.StdEncoding.EncodedLen(len(fileBytes)))
-	var cachedData *types.CachedFileData
+	for {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		data, err := reader.Peek(chunk)
+		if err != nil && err != io.EOF {
+			return nil, fmt.Errorf("failed to read file content: %w", err)
+		}
+		if size+int64(len(data)) > limit {
+			return nil, fmt.Errorf("file size exceeds maximum allowed size: %dMB", constant.MaxFileDownloadMB)
+		}
+		if size == 0 {
+			mime = smartDetectMimeType(resp, url, data)
+			if strings.HasPrefix(mime, "image/") {
+				if cfg, kind, e := decodeImageConfig(data); e == nil {
+					config, format = &cfg, kind
+				}
+			}
+			encoded = make([]byte, base64.StdEncoding.EncodedLen(len(data)))
+			if resp.ContentLength > 0 && resp.ContentLength <= limit {
+				hint := int64(base64.StdEncoding.EncodedLen(int(resp.ContentLength)))
+				if disk.Enabled {
+					hint = min(hint, max(threshold, 0))
+				}
+				memory.Grow(int(min(hint, 8<<20)))
+			}
+		}
+		if len(data) == 0 {
+			break
+		}
+		block := encoded[:base64.StdEncoding.EncodedLen(len(data))]
+		base64.StdEncoding.Encode(block, data)
+		size += int64(len(data))
+		_, _ = reader.Discard(len(data))
 
-	if common.TryReserveDiskCache(base64Size) {
-		// 使用磁盘缓存
-		diskPath, err := common.WriteBase64DiskCacheFile(fileBytes)
-		if err != nil {
-			common.DecrementDiskFiles(base64Size)
-			// 磁盘缓存失败，回退到内存
-			logger.LogWarn(c, common.LogText("Failed to write to disk cache, falling back to memory: %v", err))
-		} else {
-			cachedData = types.NewDiskCachedData(diskPath, mimeType, int64(len(fileBytes)))
-			cachedData.DiskSize = base64Size
-			cachedData.OnClose = common.DecrementDiskFiles
-			if common.DebugEnabled {
-				logger.LogDebug(c, "File cached to disk: %s, size: %d bytes", diskPath, base64Size)
+		// A short write can leave part of this block on disk. Restore only the
+		// fully written prefix and append the current block once in memory.
+		if file != nil {
+			prefix := reserved
+			if common.TryGrowDiskCache(int64(len(block))) {
+				reserved += int64(len(block))
+				if n, e := file.Write(block); e == nil && n == len(block) {
+					continue
+				}
+			}
+			memory.Grow(int(prefix) + len(block))
+			if _, e := io.CopyN(&memory, io.NewSectionReader(file, 0, prefix), prefix); e != nil {
+				return nil, e
+			}
+			file.Close()
+			os.Remove(file.Name())
+			common.DecrementDiskFiles(reserved)
+			file = nil
+		}
+		memory.Write(block)
+		if disk.Enabled && int64(memory.Len()) >= threshold {
+			disk.Enabled = false
+			reserved = int64(memory.Len())
+			if common.TryReserveDiskCache(reserved) {
+				_, dst, e := common.CreateDiskCacheFile(common.DiskCacheTypeFile)
+				if e == nil {
+					if _, e = dst.WriteString(memory.String()); e == nil {
+						file = dst
+						memory.Reset()
+						continue
+					}
+					dst.Close()
+					os.Remove(dst.Name())
+				}
+				common.DecrementDiskFiles(reserved)
 			}
 		}
 	}
-	if cachedData == nil {
-		base64Data := base64.StdEncoding.EncodeToString(fileBytes)
-		cachedData = types.NewMemoryCachedData(base64Data, mimeType, int64(len(fileBytes)))
-	}
-
-	// 如果是图片，尝试获取图片配置
-	if strings.HasPrefix(mimeType, "image/") {
-		if common.DebugEnabled {
-			logger.LogDebug(c, "loadFromURL: decoding image config")
+	var cached *types.CachedFileData
+	if file != nil {
+		if err := file.Close(); err != nil {
+			return nil, err
 		}
-		config, format, err := decodeImageConfig(fileBytes)
-		if err == nil {
-			cachedData.ImageConfig = &config
-			cachedData.ImageFormat = format
-			// 如果通过图片解码获取了更准确的格式，更新 MIME 类型
-			if mimeType == "application/octet-stream" || mimeType == "" {
-				cachedData.MimeType = "image/" + format
+		cached = types.NewDiskCachedData(file.Name(), mime, size)
+		cached.DiskSize = reserved
+		cached.OnClose = common.DecrementDiskFiles
+		file = nil
+	} else {
+		cached = types.NewMemoryCachedData(memory.String(), mime, size)
+	}
+	cached.ImageConfig, cached.ImageFormat = config, format
+	// Some JPEGs have a large metadata prefix and HEIF can store dimensions
+	// at the end. Only those cases need to look past the first block.
+	if config == nil && size > chunk && (strings.HasPrefix(mime, "image/") || mime == "application/octet-stream") {
+		if cfg, kind, e := cachedImageConfig(cached); e == nil {
+			cached.ImageConfig, cached.ImageFormat = &cfg, kind
+			if mime == "application/octet-stream" {
+				cached.MimeType = "image/" + kind
 			}
 		}
 	}
-
-	return cachedData, nil
+	return cached, nil
 }
 
 // smartDetectMimeType 智能检测 MIME 类型
@@ -379,16 +450,7 @@ func GetImageConfig(c *gin.Context, source types.FileSource) (image.Config, stri
 		return *cachedData.ImageConfig, cachedData.ImageFormat, nil
 	}
 
-	base64Str, err := cachedData.GetBase64Data()
-	if err != nil {
-		return image.Config{}, "", fmt.Errorf("failed to get base64 data: %w", err)
-	}
-	decodedData, err := base64.StdEncoding.DecodeString(base64Str)
-	if err != nil {
-		return image.Config{}, "", fmt.Errorf("failed to decode base64 for image config: %w", err)
-	}
-
-	config, format, err := decodeImageConfig(decodedData)
+	config, format, err := cachedImageConfig(cachedData)
 	if err != nil {
 		return image.Config{}, "", err
 	}
@@ -397,6 +459,25 @@ func GetImageConfig(c *gin.Context, source types.FileSource) (image.Config, stri
 	cachedData.ImageFormat = format
 
 	return config, format, nil
+}
+
+// cachedImageConfig normally only consumes the decoded image header.
+func cachedImageConfig(data *types.CachedFileData) (image.Config, string, error) {
+	src, err := data.OpenBase64()
+	if err != nil {
+		return image.Config{}, "", fmt.Errorf("failed to get base64 data: %w", err)
+	}
+	defer src.Close()
+	reader := bufio.NewReader(base64.NewDecoder(base64.StdEncoding, src))
+	header, _ := reader.Peek(12)
+	if detectHEIF(header) != "" {
+		raw, err := io.ReadAll(reader)
+		if err != nil {
+			return image.Config{}, "", err
+		}
+		return decodeImageConfig(raw)
+	}
+	return image.DecodeConfig(reader)
 }
 
 // GetBase64Data 获取 base64 编码的数据

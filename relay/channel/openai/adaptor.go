@@ -8,7 +8,6 @@ import (
 	"io"
 	"mime/multipart"
 	"net/http"
-	"net/textproto"
 	"net/url"
 	"path/filepath"
 	"strings"
@@ -460,8 +459,8 @@ func (a *Adaptor) ConvertAudioRequest(c *gin.Context, info *relaycommon.RelayInf
 		}
 		return bytes.NewReader(jsonData), nil
 	} else {
-		var requestBody bytes.Buffer
-		writer := multipart.NewWriter(&requestBody)
+		var plan multipartPlan
+		writer := multipart.NewWriter(&plan.headers)
 
 		writer.WriteField("model", request.Model)
 
@@ -495,25 +494,17 @@ func (a *Adaptor) ConvertAudioRequest(c *gin.Context, info *relaycommon.RelayInf
 		logger.LogDebug(c.Request.Context(), "--form 'file=@\"%s\"' (size: %d bytes, content-type: %s)",
 			fileHeader.Filename, fileHeader.Size, fileHeader.Header.Get("Content-Type"))
 
-		file, err := fileHeader.Open()
-		if err != nil {
-			return nil, fmt.Errorf("error opening audio file: %v", err)
-		}
-		defer file.Close()
-
-		part, err := writer.CreateFormFile("file", fileHeader.Filename)
-		if err != nil {
-			return nil, errors.New("create form file failed")
-		}
-		if _, err := io.Copy(part, file); err != nil {
-			return nil, errors.New("copy file failed")
+		if err := plan.addFile(writer, "file", fileHeader, "application/octet-stream"); err != nil {
+			return nil, fmt.Errorf("create audio part: %w", err)
 		}
 
 		// 关闭 multipart 编写器以设置分界线
-		writer.Close()
+		if err := writer.Close(); err != nil {
+			return nil, err
+		}
 		c.Request.Header.Set("Content-Type", writer.FormDataContentType())
 		logger.LogDebug(c.Request.Context(), "--header 'Content-Type: %s'", writer.FormDataContentType())
-		return &requestBody, nil
+		return &MultipartBody{plan: &plan}, nil
 	}
 }
 
@@ -524,8 +515,8 @@ func (a *Adaptor) ConvertImageRequest(c *gin.Context, info *relaycommon.RelayInf
 			return request, nil
 		}
 
-		var requestBody bytes.Buffer
-		writer := multipart.NewWriter(&requestBody)
+		var plan multipartPlan
+		writer := multipart.NewWriter(&plan.headers)
 
 		writer.WriteField("model", request.Model)
 		// 使用已解析的 multipart 表单，避免重复解析
@@ -577,72 +568,34 @@ func (a *Adaptor) ConvertImageRequest(c *gin.Context, info *relaycommon.RelayInf
 				}
 			}
 
-			// Process all image files
-			for i, fileHeader := range imageFiles {
-				file, err := fileHeader.Open()
-				if err != nil {
-					return nil, fmt.Errorf("failed to open image file %d: %w", i, err)
-				}
-
-				// If multiple images, use image[] as the field name
-				fieldName := "image"
-				if len(imageFiles) > 1 {
-					fieldName = "image[]"
-				}
-
-				// Determine MIME type based on file extension
-				mimeType := detectImageMimeType(fileHeader.Filename)
-
-				// Create a form file with the appropriate content type
-				h := make(textproto.MIMEHeader)
-				h.Set("Content-Disposition", fmt.Sprintf(`form-data; name="%s"; filename="%s"`, fieldName, fileHeader.Filename))
-				h.Set("Content-Type", mimeType)
-
-				part, err := writer.CreatePart(h)
-				if err != nil {
-					return nil, fmt.Errorf("create form part failed for image %d: %w", i, err)
-				}
-
-				if _, err := io.Copy(part, file); err != nil {
-					return nil, fmt.Errorf("copy file failed for image %d: %w", i, err)
-				}
-
-				// 复制完立即关闭，避免在循环内使用 defer 占用资源
-				_ = file.Close()
+			fieldName := "image"
+			if len(imageFiles) > 1 {
+				fieldName = "image[]"
 			}
-
+			for i, file := range imageFiles {
+				if err := plan.addFile(writer, fieldName, file, detectImageMimeType(file.Filename)); err != nil {
+					return nil, fmt.Errorf("create image part %d: %w", i, err)
+				}
+			}
 			for _, name := range []string{"mask", "markup"} {
-				files, exists := mf.File[name]
-				if !exists || len(files) == 0 {
+				files := mf.File[name]
+				if len(files) == 0 {
 					continue
 				}
-				file, err := files[0].Open()
-				if err != nil {
-					return nil, fmt.Errorf("failed to open %s file", name)
+				if err := plan.addFile(writer, name, files[0], detectImageMimeType(files[0].Filename)); err != nil {
+					return nil, fmt.Errorf("create %s part: %w", name, err)
 				}
-
-				h := make(textproto.MIMEHeader)
-				h.Set("Content-Disposition", fmt.Sprintf(`form-data; name="%s"; filename="%s"`, name, files[0].Filename))
-				h.Set("Content-Type", detectImageMimeType(files[0].Filename))
-
-				part, err := writer.CreatePart(h)
-				if err != nil {
-					return nil, fmt.Errorf("create form file failed for %s", name)
-				}
-
-				if _, err := io.Copy(part, file); err != nil {
-					return nil, fmt.Errorf("copy %s file failed", name)
-				}
-				_ = file.Close()
 			}
 		} else {
 			return nil, errors.New("no multipart form data found")
 		}
 
 		// 关闭 multipart 编写器以设置分界线
-		writer.Close()
+		if err := writer.Close(); err != nil {
+			return nil, err
+		}
 		c.Request.Header.Set("Content-Type", writer.FormDataContentType())
-		return &requestBody, nil
+		return &MultipartBody{plan: &plan}, nil
 
 	default:
 		return request, nil

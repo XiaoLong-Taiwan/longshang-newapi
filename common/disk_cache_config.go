@@ -109,7 +109,21 @@ func GetDiskCacheStats() DiskCacheStats {
 // DecrementDiskFiles on failure or when the completed file is removed.
 func TryReserveDiskCache(size int64) bool {
 	config := GetDiskCacheConfig()
-	if !config.Enabled || size < 0 || size < int64(config.ThresholdMB)<<20 {
+	if !config.Enabled || size < int64(config.ThresholdMB)<<20 || !reserveDiskCacheBytes(config, size) {
+		return false
+	}
+	atomic.AddInt64(&diskCacheStats.ActiveDiskFiles, 1)
+	return true
+}
+
+// TryGrowDiskCache reserves additional bytes for an already open file.
+// Include all successful reservations in the size passed to DecrementDiskFiles.
+func TryGrowDiskCache(size int64) bool {
+	return reserveDiskCacheBytes(GetDiskCacheConfig(), size)
+}
+
+func reserveDiskCacheBytes(config DiskCacheConfig, size int64) bool {
+	if !config.Enabled || size < 0 {
 		return false
 	}
 	limit := int64(config.MaxSizeMB) << 20
@@ -119,7 +133,6 @@ func TryReserveDiskCache(size int64) bool {
 			return false
 		}
 		if atomic.CompareAndSwapInt64(&diskCacheStats.CurrentDiskUsageBytes, used, used+size) {
-			atomic.AddInt64(&diskCacheStats.ActiveDiskFiles, 1)
 			return true
 		}
 	}

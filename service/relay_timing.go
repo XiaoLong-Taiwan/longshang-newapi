@@ -28,6 +28,9 @@ type RelayTiming struct {
 	Selected      int64              `json:"selected,omitempty"`
 	Metered       int64              `json:"metered,omitempty"`
 	Prepared      int64              `json:"billing_ready,omitempty"`
+	HedgeWinner   int64              `json:"hedge_winner,omitempty"`
+	HedgeStopped  int64              `json:"hedge_stopped,omitempty"`
+	HedgePermit   int64              `json:"hedge_permit,omitempty"`
 	FirstWrite    int64              `json:"first_write,omitempty"`
 	LastWrite     int64              `json:"last_write,omitempty"`
 	Settlement    int64              `json:"settlement_end,omitempty"`
@@ -103,6 +106,26 @@ func (t *RelayTiming) MeteringDone() {
 func (t *RelayTiming) BillingReady() {
 	if t != nil {
 		t.mark(&t.Prepared)
+	}
+}
+
+// These offsets describe the last round with competing live candidates.
+// Their differences isolate cancellation and writer handoff from provider time.
+func (t *RelayTiming) HedgeWinnerSelected() {
+	if t != nil {
+		t.mark(&t.HedgeWinner)
+	}
+}
+
+func (t *RelayTiming) HedgeContendersStopped() {
+	if t != nil {
+		t.mark(&t.HedgeStopped)
+	}
+}
+
+func (t *RelayTiming) HedgeWinnerPermitted() {
+	if t != nil {
+		t.mark(&t.HedgePermit)
 	}
 }
 

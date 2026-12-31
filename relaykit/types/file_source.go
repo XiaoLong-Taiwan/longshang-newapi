@@ -3,6 +3,7 @@ package types
 import (
 	"fmt"
 	"image"
+	"io"
 	"os"
 	"strings"
 	"sync"
@@ -189,11 +190,36 @@ func (c *CachedFileData) GetBase64Data() (string, error) {
 		return "", fmt.Errorf("disk cache already closed")
 	}
 
-	data, err := os.ReadFile(c.diskPath)
+	file, err := os.Open(c.diskPath)
 	if err != nil {
 		return "", fmt.Errorf("failed to read from disk cache: %w", err)
 	}
-	return string(data), nil
+	defer file.Close()
+	stat, err := file.Stat()
+	if err != nil {
+		return "", err
+	}
+	var data strings.Builder
+	if size := stat.Size(); size > 0 && int64(int(size)) == size {
+		data.Grow(int(size))
+	}
+	if _, err = io.Copy(&data, file); err != nil {
+		return "", fmt.Errorf("failed to read from disk cache: %w", err)
+	}
+	return data.String(), nil
+}
+
+// OpenBase64 returns an independent cursor. Close it before clearing the cache.
+func (c *CachedFileData) OpenBase64() (io.ReadCloser, error) {
+	if !c.isDisk {
+		return io.NopCloser(strings.NewReader(c.base64Data)), nil
+	}
+	c.diskMu.Lock()
+	defer c.diskMu.Unlock()
+	if c.diskClosed {
+		return nil, fmt.Errorf("disk cache already closed")
+	}
+	return os.Open(c.diskPath)
 }
 
 func (c *CachedFileData) SetBase64Data(data string) {

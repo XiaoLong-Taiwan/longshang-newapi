@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"image"
 	"image/png"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -105,6 +106,59 @@ func TestDownloadedFileCachePreservesImageAndBase64(t *testing.T) {
 				require.NoError(t, err)
 				assert.Zero(t, files)
 			}
+			after := common.GetDiskCacheStats()
+			assert.Equal(t, before.CurrentDiskUsageBytes, after.CurrentDiskUsageBytes)
+			assert.Equal(t, before.ActiveDiskFiles, after.ActiveDiskFiles)
+		})
+	}
+}
+
+func TestDownloadCacheSpillAndFailureCleanup(t *testing.T) {
+	previous := common.GetDiskCacheConfig()
+	t.Cleanup(func() { common.SetDiskCacheConfig(previous) })
+	dir := t.TempDir()
+	common.SetDiskCacheConfig(common.DiskCacheConfig{Path: dir})
+	require.NoError(t, common.EnsureDiskCacheDir())
+	before := common.GetDiskCacheStats()
+	payload := bytes.Repeat([]byte("payload"), 160000)
+	for _, tc := range []struct {
+		name               string
+		quota              int
+		limit              int64
+		cancel, fail, disk bool
+	}{
+		{"chunked", 4, int64(len(payload)), false, false, true},
+		{"quota exhausted during write", 1, 2 << 20, false, false, false},
+		{"over limit", 4, int64(len(payload) - 1), false, true, false},
+		{"cancelled", 4, 2 << 20, true, true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			common.SetDiskCacheConfig(common.DiskCacheConfig{Enabled: true, Path: dir, ThresholdMB: 1, MaxSizeMB: tc.quota})
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			if tc.cancel {
+				cancel()
+			}
+			resp := &http.Response{Header: http.Header{}, Body: io.NopCloser(bytes.NewReader(payload)), ContentLength: -1}
+			data, err := cacheDownload(ctx, resp, "https://cdn.example/sound.mp3", tc.limit)
+			if tc.fail {
+				require.Error(t, err)
+				require.Nil(t, data)
+				if tc.cancel {
+					assert.ErrorIs(t, err, context.Canceled)
+				}
+			} else {
+				require.NoError(t, err)
+				assert.Equal(t, tc.disk, data.IsDisk())
+				got, err := data.GetBase64Data()
+				require.NoError(t, err)
+				assert.Equal(t, base64.StdEncoding.EncodeToString(payload), got)
+				require.NoError(t, data.Close())
+				require.NoError(t, data.Close())
+			}
+			files, err := os.ReadDir(common.GetDiskCacheDir())
+			require.NoError(t, err)
+			assert.Empty(t, files)
 			after := common.GetDiskCacheStats()
 			assert.Equal(t, before.CurrentDiskUsageBytes, after.CurrentDiskUsageBytes)
 			assert.Equal(t, before.ActiveDiskFiles, after.ActiveDiskFiles)

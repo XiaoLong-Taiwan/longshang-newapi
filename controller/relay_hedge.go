@@ -81,6 +81,7 @@ type relayHedgeAttempt struct {
 	budget      *service.HTTPRelayBudget
 	cancel      context.CancelFunc
 	permit      chan struct{}
+	stopped     chan struct{} // no further access to shared request state
 	done        chan struct{}
 	err         *types.NewAPIError
 	interrupted bool
@@ -222,7 +223,7 @@ func (selection *relayHedgeSelection) next(parallel bool) (*relayHedgeAttempt, *
 		service.AppendUsedChannel(selection.c, channel.Id)
 		policy.Attempts = selection.attempts
 		policy.AddEvent(service.PolicyEvent{Attempt: selection.attempts, ChannelID: channel.Id, Group: group, Decision: service.PolicyDecision{Action: "attempt", Reason: "first_output_race", Source: "routing"}})
-		return &relayHedgeAttempt{c: attemptContext, info: info, channel: channel, source: source, lease: lease, budget: budget, cancel: cancel, permit: make(chan struct{}), done: make(chan struct{})}, nil
+		return &relayHedgeAttempt{c: attemptContext, info: info, channel: channel, source: source, lease: lease, budget: budget, cancel: cancel, permit: make(chan struct{}), stopped: make(chan struct{}), done: make(chan struct{})}, nil
 	}
 	return nil, nil
 }
@@ -251,6 +252,9 @@ func (attempt *relayHedgeAttempt) run(ready chan<- *relayHedgeAttempt, finished 
 	}()
 	defer attempt.c.Request.Body.Close()
 	defer func() { attempt.retryAfter = attempt.budget.FinishAttempt() }()
+	// The request body reader and budget above belong to this attempt.
+	// A winner can start while they close, but settlement still waits for done.
+	defer close(attempt.stopped)
 	defer func() {
 		if recovered := recover(); recovered != nil {
 			logger.LogError(attempt.c, "relay candidate panicked")
@@ -404,6 +408,11 @@ func (route *relayHTTPSelection) relayHTTPHedged(info *relaycommon.RelayInfo, pi
 				if !active[winner] {
 					continue
 				}
+				var timing *service.RelayTiming
+				if len(active) > 1 {
+					timing = service.RelayTimingFromRequest(c.Request)
+					timing.HedgeWinnerSelected()
+				}
 				hedge.Stop()
 				round.Stop()
 				for attempt := range active {
@@ -413,13 +422,11 @@ func (route *relayHTTPSelection) relayHTTPHedged(info *relaycommon.RelayInfo, pi
 				}
 				for attempt := range active {
 					if attempt != winner {
-						selection.collectDiscarded(attempt, false)
+						<-attempt.stopped
 					}
 				}
-				// Drain notifications from canceled candidates before starting another round.
-				for len(finished) > 0 {
-					<-finished
-				}
+				timing.HedgeContendersStopped()
+				// No canceled candidate can submit another handoff now.
 				for len(ready) > 0 {
 					<-ready
 				}
@@ -436,11 +443,13 @@ func (route *relayHTTPSelection) relayHTTPHedged(info *relaycommon.RelayInfo, pi
 				// primary was still generating. Settle it using the winning group.
 				winner.info.Billing = frozenInfo.Billing
 				service.AdoptHTTPRelayWinner(winner.info)
+				timing.HedgeWinnerPermitted()
 				close(winner.permit)
-				// Losers have stopped touching the request. Let the winner
-				// stream while their Redis leases are released.
+				// Finish the private cleanup and record exclusions before retrying.
+				// The finished queue holds one notification per active candidate.
 				for attempt := range active {
 					if attempt != winner {
+						selection.collectDiscarded(attempt, false)
 						attempt.lease.Finish("neutral", time.Time{})
 						delete(active, attempt)
 					}
