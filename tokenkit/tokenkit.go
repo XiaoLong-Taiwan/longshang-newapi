@@ -11,6 +11,7 @@ package tokenkit
 //go:generate go -C rust run build.go
 
 import (
+	"context"
 	"math"
 	"strconv"
 	"strings"
@@ -32,7 +33,10 @@ const (
 // ModelFamily classifies a model name, case-insensitively. Vendor prefixes and
 // date suffixes are allowed (for example us.anthropic.claude-opus-4-7-v1:0).
 func ModelFamily(model string) Family {
-	model = strings.ToLower(model)
+	return lowerModelFamily(strings.ToLower(model))
+}
+
+func lowerModelFamily(model string) Family {
 	switch {
 	case strings.Contains(model, "gemini"):
 		return FamilyGemini
@@ -149,14 +153,24 @@ func Estimate(model, text string) int {
 // EstimateFamily returns the estimated token count of text for a tokenizer
 // family. Unrecognized families use the FamilyUnknown weights.
 func EstimateFamily(family Family, text string) int {
+	if text == "" {
+		return 0
+	}
+	n, _ := estimateContext(context.Background(), family, text)
+	return n
+}
+
+func estimateContext(ctx context.Context, family Family, text string) (int, error) {
+	job, err := workers.acquire(ctx, operationEstimate, len(text))
+	if err != nil {
+		return 0, err
+	}
+	defer job.release()
 	w, ok := familyWeights[family]
 	if !ok {
 		w = familyWeights[FamilyUnknown]
 	}
-	if text == "" {
-		return 0
-	}
-	return int(math.Ceil(nativeEstimate(text, w)))
+	return int(math.Ceil(nativeEstimate(text, w))), nil
 }
 
 // RustEnabled checks that the linked estimator recognizes the Go weight

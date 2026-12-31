@@ -1,11 +1,12 @@
 module github.com/QuantumNous/new-api/tokenkit
 
-go 1.26
+go 1.26.0
 
 require (
 	github.com/dlclark/regexp2/v2 v2.5.1
 	github.com/stretchr/testify v1.11.1
 	github.com/tiktoken-go/tokenizer v0.8.1
+	golang.org/x/sync v0.25.0
 )
 
 require (

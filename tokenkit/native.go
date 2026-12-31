@@ -1,7 +1,6 @@
 package tokenkit
 
 import (
-	"runtime"
 	"sync"
 	"unicode/utf8"
 
@@ -17,15 +16,9 @@ const cl100kPattern = `(?i:'s|'t|'re|'ve|'m|'ll|'d)|[^\r\n\p{L}\p{N}]?\p{L}+|\p{
 var (
 	splitO200k  = sync.OnceValue(func() *regexp2.Regexp { return regexp2.MustCompile(o200kPattern, regexp2.None) })
 	splitCl100k = sync.OnceValue(func() *regexp2.Regexp { return regexp2.MustCompile(cl100kPattern, regexp2.None) })
-	// Bound simultaneous work, including pre-tokenization. When all slots
-	// are in use the next caller waits instead of switching implementations.
-	nativeSlots = make(chan struct{}, runtime.GOMAXPROCS(0))
 )
 
 func nativeEstimate(text string, w weights) float64 {
-	nativeSlots <- struct{}{}
-	defer func() { <-nativeSlots }()
-
 	// A Go range loop consumes one byte per decoding error, even for
 	// consecutive malformed bytes. Preserve that behavior before crossing FFI.
 	if !utf8.ValidString(text) {
@@ -34,10 +27,7 @@ func nativeEstimate(text string, w weights) float64 {
 	return rust.Estimate(text, w)
 }
 
-func nativeCount(text string, cl100k bool) int {
-	nativeSlots <- struct{}{}
-	defer func() { <-nativeSlots }()
-
+func nativeCount(text string, cl100k bool, meter *nativeMeter) int {
 	split := splitO200k
 	if cl100k {
 		split = splitCl100k
@@ -46,6 +36,7 @@ func nativeCount(text string, cl100k bool) int {
 	}
 
 	// The general pre-tokenizer supplies cuts only. Rust always performs BPE.
+	meter.general.Add(1)
 	matcher := split()
 	ends := make([]uintptr, 0, min(4096, len(text)/4+1))
 	total, lastCount := 0, 0

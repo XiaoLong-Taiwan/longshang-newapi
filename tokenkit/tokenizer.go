@@ -1,6 +1,7 @@
 package tokenkit
 
 import (
+	"context"
 	"iter"
 	"strings"
 	"unicode"
@@ -14,14 +15,31 @@ const maxRunBytes = 1024
 // Count returns the token count of text for model. GPT and o-series models
 // are counted with their tiktoken encoding; other models use Estimate.
 func Count(model, text string) int {
+	n, _ := CountContext(context.Background(), model, text)
+	return n
+}
+
+// CountContext is Count with cancelable admission. A started native call
+// runs to completion so partial counts never reach the caller.
+func CountContext(ctx context.Context, model, text string) (int, error) {
 	if text == "" {
-		return 0
+		return 0, ctx.Err()
 	}
 	model = strings.ToLower(model)
-	if ModelFamily(model) != FamilyOpenAI {
-		return Estimate(model, text)
+	if family := lowerModelFamily(model); family != FamilyOpenAI {
+		return estimateContext(ctx, family, text)
 	}
-	return nativeCount(text, usesCl100k(model))
+	cl100k := usesCl100k(model)
+	op := operationO200k
+	if cl100k {
+		op = operationCl100k
+	}
+	job, err := workers.acquire(ctx, op, len(text))
+	if err != nil {
+		return 0, err
+	}
+	defer job.release()
+	return nativeCount(text, cl100k, job.meter), nil
 }
 
 // tokenRuns preserves the original run boundaries before pre-tokenization.

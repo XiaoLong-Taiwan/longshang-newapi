@@ -1,8 +1,10 @@
 package tokenkit
 
 import (
+	"context"
 	"strings"
 	"testing"
+	"testing/synctest"
 
 	"github.com/QuantumNous/new-api/tokenkit/internal/rust"
 	"github.com/stretchr/testify/assert"
@@ -87,4 +89,48 @@ func TestNativeASCIIPreservesO200k(t *testing.T) {
 		_, ok := rust.CountASCII(text, maxRunBytes)
 		assert.False(t, ok)
 	}
+}
+
+// Simulate a large request holding the available bulk budget. Short work must
+// still make progress and a canceled caller must not consume a slot or count.
+func TestNativeAdmission(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		previous := workers
+		workers = newNativeQueue(2)
+		defer func() { workers = previous }()
+
+		full, err := workers.acquire(t.Context(), operationO200k, 32<<20)
+		require.NoError(t, err)
+		assert.Greater(t, NativeStats().LargeReservedBytes, int64(0))
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		result := make(chan error, 1)
+		go func() { _, err := CountContext(ctx, "gpt-4o", strings.Repeat("abc ", 1<<19)); result <- err }()
+		synctest.Wait()
+		require.Equal(t, int64(1), NativeStats().Waiting)
+		assert.Equal(t, 1, Count("gpt-4", "hello"))
+		assert.Equal(t, 2, Count("claude-sonnet-5", "hello"))
+		cancel()
+		require.ErrorIs(t, <-result, context.Canceled)
+		full.release()
+
+		snapshot := NativeStats()
+		assert.Zero(t, snapshot.LargeReservedBytes)
+		assert.Zero(t, snapshot.Waiting)
+		assert.Zero(t, snapshot.Running)
+		var canceled, queued, counts, estimates uint64
+		for _, b := range snapshot.Buckets {
+			canceled += b.Canceled
+			queued += b.Queue.Count
+			if b.Operation == "estimate" {
+				estimates += b.Execution.Count
+			} else {
+				counts += b.Execution.Count
+			}
+		}
+		assert.Equal(t, uint64(1), queued)
+		assert.Equal(t, uint64(1), canceled)
+		assert.Equal(t, uint64(2), counts)
+		assert.Equal(t, uint64(1), estimates)
+	})
 }
