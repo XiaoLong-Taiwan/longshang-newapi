@@ -318,11 +318,10 @@ func (a *TaskAdaptor) BuildRequestBody(c *gin.Context, info *relaycommon.RelayIn
 			}
 			// Text-only multipart output may originate from a JSON request.
 			if form == nil {
-				form, err = common.ParseMultipartFormReusable(c)
+				form, err = common.BorrowMultipartForm(c)
 				if err != nil {
 					return nil, err
 				}
-				defer form.RemoveAll()
 			}
 			field, index, validRef := pluginruntime.ParseFileReference(part.FileRef)
 			files := form.File[field]
@@ -377,15 +376,20 @@ func (a *TaskAdaptor) BuildRequestBody(c *gin.Context, info *relaycommon.RelayIn
 			return nil, err
 		}
 	}
-	inlined, err := inlineJSONFilePlaceholders(c, value)
+	var form *multipart.Form
+	if strings.Contains(c.GetHeader("Content-Type"), "multipart/form-data") {
+		form, err = common.BorrowMultipartForm(c)
+		if err != nil {
+			return nil, err
+		}
+	}
+	body, err := pluginkit.MarshalFilePlaceholders(c.Request.Context(), jsonValue(value), form, maxInlineFileBytes())
 	if err != nil {
 		return nil, err
 	}
-	body, err := common.Marshal(inlined)
-	if err != nil {
-		return nil, err
-	}
-	return bytes.NewReader(body), nil
+	// net/http snapshots a bytes.Buffer for GetBody. Its unread bytes also
+	// let signRequest hash exactly what will be sent without another copy.
+	return bytes.NewBuffer(body), nil
 }
 
 func maxInlineFileBytes() int64 {
@@ -396,27 +400,15 @@ func maxInlineFileBytes() int64 {
 	return int64(limitMB) << 20
 }
 
-func inlineJSONFilePlaceholders(c *gin.Context, body any) (any, error) {
-	cloned := jsonValue(body)
-	var form *multipart.Form
-	if c != nil && c.Request != nil && strings.Contains(c.GetHeader("Content-Type"), "multipart/form-data") {
-		parsed, parseErr := common.ParseMultipartFormReusable(c)
-		if parseErr != nil {
-			return nil, parseErr
-		}
-		form = parsed
-		defer form.RemoveAll()
-	}
-	return pluginkit.EncodeFilePlaceholders(cloned, form, maxInlineFileBytes())
-}
-
 func (a *TaskAdaptor) DoRequest(c *gin.Context, info *relaycommon.RelayInfo, body io.Reader) (*http.Response, error) {
 	wasStream := info.IsStream
 	info.IsStream = false
 	defer func() { info.IsStream = wasStream }()
 	if info.ChannelType == constant.ChannelTypeTaskPlugin && a.plugin.HasProviderHook("signRequest") {
 		var raw []byte
-		if body != nil {
+		if buffer, ok := body.(*bytes.Buffer); ok {
+			raw = buffer.Bytes()
+		} else if body != nil {
 			var err error
 			if raw, err = io.ReadAll(body); err != nil {
 				return nil, err
@@ -1577,8 +1569,7 @@ func (a *TaskAdaptor) submitContext(c *gin.Context, info *relaycommon.RelayInfo)
 			}
 			requestHeaders = ClientRequestHeaders(c.Request.Header)
 			if strings.Contains(c.GetHeader("Content-Type"), "multipart/form-data") {
-				if form, err := common.ParseMultipartFormReusable(c); err == nil {
-					defer form.RemoveAll()
+				if form, err := common.BorrowMultipartForm(c); err == nil {
 					for field, headers := range form.File {
 						for index, header := range headers {
 							files = append(files, map[string]any{"ref": pluginruntime.FileReference(field, index), "field": field, "filename": header.Filename, "mimeType": header.Header.Get("Content-Type"), "size": header.Size})

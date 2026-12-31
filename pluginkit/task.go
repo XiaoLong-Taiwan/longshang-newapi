@@ -1,6 +1,7 @@
 package pluginkit
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -14,6 +15,7 @@ import (
 	"time"
 
 	"github.com/MoeForge/moego/base64"
+	"github.com/MoeForge/moego/ojson"
 	"github.com/MoeForge/moego/regexp"
 )
 
@@ -458,44 +460,69 @@ func replaceFilePlaceholders(value any, form *multipart.Form, limit int64, total
 	}
 }
 
-func encodeFilePlaceholder(placeholder map[string]any, form *multipart.Form, limit int64, total *int64) (string, error) {
+type inlineFile struct {
+	header        *multipart.FileHeader
+	ref, mimeType string
+	maxBytes      int64
+}
+
+func resolveFilePlaceholder(placeholder map[string]any, form *multipart.Form, limit int64) (*inlineFile, error) {
 	for key := range placeholder {
 		switch key {
 		case "__fileRef", "encoding", "mimeType", "maxBytes":
 		default:
-			return "", fmt.Errorf("invalid file placeholder")
+			return nil, fmt.Errorf("invalid file placeholder")
 		}
 	}
 	ref, _ := placeholder["__fileRef"].(string)
 	if strings.TrimSpace(ref) == "" {
-		return "", fmt.Errorf("unknown file reference %q", ref)
+		return nil, fmt.Errorf("unknown file reference %q", ref)
 	}
 	encoding, _ := placeholder["encoding"].(string)
 	if encoding != "base64" && encoding != "dataUrl" {
-		return "", fmt.Errorf("file placeholder encoding must be \"base64\" or \"dataUrl\"")
+		return nil, fmt.Errorf("file placeholder encoding must be \"base64\" or \"dataUrl\"")
 	}
 	if form == nil {
-		return "", fmt.Errorf("unknown file reference %q", ref)
+		return nil, fmt.Errorf("unknown file reference %q", ref)
 	}
 	field, index, validRef := ParseFileReference(ref)
 	files := form.File[field]
 	if !validRef || index >= len(files) {
-		return "", fmt.Errorf("unknown file reference %q", ref)
+		return nil, fmt.Errorf("unknown file reference %q", ref)
 	}
 	header := files[index]
 	maxBytes := limit
 	if raw, exists := placeholder["maxBytes"]; exists {
 		n, ok := usageExampleNumber(raw)
 		if !ok || n <= 0 || n != math.Trunc(n) {
-			return "", fmt.Errorf("invalid file placeholder")
+			return nil, fmt.Errorf("invalid file placeholder")
 		}
 		if int64(n) < maxBytes {
 			maxBytes = int64(n)
 		}
 	}
 	if header.Size > maxBytes {
-		return "", fmt.Errorf("file %q exceeds the %d byte limit", ref, maxBytes)
+		return nil, fmt.Errorf("file %q exceeds the %d byte limit", ref, maxBytes)
 	}
+	resolved := &inlineFile{header: header, ref: ref, maxBytes: maxBytes}
+	if encoding == "dataUrl" {
+		mimeType := "application/octet-stream"
+		if override, ok := placeholder["mimeType"].(string); ok && strings.TrimSpace(override) != "" {
+			mimeType = override
+		} else if contentType := header.Header.Get("Content-Type"); contentType != "" {
+			mimeType = contentType
+		}
+		resolved.mimeType = mimeType
+	}
+	return resolved, nil
+}
+
+func encodeFilePlaceholder(placeholder map[string]any, form *multipart.Form, limit int64, total *int64) (string, error) {
+	resolved, err := resolveFilePlaceholder(placeholder, form, limit)
+	if err != nil {
+		return "", err
+	}
+	header, maxBytes, ref := resolved.header, resolved.maxBytes, resolved.ref
 	file, openErr := header.Open()
 	if openErr != nil {
 		return "", openErr
@@ -512,16 +539,134 @@ func encodeFilePlaceholder(placeholder map[string]any, form *multipart.Form, lim
 		return "", fmt.Errorf("inlined files exceed the %d byte limit", limit)
 	}
 	*total += int64(len(data))
-	if encoding == "base64" {
+	if resolved.mimeType == "" {
 		return base64.StdEncoding.EncodeToString(data), nil
 	}
-	mimeType := "application/octet-stream"
-	if override, ok := placeholder["mimeType"].(string); ok && strings.TrimSpace(override) != "" {
-		mimeType = override
-	} else if contentType := header.Header.Get("Content-Type"); contentType != "" {
-		mimeType = contentType
+	return base64.EncodeDataURL(resolved.mimeType, data), nil
+}
+
+// MarshalFilePlaceholders encodes a task descriptor in the host's JSON order.
+// It leaves hook-owned maps untouched and streams uploaded files into one
+// replayable byte slice, without holding separate raw and Base64 copies.
+func MarshalFilePlaceholders(ctx context.Context, body any, form *multipart.Form, limit int64) ([]byte, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
 	}
-	return base64.EncodeDataURL(mimeType, data), nil
+	raw, err := marshalJSON(body)
+	if err != nil || !bytes.Contains(raw, []byte(`"__fileRef":`)) {
+		return raw, err
+	}
+	plan := fileInlinePlan{form: form, limit: limit, size: len(raw)}
+	if err := plan.collect(ojson.GetBytesNoCopy(raw, "@this")); err != nil {
+		return nil, err
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	out := make([]byte, 0, plan.size)
+	// A full block is a multiple of three so only the final block is
+	// padded. Small uploads fit in one read, including the EOF probe.
+	block := make([]byte, min(48<<10, plan.total+1))
+	last := 0
+	for _, marker := range plan.markers {
+		out = append(out, raw[last:marker.start]...)
+		out = append(out, marker.prefix...)
+		out, err = marker.appendBase64(ctx, out, block)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, '"')
+		last = marker.end
+	}
+	return append(out, raw[last:]...), nil
+}
+
+type fileInlinePlan struct {
+	form         *multipart.Form
+	limit, total int64
+	size         int
+	markers      []inlineFileMarker
+}
+
+type inlineFileMarker struct {
+	*inlineFile
+	start, end int
+	prefix     []byte
+}
+
+// collect validates every reference and the combined input size before
+// allocating the expanded JSON. Offsets are relative to the marshaled body.
+func (p *fileInlinePlan) collect(value ojson.Result) error {
+	if !value.IsObject() || !value.Get("__fileRef").Exists() {
+		var err error
+		value.ForEach(func(_, child ojson.Result) bool {
+			if child.IsObject() || child.IsArray() {
+				err = p.collect(child)
+			}
+			return err == nil
+		})
+		return err
+	}
+	var placeholder map[string]any
+	if err := unmarshalJSONString(value.Raw, &placeholder); err != nil {
+		return err
+	}
+	file, err := resolveFilePlaceholder(placeholder, p.form, p.limit)
+	if err != nil {
+		return err
+	}
+	size := file.header.Size
+	if size < 0 || size > p.limit-p.total {
+		return fmt.Errorf("inlined files exceed the %d byte limit", p.limit)
+	}
+	p.total += size
+	prefix := []byte{'"'}
+	if file.mimeType != "" {
+		quoted, err := marshalJSON("data:" + file.mimeType + ";base64,")
+		if err != nil {
+			return err
+		}
+		prefix = quoted[:len(quoted)-1]
+	}
+	p.size -= len(value.Raw)
+	available := math.MaxInt - p.size - len(prefix) - 1
+	if available < 0 || size > int64(available/4)*3 {
+		return errors.New("inlined request is too large")
+	}
+	p.size += len(prefix) + base64.StdEncoding.EncodedLen(int(size)) + 1
+	p.markers = append(p.markers, inlineFileMarker{file, value.Index, value.Index + len(value.Raw), prefix})
+	return nil
+}
+
+func (f *inlineFile) appendBase64(ctx context.Context, dst, block []byte) ([]byte, error) {
+	file, err := f.header.Open()
+	if err != nil {
+		return nil, err
+	}
+	defer file.Close()
+	remaining := f.header.Size
+	for {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		n, err := io.ReadFull(file, block)
+		remaining -= int64(n)
+		if remaining < 0 {
+			return nil, fmt.Errorf("file %q exceeded its declared size", f.ref)
+		}
+		dst = base64.StdEncoding.AppendEncode(dst, block[:n])
+		switch err {
+		case nil:
+			continue
+		case io.EOF, io.ErrUnexpectedEOF:
+			if remaining != 0 {
+				return nil, io.ErrUnexpectedEOF
+			}
+			return dst, nil
+		default:
+			return nil, err
+		}
+	}
 }
 
 // returnedState is the JSON of a hook result's state member, which the host

@@ -229,6 +229,39 @@ export function parseSubmitResponse(){return {taskId:"1"}} export function build
 	assert.Equal(t, "data:image/jpeg;base64,"+encoded, decoded["dataUrl"])
 	assert.Equal(t, []any{"request_file:input_reference"}, decoded["refs"])
 
+	t.Run("ordered hook signs and replays the same file bytes", func(t *testing.T) {
+		service.InitHttpClient()
+		upstream := newTaskUpstream(t)
+		signedSource := strings.Replace(source, "apiVersion:1", `apiVersion:1,requiredCapabilities:["json-order@1"]`, 1) + `
+export function signRequest(ctx, req) { return {headers:{"X-Body-Hash":req.bodySha256}}; }
+`
+		plugin, err := pluginruntime.NewRegistry().Register(signedSource, pluginruntime.Options{})
+		require.NoError(t, err)
+		info := &relaycommon.RelayInfo{
+			ChannelMeta:   &relaycommon.ChannelMeta{ChannelBaseUrl: upstream.URL, ChannelType: constant.ChannelTypeTaskPlugin},
+			TaskRelayInfo: &relaycommon.TaskRelayInfo{},
+		}
+		adaptor := New(plugin)
+		adaptor.Init(info)
+		body, err := adaptor.BuildRequestBody(c, info)
+		require.NoError(t, err)
+		request, err := http.NewRequestWithContext(t.Context(), http.MethodPost, upstream.URL, body)
+		require.NoError(t, err)
+		require.NotNil(t, request.GetBody)
+		response, err := adaptor.DoRequest(c, info, body)
+		require.NoError(t, err)
+		require.NoError(t, response.Body.Close())
+		sent := upstream.sent(t, "/submit")
+		assert.Equal(t, string(requestBytes), sent.Body)
+		assert.Equal(t, bodySHA256(requestBytes), sent.Header.Get("X-Body-Hash"))
+		replayed, err := request.GetBody()
+		require.NoError(t, err)
+		replayedBytes, err := io.ReadAll(replayed)
+		require.NoError(t, err)
+		require.NoError(t, replayed.Close())
+		assert.Equal(t, requestBytes, replayedBytes)
+	})
+
 	t.Run("repeated field files are addressed by index", func(t *testing.T) {
 		second := base64.StdEncoding.EncodeToString([]byte("second-bytes"))
 		source := `
@@ -336,6 +369,7 @@ func newMultipartFileContext(t *testing.T, field, filename, contentType string, 
 	c, _ := gin.CreateTestContext(httptest.NewRecorder())
 	c.Request = httptest.NewRequest(http.MethodPost, "/v1/videos", bytes.NewReader(input.Bytes()))
 	c.Request.Header.Set("Content-Type", writer.FormDataContentType())
+	t.Cleanup(func() { common.CleanupBodyStorage(c) })
 	return c
 }
 

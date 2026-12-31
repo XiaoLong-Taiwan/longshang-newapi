@@ -1,8 +1,10 @@
 package pluginkit
 
 import (
+	"bytes"
 	"context"
 	"fmt"
+	"mime/multipart"
 	"net/http"
 	"testing"
 	"time"
@@ -54,6 +56,60 @@ func TestFileReferenceRoundTripAddressesRepeatedFieldFiles(t *testing.T) {
 		assert.Equal(t, tc.field, field, tc.ref)
 		assert.Equal(t, tc.index, index, tc.ref)
 	}
+}
+
+func TestMarshalFilePlaceholdersPreservesDescriptorBytes(t *testing.T) {
+	var upload bytes.Buffer
+	writer := multipart.NewWriter(&upload)
+	image := bytes.Repeat([]byte{0xfb, 0xff, 0x80, 0}, 14000)
+	for _, data := range [][]byte{image, []byte("x"), nil} {
+		part, err := writer.CreateFormFile("image[]", "file.bin")
+		require.NoError(t, err)
+		_, err = part.Write(data)
+		require.NoError(t, err)
+	}
+	require.NoError(t, writer.Close())
+	form, err := multipart.NewReader(&upload, writer.Boundary()).ReadForm(0)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, form.RemoveAll()) })
+
+	body := map[string]any{
+		"prompt": "escaped \"__fileRef\": <&>\n測試",
+		"files": []any{
+			map[string]any{"encoding": "base64", "__fileRef": FileReference("image[]", 0), "maxBytes": len(image)},
+			map[string]any{"nested": map[string]any{"encoding": "dataUrl", "__fileRef": FileReference("image[]", 1), "mimeType": "image/a\"<&>\n\u2028"}},
+			map[string]any{"encoding": "dataUrl", "__fileRef": FileReference("image[]", 2)},
+		},
+	}
+	limit := int64(len(image) + 1)
+	for name, input := range map[string]any{
+		"nested files":   body,
+		"top level file": map[string]any{"encoding": "base64", "__fileRef": FileReference("image[]", 1)},
+		"ordinary text":  body["prompt"],
+	} {
+		t.Run(name, func(t *testing.T) {
+			original, err := marshalJSON(input)
+			require.NoError(t, err)
+			var reference any
+			require.NoError(t, unmarshalJSON(original, &reference))
+			inlined, err := EncodeFilePlaceholders(reference, form, limit)
+			require.NoError(t, err)
+			want, err := marshalJSON(inlined)
+			require.NoError(t, err)
+			got, err := MarshalFilePlaceholders(t.Context(), input, form, limit)
+			require.NoError(t, err)
+			assert.Equal(t, want, got)
+			after, err := marshalJSON(input)
+			require.NoError(t, err)
+			assert.Equal(t, original, after)
+		})
+	}
+	_, err = MarshalFilePlaceholders(t.Context(), body, form, limit-1)
+	require.ErrorContains(t, err, "inlined files exceed")
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	_, err = MarshalFilePlaceholders(ctx, body, form, limit)
+	require.ErrorIs(t, err, context.Canceled)
 }
 
 func TestProtocolClaimDecodeAndValidation(t *testing.T) {
