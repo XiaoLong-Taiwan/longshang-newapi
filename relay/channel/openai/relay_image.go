@@ -145,16 +145,26 @@ func OpenaiImageStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp 
 	helper.StreamScannerHandler(c, resp, info, func(data string, sr *helper.StreamResult) {
 		raw := common.StringToByteSlice(data)
 		lastStreamData = raw
-		if isOpenAIImageStreamErrorEvent(raw) {
-			// Record the error as a soft error; the scanner drives the final
-			// EndReason. HasErrors() flags the failure for logging/handling.
-			sr.Error(fmt.Errorf("%s", extractOpenAIImageStreamErrorMessage(raw)))
-		}
 		var chunk struct {
-			Type  string    `json:"type"`
-			Usage dto.Usage `json:"usage"`
+			Type  string          `json:"type"`
+			Error json.RawMessage `json:"error"`
+			Usage dto.Usage       `json:"usage"`
 		}
-		if err := common.Unmarshal(raw, &chunk); err == nil {
+		err := common.Unmarshal(raw, &chunk)
+		if err != nil {
+			// A malformed usage field must not hide the event or an upstream
+			// error, and must not count as a completed image.
+			var event struct {
+				Type  string          `json:"type"`
+				Error json.RawMessage `json:"error"`
+			}
+			if common.Unmarshal(raw, &event) == nil {
+				chunk.Error = event.Error
+			} else {
+				chunk.Error = nil
+			}
+			chunk.Type = event.Type
+		} else {
 			normalizeOpenAIUsage(&chunk.Usage)
 			if service.ValidUsage(&chunk.Usage) {
 				usage = &chunk.Usage
@@ -163,7 +173,18 @@ func OpenaiImageStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp 
 				completedImages++
 			}
 		}
-		if err := writeOpenaiImageStreamChunk(c, raw); err != nil {
+		event := strings.TrimSpace(chunk.Type)
+		if len(chunk.Error) > 0 || strings.EqualFold(event, "error") || strings.EqualFold(event, "upstream_error") {
+			sr.Error(fmt.Errorf("%s", extractOpenAIImageStreamErrorMessage(raw)))
+		}
+
+		// Stream the original string, including any large base64 payload.
+		if event != "" {
+			err = helper.ResponseChunkData(c, dto.ResponsesStreamResponse{Type: event}, data)
+		} else {
+			err = helper.StringData(c, data)
+		}
+		if err != nil {
 			sr.Stop(err)
 		}
 	})
@@ -190,40 +211,6 @@ func OpenaiImageStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp 
 		}
 	}
 	return usage, nil
-}
-
-// writeOpenaiImageStreamChunk rebuilds the SSE frame for an image stream chunk:
-// it emits an "event:" line derived from the JSON "type" field (when present)
-// followed by the verbatim "data:" payload, mirroring helper.ResponseChunkData.
-func writeOpenaiImageStreamChunk(c *gin.Context, data []byte) error {
-	var payload struct {
-		Type string `json:"type"`
-	}
-	_ = common.Unmarshal(data, &payload)
-	if eventName := strings.TrimSpace(payload.Type); eventName != "" {
-		return helper.ResponseChunkData(c, dto.ResponsesStreamResponse{Type: eventName}, string(data))
-	}
-	return helper.StringData(c, string(data))
-}
-
-// isOpenAIImageStreamErrorEvent detects upstream error chunks by JSON content
-// only ("type" of error/upstream_error, or a non-empty "error" field). The SSE
-// "event:" line is not available here: StreamScannerHandler delivers only the
-// "data:" payload. A payload carrying just a "message" key is deliberately NOT
-// treated as an error to avoid false positives.
-func isOpenAIImageStreamErrorEvent(data []byte) bool {
-	if !json.Valid(data) {
-		return false
-	}
-	var payload struct {
-		Type  string          `json:"type"`
-		Error json.RawMessage `json:"error"`
-	}
-	if err := common.Unmarshal(data, &payload); err != nil {
-		return false
-	}
-	payloadType := strings.ToLower(strings.TrimSpace(payload.Type))
-	return payloadType == "error" || payloadType == "upstream_error" || len(payload.Error) > 0
 }
 
 func extractOpenAIImageStreamErrorMessage(data []byte) string {

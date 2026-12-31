@@ -631,3 +631,29 @@ func TestOpenaiImageStreamHandlerRecordsUpstreamErrorEvent(t *testing.T) {
 	require.Contains(t, recorder.Body.String(), `event: upstream_error`)
 	require.Contains(t, recorder.Body.String(), `stream ID 77`)
 }
+
+func TestImageStreamMalformedUsageKeepsEventAndLastValidUsage(t *testing.T) {
+	oldTimeout := constant.StreamingTimeout
+	constant.StreamingTimeout = 30
+	t.Cleanup(func() { constant.StreamingTimeout = oldTimeout })
+	body := strings.Join([]string{
+		`data: {"usage":{"input_tokens":9,"output_tokens":1}}`,
+		`data: {"usage":false,"type":"image_generation.completed","b64_json":"AA=="}`,
+		`data: {"usage":"invalid","type":"upstream_error","error":{"message":"upstream failed"}}`,
+		`data: {"message":"informational"}`,
+		"data: [DONE]", "",
+	}, "\n\n")
+	c, recorder, resp, info := newImageTestContext(t, body, "text/event-stream", true)
+	info.PriceData.UsePrice = true
+	info.PriceData.AddOtherRatio("n", 3)
+	usage, err := OpenaiImageStreamHandler(c, info, resp)
+	require.Nil(t, err)
+	require.NotNil(t, usage)
+	assert.Equal(t, 10, usage.TotalTokens)
+	assert.Equal(t, 3.0, info.PriceData.OtherRatios()["n"])
+	assert.Contains(t, recorder.Body.String(), "event: image_generation.completed")
+	assert.Contains(t, recorder.Body.String(), `data: {"usage":false,"type":"image_generation.completed","b64_json":"AA=="}`)
+	require.NotNil(t, info.StreamStatus)
+	require.Len(t, info.StreamStatus.Errors, 1)
+	assert.Contains(t, info.StreamStatus.Errors[0].Message, "upstream failed")
+}

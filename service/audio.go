@@ -8,28 +8,18 @@ import (
 )
 
 func parseAudio(audioBase64 string, format string) (duration float64, err error) {
-	audioData, err := base64.StdEncoding.DecodeString(audioBase64)
+	// Realtime audio billing needs only the validated byte count.
+	decodedLen, err := base64.StdEncoding.ValidateString(audioBase64)
 	if err != nil {
 		return 0, fmt.Errorf("base64 decode error: %v", err)
 	}
 
-	var samplesCount int
-	var sampleRate int
-
-	switch format {
-	case "pcm16":
-		samplesCount = len(audioData) / 2 // 16位 = 2字节每样本
-		sampleRate = 24000                // 24kHz
-	case "g711_ulaw", "g711_alaw":
-		samplesCount = len(audioData) // 8位 = 1字节每样本
-		sampleRate = 8000             // 8kHz
-	default:
-		samplesCount = len(audioData) // 8位 = 1字节每样本
-		sampleRate = 8000             // 8kHz
+	if format == "pcm16" {
+		// Keep only complete 16-bit samples, as in the original PCM decoder.
+		return float64(decodedLen/2) / 24000, nil
 	}
-
-	duration = float64(samplesCount) / float64(sampleRate)
-	return duration, nil
+	// G.711 and the existing unknown-format fallback use 8-bit samples.
+	return float64(decodedLen) / 8000, nil
 }
 
 func DecodeBase64AudioData(audioBase64 string) (string, error) {
