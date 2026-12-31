@@ -1,7 +1,11 @@
 package service
 
 import (
+	"errors"
+	"sync"
+	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
@@ -28,7 +32,7 @@ func TestBuildModelSquareOrder(t *testing.T) {
 		model.DB = previousDB
 		*operation_setting.GetModelSquareSetting() = previousOrder
 		common.DataExportEnabled = previousDataExport
-		modelUsageCache = map[int]modelUsageCacheItem{}
+		clear(modelUsageCache.items)
 		_ = sqlDB.Close()
 	})
 
@@ -99,7 +103,7 @@ func TestBuildModelSquareOrder(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			*operation_setting.GetModelSquareSetting() = tc.setting
 			common.DataExportEnabled = tc.dataExport
-			modelUsageCache = map[int]modelUsageCacheItem{}
+			clear(modelUsageCache.items)
 
 			assert.Equal(t, tc.want, BuildModelSquareOrder(pricing))
 		})
@@ -111,4 +115,49 @@ func TestBuildModelSquareOrder(t *testing.T) {
 	encoded, err := common.Marshal(BuildModelSquareOrder(pricing))
 	require.NoError(t, err)
 	assert.JSONEq(t, `{"recommended":["beta","Kappa","gamma","delta"],"requests":["beta","Kappa","gamma","delta"],"tokens":["Kappa","gamma","beta"]}`, string(encoded))
+
+	// The same cached period serves different groups. Edits to one response
+	// and its pinned models must not affect the next viewer.
+	narrow := []model.Pricing{{ModelName: "gamma"}, {ModelName: "retired"}}
+	order := BuildModelSquareOrder(narrow)
+	require.Equal(t, []string{"retired", "gamma"}, order.Recommended)
+	order.Recommended[0] = "mutated"
+	order.Tokens[0] = "mutated"
+	assert.Equal(t, []string{"retired", "gamma"}, BuildModelSquareOrder(narrow).Tokens)
+	assert.Equal(t, requests, BuildModelSquareOrder(pricing).Recommended)
+}
+
+func TestRankingSnapshotsShareRefreshAndRetryErrors(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var cache rankingSnapshots[int]
+		var attempts atomic.Int32
+		failed := errors.New("temporary database failure")
+		release := make(chan struct{})
+		var workers sync.WaitGroup
+		for range 2 {
+			workers.Go(func() {
+				_, err := cache.load("week", func(time.Time) (int, error) {
+					attempts.Add(1)
+					<-release
+					return 0, failed
+				})
+				assert.ErrorIs(t, err, failed)
+			})
+		}
+		synctest.Wait()
+		// A slow week refresh must not block unrelated periods.
+		other, err := cache.load("month", func(time.Time) (int, error) { return 30, nil })
+		assert.NoError(t, err)
+		assert.Equal(t, 30, other)
+		close(release)
+		workers.Wait()
+		assert.Equal(t, int32(1), attempts.Load())
+
+		value, err := cache.load("week", func(time.Time) (int, error) { return 7, nil })
+		require.NoError(t, err)
+		assert.Equal(t, 7, value)
+		value, err = cache.load("week", func(time.Time) (int, error) { return 0, failed })
+		require.NoError(t, err)
+		assert.Equal(t, 7, value)
+	})
 }

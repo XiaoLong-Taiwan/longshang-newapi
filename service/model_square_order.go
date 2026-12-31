@@ -3,8 +3,8 @@ package service
 import (
 	"cmp"
 	"slices"
+	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
@@ -21,38 +21,36 @@ type ModelSquareOrder struct {
 	Tokens      []string `json:"tokens"`
 }
 
-type modelUsageCacheItem struct {
-	expiresAt time.Time
-	totals    []model.ModelUsageTotal
+type modelUsageSnapshot struct {
+	totals   []model.ModelUsageTotal
+	requests []string
+	tokens   []string
 }
 
-var (
-	modelUsageCacheMu sync.Mutex
-	modelUsageCache   = map[int]modelUsageCacheItem{}
-)
+var modelUsageCache rankingSnapshots[modelUsageSnapshot]
+
+func modelUsageForPeriod(days int) (modelUsageSnapshot, error) {
+	if !common.DataExportEnabled {
+		return modelUsageSnapshot{}, nil
+	}
+	return modelUsageCache.load(strconv.Itoa(days), func(now time.Time) (modelUsageSnapshot, error) {
+		totals, err := model.GetModelUsageTotals(now.AddDate(0, 0, -days).Unix(), now.Unix())
+		if err != nil {
+			return modelUsageSnapshot{}, err
+		}
+		return modelUsageSnapshot{
+			totals:   totals,
+			requests: modelNamesByUsage(totals, operation_setting.ModelSquareMetricRequests),
+			tokens:   modelNamesByUsage(totals, operation_setting.ModelSquareMetricTokens),
+		}, nil
+	})
+}
 
 // GetModelUsageTotals returns each model's usage over the last days, cached
 // like the rankings. Without dashboard data there is no usage.
 func GetModelUsageTotals(days int) ([]model.ModelUsageTotal, error) {
-	if !common.DataExportEnabled {
-		return nil, nil
-	}
-	now := time.Now()
-	modelUsageCacheMu.Lock()
-	item, ok := modelUsageCache[days]
-	modelUsageCacheMu.Unlock()
-	if ok && now.Before(item.expiresAt) {
-		return item.totals, nil
-	}
-
-	totals, err := model.GetModelUsageTotals(now.AddDate(0, 0, -days).Unix(), now.Unix())
-	if err != nil {
-		return nil, err
-	}
-	modelUsageCacheMu.Lock()
-	modelUsageCache[days] = modelUsageCacheItem{expiresAt: now.Add(rankingCacheTTL), totals: totals}
-	modelUsageCacheMu.Unlock()
-	return totals, nil
+	snapshot, err := modelUsageForPeriod(days)
+	return snapshot.totals, err
 }
 
 // BuildModelSquareOrder orders the listed models for the model square sorts.
@@ -63,13 +61,13 @@ func BuildModelSquareOrder(pricing []model.Pricing) ModelSquareOrder {
 		listed[item.ModelName] = struct{}{}
 	}
 	setting := operation_setting.GetModelSquareSetting()
-	totals, err := GetModelUsageTotals(setting.SortDays)
+	snapshot, err := modelUsageForPeriod(setting.SortDays)
 	if err != nil {
 		common.SysError(common.LogText("failed to load model usage for the model square: %s", err.Error()))
 	}
 	order := ModelSquareOrder{
-		Requests: modelNamesByUsage(totals, operation_setting.ModelSquareMetricRequests, listed),
-		Tokens:   modelNamesByUsage(totals, operation_setting.ModelSquareMetricTokens, listed),
+		Requests: listedModelNames(snapshot.requests, listed),
+		Tokens:   listedModelNames(snapshot.tokens, listed),
 	}
 	byMetric := order.Tokens
 	if setting.SortMetric == operation_setting.ModelSquareMetricRequests {
@@ -82,14 +80,14 @@ func BuildModelSquareOrder(pricing []model.Pricing) ModelSquareOrder {
 
 	order.Recommended = make([]string, 0, len(setting.SortModels))
 	for _, name := range setting.SortModels {
-		if _, ok := listed[name]; ok && !slices.Contains(order.Recommended, name) {
+		if _, ok := listed[name]; ok {
 			order.Recommended = append(order.Recommended, name)
+			delete(listed, name)
 		}
 	}
 	if setting.SortMode == operation_setting.ModelSquareSortMixed {
-		pinned := len(order.Recommended)
 		for _, name := range byMetric {
-			if !slices.Contains(order.Recommended[:pinned], name) {
+			if _, ok := listed[name]; ok {
 				order.Recommended = append(order.Recommended, name)
 			}
 		}
@@ -97,9 +95,21 @@ func BuildModelSquareOrder(pricing []model.Pricing) ModelSquareOrder {
 	return order
 }
 
-// modelNamesByUsage lists the listed models that have usage of the metric,
+// Filter after sorting. A snapshot can serve users with different groups;
+// no response may expose or modify the full, shared order.
+func listedModelNames(names []string, listed map[string]struct{}) []string {
+	visible := make([]string, 0, min(len(names), len(listed)))
+	for _, name := range names {
+		if _, ok := listed[name]; ok {
+			visible = append(visible, name)
+		}
+	}
+	return visible
+}
+
+// modelNamesByUsage lists all models that have usage of the metric,
 // most used first and equal usage in byte order, as the web console does.
-func modelNamesByUsage(totals []model.ModelUsageTotal, metric string, listed map[string]struct{}) []string {
+func modelNamesByUsage(totals []model.ModelUsageTotal, metric string) []string {
 	usage := make(map[string]int64, len(totals))
 	names := make([]string, 0, len(totals))
 	for _, total := range totals {
@@ -107,7 +117,7 @@ func modelNamesByUsage(totals []model.ModelUsageTotal, metric string, listed map
 		if metric == operation_setting.ModelSquareMetricRequests {
 			value = total.Requests
 		}
-		if _, ok := listed[total.ModelName]; ok && value > 0 {
+		if value > 0 {
 			usage[total.ModelName] = value
 			names = append(names, total.ModelName)
 		}

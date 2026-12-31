@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/QuantumNous/new-api/model"
+	"golang.org/x/sync/singleflight"
 )
 
 const (
@@ -110,9 +111,53 @@ type rankingPeriodConfig struct {
 	hasPrevious bool
 }
 
-type rankingCacheItem struct {
+// The rankings and model square each share immutable snapshots for a small
+// set of periods. Only requests for the same period wait on each other.
+type rankingSnapshots[T any] struct {
+	mu      sync.RWMutex
+	items   map[string]rankingSnapshot[T]
+	refresh singleflight.Group
+}
+
+type rankingSnapshot[T any] struct {
 	expiresAt time.Time
-	data      *RankingsResponse
+	data      T
+}
+
+func (c *rankingSnapshots[T]) cached(key string) (T, bool) {
+	c.mu.RLock()
+	item, ok := c.items[key]
+	c.mu.RUnlock()
+	return item.data, ok && time.Now().Before(item.expiresAt)
+}
+
+func (c *rankingSnapshots[T]) load(key string, build func(time.Time) (T, error)) (T, error) {
+	if data, ok := c.cached(key); ok {
+		return data, nil
+	}
+	result, err, _ := c.refresh.Do(key, func() (any, error) {
+		// An earlier refresh may have finished between the miss and Do.
+		if data, ok := c.cached(key); ok {
+			return data, nil
+		}
+		now := time.Now()
+		data, err := build(now)
+		if err != nil {
+			return nil, err
+		}
+		c.mu.Lock()
+		if c.items == nil {
+			c.items = make(map[string]rankingSnapshot[T])
+		}
+		c.items[key] = rankingSnapshot[T]{expiresAt: now.Add(rankingCacheTTL), data: data}
+		c.mu.Unlock()
+		return data, nil
+	})
+	if err != nil {
+		var zero T
+		return zero, err
+	}
+	return result.(T), nil
 }
 
 type rankingModelMeta struct {
@@ -130,38 +175,16 @@ type vendorAggregate struct {
 	topModelTokens int64
 }
 
-var (
-	rankingCacheMu sync.Mutex
-	rankingCache   = map[string]rankingCacheItem{}
-)
+var rankingCache rankingSnapshots[*RankingsResponse]
 
 func GetRankingsSnapshot(period string) (*RankingsResponse, error) {
 	config, err := rankingConfig(period)
 	if err != nil {
 		return nil, err
 	}
-
-	now := time.Now()
-	rankingCacheMu.Lock()
-	if item, ok := rankingCache[config.id]; ok && now.Before(item.expiresAt) {
-		rankingCacheMu.Unlock()
-		return item.data, nil
-	}
-	rankingCacheMu.Unlock()
-
-	data, err := buildRankingsSnapshot(config, now)
-	if err != nil {
-		return nil, err
-	}
-
-	rankingCacheMu.Lock()
-	rankingCache[config.id] = rankingCacheItem{
-		expiresAt: now.Add(rankingCacheTTL),
-		data:      data,
-	}
-	rankingCacheMu.Unlock()
-
-	return data, nil
+	return rankingCache.load(config.id, func(now time.Time) (*RankingsResponse, error) {
+		return buildRankingsSnapshot(config, now)
+	})
 }
 
 func rankingConfig(period string) (rankingPeriodConfig, error) {
