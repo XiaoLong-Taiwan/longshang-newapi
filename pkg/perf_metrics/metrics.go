@@ -17,9 +17,14 @@ import (
 	"github.com/QuantumNous/new-api/setting/perf_metrics_setting"
 
 	"github.com/bytedance/gopkg/util/gopool"
+	"github.com/go-redis/redis/v8"
 )
 
 var hotBuckets sync.Map
+
+// Keep reads from spanning a transfer between memory and SQL. Recording never
+// waits for a database write.
+var flushMu sync.RWMutex
 
 // seriesSchema is a stable client cache/schema marker. Do not change it when
 // hiding fields or making response-only privacy hardening changes.
@@ -140,11 +145,20 @@ func Record(sample Sample) {
 		group:    sample.Group,
 		bucketTs: bucketStart(time.Now().Unix()),
 	}
-	actual, _ := hotBuckets.LoadOrStore(key, &atomicBucket{})
-	actual.(*atomicBucket).add(sample)
-	gopool.Go(func() {
-		recordRedis(key, sample)
-	})
+	for {
+		actual, ok := hotBuckets.Load(key)
+		if !ok {
+			actual, _ = hotBuckets.LoadOrStore(key, &atomicBucket{})
+		}
+		bucket := actual.(*atomicBucket)
+		if !bucket.add(sample) {
+			continue
+		}
+		if common.RedisEnabled && common.RDB != nil {
+			bucket.mirrorRedis(common.RDB, key, sample)
+		}
+		return
+	}
 }
 
 // queryWindow covers the current partial hour plus the preceding complete
@@ -163,11 +177,24 @@ func Query(params QueryParams) (QueryResult, error) {
 	allowedGroups := allowedGroupSet(params.AllowedGroups)
 
 	merged := map[bucketKey]counters{}
-	rows, err := model.GetPerfMetrics(params.Model, params.Group, startTs, endTs)
+	groups := params.AllowedGroups
+	if params.Group != "" {
+		groups = []string{params.Group}
+		if _, allowed := allowedGroups[params.Group]; allowedGroups != nil && !allowed {
+			groups = []string{}
+		}
+	}
+	flushMu.RLock()
+	defer flushMu.RUnlock()
+	rows, err := model.GetPerfMetricsForGroups(params.Model, groups, startTs, endTs)
 	if err != nil {
 		return QueryResult{}, err
 	}
 	for _, row := range rows {
+		// A case-insensitive database can return more groups than requested.
+		if params.Group != "" && params.Group != row.Group {
+			continue
+		}
 		if allowedGroups != nil {
 			if _, ok := allowedGroups[row.Group]; !ok {
 				continue
@@ -225,6 +252,8 @@ func QuerySummaryAll(hours int, groups []string, recentModels ...string) (Summar
 		}
 	}
 
+	flushMu.RLock()
+	defer flushMu.RUnlock()
 	// Keep the all-model query inside the reporting window. Only requested
 	// models missing hourly samples need a second, non-overlapping range.
 	modelBuckets := map[string]map[int64]counters{}
@@ -532,29 +561,52 @@ func avgTps(value counters) float64 {
 	return float64(value.outputTokens) / (float64(value.generationMs) / 1000)
 }
 
-func recordRedis(key bucketKey, sample Sample) {
-	if !common.RedisEnabled || common.RDB == nil {
+// At most one worker posts this bucket's counters. While a transaction is
+// pending, concurrent samples share the next transaction without a timer.
+func (b *atomicBucket) mirrorRedis(client *redis.Client, key bucketKey, sample Sample) {
+	b.mu.Lock()
+	b.redisPending.record(sample)
+	if b.redisWriting {
+		b.mu.Unlock()
 		return
 	}
+	b.redisWriting = true
+	b.mu.Unlock()
+	gopool.Go(func() {
+		redisKey := redisBucketKey(key)
+		for {
+			b.mu.Lock()
+			pending := b.redisPending
+			if pending.requestCount == 0 {
+				b.redisWriting = false
+				b.mu.Unlock()
+				return
+			}
+			b.redisPending = counters{}
+			b.mu.Unlock()
+			recordRedis(client, redisKey, pending)
+		}
+	})
+}
+
+func recordRedis(client *redis.Client, redisKey string, pending counters) {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
-
-	redisKey := redisBucketKey(key)
-	pipe := common.RDB.TxPipeline()
-	pipe.HIncrBy(ctx, redisKey, "req", 1)
-	if sample.Success {
-		pipe.HIncrBy(ctx, redisKey, "ok", 1)
+	pipe := client.TxPipeline()
+	pipe.HIncrBy(ctx, redisKey, "req", pending.requestCount)
+	if pending.successCount > 0 {
+		pipe.HIncrBy(ctx, redisKey, "ok", pending.successCount)
 	}
-	if sample.LatencyMs > 0 {
-		pipe.HIncrBy(ctx, redisKey, "lat", sample.LatencyMs)
+	if pending.totalLatencyMs > 0 {
+		pipe.HIncrBy(ctx, redisKey, "lat", pending.totalLatencyMs)
 	}
-	if sample.HasTtft && sample.TtftMs >= 0 {
-		pipe.HIncrBy(ctx, redisKey, "ttft", sample.TtftMs)
-		pipe.HIncrBy(ctx, redisKey, "ttft_n", 1)
+	if pending.ttftCount > 0 {
+		pipe.HIncrBy(ctx, redisKey, "ttft", pending.ttftSumMs)
+		pipe.HIncrBy(ctx, redisKey, "ttft_n", pending.ttftCount)
 	}
-	if sample.OutputTokens > 0 && sample.GenerationMs > 0 {
-		pipe.HIncrBy(ctx, redisKey, "out", sample.OutputTokens)
-		pipe.HIncrBy(ctx, redisKey, "gen_ms", sample.GenerationMs)
+	if pending.outputTokens > 0 && pending.generationMs > 0 {
+		pipe.HIncrBy(ctx, redisKey, "out", pending.outputTokens)
+		pipe.HIncrBy(ctx, redisKey, "gen_ms", pending.generationMs)
 	}
 	pipe.Expire(ctx, redisKey, time.Hour)
 	_, _ = pipe.Exec(ctx)

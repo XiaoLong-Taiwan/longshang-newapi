@@ -23,7 +23,12 @@ func flushLoop() {
 }
 
 func flushCompletedBuckets() {
+	flushMu.Lock()
+	defer flushMu.Unlock()
 	currentBucket := bucketStart(time.Now().Unix())
+	// Ten parameters per row, below SQLite's older 999 parameter limit.
+	const batchSize = 64
+	metrics := make([]*model.PerfMetric, 0, batchSize)
 	hotBuckets.Range(func(key, value any) bool {
 		k := key.(bucketKey)
 		if k.bucketTs >= currentBucket {
@@ -31,13 +36,16 @@ func flushCompletedBuckets() {
 		}
 
 		bucket := value.(*atomicBucket)
-		drained := bucket.drain()
+		bucket.mu.Lock()
+		drained := bucket.total
+		bucket.retired = true
+		hotBuckets.Delete(k)
+		bucket.mu.Unlock()
 		if drained.requestCount == 0 {
-			deleteOldEmptyBucket(k, key)
 			return true
 		}
 
-		err := model.UpsertPerfMetric(&model.PerfMetric{
+		metrics = append(metrics, &model.PerfMetric{
 			ModelName:      k.model,
 			Group:          k.group,
 			BucketTs:       k.bucketTs,
@@ -49,20 +57,33 @@ func flushCompletedBuckets() {
 			OutputTokens:   drained.outputTokens,
 			GenerationMs:   drained.generationMs,
 		})
-		if err != nil {
-			bucket.addCounters(drained)
-			common.SysError(common.LogText("failed to flush perf metric bucket model=%s group=%s bucket=%d: %s", k.model, k.group, k.bucketTs, err.Error()))
-			return true
+		if len(metrics) == batchSize {
+			flushMetricBatch(metrics)
+			metrics = metrics[:0]
 		}
-
-		deleteOldEmptyBucket(k, key)
 		return true
 	})
+	if len(metrics) > 0 {
+		flushMetricBatch(metrics)
+	}
 }
 
-func deleteOldEmptyBucket(k bucketKey, rawKey any) {
-	if k.bucketTs < bucketStart(time.Now().Add(-24*time.Hour).Unix()) {
-		hotBuckets.Delete(rawKey)
+func flushMetricBatch(metrics []*model.PerfMetric) {
+	if err := model.UpsertPerfMetrics(metrics); err != nil {
+		// Merge into any new bucket created by a late writer. The Redis mirror
+		// already received these samples, so only restore the SQL counters.
+		for _, row := range metrics {
+			k := bucketKey{model: row.ModelName, group: row.Group, bucketTs: row.BucketTs}
+			actual, _ := hotBuckets.LoadOrStore(k, &atomicBucket{})
+			bucket := actual.(*atomicBucket)
+			bucket.mu.Lock()
+			bucket.total.add(counters{
+				requestCount: row.RequestCount, successCount: row.SuccessCount, totalLatencyMs: row.TotalLatencyMs,
+				ttftSumMs: row.TtftSumMs, ttftCount: row.TtftCount, outputTokens: row.OutputTokens, generationMs: row.GenerationMs,
+			})
+			bucket.mu.Unlock()
+		}
+		common.SysError(common.LogText("failed to flush %d performance metric buckets: %s", len(metrics), err.Error()))
 	}
 }
 

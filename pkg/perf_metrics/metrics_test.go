@@ -13,6 +13,8 @@ import (
 	"github.com/QuantumNous/new-api/model"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/relaykit/types"
+	"github.com/alicebob/miniredis/v2"
+	"github.com/go-redis/redis/v8"
 	"github.com/samber/lo"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -186,6 +188,23 @@ func mergedHotBuckets() map[bucketKey]counters {
 	return merged
 }
 
+func TestRedisMetricBatchRetainsAllCounters(t *testing.T) {
+	server := miniredis.RunT(t)
+	client := redis.NewClient(&redis.Options{Addr: server.Addr()})
+	t.Cleanup(func() { require.NoError(t, client.Close()) })
+	key := redisBucketKey(bucketKey{model: "chat", group: "default", bucketTs: 3600})
+	var pending counters
+	pending.record(Sample{Success: true, LatencyMs: 70, HasTtft: true, TtftMs: 0, OutputTokens: 11, GenerationMs: 70})
+	pending.record(Sample{Success: true, LatencyMs: 80, HasTtft: true, TtftMs: 12, OutputTokens: 3, GenerationMs: 68})
+	pending.record(Sample{LatencyMs: 45})
+	recordRedis(client, key, pending)
+	recordRedis(client, key, counters{requestCount: 1})
+	values, err := client.HGetAll(t.Context(), key).Result()
+	require.NoError(t, err)
+	assert.Equal(t, map[string]string{"req": "4", "ok": "2", "lat": "195", "ttft": "12", "ttft_n": "2", "out": "14", "gen_ms": "138"}, values)
+	assert.Equal(t, time.Hour, server.TTL(key))
+}
+
 // TEST_PERF_MYSQL_DSN / TEST_PERF_POSTGRES_DSN optionally run the aggregation
 // against isolated real MySQL/PostgreSQL databases.
 func TestPerformanceAggregationAndFlush(t *testing.T) {
@@ -292,6 +311,80 @@ func TestPerformanceAggregationAndFlush(t *testing.T) {
 			require.NoError(t, err)
 			assert.Equal(t, 98.04, combined.Summary.SuccessRate)
 			assert.Equal(t, 99.01, combined.Models[0].SuccessRate)
+
+			t.Run("detail reads only allowed groups", func(t *testing.T) {
+				readRows := int64(0)
+				const callback = "test:detail_read_rows"
+				require.NoError(t, db.Callback().Query().After("gorm:query").Register(callback, func(tx *gorm.DB) { readRows += tx.RowsAffected }))
+				t.Cleanup(func() { require.NoError(t, db.Callback().Query().Remove(callback)) })
+				detail, err := Query(QueryParams{Model: "test-model", Hours: 24, AllowedGroups: []string{"a"}})
+				require.NoError(t, err)
+				assert.Equal(t, onlyA.Groups, detail.Groups)
+				assert.Equal(t, onlyA.Summary, detail.Summary)
+				assert.Equal(t, int64(1), readRows)
+				for _, request := range []QueryParams{
+					{Model: "test-model", Hours: 24, AllowedGroups: []string{}},
+					{Model: "test-model", Hours: 24, Group: "inactive", AllowedGroups: []string{"a"}},
+				} {
+					hidden, err := Query(request)
+					require.NoError(t, err)
+					assert.Empty(t, hidden.Series)
+					assert.Nil(t, hidden.Summary)
+				}
+				assert.Equal(t, int64(1), readRows)
+				all, err := Query(QueryParams{Model: "test-model", Hours: 24})
+				require.NoError(t, err)
+				assert.Len(t, all.Groups, 3)
+			})
+
+			t.Run("batched flush preserves late samples and retries a failed write", func(t *testing.T) {
+				keys := []bucketKey{
+					{model: "batch-a", group: "batch", bucketTs: hour},
+					{model: "batch-b", group: "batch", bucketTs: hour},
+				}
+				for i, key := range keys {
+					b := &atomicBucket{}
+					b.add(Sample{Success: true, LatencyMs: int64(i + 2), HasTtft: true, TtftMs: int64(i + 3), OutputTokens: 2, GenerationMs: 4})
+					hotBuckets.Store(key, b)
+				}
+				writes := 0
+				const callback = "test:flush_retry"
+				require.NoError(t, db.Callback().Create().Before("gorm:create").Register(callback, func(tx *gorm.DB) {
+					writes++
+					if writes == 1 {
+						late := &atomicBucket{}
+						late.add(Sample{LatencyMs: 8})
+						hotBuckets.Store(keys[1], late)
+						tx.AddError(errors.New("temporary flush failure"))
+					}
+				}))
+				t.Cleanup(func() { require.NoError(t, db.Callback().Create().Remove(callback)) })
+				flushCompletedBuckets()
+				flushCompletedBuckets()
+				flushCompletedBuckets()
+				assert.Equal(t, 2, writes)
+				for i, key := range keys {
+					late := &atomicBucket{}
+					late.add(Sample{LatencyMs: int64(20 + i)})
+					hotBuckets.Store(key, late)
+				}
+				flushCompletedBuckets()
+				assert.Equal(t, 3, writes)
+				for i, key := range keys {
+					rows, err := model.GetPerfMetrics(key.model, key.group, hour, hour)
+					require.NoError(t, err)
+					require.Len(t, rows, 1)
+					row := rows[0]
+					assert.Equal(t, int64(2+i), row.RequestCount)
+					assert.Equal(t, int64(1), row.SuccessCount)
+					assert.Equal(t, int64(22+i*10), row.TotalLatencyMs)
+					assert.Equal(t, int64(i+3), row.TtftSumMs)
+					assert.Equal(t, int64(1), row.TtftCount)
+					assert.Equal(t, int64(2), row.OutputTokens)
+					assert.Equal(t, int64(4), row.GenerationMs)
+				}
+				require.NoError(t, db.Where("model_name IN ?", []string{"batch-a", "batch-b"}).Delete(&model.PerfMetric{}).Error)
+			})
 
 			t.Run("recent models are summarized over their status sample hours", func(t *testing.T) {
 				for i := range 26 {

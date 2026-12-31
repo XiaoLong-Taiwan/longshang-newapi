@@ -32,30 +32,48 @@ func UpsertPerfMetric(metric *PerfMetric) error {
 	if metric == nil || metric.RequestCount == 0 {
 		return nil
 	}
+	return UpsertPerfMetrics([]*PerfMetric{metric})
+}
+
+// UpsertPerfMetrics persists one batch atomically. Each conflict must add the
+// counters of its own incoming row, including on a retry of a failed flush.
+func UpsertPerfMetrics(metrics []*PerfMetric) error {
+	if len(metrics) == 0 {
+		return nil
+	}
+	updates := make(map[string]any, 7)
+	for _, column := range []string{"request_count", "success_count", "total_latency_ms", "ttft_sum_ms", "ttft_count", "output_tokens", "generation_ms"} {
+		incoming := "excluded." + column
+		if common.UsingMainDatabase(common.DatabaseTypeMySQL) {
+			incoming = "VALUES(" + column + ")"
+		}
+		updates[column] = gorm.Expr("perf_metrics." + column + " + " + incoming)
+	}
 	return DB.Clauses(clause.OnConflict{
-		Columns: []clause.Column{
-			{Name: "model_name"},
-			{Name: "group"},
-			{Name: "bucket_ts"},
-		},
-		DoUpdates: clause.Assignments(map[string]any{
-			"request_count":    gorm.Expr("perf_metrics.request_count + ?", metric.RequestCount),
-			"success_count":    gorm.Expr("perf_metrics.success_count + ?", metric.SuccessCount),
-			"total_latency_ms": gorm.Expr("perf_metrics.total_latency_ms + ?", metric.TotalLatencyMs),
-			"ttft_sum_ms":      gorm.Expr("perf_metrics.ttft_sum_ms + ?", metric.TtftSumMs),
-			"ttft_count":       gorm.Expr("perf_metrics.ttft_count + ?", metric.TtftCount),
-			"output_tokens":    gorm.Expr("perf_metrics.output_tokens + ?", metric.OutputTokens),
-			"generation_ms":    gorm.Expr("perf_metrics.generation_ms + ?", metric.GenerationMs),
-		}),
-	}).Create(metric).Error
+		Columns:   []clause.Column{{Name: "model_name"}, {Name: "group"}, {Name: "bucket_ts"}},
+		DoUpdates: clause.Assignments(updates),
+	}).Create(&metrics).Error
 }
 
 func GetPerfMetrics(modelName string, group string, startTs int64, endTs int64) ([]PerfMetric, error) {
+	var groups []string
+	if group != "" {
+		groups = []string{group}
+	}
+	return GetPerfMetricsForGroups(modelName, groups, startTs, endTs)
+}
+
+// GetPerfMetricsForGroups limits the rows read for a detail query. Nil allows
+// all groups. An explicit empty set must never become an unrestricted query.
+func GetPerfMetricsForGroups(modelName string, groups []string, startTs, endTs int64) ([]PerfMetric, error) {
+	if groups != nil && len(groups) == 0 {
+		return nil, nil
+	}
 	var metrics []PerfMetric
 	query := DB.Model(&PerfMetric{}).
 		Where("model_name = ? AND bucket_ts >= ? AND bucket_ts <= ?", modelName, startTs, endTs)
-	if group != "" {
-		query = query.Where(commonGroupCol+" = ?", group)
+	if groups != nil {
+		query = query.Where(commonGroupCol+" IN ?", groups)
 	}
 	err := query.Order("bucket_ts ASC").Find(&metrics).Error
 	return metrics, err
