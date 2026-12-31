@@ -1,6 +1,7 @@
 package common
 
 import (
+	"bufio"
 	"context"
 	"encoding/binary"
 	"fmt"
@@ -54,7 +55,7 @@ func GetAudioDuration(ctx context.Context, f io.ReadSeeker, ext string) (duratio
 // 注意：对于 VBR (Variable Bitrate) MP3，这个估算可能不完全精确，但通常足够好。
 // FFmpeg 在这种情况下会扫描整个文件来获得精确值，但这里的库提供了快速估算。
 func getMP3Duration(r io.Reader) (float64, error) {
-	d := mp3.NewDecoder(r)
+	d := mp3.NewDecoder(bufio.NewReaderSize(r, 32<<10))
 	var f mp3.Frame
 	skipped := 0
 	duration := 0.0
@@ -205,6 +206,7 @@ func getOpusDuration(r io.ReadSeeker) (float64, error) {
 	// 读取 OGG 页面头部
 	var totalGranulePos int64
 	buf := make([]byte, 27) // OGG 页面头部最小大小
+	var segments [255]byte
 
 	for {
 		n, err := r.Read(buf)
@@ -235,7 +237,7 @@ func getOpusDuration(r io.ReadSeeker) (float64, error) {
 
 		// 读取段表大小
 		numSegments := int(buf[26])
-		segmentTable := make([]byte, numSegments)
+		segmentTable := segments[:numSegments]
 		if _, err := io.ReadFull(r, segmentTable); err != nil {
 			break
 		}
@@ -316,27 +318,53 @@ func getAACDuration(r io.ReadSeeker) (float64, error) {
 		return 0, errors.Wrap(err, "failed to seek aac file")
 	}
 
-	// 读取整个文件内容
-	data, err := io.ReadAll(r)
-	if err != nil {
-		return 0, errors.Wrap(err, "failed to read aac file")
-	}
-
+	// An ADTS header is seven bytes and its frame length is 13 bits.
+	// Keep the first frame's sample rate and count complete frames only.
+	reader := bufio.NewReaderSize(r, 32<<10)
 	var totalFrames int64
 	var sampleRate int
-
-	// 使用 gomedia 的 SplitAACFrame 函数来分割 AAC 帧
-	codec.SplitAACFrame(data, func(aac []byte) {
-		// 解析 ADTS 头部以获取采样率信息
-		if len(aac) >= 7 {
-			// 使用 ConvertADTSToASC 来获取音频配置信息
-			asc, err := codec.ConvertADTSToASC(aac)
-			if err == nil && sampleRate == 0 {
-				sampleRate = codec.AACSampleIdxToSample(int(asc.Sample_freq_index))
+	var header codec.ADTS_Frame_Header
+	for {
+		data, err := reader.Peek(7)
+		if err != nil {
+			if err != io.EOF {
+				return 0, errors.Wrap(err, "failed to read aac file")
 			}
-			totalFrames++
+			if codec.FindSyncword(data, 0) >= 0 {
+				return 0, errors.Wrap(io.ErrUnexpectedEOF, "truncated aac header")
+			}
+			break
 		}
-	})
+		if data[0] != 0xff || data[1]&0xf0 != 0xf0 {
+			// Skip tags or padding, retaining a possible split sync word.
+			buf, _ := reader.Peek(reader.Buffered())
+			skip := codec.FindSyncword(buf, 1)
+			if skip < 0 {
+				skip = len(buf) - 1
+			}
+			_, _ = reader.Discard(skip)
+			continue
+		}
+		header.Decode(data)
+		size := int(header.Variable_Header.Frame_length)
+		if size < 7 {
+			return 0, errors.New("invalid aac frame length")
+		}
+		if sampleRate == 0 {
+			index := int(header.Fix_Header.Sampling_frequency_index)
+			if index >= len(codec.AAC_Sampling_Idx) {
+				return 0, errors.New("invalid aac sample rate")
+			}
+			sampleRate = codec.AACSampleIdxToSample(index)
+		}
+		if _, err := reader.Discard(size); err != nil {
+			if err == io.EOF {
+				err = io.ErrUnexpectedEOF
+			}
+			return 0, errors.Wrap(err, "failed to read aac frame")
+		}
+		totalFrames++
+	}
 
 	if sampleRate == 0 || totalFrames == 0 {
 		return 0, errors.New("no valid aac frames found")
