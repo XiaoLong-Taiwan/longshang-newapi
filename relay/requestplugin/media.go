@@ -250,6 +250,31 @@ func (out *smallerImage) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
+// compositeJPEGWhite consumes an exclusively owned NRGBA image. Once opaque,
+// its pixels are also a valid RGBA buffer for the existing JPEG encoder.
+func compositeJPEGWhite(ctx context.Context, src *image.NRGBA) (*image.RGBA, error) {
+	for y := range src.Rect.Dy() {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		start := y * src.Stride
+		row := src.Pix[start : start+4*src.Rect.Dx()]
+		for len(row) >= 4 {
+			alpha := uint32(row[3])
+			if alpha != 255 {
+				// Match draw.Over's 16-bit premultiplication and rounding.
+				white := 257 * (255 - alpha)
+				for c := range 3 {
+					row[c] = byte((uint32(row[c])*257*alpha/255 + white) >> 8)
+				}
+				row[3] = 255
+			}
+			row = row[4:]
+		}
+	}
+	return &image.RGBA{Pix: src.Pix, Stride: src.Stride, Rect: src.Rect}, nil
+}
+
 // reencodeMedia decodes an inline image and encodes it again as a
 // media.reencode effect asks. It returns the json.patch operations that
 // replace the media string and its mime type, and the change for the public
@@ -318,10 +343,19 @@ func reencodeMedia(ctx context.Context, item inlineMedia, effect requestpatch.Ef
 	switch target {
 	case "jpeg":
 		if transparent {
-			canvas := image.NewRGBA(img.Bounds())
-			draw.Draw(canvas, canvas.Bounds(), image.White, image.Point{}, draw.Src)
-			draw.Draw(canvas, canvas.Bounds(), img, img.Bounds().Min, draw.Over)
-			img = canvas
+			// Both the decoded pixels and the optional scaled image belong
+			// exclusively to this re-encode. Auto keeps transparent PNGs.
+			if pixels, ok := img.(*image.NRGBA); ok {
+				img, err = compositeJPEGWhite(ctx, pixels)
+				if err != nil {
+					return nil, nil, err
+				}
+			} else {
+				canvas := image.NewRGBA(img.Bounds())
+				draw.Draw(canvas, canvas.Bounds(), image.White, image.Point{}, draw.Src)
+				draw.Draw(canvas, canvas.Bounds(), img, img.Bounds().Min, draw.Over)
+				img = canvas
+			}
 		}
 		quality := effect.Quality
 		if quality == 0 {

@@ -125,6 +125,12 @@ func (p *LoadedPlugin) TransformHooks() []string {
 	return p.Meta.TransformHooks()
 }
 
+// HasTransformHook checks the loaded generation without copying its hook list
+// or exposing the backing slice to callers.
+func (p *LoadedPlugin) HasTransformHook(stage string) bool {
+	return slices.Contains(p.Meta.transformHooks, stage)
+}
+
 type TransformChannel struct {
 	ID   int `json:"id"`
 	Type int `json:"type"`

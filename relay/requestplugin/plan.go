@@ -73,6 +73,9 @@ var mediaPlaceholder = regexp.MustCompile(`\[media:\d+\]`)
 // for concurrent use.
 type Plan struct {
 	instances []request_plugin_setting.Instance
+	// boundByID indexes channel-bindable instances in larger plans. It is
+	// built after the slice is complete so pointers also match global/group entries.
+	boundByID map[string]*request_plugin_setting.Instance
 	// plugins maps a plugin key to its loaded plugin, nil when it is missing,
 	// disabled or has no request processing part.
 	plugins map[string]*jsplugin.LoadedPlugin
@@ -191,8 +194,17 @@ func newPlanOf(instances []request_plugin_setting.Instance) *Plan {
 			plan.unavailable[instance.Plugin] = loadErr
 			continue
 		}
-		plan.reports = plan.reports || slices.Contains(plugin.TransformHooks(), jsplugin.ReportHook)
-		plan.replies = plan.replies || slices.Contains(plugin.TransformHooks(), jsplugin.ReplyHook)
+		plan.reports = plan.reports || plugin.HasTransformHook(jsplugin.ReportHook)
+		plan.replies = plan.replies || plugin.HasTransformHook(jsplugin.ReplyHook)
+	}
+	if plan != nil && len(plan.instances) > 8 {
+		plan.boundByID = make(map[string]*request_plugin_setting.Instance, len(plan.instances))
+		for i := range plan.instances {
+			instance := &plan.instances[i]
+			if instance.PluginScope == nil && plan.boundByID[instance.ID] == nil {
+				plan.boundByID[instance.ID] = instance
+			}
+		}
 	}
 	return plan
 }
@@ -215,7 +227,7 @@ func (p *Plan) scope(stage, group, model string, channelType int, bound []string
 		if slices.Contains(scoped, instance) {
 			return
 		}
-		if plugin := p.plugins[instance.Plugin]; plugin == nil && stage != StageIngress || plugin != nil && !slices.Contains(plugin.TransformHooks(), stage) {
+		if plugin := p.plugins[instance.Plugin]; plugin == nil && stage != StageIngress || plugin != nil && !plugin.HasTransformHook(stage) {
 			return
 		}
 		// The models are matched without the @ modifiers of the client's
@@ -250,6 +262,12 @@ func (p *Plan) scope(stage, group, model string, channelType int, bound []string
 		}
 	}
 	for _, id := range bound {
+		if p.boundByID != nil {
+			if instance := p.boundByID[id]; instance != nil {
+				add(instance)
+			}
+			continue
+		}
 		for i := range p.instances {
 			if p.instances[i].ID == id && p.instances[i].PluginScope == nil {
 				add(&p.instances[i])
@@ -351,12 +369,18 @@ type Outcome struct {
 // Run runs call.Stage on the instances in scope. It stops at the first
 // rejection or failure of an instance whose plugin is not optional.
 func (p *Plan) Run(ctx context.Context, call Call) Outcome {
+	return p.runScoped(ctx, call, p.scope(call.Stage, call.Group, call.Model, call.channelType(), call.Bound))
+}
+
+// runScoped accepts the exact selection made before preparing a stage's body.
+// Recompute it for a different attempt, group, model, channel or stage.
+func (p *Plan) runScoped(ctx context.Context, call Call, instances []*request_plugin_setting.Instance) Outcome {
 	outcome := Outcome{Body: call.Body, Headers: call.Headers}
 	// A view belongs to one body version of this stage. Only immutable
 	// metadata and masked bytes are shared, never a JS object or audit state.
 	var request jsplugin.TransformRequest
 	var media []inlineMedia
-	for _, instance := range p.scope(call.Stage, call.Group, call.Model, call.channelType(), call.Bound) {
+	for _, instance := range instances {
 		if call.Stage == StageIngress {
 			if call.Late && p.ingressRan[instance.ID] {
 				continue

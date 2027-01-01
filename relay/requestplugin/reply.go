@@ -788,6 +788,9 @@ type replyWriter struct {
 	// sends one to the client. info is then nil when the session keeps the
 	// steps and the record itself.
 	socket func([]byte)
+	// auditInfo owns the last snapshot. A replaced target must receive
+	// the current record even when no new text has reached a hook yet.
+	auditInfo *relaycommon.RelayInfo
 	// recordAt and stepAt are where the attempt's entries end on info.
 	recordAt int
 	stepAt   int
@@ -1121,7 +1124,11 @@ func (w *replyWriter) take(event *replyEvent, ends []*replyOutput, endAll bool) 
 	if w.check.passed() && !w.check.masked() {
 		w.passThrough()
 	}
-	w.sync()
+	// Queued fragments change no findings until a batch reaches the hooks.
+	// Stop, unchecked, whole-response and end-of-stream paths always sync.
+	if len(batch) != 0 || w.auditInfo != w.info {
+		w.sync()
+	}
 }
 
 // passThrough hands the rest of a stream to the client as the handler writes
@@ -1498,7 +1505,8 @@ func (w *replyWriter) sync() {
 	if w.info == nil {
 		return
 	}
-	if w.recordAt < 0 {
+	if w.recordAt < 0 || w.auditInfo != w.info {
+		w.auditInfo = w.info
 		w.recordAt, w.stepAt = len(w.info.RequestPluginRecord), len(w.info.RequestPluginSteps)
 	}
 	w.info.RequestPluginRecord = append(w.info.RequestPluginRecord[:min(w.recordAt, len(w.info.RequestPluginRecord))], w.check.record()...)

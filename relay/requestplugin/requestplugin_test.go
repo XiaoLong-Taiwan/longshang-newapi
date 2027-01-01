@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"image"
 	"image/color"
+	"image/jpeg"
 	"image/png"
 	"io"
 	"math/rand/v2"
@@ -147,6 +148,19 @@ func TestPlanScopeOrder(t *testing.T) {
 	assert.Equal(t, []string{"global", "group", "bound"}, ids(StageOutbound, "vip", []string{"bound", "global", "unknown", "gone", "bound"}))
 	assert.Equal(t, []string{"global", "egress", "group"}, ids(StageEgress, "vip", nil))
 	assert.Equal(t, []string{"global"}, ids(StageIngress, "default", nil))
+
+	instances := request_plugin_setting.GetInstances()
+	for _, id := range []string{"east", "west", "north", "south", "extra"} {
+		instances = append(instances, request_plugin_setting.Instance{
+			ID: id, Name: id, Plugin: "rp-stages", Enabled: true, Models: []string{"gpt-4o"},
+		})
+	}
+	plan = newPlanOf(instances)
+	require.NotNil(t, plan)
+	assert.Equal(t, []string{"global", "group", "west", "bound", "east"},
+		ids(StageOutbound, "vip", []string{"west", "group", "bound", "west", "unknown", "east"}))
+	assert.Equal(t, []string{"global", "north"}, ids(StageOutbound, "default", []string{"north"}))
+	assert.Len(t, plan.scope(StageOutbound, "default", "other-model", 0, []string{"north"}), 1)
 }
 
 func TestOutboundEffectsAndAudit(t *testing.T) {
@@ -621,6 +635,46 @@ func TestMediaReencodePNG(t *testing.T) {
 			assert.Empty(t, ops)
 			assert.Nil(t, change)
 		})
+	}
+}
+
+func TestMediaReencodeJPEGWhite(t *testing.T) {
+	outer := image.NewNRGBA(image.Rect(0, 0, 68, 65))
+	bounds := image.Rect(2, 1, 66, 65)
+	src := outer.SubImage(bounds).(*image.NRGBA)
+	for y := bounds.Min.Y; y < bounds.Max.Y; y++ {
+		for x := bounds.Min.X; x < bounds.Max.X; x++ {
+			src.SetNRGBA(x, y, color.NRGBA{R: uint8(x * 3), G: 177, B: uint8(y * 2), A: uint8((x-bounds.Min.X)*4 + (y-bounds.Min.Y)%4)})
+		}
+	}
+	var encoded bytes.Buffer
+	require.NoError(t, (&png.Encoder{CompressionLevel: png.NoCompression}).Encode(&encoded, src))
+	want := image.NewRGBA(bounds)
+	draw.Draw(want, bounds, image.White, image.Point{}, draw.Src)
+	draw.Draw(want, bounds, src, bounds.Min, draw.Over)
+	var reference bytes.Buffer
+	require.NoError(t, jpeg.Encode(&reference, want, &jpeg.Options{Quality: 90}))
+	item := inlineMedia{path: "/source/data", mimePath: "/source/media_type", mime: "image/png", data: base64.StdEncoding.EncodeToString(encoded.Bytes())}
+	ops, change, err := reencodeMedia(t.Context(), item, requestpatch.Effect{Type: requestpatch.EffectMediaReencode, Format: "jpeg", Quality: 90})
+	require.NoError(t, err)
+	require.NotNil(t, change)
+	require.Len(t, ops, 2)
+	var data string
+	require.NoError(t, common.Unmarshal(ops[0].Value, &data))
+	got, err := base64.StdEncoding.DecodeString(data)
+	require.NoError(t, err)
+	assert.Equal(t, reference.Bytes(), got)
+
+	// Exercise non-zero origins and padding separately from the PNG decoder.
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	_, err = compositeJPEGWhite(ctx, src)
+	require.ErrorIs(t, err, context.Canceled)
+	flattened, err := compositeJPEGWhite(t.Context(), src)
+	require.NoError(t, err)
+	for y := range bounds.Dy() {
+		assert.Equal(t, want.Pix[y*want.Stride:(y+1)*want.Stride], flattened.Pix[y*src.Stride:y*src.Stride+want.Stride])
+		assert.Empty(t, outer.NRGBAAt(1, y+bounds.Min.Y))
 	}
 }
 
@@ -1527,15 +1581,25 @@ func TestReplyStreamCallsOnTheFirstText(t *testing.T) {
 	// The first text is checked at once, short as it is.
 	write(chatChunk("Hi", ""))
 	assert.Equal(t, "Hi", chatText(recorder.Body.String()))
+	assert.Equal(t, "continue", stepOf(t, info.RequestPluginSteps, "mask", StageReply).Action)
+	assert.Empty(t, info.RequestPluginRecord)
 	// Later text waits until 32 code units gathered.
 	write(chatChunk(" there, secret", ""))
 	assert.Equal(t, "Hi", chatText(recorder.Body.String()))
+	assert.Empty(t, info.RequestPluginRecord)
+	assert.Zero(t, stepOf(t, info.RequestPluginSteps, "mask", StageReply).Effects)
 	write(chatChunk(" and some more text to pass 32", ""))
 	assert.Equal(t, "Hi there, *** and some more text to pass 32", chatText(recorder.Body.String()))
+	require.Len(t, info.RequestPluginRecord, 1)
+	assert.Equal(t, 1, info.RequestPluginRecord[0].Masked)
+	assert.Equal(t, 1, stepOf(t, info.RequestPluginSteps, "mask", StageReply).Effects)
 	write(chatChunk("", "stop"))
 	write("data: [DONE]\n\n")
 	finish()
 	assert.Equal(t, "Hi there, *** and some more text to pass 32", chatText(recorder.Body.String()))
+	require.Len(t, info.RequestPluginRecord, 1)
+	assert.Equal(t, 1, info.RequestPluginRecord[0].Masked)
+	assert.Len(t, info.RequestPluginSteps, 1)
 }
 
 // An instance that lets the answer pass is called once; with nothing masked
