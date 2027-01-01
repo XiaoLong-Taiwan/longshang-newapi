@@ -21,7 +21,7 @@ fn block_minimum(block: usize, piece: &[u8], lengths: &[u8], vocab: &Vocab) -> P
             break;
         }
         let end = mid + lengths[mid] as usize;
-        if let Some(&rank) = vocab.get(&piece[start..end]) {
+        if let Some(rank) = vocab.rank(&piece[start..end]) {
             best = best.min((rank, start));
         }
         start = mid;

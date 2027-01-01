@@ -10,6 +10,7 @@ const BOTH: u8 = 3; // uncased and modifier letters belong to both parts
 const NUMBER: u8 = 4;
 const SPACE: u8 = 5;
 const SYMBOL: u8 = 6;
+const MARK: u8 = 7;
 
 #[inline]
 fn class(c: char) -> u8 {
@@ -21,16 +22,18 @@ fn letter(kind: u8) -> bool {
     matches!(kind, UPPER | LOWER | BOTH)
 }
 
-// A tokenRuns boundary resets all lookahead. Keep that case, combining
-// marks (which can be a prefix as well as a letter), and non-ASCII case
-// folding of 's on the general path. Reject before doing any BPE work.
-pub fn supported(text: &str, max_run: usize) -> bool {
+// A tokenRuns boundary resets all lookahead. Marks count as letters here
+// even though cl100k treats them as symbols when matching pieces. In o200k
+// a mark can also serve as a prefix, so keep the general matcher there.
+pub fn supported(text: &str, max_run: usize, legacy: bool) -> bool {
     let mut previous = GENERAL;
     let mut start = 0;
     let mut line_break = false;
     for (i, c) in text.char_indices() {
         let kind = match class(c) {
             GENERAL => return false,
+            MARK if !legacy => return false,
+            MARK => BOTH,
             UPPER | LOWER | BOTH => BOTH,
             other => other,
         };
@@ -150,7 +153,7 @@ fn piece(text: &str, legacy: bool) -> usize {
     }
     let mut i = usize::from(first == ' ');
     for c in text[i..].chars() {
-        if class(c) != SYMBOL {
+        if !matches!(class(c), SYMBOL | MARK) {
             break;
         }
         i += c.len_utf8();

@@ -41,7 +41,18 @@ func referenceCount(t *testing.T, enc *codec.Codec, text string) int {
 
 func TestNativeCountPreservesGoBoundaries(t *testing.T) {
 	modern, legacy := codec.NewO200kBase(), codec.NewCl100kBase()
+	// A unique prefix fills the long-piece cache before the recurring
+	// values appear. Revisit both old and new entries after rotation.
+	var fields strings.Builder
+	for i := range 26 * 26 {
+		fields.WriteString(" fieldname")
+		fields.WriteByte('a' + byte(i/26))
+		fields.WriteByte('a' + byte(i%26))
+	}
+	fields.WriteString(strings.Repeat(" recurringvalue fieldnameaa fieldnamezz", 4))
 	for _, tc := range []struct{ name, text string }{
+		{"late repeats", fields.String()},
+		{"mark crossing run", strings.Repeat("a", 1023) + "\u0301b\u0300" + strings.Repeat("\u0301", 512)},
 		{"contractions", strings.Repeat("We're CAN'T they've \tI'll C'est déjà fait.\r\n", 105)},
 		{"chat", "user\n" + strings.Repeat("ReadHTTPHeader2   API: 34567.  ", 180)},
 		{"indent", strings.Repeat("if ok:\n    x = 1\n    \n    y = 2\n", 180)},
@@ -67,6 +78,10 @@ func TestNativeCountsMixedRunsInOnePiece(t *testing.T) {
 	// Check both sides of the heap/tree threshold without splitting the match.
 	for _, n := range []int{2048, 8192, 8193, 16385} {
 		assert.Equal(t, n, Count("gpt-4o", strings.Repeat("/\n", n)))
+	}
+	for _, n := range []int{8191, 8192} {
+		// o200k merges the final slash into the preceding token.
+		assert.Equal(t, n, Count("gpt-4o", strings.Repeat("/\n", n)+"/"))
 	}
 	for _, n := range []int{1024, 4096, 4097} {
 		assert.Equal(t, 2*n, Count("gpt-4", strings.Repeat("!\ufe0f", n)))
@@ -100,7 +115,21 @@ func TestDirectCutsPreserveBothEncodings(t *testing.T) {
 				require.True(t, ok)
 				assert.Equal(t, referenceCount(t, tc.enc, text), got)
 			}
-			for _, text := range []string{"\n    \n ", "we'ſ", "cafe\u0301", "👩\ufe0f", "a\xff", strings.Repeat("a", 1025), strings.Repeat("中", 343)} {
+			for _, text := range []string{
+				"cafe\u0301", "👩\ufe0f", "❤️\u0301hello  हिन्दी में अनुवाद करें।",
+				"\u0301you\u0301'LL 🌍中文\u0300\u0301अक्षर",
+				strings.Repeat("a", 1023) + "\u0301",
+			} {
+				got, ok := rust.CountDirect(text, maxRunBytes, tc.cl100k)
+				require.Equal(t, tc.cl100k, ok)
+				if ok {
+					assert.Equal(t, referenceCount(t, tc.enc, text), got)
+				}
+			}
+			for _, text := range []string{
+				"\n    \n ", "we'ſ", "a\xff", strings.Repeat("a", 1025), strings.Repeat("中", 343),
+				strings.Repeat("a", 1024) + "\u0301", strings.Repeat("\u0301", 512) + "a",
+			} {
 				_, ok := rust.CountDirect(text, maxRunBytes, tc.cl100k)
 				assert.False(t, ok)
 			}

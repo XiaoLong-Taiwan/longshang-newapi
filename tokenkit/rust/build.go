@@ -5,7 +5,7 @@
 package main
 
 import (
-	"bufio"
+	"encoding/binary"
 	"flag"
 	"fmt"
 	"os"
@@ -20,38 +20,58 @@ import (
 )
 
 func writeRanks(file string, enc *codec.Codec, size uint) {
-	f, err := os.Create(file)
-	if err != nil {
-		panic(err)
+	// See Vocab::rank. All numbers are little-endian, including in archives
+	// generated for a different target. Each entry packs the token length
+	// into the top byte of its rank. Single bytes are always one token.
+	const slots = 1 << 16
+	if size > 1<<24 {
+		panic("vocabulary rank exceeds 24 bits")
 	}
-	w := bufio.NewWriter(f)
+	index := make([]byte, 4*(slots+slots+1))
+	buckets := make([][]byte, slots)
 	for id := range size {
 		piece, err := enc.Decode([]uint{id})
 		if err != nil || len(piece) == 0 || len(piece) > 255 {
 			panic(fmt.Sprintf("unexpected %s rank %d: %v", enc.GetName(), id, err))
 		}
-		if err = w.WriteByte(byte(len(piece))); err != nil {
-			panic(err)
+		switch len(piece) {
+		case 1:
+			continue
+		case 2:
+			// Zero denotes a missing pair.
+			pair := int(piece[0]) | int(piece[1])<<8
+			binary.LittleEndian.PutUint32(index[pair*4:], uint32(id)+1)
+			continue
 		}
-		if _, err = w.WriteString(piece); err != nil {
-			panic(err)
+		// FNV-1a, folded to 16 bits. Rust compares the full token on lookup.
+		h := uint32(2166136261)
+		for i := range len(piece) {
+			h = (h ^ uint32(piece[i])) * 16777619
 		}
+		slot := uint16(h ^ (h >> 16))
+		bucket := binary.LittleEndian.AppendUint32(buckets[slot], uint32(id)|uint32(len(piece))<<24)
+		buckets[slot] = append(bucket, piece...)
 	}
-	if err = w.Flush(); err != nil {
-		panic(err)
+	// The second table gives the start and end offsets of each bucket.
+	for i, bucket := range buckets {
+		binary.LittleEndian.PutUint32(index[4*(slots+i):], uint32(len(index)))
+		index = append(index, bucket...)
 	}
-	if err = f.Close(); err != nil {
+	binary.LittleEndian.PutUint32(index[8*slots:], uint32(len(index)))
+	if err := os.WriteFile(file, index, 0o600); err != nil {
 		panic(err)
 	}
 }
 
 // splitClass encodes the character classes in native.go for rust/split.rs.
-// Marks and long s require the general regex (a mark can match an optional
-// prefix and long s can case-fold inside a contraction).
+// Long s can case-fold inside a contraction. Marks are letters for run
+// boundaries, but cl100k matches them as symbols in the actual pattern.
 func splitClass(r rune) byte {
 	switch {
-	case unicode.IsMark(r), r == 'ſ':
+	case r == 'ſ':
 		return 0
+	case unicode.IsMark(r):
+		return 7
 	case unicode.Is(unicode.Lu, r), unicode.Is(unicode.Lt, r):
 		return 1
 	case unicode.Is(unicode.Ll, r):
