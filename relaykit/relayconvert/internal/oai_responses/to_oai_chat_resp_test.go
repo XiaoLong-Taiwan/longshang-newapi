@@ -592,3 +592,46 @@ func mustStreamChunks(t *testing.T, state *ResponsesToChatStreamState, event *dt
 	require.NoError(t, err)
 	return chunks
 }
+
+func TestInterleavedToolArgumentsBeforeAndAfterMetadata(t *testing.T) {
+	state := newTestResponsesStreamState()
+	acc := NewResponsesBufferedAccumulator()
+	a, b := 0, 1
+	events := []dto.ResponsesStreamResponse{
+		{Type: responsesEventFunctionArgsDelta, ItemID: "fa", Delta: `{"a":`},
+		{Type: responsesEventFunctionArgsDelta, OutputIndex: &b, Delta: `{"b":`},
+		{Type: responsesEventFunctionArgsDelta, ItemID: "fa", Delta: "1"},
+		{Type: responsesEventFunctionArgsDelta, OutputIndex: &b, Delta: "2"},
+		{Type: responsesEventOutputItemAdded, OutputIndex: &a, Item: &dto.ResponsesOutput{ID: "fa", CallId: "ca", Type: responsesOutputTypeFunctionCall, Name: "one"}},
+		{Type: responsesEventOutputItemAdded, OutputIndex: &b, Item: &dto.ResponsesOutput{ID: "fb", CallId: "cb", Type: responsesOutputTypeFunctionCall, Name: "two"}},
+		{Type: responsesEventFunctionArgsDelta, OutputIndex: &a, Delta: "}"},
+		{Type: responsesEventFunctionArgsDelta, OutputIndex: &b, Delta: "}"},
+	}
+	args := `{"a":1,"c":3}`
+	for i := range events {
+		acc.ProcessEvent(&events[i])
+	}
+	output := acc.BuildOutput()
+	require.Len(t, output, 2)
+	assert.Equal(t, `{"a":1}`, output[0].ArgumentsString())
+	assert.Equal(t, `{"b":2}`, output[1].ArgumentsString())
+	// On the streaming path the done event supplies the remaining suffix.
+	events[6] = dto.ResponsesStreamResponse{Type: responsesEventFunctionArgsDone, OutputIndex: &a, Arguments: &args}
+	events = append(events, events[6])
+	var sent []dto.ToolCallResponse
+	for i := range events {
+		for _, chunk := range mustStreamChunks(t, state, &events[i]) {
+			for _, choice := range chunk.Choices {
+				sent = append(sent, choice.Delta.ToolCalls...)
+			}
+		}
+	}
+	require.Len(t, sent, 4)
+	assert.Equal(t, `{"a":1`, sent[0].Function.Arguments)
+	assert.Equal(t, `{"b":2`, sent[1].Function.Arguments)
+	assert.Equal(t, "ca", sent[2].ID)
+	assert.Equal(t, `,"c":3}`, sent[2].Function.Arguments)
+	assert.Equal(t, "cb", sent[3].ID)
+	assert.Equal(t, "}", sent[3].Function.Arguments)
+	assert.Equal(t, `{"a":1one{"b":2two,"c":3}}`, state.UsageText())
+}

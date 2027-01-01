@@ -1318,8 +1318,10 @@ func (r *OpenAIResponsesRequest) ParseInput() []MediaInput {
 
 	// Try array of parts
 	if kitutil.GetJsonType(r.Input) == "array" {
+		// Borrow only the outer envelopes. Nested content still uses the
+		// copying decoder, and names must also outlive the request buffer.
 		var inputs []Input
-		_ = kitutil.Unmarshal(r.Input, &inputs)
+		_ = kitutil.UnmarshalNoCopy(r.Input, &inputs)
 		for _, input := range inputs {
 			content := input.Content
 			switch input.Type {
@@ -1331,7 +1333,7 @@ func (r *OpenAIResponsesRequest) ParseInput() []MediaInput {
 				content = input.Output
 			}
 			if input.Name != "" {
-				mediaInputs = append(mediaInputs, MediaInput{Type: "input_text", Text: input.Name})
+				mediaInputs = append(mediaInputs, MediaInput{Type: "input_text", Text: strings.Clone(input.Name)})
 			}
 
 			if kitutil.GetJsonType(content) == "string" {

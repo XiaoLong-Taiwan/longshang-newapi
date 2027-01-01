@@ -115,3 +115,41 @@ func TestEmbeddingTokenCountMetaCountsChatStyleParts(t *testing.T) {
 		{FileType: types.FileTypeVideo, Source: types.NewURLFileSource("https://example.com/cat.mp4")},
 	}, meta.Files)
 }
+
+func TestClaudeDecodedContentPreservesTextAndMixedBlocks(t *testing.T) {
+	var request ClaudeRequest
+	require.NoError(t, kitutil.UnmarshalJsonStr(`{"messages":[
+		{"role":"user","content":[{"type":"text","text":"first\n次"},{"type":"text","text":""},{"type":"text","text":"last"}]},
+		{"role":"assistant","content":[{"type":"text","text":"hold"},{"type":"text","text":"ok","cache_control":{"type":"ephemeral"}}]}
+	],"max_tokens":17}`, &request))
+	meta := request.GetTokenCountMeta()
+	assert.Equal(t, "user\nfirst\n次\n\nlast\nassistant\nhold\nok", meta.CombineText)
+	assert.Equal(t, 17, meta.MaxTokens)
+	assert.Equal(t, 2, meta.MessagesCount)
+	blocks, err := request.Messages[1].ParseContent()
+	require.NoError(t, err)
+	require.Len(t, blocks, 2)
+	assert.JSONEq(t, `{"type":"ephemeral"}`, string(blocks[1].CacheControl))
+
+	request.Messages[0].Content = []any{map[string]any{"type": "text", "text": 42}}
+	_, err = request.Messages[0].ParseContent()
+	require.Error(t, err)
+}
+
+func TestResponsesParsedMediaDoesNotBorrowInput(t *testing.T) {
+	request := OpenAIResponsesRequest{Input: []byte(`[
+		{"type":"function_call","name":"read","arguments":"{\"path\":\"a\"}"},
+		{"type":"function_call_output","output":[{"type":"input_text","text":"notes"},{"type":"input_image","image_url":{"url":"https://example.com/a"}},{"type":"input_file","file_url":"https://example.com/b"}]}]`)}
+	parsed := request.ParseInput()
+	meta := request.GetTokenCountMeta()
+	clear(request.Input)
+	assert.Equal(t, []MediaInput{
+		{Type: "input_text", Text: "read"},
+		{Type: "input_text", Text: `{"path":"a"}`},
+		{Type: "input_text", Text: "notes"},
+		{Type: "input_image", ImageUrl: "https://example.com/a"},
+		{Type: "input_file", FileUrl: "https://example.com/b"},
+	}, parsed)
+	assert.Equal(t, "read\n{\"path\":\"a\"}\nnotes", meta.CombineText)
+	assert.Len(t, meta.Files, 2)
+}

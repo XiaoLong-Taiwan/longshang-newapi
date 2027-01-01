@@ -6,6 +6,7 @@ import (
 	"maps"
 	"net/http"
 	"strings"
+	"unicode/utf8"
 
 	kitutil "github.com/QuantumNous/new-api/relaykit/relayconvert/kitutil"
 	"github.com/QuantumNous/new-api/relaykit/types"
@@ -184,6 +185,24 @@ func (c *ClaudeMessage) SetContent(content any) {
 }
 
 func (c *ClaudeMessage) ParseContent() ([]ClaudeMediaMessage, error) {
+	// A decoded text-only message already has the two fields we need.
+	// Delegate the entire message to the codec if any block needs conversion
+	// (including unknown fields, invalid UTF-8 and malformed values).
+	if parts, ok := c.Content.([]any); ok && len(parts) > 0 {
+		var blocks []ClaudeMediaMessage
+		for i, part := range parts {
+			fields, ok := part.(map[string]any)
+			text, isString := fields["text"].(string)
+			if !ok || len(fields) != 2 || fields["type"] != ContentTypeText || !isString || !utf8.ValidString(text) {
+				return kitutil.Any2Type[[]ClaudeMediaMessage](c.Content)
+			}
+			if i == 0 {
+				blocks = make([]ClaudeMediaMessage, len(parts))
+			}
+			blocks[i] = ClaudeMediaMessage{Type: ContentTypeText, Text: &text}
+		}
+		return blocks, nil
+	}
 	return kitutil.Any2Type[[]ClaudeMediaMessage](c.Content)
 }
 
