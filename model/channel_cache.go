@@ -51,6 +51,14 @@ func (route *channelRoute) index(channels map[int]*Channel) {
 	}
 }
 
+// All members of a route share one reference; each channel stores only one
+// pointer per affected route, even if its model list contains duplicates.
+type channelRouteKey struct {
+	group string
+	model string
+}
+
+var routesByChannel = make(map[int][]*channelRouteKey)
 var group2model2channels map[string]map[string]channelRoute // enabled channels
 var channelsIDM map[int]*Channel                            // all channels include disabled
 // channel2advancedCustomConfig caches parsed Advanced Custom (type 58) configs so
@@ -126,15 +134,24 @@ func InitChannelCache() {
 		}
 	}
 
-	for _, routes := range newGroup2model2channels {
+	newRoutesByChannel := make(map[int][]*channelRouteKey, len(newChannelId2channel))
+	for group, routes := range newGroup2model2channels {
 		for model, route := range routes {
 			route.index(newChannelId2channel)
+			key := &channelRouteKey{group: group, model: model}
+			for _, id := range route.ids {
+				refs := newRoutesByChannel[id]
+				if len(refs) == 0 || refs[len(refs)-1] != key {
+					newRoutesByChannel[id] = append(refs, key)
+				}
+			}
 			routes[model] = route
 		}
 	}
 
 	channelSyncLock.Lock()
 	group2model2channels = newGroup2model2channels
+	routesByChannel = newRoutesByChannel
 	for id, channel := range newChannelId2channel {
 		if !channel.ChannelInfo.IsMultiKey || channel.ChannelInfo.MultiKeyMode != constant.MultiKeyModePolling {
 			continue
@@ -361,17 +378,17 @@ func applyCachedChannelStatus(id int, usingKey string, status int, reason string
 // refreshChannelRoutes runs under the cache write lock. Reindex even when
 // an update reused the old pointer and changed its priority or weight.
 func refreshChannelRoutes(id int, remove bool) {
-	for _, routes := range group2model2channels {
-		for model, route := range routes {
-			if !slices.Contains(route.ids, id) {
-				continue
-			}
-			if remove {
-				route.ids = slices.DeleteFunc(route.ids, func(candidate int) bool { return candidate == id })
-			}
-			route.index(channelsIDM)
-			routes[model] = route
+	for _, key := range routesByChannel[id] {
+		routes := group2model2channels[key.group]
+		route := routes[key.model]
+		if remove {
+			route.ids = slices.DeleteFunc(route.ids, func(candidate int) bool { return candidate == id })
 		}
+		route.index(channelsIDM)
+		routes[key.model] = route
+	}
+	if remove {
+		delete(routesByChannel, id)
 	}
 }
 

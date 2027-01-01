@@ -121,6 +121,88 @@ func TestBatchSetChannelTagDatabaseMatrix(t *testing.T) {
 					assert.Equal(t, name, ch.Name)
 				}
 			})
+			t.Run("cached route reindex and removal", func(t *testing.T) {
+				oldCache := common.MemoryCacheEnabled
+				common.MemoryCacheEnabled = true
+				t.Cleanup(func() { common.MemoryCacheEnabled = oldCache })
+				require.NoError(t, db.Model(&channels[0]).Update("models", "model-a,model-b,model-a").Error)
+				t.Cleanup(func() { require.NoError(t, db.Model(&channels[0]).Update("models", "model-a,model-b").Error) })
+				InitChannelCache()
+				ch, err := CacheGetChannel(channels[0].Id)
+				require.NoError(t, err)
+				for _, priority := range []int64{12, 1} {
+					ch.Priority = &priority
+					CacheUpdateChannel(ch)
+					for _, group := range []string{"default", "second"} {
+						for _, name := range []string{"model-a", "model-b"} {
+							selected, err := GetRandomSatisfiedChannel(group, name, 0, nil)
+							require.NoError(t, err)
+							require.NotNil(t, selected)
+							assert.Equal(t, max(priority, int64(7)), selected.GetPriority())
+						}
+					}
+				}
+				CacheUpdateChannelStatus(ch.Id, common.ChannelStatusManuallyDisabled)
+				for _, group := range []string{"default", "second"} {
+					for _, name := range []string{"model-a", "model-b"} {
+						assert.False(t, IsChannelEnabledForGroupModel(group, name, ch.Id))
+						assert.True(t, IsChannelEnabledForGroupModel(group, name, channels[2].Id))
+					}
+				}
+			})
+			t.Run("search returns siblings and counts before type filtering", func(t *testing.T) {
+				tag1, tag2, tag3 := "group-a", "group-b", "Group-A"
+				testChannels := []Channel{
+					{Group: "scope", Models: "needle", Name: "B2", Tag: &tag2, Type: 1, Key: "private"},
+					{Group: "scope", Models: "other", Name: "B1", Tag: &tag2, Type: 2, Key: "private"},
+					{Group: "scope", Models: "needle", Name: "A2", Tag: &tag1, Type: 1, Key: "private"},
+					{Group: "scope", Models: "other", Name: "A1", Tag: &tag1, Type: 2, Key: "private"},
+					{Group: "scope", Models: "other", Name: "A0", Tag: &tag1, Type: 2, Status: common.ChannelStatusAutoDisabled, Key: "private"},
+					{Group: "unrelated", Models: "other", Name: "X", Tag: &tag1, Type: 3, Key: "private"},
+					{Group: "scope", Models: "other", Name: "A3", Tag: &tag3, Type: 2, Key: "private"},
+					{Group: "scope", Models: "needle", Name: "untagged", Type: 3, Key: "private"},
+				}
+				require.NoError(t, db.Create(&testChannels).Error)
+				search := ChannelSearch{Group: "scope", Model: "needle", Status: common.ChannelStatusEnabled, Type: 2, ByTag: true, Page: 1, PageSize: 2, Sort: NewChannelSortOptions("name", "asc", true)}
+				// Compare with the original per-tag lookup using this database's collation.
+				tags, err := SearchTags("", "scope", "needle", true)
+				require.NoError(t, err)
+				require.Len(t, tags, 2)
+				var names []string
+				for _, tag := range tags {
+					var page []Channel
+					require.NoError(t, ApplyChannelGroupFilter(db.Model(&Channel{}), "scope").Where("tag = ? AND type = ? AND status = ?", *tag, 2, common.ChannelStatusEnabled).Order("name ASC").Find(&page).Error)
+					for _, ch := range page {
+						names = append(names, ch.Name)
+					}
+				}
+				result, err := search.FindPage(t.Context())
+				require.NoError(t, err)
+				assert.Equal(t, map[int64]int64{1: 2, 2: int64(len(names))}, result.TypeCounts)
+				assert.Equal(t, len(names), result.Total)
+				require.Len(t, result.Items, 2)
+				for i, ch := range result.Items {
+					assert.Equal(t, names[i], ch.Name)
+					assert.Empty(t, ch.Key)
+				}
+				search.PageSize, search.Page = 1, 2
+				result, err = search.FindPage(t.Context())
+				require.NoError(t, err)
+				require.Len(t, result.Items, 1)
+				assert.Equal(t, names[1], result.Items[0].Name)
+				search.Status, search.Page = 0, 1
+				result, err = search.FindPage(t.Context())
+				require.NoError(t, err)
+				require.Len(t, result.Items, 1)
+				assert.Equal(t, "A0", result.Items[0].Name)
+				search.ByTag, search.Status, search.Type = false, -1, -1
+				result, err = search.FindPage(t.Context())
+				require.NoError(t, err)
+				assert.Equal(t, 3, result.Total)
+				require.Len(t, result.Items, 1)
+				assert.Equal(t, "A2", result.Items[0].Name)
+				assert.Empty(t, result.Items[0].Key)
+			})
 			ids := []int{channels[0].Id, channels[1].Id}
 			for _, tc := range []struct {
 				name string

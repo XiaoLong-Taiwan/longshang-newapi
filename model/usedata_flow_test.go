@@ -146,7 +146,7 @@ func TestGetFlowQuotaDataUsesQuotaDataRoleSpecificDimensions(t *testing.T) {
 func TestLogQuotaDataSplitsRowsByUseGroupTokenChannelAndNode(t *testing.T) {
 	truncateTables(t)
 	CacheQuotaDataLock.Lock()
-	CacheQuotaData = make(map[string]*QuotaData)
+	CacheQuotaData = make(map[quotaDataKey]*QuotaData)
 	CacheQuotaDataLock.Unlock()
 
 	LogQuotaData(QuotaDataLogParams{
@@ -232,7 +232,7 @@ func TestSaveQuotaDataCacheDatabaseMatrix(t *testing.T) {
 			require.NoError(t, err)
 			sqlDB.SetMaxOpenConns(1)
 			oldDB, oldCache := DB, CacheQuotaData
-			DB, CacheQuotaData = db, make(map[string]*QuotaData)
+			DB, CacheQuotaData = db, make(map[quotaDataKey]*QuotaData)
 			t.Cleanup(func() {
 				DB, CacheQuotaData = oldDB, oldCache
 				assert.NoError(t, db.Migrator().DropTable(&QuotaData{}))
@@ -388,4 +388,18 @@ func testQuotaDataDimensions(t *testing.T) {
 		assert.Equal(t, 2, row.Count)
 		assert.Equal(t, 2, row.Quota)
 	}
+}
+
+func TestLogQuotaDataSeparatesEmbeddedDelimiters(t *testing.T) {
+	previous := CacheQuotaData
+	CacheQuotaData = make(map[quotaDataKey]*QuotaData)
+	t.Cleanup(func() { CacheQuotaData = previous })
+	LogQuotaData(QuotaDataLogParams{UserID: 1, Username: "a\x00b", ModelName: "c", CreatedAt: 3600, Quota: 2})
+	LogQuotaData(QuotaDataLogParams{UserID: 1, Username: "a", ModelName: "b\x00c", CreatedAt: 3601, Quota: 3})
+	LogQuotaData(QuotaDataLogParams{UserID: 1, Username: "a\x00b", ModelName: "c", CreatedAt: 3610, Quota: 5})
+	actual := map[string]int{}
+	for _, entry := range CacheQuotaData {
+		actual[entry.Username] = entry.Quota
+	}
+	assert.Equal(t, map[string]int{"a\x00b": 7, "a": 3}, actual)
 }

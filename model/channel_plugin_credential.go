@@ -350,6 +350,7 @@ func UpdateScheduledChannelLocked(ctx context.Context, channelID int, update fun
 						route.ids = append(route.ids, channelID)
 						route.index(channelsIDM)
 						group2model2channels[group][model] = route
+						routesByChannel[channelID] = append(routesByChannel[channelID], &channelRouteKey{group: group, model: model})
 					}
 				}
 			}

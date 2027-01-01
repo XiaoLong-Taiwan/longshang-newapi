@@ -56,7 +56,18 @@ func UpdateQuotaData() {
 	}
 }
 
-var CacheQuotaData = make(map[string]*QuotaData)
+// Keep dimensions separate, including NUL bytes in names, without formatting
+// or allocating a composite string on each dashboard update.
+type quotaDataKey struct {
+	userID              int
+	username, modelName string
+	createdAt           int64
+	useGroup            string
+	tokenID, channelID  int
+	nodeName            string
+}
+
+var CacheQuotaData = make(map[quotaDataKey]*QuotaData)
 var CacheQuotaDataLock = sync.Mutex{}
 var quotaDataFlushLock sync.Mutex
 
@@ -68,28 +79,23 @@ func (q *QuotaData) addUsage(delta *QuotaData) {
 	q.CacheCreationTokens += delta.CacheCreationTokens
 }
 
-func logQuotaDataCache(quotaData *QuotaData) {
-	key := fmt.Sprintf("%d\x00%s\x00%s\x00%d\x00%s\x00%d\x00%d\x00%s",
-		quotaData.UserID,
-		quotaData.Username,
-		quotaData.ModelName,
-		quotaData.CreatedAt,
-		quotaData.UseGroup,
-		quotaData.TokenID,
-		quotaData.ChannelID,
-		quotaData.NodeName,
-	)
+func logQuotaDataCache(delta QuotaData) {
+	key := quotaDataKey{
+		userID: delta.UserID, username: delta.Username, modelName: delta.ModelName,
+		createdAt: delta.CreatedAt, useGroup: delta.UseGroup, tokenID: delta.TokenID,
+		channelID: delta.ChannelID, nodeName: delta.NodeName,
+	}
 	if cached := CacheQuotaData[key]; cached != nil {
-		cached.addUsage(quotaData)
+		cached.addUsage(&delta)
 		return
 	}
-	CacheQuotaData[key] = quotaData
+	CacheQuotaData[key] = new(delta)
 }
 
 func LogQuotaData(params QuotaDataLogParams) {
 	// 只精确到小时
 	createdAt := params.CreatedAt - (params.CreatedAt % 3600)
-	quotaData := &QuotaData{
+	quotaData := QuotaData{
 		UserID:              params.UserID,
 		Username:            params.Username,
 		ModelName:           params.ModelName,
@@ -117,7 +123,7 @@ func SaveQuotaDataCache() {
 
 	CacheQuotaDataLock.Lock()
 	pending := CacheQuotaData
-	CacheQuotaData = make(map[string]*QuotaData)
+	CacheQuotaData = make(map[quotaDataKey]*QuotaData)
 	CacheQuotaDataLock.Unlock()
 
 	// At most 13 parameters per insert row, below SQLite's 999-variable limit.
@@ -130,7 +136,7 @@ func SaveQuotaDataCache() {
 		if err != nil {
 			CacheQuotaDataLock.Lock()
 			for _, delta := range batch {
-				logQuotaDataCache(delta)
+				logQuotaDataCache(*delta)
 			}
 			CacheQuotaDataLock.Unlock()
 			common.SysError(common.LogText("failed to save dashboard data, queued %d records for retry: %s", len(batch), err))
