@@ -287,7 +287,8 @@ export async function handleTestChannel(
     success: boolean,
     responseTime?: number,
     error?: string,
-    errorCode?: string
+    errorCode?: string,
+    retryAfter?: string
   ) => void
 ): Promise<void> {
   const payload =
@@ -334,7 +335,13 @@ export async function handleTestChannel(
       onTestComplete?.(false, responseTime, errorMsg, response.error_code)
     }
   } catch (_error: unknown) {
-    const err = _error as { response?: { data?: unknown } }
+    const err = _error as {
+      response?: {
+        data?: unknown
+        status?: number
+        headers?: Record<string, string>
+      }
+    }
     const errorMsg =
       getServerMessage(err?.response?.data) ||
       i18next.t(ERROR_MESSAGES.TEST_FAILED)
@@ -345,7 +352,17 @@ export async function handleTestChannel(
         description: errorMsg,
       })
     }
-    onTestComplete?.(false, undefined, errorMsg)
+    if (err?.response?.status === 429) {
+      onTestComplete?.(
+        false,
+        undefined,
+        errorMsg,
+        'rate_limit_exceeded',
+        err.response.headers?.['retry-after']
+      )
+    } else {
+      onTestComplete?.(false, undefined, errorMsg)
+    }
   }
 }
 

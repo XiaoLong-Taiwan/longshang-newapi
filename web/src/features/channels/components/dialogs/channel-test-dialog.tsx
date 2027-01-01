@@ -90,6 +90,7 @@ import {
   handleTestChannel,
   parseChannelSettings,
 } from '../../lib'
+import { runChannelTestQueue } from '../../lib/channel-test-queue'
 import type {
   Channel,
   GetChannelsResponse,
@@ -118,6 +119,7 @@ type TestResult = {
   completedAt?: number
   error?: string
   errorCode?: string
+  retryAfter?: string
 }
 
 type BatchProgress = {
@@ -234,8 +236,6 @@ const STREAM_INCOMPATIBLE_ENDPOINTS = new Set([
 
 const MODEL_PRICE_ERROR_CODE = 'model_price_error'
 const FAILURE_SUMMARY_MAX_LENGTH = 96
-const BATCH_TEST_CONCURRENCY = 5
-const BATCH_TEST_DELAY_MS = 100
 
 type FailureStatusDisplay = {
   summary: string
@@ -246,10 +246,6 @@ type FailureDetailsState = {
   model: string
   summary: string
   details: string
-}
-
-function sleep(ms: number) {
-  return new Promise<void>((resolve) => window.setTimeout(resolve, ms))
 }
 
 function normalizeInlineError(errorText: string) {
@@ -350,7 +346,7 @@ function ChannelTestDialogContent({
   const { t } = useTranslation()
   const queryClient = useQueryClient()
   const currentChannelId = currentRow.id
-  const batchStopRequestedRef = useRef(false)
+  const batchRef = useRef<AbortController | null>(null)
   const batchProgressToastIdRef = useRef<ReturnType<
     typeof toast.loading
   > | null>(null)
@@ -428,10 +424,18 @@ function ChannelTestDialogContent({
     })
   }, [batchProgress, dismissBatchProgressToast, isBatchStopRequested, t])
 
-  useEffect(() => dismissBatchProgressToast, [dismissBatchProgressToast])
+  useEffect(
+    () => () => {
+      batchRef.current?.abort()
+      batchRef.current = null
+      dismissBatchProgressToast()
+    },
+    [dismissBatchProgressToast]
+  )
 
   const resetState = useCallback(() => {
-    batchStopRequestedRef.current = true
+    batchRef.current?.abort()
+    batchRef.current = null
     setEndpointType('auto')
     setIsStreamTest(false)
     setSearchTerm('')
@@ -576,13 +580,7 @@ function ChannelTestDialogContent({
   )
 
   const testSingleModel = useCallback(
-    async (
-      model: string,
-      silent = false,
-      refreshList = true
-    ): Promise<TestResult | undefined> => {
-      if (!currentRow) return
-
+    async (model: string, batch?: AbortController): Promise<TestResult> => {
       markModelTesting(model, true)
       updateTestResult(model, { status: 'testing' })
       let finalResult: TestResult | undefined
@@ -595,9 +593,9 @@ function ChannelTestDialogContent({
             testModel: model,
             endpointType: endpointType === 'auto' ? undefined : endpointType,
             stream: effectiveStreamTest || undefined,
-            silent,
+            silent: Boolean(batch),
           },
-          (success, responseTime, error, errorCode) => {
+          (success, responseTime, error, errorCode, retryAfter) => {
             const completedAt = Date.now()
             finalResult = {
               status: success ? 'success' : 'error',
@@ -605,8 +603,8 @@ function ChannelTestDialogContent({
               completedAt,
               error,
               errorCode,
+              retryAfter,
             }
-            updateTestResult(model, finalResult)
           }
         )
       } catch (error: unknown) {
@@ -615,17 +613,24 @@ function ChannelTestDialogContent({
           completedAt: Date.now(),
           error: error instanceof Error ? error.message : t('Test failed'),
         }
+      }
+      finalResult ??= {
+        status: 'error',
+        completedAt: Date.now(),
+        error: t('Test failed'),
+      }
+      // A closed batch can finish after the same channel is opened again.
+      if (!batch || batchRef.current === batch) {
         updateTestResult(model, finalResult)
-      } finally {
         markModelTesting(model, false)
-        if (refreshList) {
-          refreshChannelLists(
-            createChannelTestCachePatch(
-              finalResult?.responseTime,
-              finalResult?.completedAt
-            )
+      }
+      if (!batch) {
+        refreshChannelLists(
+          createChannelTestCachePatch(
+            finalResult.responseTime,
+            finalResult.completedAt
           )
-        }
+        )
       }
       return finalResult
     },
@@ -643,7 +648,7 @@ function ChannelTestDialogContent({
   const handleStopBatchTest = useCallback(() => {
     if (!isBatchTesting || isBatchStopRequested) return
 
-    batchStopRequestedRef.current = true
+    batchRef.current?.abort()
     setIsBatchStopRequested(true)
   }, [isBatchStopRequested, isBatchTesting])
 
@@ -652,9 +657,10 @@ function ChannelTestDialogContent({
       const uniqueModels = [
         ...new Set(modelsToTest.map((model) => model.trim()).filter(Boolean)),
       ]
-      if (!uniqueModels.length) return
+      if (!uniqueModels.length || batchRef.current) return
 
-      batchStopRequestedRef.current = false
+      const batch = new AbortController()
+      batchRef.current = batch
       setIsBatchTesting(true)
       setIsBatchStopRequested(false)
       setBatchProgress({
@@ -671,12 +677,6 @@ function ChannelTestDialogContent({
       let failedCount = 0
 
       try {
-        const createFallbackResult = (error?: unknown): TestResult => ({
-          status: 'error',
-          completedAt: Date.now(),
-          error: error instanceof Error ? error.message : t('Test failed'),
-        })
-
         const recordBatchResult = (result: TestResult) => {
           results.push(result)
           completedCount += 1
@@ -693,51 +693,20 @@ function ChannelTestDialogContent({
           })
         }
 
-        for (
-          let startIndex = 0;
-          startIndex < uniqueModels.length;
-          startIndex += BATCH_TEST_CONCURRENCY
-        ) {
-          if (batchStopRequestedRef.current) {
-            break
+        await runChannelTestQueue(
+          uniqueModels,
+          batch.signal,
+          async (modelName) => {
+            const result = await testSingleModel(modelName, batch)
+            if (batchRef.current === batch) recordBatchResult(result)
+            return result
           }
+        )
 
-          const batch = uniqueModels.slice(
-            startIndex,
-            startIndex + BATCH_TEST_CONCURRENCY
-          )
-          const batchPromises = batch.map(async (modelName) => {
-            try {
-              const result = await testSingleModel(modelName, true, false)
-              const finalResult = result ?? createFallbackResult()
-              if (!result) {
-                updateTestResult(modelName, finalResult)
-              }
-              recordBatchResult(finalResult)
-              return finalResult
-            } catch (error: unknown) {
-              const fallbackResult = createFallbackResult(error)
-              updateTestResult(modelName, fallbackResult)
-              recordBatchResult(fallbackResult)
-              return fallbackResult
-            }
-          })
-
-          await Promise.allSettled(batchPromises)
-
-          if (
-            batchStopRequestedRef.current ||
-            startIndex + BATCH_TEST_CONCURRENCY >= uniqueModels.length
-          ) {
-            break
-          }
-
-          await sleep(BATCH_TEST_DELAY_MS)
-        }
-
+        if (batchRef.current !== batch) return
         resultPatch = getLatestChannelTestCachePatch(results)
         const stopped =
-          batchStopRequestedRef.current && completedCount < uniqueModels.length
+          batch.signal.aborted && completedCount < uniqueModels.length
 
         dismissBatchProgressToast()
         if (stopped) {
@@ -770,21 +739,17 @@ function ChannelTestDialogContent({
           )
         }
       } finally {
-        batchStopRequestedRef.current = false
-        setIsBatchTesting(false)
-        setIsBatchStopRequested(false)
-        setBatchProgress(null)
-        setRowSelection({})
+        if (batchRef.current === batch) {
+          batchRef.current = null
+          setIsBatchTesting(false)
+          setIsBatchStopRequested(false)
+          setBatchProgress(null)
+          setRowSelection({})
+        }
         refreshChannelLists(resultPatch)
       }
     },
-    [
-      dismissBatchProgressToast,
-      refreshChannelLists,
-      t,
-      testSingleModel,
-      updateTestResult,
-    ]
+    [dismissBatchProgressToast, refreshChannelLists, t, testSingleModel]
   )
 
   const handleSelectSuccessfulModels = useCallback(() => {

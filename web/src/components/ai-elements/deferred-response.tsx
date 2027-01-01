@@ -16,7 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { lazy, Suspense } from 'react'
+import { lazy, Suspense, type ComponentType } from 'react'
 
 import { cn } from '@/lib/utils'
 
@@ -35,7 +35,7 @@ function PlainResponse(props: ResponseProps) {
   )
 }
 
-const MarkdownResponse = lazy(() =>
+const MarkdownResponse = lazy<ComponentType<ResponseProps>>(() =>
   import('./response')
     .then(({ Response }) => ({ default: Response }))
     .catch(() => ({ default: PlainResponse }))
