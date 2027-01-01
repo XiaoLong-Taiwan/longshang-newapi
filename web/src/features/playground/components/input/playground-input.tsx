@@ -16,7 +16,13 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { useImperativeHandle, useRef, useState, type Ref } from 'react'
+import {
+  useEffect,
+  useImperativeHandle,
+  useRef,
+  useState,
+  type Ref,
+} from 'react'
 import { useTranslation } from 'react-i18next'
 
 import {
@@ -89,6 +95,14 @@ export function PlaygroundInput({
   const { t } = useTranslation()
   const [text, setText] = useState('')
   const textarea = useRef<HTMLTextAreaElement>(null)
+  const hasDraft = text.length > 0
+  useEffect(() => {
+    if (hasDraft && !hasMessages) {
+      // Importing the same module also covers starter prompts and paste.
+      void import('@/components/ai-elements/response').catch(() => undefined)
+    }
+  }, [hasDraft, hasMessages])
+
   useImperativeHandle(
     ref,
     () => ({

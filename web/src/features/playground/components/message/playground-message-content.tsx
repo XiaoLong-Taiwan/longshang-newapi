@@ -23,6 +23,7 @@ import {
   CodeBlock,
   CodeBlockCopyButton,
 } from '@/components/ai-elements/code-block'
+import { DeferredResponse } from '@/components/ai-elements/deferred-response'
 import { Loader } from '@/components/ai-elements/loader'
 import { MessageContent } from '@/components/ai-elements/message'
 import {
@@ -30,7 +31,6 @@ import {
   ReasoningContent,
   ReasoningTrigger,
 } from '@/components/ai-elements/reasoning'
-import { Response } from '@/components/ai-elements/response'
 import { Shimmer } from '@/components/ai-elements/shimmer'
 import {
   Source,
@@ -155,7 +155,9 @@ export function PlaygroundMessageContent({
               variant='flat'
               className={cn(getMessageContentStyles())}
             >
-              <Response final={isMessageFinal}>{displayContent}</Response>
+              <DeferredResponse final={isMessageFinal}>
+                {displayContent}
+              </DeferredResponse>
             </MessageContent>
           )}
           <MessageMetadata alignment={alignment} message={message} />

@@ -22,6 +22,7 @@ import { afterEach, describe, expect, test, vi } from 'vitest'
 
 import { SORT_OPTIONS } from '../constants'
 import { useFilters } from '../hooks/use-filters'
+import { publicCatalogSearch } from '../lib/catalog-search'
 import { compareModelUsage, sortModels } from '../lib/filters'
 import type { ModelOrder, PricingModel } from '../types'
 
@@ -238,4 +239,52 @@ describe('model order sorting', () => {
       'Zeta',
     ])
   })
+})
+
+test('local descriptions and multi-tag text never become shared catalog searches', () => {
+  const catalog = [
+    pricingModel('Alpha', {
+      description: 'Private note',
+      vendor_name: 'Example',
+      tags: 'chat agent',
+      supported_endpoint_types: ['openai-response', 'sk-secret'],
+    }),
+  ]
+  vi.mocked(useSearch).mockReturnValue({ search: 'PRIVATE' })
+  const { result, rerender } = renderHook(() => useFilters(catalog))
+  expect(result.current.filteredModels).toEqual(catalog)
+  expect(publicCatalogSearch('private', catalog)).toBeUndefined()
+  expect(publicCatalogSearch('chat agent', catalog)).toBeUndefined()
+  expect(publicCatalogSearch('sk-secret', catalog)).toBeUndefined()
+  expect(publicCatalogSearch('  RESPONSE ', catalog)).toBe('RESPONSE')
+  expect(publicCatalogSearch('AGENT', catalog)).toBe('AGENT')
+  vi.mocked(useSearch).mockReturnValue({ search: 'CHAT AGENT' })
+  rerender()
+  expect(result.current.filteredModels).toEqual(catalog)
+})
+
+test('search follows refreshed models and ranks while keeping unranked matches in name order', () => {
+  const initial = ['Beta', 'Delta', 'Alpha', 'Gamma'].map((name) =>
+    pricingModel(name, { description: 'match' })
+  )
+  const first = { recommended: ['Gamma', 'Beta'], tokens: [], requests: [] }
+  vi.mocked(useSearch).mockReturnValue({ search: 'match' })
+  const { result, rerender } = renderHook(
+    ({ models, order }) => useFilters(models, order),
+    { initialProps: { models: initial, order: first } }
+  )
+  expect(
+    result.current.filteredModels.map((model) => model.model_name)
+  ).toEqual(['Gamma', 'Beta', 'Alpha', 'Delta'])
+  rerender({
+    models: initial.map((model) =>
+      model.model_name === 'Gamma'
+        ? { ...model, description: 'removed' }
+        : model
+    ),
+    order: { ...first, recommended: ['Delta'] },
+  })
+  expect(
+    result.current.filteredModels.map((model) => model.model_name)
+  ).toEqual(['Delta', 'Alpha', 'Beta'])
 })

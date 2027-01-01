@@ -30,7 +30,11 @@ import {
 } from '../constants'
 import { publicCatalogSearch, type CatalogSearch } from '../lib/catalog-search'
 import { filterByTask } from '../lib/catalog-tasks'
-import { filterAndSortModels, extractAllTags } from '../lib/filters'
+import {
+  filterAndSortModels,
+  extractAllTags,
+  filterBySearch,
+} from '../lib/filters'
 import type { ModelOrder, PricingModel, TokenUnit } from '../types'
 
 function normalizeViewMode(value: unknown): ViewMode {
@@ -136,11 +140,10 @@ export function useFilters(models: PricingModel[], modelOrder?: ModelOrder) {
     return extractAllTags(models)
   }, [models])
 
-  const filteredModels = useMemo(() => {
+  const orderedModels = useMemo(() => {
     if (!models || models.length === 0) return []
 
     return filterAndSortModels(filterByTask(models, task), {
-      search: appliedSearch,
       vendor: vendorFilter,
       group: groupFilter,
       quotaType: quotaTypeFilter,
@@ -153,7 +156,6 @@ export function useFilters(models: PricingModel[], modelOrder?: ModelOrder) {
     models,
     modelOrder,
     task,
-    appliedSearch,
     vendorFilter,
     groupFilter,
     quotaTypeFilter,
@@ -161,6 +163,13 @@ export function useFilters(models: PricingModel[], modelOrder?: ModelOrder) {
     tagFilter,
     sortBy,
   ])
+
+  // Searching a stable order keeps ties intact and avoids rebuilding ranks
+  // or evaluating pricing rules for each keystroke.
+  const filteredModels = useMemo(
+    () => filterBySearch(orderedModels, appliedSearch),
+    [orderedModels, appliedSearch]
+  )
 
   const hasActiveFilters = useMemo(
     () =>

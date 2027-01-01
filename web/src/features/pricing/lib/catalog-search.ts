@@ -19,7 +19,7 @@ For commercial licensing, please contact support@quantumnous.com
 import z from 'zod'
 
 import type { PricingModel } from '../types'
-import { parseTags } from './filters'
+import { getCatalogText } from './filters'
 
 declare module '@tanstack/react-router' {
   interface HistoryState {
@@ -62,13 +62,13 @@ export function publicCatalogSearch(value: string, models: PricingModel[]) {
     return undefined
   }
   const needle = text.toLowerCase()
-  const matches = models.some((m) =>
-    [
-      m.model_name,
-      m.vendor_name,
-      ...parseTags(m.tags),
-      ...(m.supported_endpoint_types ?? []),
-    ].some((field) => field?.toLowerCase().includes(needle))
-  )
+  const matches = models.some((model) => {
+    const fields = getCatalogText(model)
+    // Descriptions and whole tag strings are searchable locally only.
+    return (
+      fields.common.some((field) => field.includes(needle)) ||
+      fields.tags.some((tag) => tag.includes(needle))
+    )
+  })
   return matches ? text : undefined
 }

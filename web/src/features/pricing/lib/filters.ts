@@ -44,9 +44,35 @@ import { calculateTokenPrice } from './price'
 // Filter Utilities
 // ----------------------------------------------------------------------------
 
-/**
- * Filter models by search query
- */
+type CatalogText = {
+  common: string[]
+  tags: string[]
+  rawTags?: string
+  description?: string
+}
+
+// Query snapshots replace changed models. Old entries can be collected with
+// their models, and no private search terms are retained between requests.
+const catalogText = new WeakMap<PricingModel, CatalogText>()
+
+export function getCatalogText(model: PricingModel): CatalogText {
+  const cached = catalogText.get(model)
+  if (cached) return cached
+
+  const fields = {
+    common: [
+      model.model_name,
+      model.vendor_name,
+      ...(model.supported_endpoint_types ?? []),
+    ].map((field) => field?.toLowerCase() ?? ''),
+    tags: parseTags(model.tags).map((tag) => tag.toLowerCase()),
+    rawTags: model.tags?.toLowerCase(),
+    description: model.description?.toLowerCase(),
+  }
+  catalogText.set(model, fields)
+  return fields
+}
+
 export function filterBySearch(
   models: PricingModel[],
   query: string
@@ -54,16 +80,14 @@ export function filterBySearch(
   if (!query) return models
 
   const lowerQuery = query.toLowerCase()
-  return models.filter(
-    (m) =>
-      m.model_name?.toLowerCase().includes(lowerQuery) ||
-      m.supported_endpoint_types?.some((type) =>
-        type.toLowerCase().includes(lowerQuery)
-      ) ||
-      m.description?.toLowerCase().includes(lowerQuery) ||
-      m.tags?.toLowerCase().includes(lowerQuery) ||
-      m.vendor_name?.toLowerCase().includes(lowerQuery)
-  )
+  return models.filter((model) => {
+    const fields = getCatalogText(model)
+    return (
+      fields.common.some((field) => field.includes(lowerQuery)) ||
+      fields.description?.includes(lowerQuery) ||
+      fields.rawTags?.includes(lowerQuery)
+    )
+  })
 }
 
 /**
@@ -255,12 +279,11 @@ export function sortModels(
 }
 
 /**
- * Apply all filters and sorting to models
+ * Prepare the ordered catalog before applying the live text search.
  */
 export function filterAndSortModels(
   models: PricingModel[],
   filters: {
-    search: string
     vendor: string
     group: string
     quotaType: string
@@ -270,8 +293,7 @@ export function filterAndSortModels(
     modelOrder?: ModelOrder
   }
 ): PricingModel[] {
-  let result = filterBySearch(models, filters.search)
-  result = filterByVendor(result, filters.vendor)
+  let result = filterByVendor(models, filters.vendor)
   result = filterByGroup(result, filters.group)
   result = filterByQuotaType(result, filters.quotaType)
   result = filterByEndpointType(result, filters.endpointType)
@@ -322,7 +344,6 @@ export function filterByTag(
   const tagLower = tag.toLowerCase()
   return models.filter((m) => {
     if (!m.tags) return false
-    const modelTags = parseTags(m.tags).map((t) => t.toLowerCase())
-    return modelTags.includes(tagLower)
+    return getCatalogText(m).tags.includes(tagLower)
   })
 }
