@@ -1,6 +1,13 @@
 package controller
 
 import (
+	"crypto/aes"
+	"crypto/cipher"
+	"crypto/hkdf"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/binary"
+	"math"
 	"net/http"
 	"strconv"
 
@@ -74,7 +81,8 @@ func GetAllLogs(c *gin.Context) {
 
 func GetUserLogs(c *gin.Context) {
 	pageInfo := common.GetPageQuery(c)
-	filter := logFilterFromQuery(c, false)
+	rawFilter := logFilterFromQuery(c, false)
+	filter := rawFilter
 	if c.GetInt("role") < common.RoleAdminUser {
 		startTimestamp, err := limitLogTimeRange(filter.StartTimestamp, filter.EndTimestamp)
 		if err != nil {
@@ -82,6 +90,10 @@ func GetUserLogs(c *gin.Context) {
 			return
 		}
 		filter.StartTimestamp = startTimestamp
+	}
+	if c.Query("cursor_mode") == "true" && !common.UsingLogDatabase(common.DatabaseTypeClickHouse) {
+		getUserLogCursorPage(c, rawFilter, filter, pageInfo.GetPageSize())
+		return
 	}
 	logs, total, err := model.GetUserLogs(c.GetInt("id"), filter, pageInfo.GetStartIdx(), pageInfo.GetPageSize())
 	if err != nil {
@@ -92,6 +104,82 @@ func GetUserLogs(c *gin.Context) {
 	pageInfo.SetItems(logs)
 	common.ApiSuccess(c, pageInfo)
 	return
+}
+
+// A cursor is a position, never a grant. The query repeats authorization,
+// row scoping and time limits on every request. Authenticate the caller's
+// original filter before its optional start time is resolved against "now".
+func getUserLogCursorPage(c *gin.Context, rawFilter, filter model.LogFilter, pageSize int) {
+	userID := c.GetInt("id")
+	if userID <= 0 || pageSize < 1 || pageSize > 100 {
+		common.ApiErrorT(c, "Invalid parameters")
+		return
+	}
+	scope, err := common.Marshal(struct {
+		UserID, PageSize int
+		Filter           model.LogFilter
+	}{userID, pageSize, rawFilter})
+	if err != nil {
+		common.ApiErrorT(c, "Failed to query logs")
+		return
+	}
+	aead, err := userLogCursorCipher()
+	if err != nil {
+		common.ApiErrorT(c, "Failed to query logs")
+		return
+	}
+	// Encode only the last database ID and the count already shown. Never
+	// expose either the ID or the text of search filters in the URL token.
+	const payloadSize = 16
+	encoding := base64.RawURLEncoding.Strict()
+	before, shown := 0, 0
+	if cursor := c.Query("cursor"); cursor != "" {
+		if len(cursor) != encoding.EncodedLen(payloadSize+aead.Overhead()) {
+			common.ApiErrorT(c, "Invalid parameters")
+			return
+		}
+		data, err := encoding.DecodeString(cursor)
+		if err != nil {
+			common.ApiErrorT(c, "Invalid parameters")
+			return
+		}
+		payload, err := aead.Open(nil, nil, data, scope)
+		if err != nil || len(payload) != payloadSize {
+			common.ApiErrorT(c, "Invalid parameters")
+			return
+		}
+		before = int(binary.BigEndian.Uint64(payload))
+		shown = int(binary.BigEndian.Uint64(payload[8:]))
+		if before <= 0 || shown <= 0 || shown > math.MaxInt-pageSize || shown%pageSize != 0 {
+			common.ApiErrorT(c, "Invalid parameters")
+			return
+		}
+	}
+	logs, next, err := model.GetUserLogsAfter(c.Request.Context(), userID, filter, before, shown, pageSize)
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	var nextCursor string
+	if next > 0 {
+		var payload [payloadSize]byte
+		binary.BigEndian.PutUint64(payload[:], uint64(next))
+		binary.BigEndian.PutUint64(payload[8:], uint64(shown+len(logs)))
+		nextCursor = encoding.EncodeToString(aead.Seal(nil, nil, payload[:], scope))
+	}
+	common.ApiSuccess(c, gin.H{"page": shown/pageSize + 1, "page_size": pageSize, "items": logs, "has_more": next > 0, "next_cursor": nextCursor})
+}
+
+func userLogCursorCipher() (cipher.AEAD, error) {
+	key, err := hkdf.Key(sha256.New, []byte(common.CryptoSecret), nil, "user-log-cursor/v1", 32)
+	if err != nil {
+		return nil, err
+	}
+	block, err := aes.NewCipher(key)
+	if err != nil {
+		return nil, err
+	}
+	return cipher.NewGCMWithRandomNonce(block)
 }
 
 // ExportAllLogs streams every user's logs matching the search.

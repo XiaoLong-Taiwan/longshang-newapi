@@ -15,6 +15,7 @@ import (
 	commonRelay "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/relaykit/dto"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 type TaskStatus string
@@ -431,11 +432,36 @@ func TaskGetAllTasks(startIdx int, num int, queryParams SyncTaskQueryParams) []*
 	return tasks
 }
 
+// SQLite matches a partial index by the literal predicate used to create it.
+// Only fixed status constants belong here, never values from a request.
+const activeTaskPredicate = "status NOT IN ('" + TaskStatusFailure + "','" + TaskStatusSuccess + "')"
+
+func useSQLiteTaskPollIndexes() bool {
+	return common.UsingMainDatabase(common.DatabaseTypeSQLite) && common.GetEnvOrDefaultBool("SQLITE_TASK_POLL_INDEXES", false)
+}
+
+// Ordered active-only indexes avoid sorting all pending jobs on busy queues.
+// Opt in because both indexes incur a write each time a task finishes.
+func ensureSQLiteTaskPollIndexes(db *gorm.DB) error {
+	table := db.NamingStrategy.TableName("Task")
+	for _, index := range []struct{ name, columns string }{{"active_id", "id"}, {"active_timeout", "submit_time, id"}} {
+		name := db.NamingStrategy.IndexName(table, index.name)
+		if err := db.Exec("CREATE INDEX IF NOT EXISTS ? ON ? ("+index.columns+") WHERE "+activeTaskPredicate,
+			clause.Column{Name: name}, clause.Table{Name: table}).Error; err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // unfinishedTasks keeps tasks whose status is neither FAILURE nor SUCCESS.
 // It writes the condition as the ranges around the two terminal statuses
 // (FAILURE sorts before SUCCESS), so the database reads only unfinished rows
 // from the status index instead of scanning every finished task.
 func unfinishedTasks(tx *gorm.DB) *gorm.DB {
+	if useSQLiteTaskPollIndexes() {
+		return tx.Where(activeTaskPredicate)
+	}
 	return tx.Where("status < ? OR (status > ? AND status < ?) OR status > ?",
 		TaskStatusFailure, TaskStatusFailure, TaskStatusSuccess, TaskStatusSuccess)
 }
@@ -452,6 +478,17 @@ func GetAllUnFinishSyncTasks(limit int) []*Task {
 // by the numeric expression keeps the planner from preferring a scan in
 // primary-key or submit-time order through completed history just to skip a sort.
 func unfinishedTaskBatch(cutoff *int64, limit int) []*Task {
+	if useSQLiteTaskPollIndexes() {
+		query := DB.Where(activeTaskPredicate)
+		if cutoff != nil {
+			query = query.Where("submit_time < ?", *cutoff).Order("submit_time")
+		}
+		var tasks []*Task
+		if err := query.Order("id").Limit(limit).Find(&tasks).Error; err != nil {
+			return nil
+		}
+		return tasks
+	}
 	candidates := DB.Model(&Task{}).Select("id").Scopes(unfinishedTasks).Limit(limit)
 	order := "id"
 	if cutoff != nil {

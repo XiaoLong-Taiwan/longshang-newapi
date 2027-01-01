@@ -26,6 +26,7 @@ import (
 	"github.com/go-redis/redis/v8"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"gorm.io/gorm"
 )
 
 func TestGetChannelDefaultBaseURLsUsesBuiltInDefaults(t *testing.T) {
@@ -887,4 +888,90 @@ func TestPublicGroupHealthReport(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, report.Groups[1].History[47], shifted.Groups[1].History[46])
 	assert.Empty(t, shifted.Groups[1].History[47])
+}
+
+func TestPublicGroupHealthRefreshOutlivesCanceledWaiter(t *testing.T) {
+	db := setupModelListControllerTestDB(t)
+	require.NoError(t, db.AutoMigrate(&model.SystemTask{}))
+	ch := model.Channel{Group: "refresh", Models: "test", Status: common.ChannelStatusEnabled}
+	require.NoError(t, db.Create(&ch).Error)
+	require.NoError(t, ch.AddAbilities(nil))
+	useGroupMonitors(t, []model.GroupHealthMonitor{{Group: "refresh", Model: "test", Name: "Public"}})
+	healthCache.report = nil
+	t.Cleanup(func() { healthCache.report = nil })
+	var reads atomic.Int32
+	started, release := make(chan struct{}), make(chan struct{})
+	require.NoError(t, db.Callback().Query().Before("gorm:query").Register("test:read_refresh", func(tx *gorm.DB) {
+		if reads.Add(1) == 1 {
+			close(started)
+			<-release
+		}
+	}))
+	t.Cleanup(func() { require.NoError(t, db.Callback().Query().Remove("test:read_refresh")) })
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	response := make(chan error, 1)
+	go func() { _, err := currentChannelHealth(ctx); response <- err }()
+	<-started
+	cancel()
+	firstErr := <-response
+	close(release)
+	assert.ErrorIs(t, firstErr, context.Canceled)
+	report, err := currentChannelHealth(t.Context())
+	require.NoError(t, err)
+	require.Len(t, report.Groups, 1)
+	assert.Equal(t, "Public", report.Groups[0].Name)
+	assert.EqualValues(t, 1, reads.Load())
+}
+
+func TestPublicGroupHealthIsolatesBrokenTrafficAndRechecksQueuedGroups(t *testing.T) {
+	db := setupModelListControllerTestDB(t)
+	server := miniredis.RunT(t)
+	client := redis.NewClient(&redis.Options{Addr: server.Addr(), MaxRetries: -1})
+	previousEnabled, previousClient := common.RedisEnabled, common.RDB
+	setting := operation_setting.GetMonitorSetting()
+	previousConcurrency := setting.ChannelTestConcurrency
+	t.Cleanup(func() {
+		common.RedisEnabled, common.RDB = previousEnabled, previousClient
+		setting.ChannelTestConcurrency = previousConcurrency
+		require.NoError(t, client.Close())
+	})
+	setting.ChannelTestConcurrency = 1
+	monitors := []model.GroupHealthMonitor{
+		{Group: "batch-a", Name: "A", Model: "batch-test"},
+		{Group: "batch-b", Name: "B", Model: "batch-test"},
+		{Group: "batch-c", Name: "C", Model: "batch-test"},
+	}
+	ch := model.Channel{Group: "batch-a,batch-b,batch-c", Models: "batch-test", Status: common.ChannelStatusEnabled}
+	require.NoError(t, db.Create(&ch).Error)
+	require.NoError(t, ch.AddAbilities(nil))
+	useGroupMonitors(t, monitors)
+	common.RedisEnabled, common.RDB = true, client
+	policy := model.CurrentRequestPolicy()
+	// A Redis type mismatch must fail closed for just that group.
+	key := fmt.Sprintf("group-health:v1:%d:7:batch-c:batch-test", common.GetTimestamp()/300)
+	require.NoError(t, server.Set(key, "wrong type"))
+	var seen []string
+	samples := checkGroupHealth(t.Context(), policy, 0, func(ctx context.Context, channel *model.Channel, options channelTestOptions) testResult {
+		seen = append(seen, options.group)
+		return testResult{}
+	})
+	assert.Equal(t, []string{"batch-a", "batch-b"}, seen)
+	assert.Len(t, samples, 2)
+	server.FlushAll()
+	seen = nil
+	samples = checkGroupHealth(t.Context(), policy, 0, func(ctx context.Context, channel *model.Channel, options channelTestOptions) testResult {
+		seen = append(seen, options.group)
+		if options.group == "batch-a" {
+			// Traffic arrived while A was being probed. The queued B must not
+			// start another probe from the initial idle snapshot.
+			now := common.GetTimestamp()
+			value, err := common.Marshal(service.GroupHealthSample{Group: "batch-b", Model: "batch-test", UsedAt: now})
+			assert.NoError(t, err)
+			server.HSet(fmt.Sprintf("group-health:v1:%d:7:batch-b:batch-test", now/300), "sibling", "1:"+string(value))
+		}
+		return testResult{}
+	})
+	assert.Equal(t, []string{"batch-a", "batch-c"}, seen)
+	assert.Len(t, samples, 2)
 }

@@ -134,6 +134,56 @@ func TestLogExportDatabaseMatrix(t *testing.T) {
 			listed := callLogHandler(t, GetUserLogs, 1, common.RoleCommonUser, query)[0]
 			require.Equal(t, true, listed["success"])
 			assert.EqualValues(t, 2, listed["data"].(map[string]any)["total"])
+			t.Run("self cursor preserves scope and presentation", func(t *testing.T) {
+				cursorQuery := query + "&cursor_mode=true&page_size=1"
+				first := callLogHandler(t, GetUserLogs, 1, common.RoleCommonUser, cursorQuery)[0]
+				require.Equal(t, true, first["success"])
+				page := first["data"].(map[string]any)
+				if tc.kind == "clickhouse" {
+					assert.EqualValues(t, 2, page["total"])
+					assert.NotContains(t, page, "next_cursor")
+					return
+				}
+				assert.NotContains(t, page, "total")
+				assert.Equal(t, true, page["has_more"])
+				cursor := page["next_cursor"].(string)
+				require.NotEmpty(t, cursor)
+				items := page["items"].([]any)
+				require.Len(t, items, 1)
+				assert.Equal(t, "a-2", items[0].(map[string]any)["request_id"])
+				assert.EqualValues(t, 1, items[0].(map[string]any)["id"])
+				nextQuery := cursorQuery + "&cursor=" + cursor
+				next := callLogHandler(t, GetUserLogs, 1, common.RoleCommonUser, nextQuery)[0]
+				require.Equal(t, true, next["success"])
+				page = next["data"].(map[string]any)
+				assert.Equal(t, false, page["has_more"])
+				assert.Empty(t, page["next_cursor"])
+				assert.EqualValues(t, 2, page["page"])
+				items = page["items"].([]any)
+				require.Len(t, items, 1)
+				item := items[0].(map[string]any)
+				assert.EqualValues(t, 2, item["id"])
+				assert.Equal(t, "a-1", item["request_id"])
+				assert.Empty(t, item["channel_name"])
+				assert.NotContains(t, item["other"], "admin_info")
+				altered := "A" + cursor[1:]
+				if altered == cursor {
+					altered = "B" + cursor[1:]
+				}
+				for _, bad := range []struct {
+					user  int
+					query string
+				}{
+					{2, nextQuery}, {1, nextQuery + "&model_name=gpt-a"},
+					{1, cursorQuery + "&cursor=" + altered}, {1, strings.Replace(nextQuery, "page_size=1", "page_size=2", 1)},
+					{1, strings.Replace(nextQuery, "page_size=1", "page_size=-1", 1)},
+				} {
+					result := callLogHandler(t, GetUserLogs, bad.user, common.RoleCommonUser, bad.query)[0]
+					assert.Equal(t, false, result["success"])
+					assert.Empty(t, result["data"])
+				}
+			})
+
 			listed = callLogHandler(t, GetAllLogs, 3, common.RoleAdminUser, query+"&username=alice")[0]
 			require.Equal(t, true, listed["success"])
 			assert.EqualValues(t, 2, listed["data"].(map[string]any)["total"])

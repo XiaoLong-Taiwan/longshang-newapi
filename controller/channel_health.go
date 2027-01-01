@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
@@ -17,6 +18,7 @@ import (
 	"github.com/QuantumNous/new-api/setting/operation_setting"
 
 	"github.com/gin-gonic/gin"
+	"golang.org/x/sync/singleflight"
 )
 
 const (
@@ -94,24 +96,69 @@ func (channelHealthHandler) Run(ctx context.Context, task *model.SystemTask, run
 
 type groupProbe func(context.Context, *model.Channel, channelTestOptions) testResult
 
+// Load each small batch only when a worker reaches it. Slow upstream checks
+// must not turn an old idle snapshot into an extra paid probe.
+type scheduledTrafficBatch struct {
+	once     sync.Once
+	monitors map[string]string
+	at       int64
+	traffic  map[service.GroupTrafficWindow]service.GroupHealthSample
+	err      error
+	probed   atomic.Bool
+}
+
+func (b *scheduledTrafficBatch) read(ctx context.Context, monitor model.GroupHealthMonitor, now, since int64) (map[service.GroupTrafficWindow]service.GroupHealthSample, error) {
+	b.once.Do(func() {
+		b.at = now
+		b.traffic, b.err = service.GroupTrafficSince(ctx, b.monitors, now, since)
+	})
+	// Retry a failed batch individually so one damaged group cannot suppress
+	// checks for the others. Re-read after a probe or a new clock second.
+	if len(b.monitors) > 1 && (b.err != nil || b.at != now || b.probed.Load()) && ctx.Err() == nil {
+		return service.GroupTrafficSince(ctx, map[string]string{monitor.Group: monitor.Model}, now, since)
+	}
+	return b.traffic, b.err
+}
+
 func checkGroupHealth(ctx context.Context, policy *model.RequestPolicySnapshot, lastStart int64, probe groupProbe) []service.GroupHealthSample {
 	monitors, schedule := policy.GroupMonitors, policy.GroupHealthSchedule
 	var mu sync.Mutex
 	observations := make([]service.GroupHealthSample, 0, len(monitors))
-	runHealthWorkers(ctx, monitors, operation_setting.GetMonitorSetting().ChannelTestConcurrency,
-		func(ctx context.Context, monitor model.GroupHealthMonitor) channelTestSummary {
+	concurrency := operation_setting.GetMonitorSetting().ChannelTestConcurrency
+	type target struct {
+		monitor model.GroupHealthMonitor
+		batch   *scheduledTrafficBatch
+	}
+	targets := make([]target, 0, len(monitors))
+	batchSize := 1
+	if common.RedisEnabled {
+		batchSize = max(8, concurrency)
+	}
+	for chunk := range slices.Chunk(monitors, batchSize) {
+		batch := &scheduledTrafficBatch{monitors: make(map[string]string, len(chunk))}
+		for _, monitor := range chunk {
+			batch.monitors[monitor.Group] = monitor.Model
+			targets = append(targets, target{monitor: monitor, batch: batch})
+		}
+	}
+	runHealthWorkers(ctx, targets, concurrency,
+		func(ctx context.Context, work target) channelTestSummary {
+			monitor := work.monitor
 			now := common.GetTimestamp()
 			// Collect across a change of cadence without writing the entire
 			// retention window on every short cycle. Overlap the last cycle
 			// for delayed Redis updates and de-duplicate when reporting.
 			since := min(lastStart, now-int64(schedule.Interval/time.Second))
-			traffic, err := service.GroupTrafficSince(ctx, map[string]string{monitor.Group: monitor.Model}, now, since)
+			traffic, err := work.batch.read(ctx, monitor, now, since)
 			if err != nil {
 				common.SysError(common.LogText("could not read recent group traffic: %v", err))
 				return channelTestSummary{}
 			}
 			busy := false
 			for _, sample := range traffic {
+				if sample.Group != monitor.Group || sample.Model != monitor.Model {
+					continue
+				}
 				busy = busy || sample.RecentlyUsed(now, schedule.Interval)
 				if sample.Total > 0 {
 					sample.UsedAt = 0
@@ -124,6 +171,7 @@ func checkGroupHealth(ctx context.Context, policy *model.RequestPolicySnapshot, 
 				return channelTestSummary{}
 			}
 			item, ok := probeGroup(ctx, monitor, schedule, probe)
+			work.batch.probed.Store(true)
 			if !ok {
 				return channelTestSummary{}
 			}
@@ -356,23 +404,60 @@ var healthCache struct {
 	sync.Mutex
 	settings string
 	report   *groupHealthReport
+	refresh  singleflight.Group
+}
+
+func cachedGroupHealth(policy *model.RequestPolicySnapshot, now int64) *groupHealthReport {
+	healthCache.Lock()
+	defer healthCache.Unlock()
+	if snapshot := healthCache.report; snapshot != nil && policy.Options[model.GroupHealthOption] == healthCache.settings &&
+		snapshot.IntervalMinutes == int(policy.GroupHealthSchedule.Interval/time.Minute) && now-snapshot.AsOf < 15 {
+		return snapshot
+	}
+	return nil
 }
 
 func currentChannelHealth(ctx context.Context) (*groupHealthReport, error) {
-	healthCache.Lock()
-	defer healthCache.Unlock()
-	now := common.GetTimestamp()
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	policy := model.CurrentRequestPolicy()
+	if report := cachedGroupHealth(policy, common.GetTimestamp()); report != nil {
+		return report, nil
+	}
 	settings := policy.Options[model.GroupHealthOption]
-	if snapshot := healthCache.report; snapshot != nil && settings == healthCache.settings &&
-		snapshot.IntervalMinutes == int(policy.GroupHealthSchedule.Interval/time.Minute) && now-snapshot.AsOf < 15 {
-		return snapshot, nil
+	interval := policy.GroupHealthSchedule.Interval
+	key := interval.String() + "\x00" + settings
+	result := healthCache.refresh.DoChan(key, func() (any, error) {
+		now := common.GetTimestamp()
+		if cached := cachedGroupHealth(policy, now); cached != nil {
+			return cached, nil
+		}
+		// Each caller may leave independently. Bound the shared database and
+		// Redis read even if the initiating request has been canceled.
+		refresh, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
+		defer cancel()
+		report, err := buildGroupHealthReport(refresh, now, policy)
+		if err != nil {
+			return nil, err
+		}
+		healthCache.Lock()
+		active := model.CurrentRequestPolicy()
+		if active.Options[model.GroupHealthOption] == settings && active.GroupHealthSchedule.Interval == interval {
+			healthCache.settings, healthCache.report = settings, report
+		}
+		healthCache.Unlock()
+		return report, nil
+	})
+	select {
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	case response := <-result:
+		if response.Err != nil {
+			return nil, response.Err
+		}
+		return response.Val.(*groupHealthReport), nil
 	}
-	report, err := buildGroupHealthReport(ctx, now, policy)
-	if err == nil {
-		healthCache.settings, healthCache.report = settings, report
-	}
-	return report, err
 }
 
 func GetGroupHealth(c *gin.Context) {

@@ -395,6 +395,11 @@ func migrateDB() error {
 		return err
 	}
 	if common.UsingMainDatabase(common.DatabaseTypeSQLite) {
+		if useSQLiteTaskPollIndexes() {
+			if err := ensureSQLiteTaskPollIndexes(DB); err != nil {
+				return err
+			}
+		}
 		if err := ensureSubscriptionPlanTableSQLite(); err != nil {
 			return err
 		}

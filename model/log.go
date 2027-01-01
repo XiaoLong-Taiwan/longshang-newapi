@@ -626,6 +626,34 @@ func GetUserLogs(userId int, filter LogFilter, startIdx int, num int) (logs []*L
 	return logs, total, err
 }
 
+// GetUserLogsAfter follows an authenticated cursor on stores ordered by ID.
+// A zero next ID marks the last page. The display IDs must not be used as
+// database positions, so capture the last returned row before formatting.
+func GetUserLogsAfter(ctx context.Context, userID int, filter LogFilter, before, shown, num int) ([]*Log, int, error) {
+	if userID <= 0 || before < 0 || shown < 0 || num < 1 || num > 100 || common.UsingLogDatabase(common.DatabaseTypeClickHouse) {
+		return nil, 0, common.NewMessage("Invalid parameters")
+	}
+	query, err := filter.apply(LOG_DB.WithContext(ctx).Where("logs.user_id = ?", userID))
+	if err != nil {
+		return nil, 0, err
+	}
+	if before > 0 {
+		query = query.Where("logs.id < ?", before)
+	}
+	var logs []*Log
+	if err := query.Order("logs.id desc").Limit(num + 1).Find(&logs).Error; err != nil {
+		common.SysError(common.LogText("failed to search user logs: %s", err.Error()))
+		return nil, 0, common.NewMessage("Failed to query logs")
+	}
+	next := 0
+	if len(logs) > num {
+		next = logs[num-1].Id
+		logs = logs[:num:num]
+	}
+	formatUserLogs(logs, shown)
+	return logs, next, nil
+}
+
 // Read just the channel labels before opening the log cursor. Main and log
 // storage may share a single connection, or live on different servers. Labels
 // are optional, so a primary database outage must not block a log export.

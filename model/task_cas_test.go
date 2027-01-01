@@ -132,8 +132,12 @@ func TestUnfinishedTaskQueriesDatabaseMatrix(t *testing.T) {
 			require.NoError(t, err)
 			sqlDB.SetMaxOpenConns(1)
 			previousDB := DB
+			previousType := common.MainDatabaseType()
+			common.SetMainDatabaseType(common.DatabaseType(dialect))
+			t.Setenv("SQLITE_TASK_POLL_INDEXES", "false")
 			DB = db
 			t.Cleanup(func() {
+				common.SetMainDatabaseType(previousType)
 				DB = previousDB
 				assert.NoError(t, db.Migrator().DropTable(&Task{}))
 				assert.NoError(t, sqlDB.Close())
@@ -187,6 +191,25 @@ func TestUnfinishedTaskQueriesDatabaseMatrix(t *testing.T) {
 			require.Len(t, expired, 1)
 			assert.Equal(t, "custom", expired[0].TaskID)
 			assert.Empty(t, GetAllUnFinishSyncTasks(0))
+			if dialect == "sqlite" {
+				require.NoError(t, db.Create(&Task{TaskID: "tie", Status: TaskStatusSubmitted, SubmitTime: cutoff - 2}).Error)
+				require.NoError(t, db.Model(&Task{}).Where("task_id = ?", "recent").Update("status", nil).Error)
+				original := GetAllUnFinishSyncTasks(10)
+				expired := GetTimedOutUnfinishedTasks(cutoff, 10)
+				require.Len(t, original, 3)
+				require.Len(t, expired, 3)
+				t.Setenv("SQLITE_TASK_POLL_INDEXES", "true")
+				for range 2 {
+					require.NoError(t, ensureSQLiteTaskPollIndexes(db))
+					assert.Equal(t, original, GetAllUnFinishSyncTasks(10))
+					assert.Equal(t, expired, GetTimedOutUnfinishedTasks(cutoff, 10))
+					assert.Equal(t, expired[:1], GetTimedOutUnfinishedTasks(cutoff, 1))
+					assert.True(t, HasUnfinishedSyncTasks())
+				}
+				require.NoError(t, db.Model(&Task{}).Where("status IS NOT NULL").Update("status", TaskStatusSuccess).Error)
+				assert.False(t, HasUnfinishedSyncTasks())
+				assert.Empty(t, GetAllUnFinishSyncTasks(10))
+			}
 		})
 	}
 }
