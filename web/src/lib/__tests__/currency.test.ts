@@ -63,6 +63,17 @@ test.each([
   }
 )
 
+test('locale objects and ordered fallback lists retain their decimal separators', () => {
+  const french = new Intl.Locale('fr-FR')
+  const english = new Intl.Locale('en-US')
+  const display = (locale: Intl.LocalesArgument) =>
+    formatCurrencyFromUSD(1.2, { locale, showSymbol: false })
+  expect(display(french)).toBe('1,2')
+  expect(display(english)).toBe('1.2')
+  expect(display([french, english])).toBe('1,2')
+  expect(display([english, french])).toBe('1.2')
+})
+
 test('switching currencies, compact mode and exchange rates reuses no stale display values', () => {
   const options = { locale: 'en-US' }
   const setConfig = useSystemConfigStore.getState().setConfig

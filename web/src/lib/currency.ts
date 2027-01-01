@@ -308,8 +308,11 @@ function currencyFormatter(
   currency?: string
 ): Intl.NumberFormat {
   const maximumFractionDigits = compact ? 1 : digits
+  // Intl.Locale objects stringify to {} in JSON. Preserve the order of
+  // fallback locales and keep the original input for Intl.NumberFormat.
+  const localeKey = Array.isArray(locale) ? locale.map(String) : locale?.toString()
   const key = JSON.stringify([
-    typeof locale === 'object' ? Intl.getCanonicalLocales(locale) : locale,
+    localeKey,
     compact,
     maximumFractionDigits,
     currency,
