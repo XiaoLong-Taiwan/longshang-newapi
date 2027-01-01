@@ -27,6 +27,7 @@ import { Button } from '@/components/ui/button'
 import { IconBadge } from '@/components/ui/icon-badge'
 import { Skeleton } from '@/components/ui/skeleton'
 import { useSystemConfig } from '@/hooks/use-system-config'
+import { cn } from '@/lib/utils'
 
 type AuthHeadingProps = {
   kind: React.ComponentProps<typeof AuthPageIcon>['kind']
@@ -50,9 +51,10 @@ export function AuthHeading(props: AuthHeadingProps) {
 
 type AuthLayoutProps = {
   children: React.ReactNode
+  alignIntroWithHeading?: boolean
 }
 
-export function AuthLayout({ children }: AuthLayoutProps) {
+export function AuthLayout(props: AuthLayoutProps) {
   const { t } = useTranslation()
   const { systemName, logo, loading } = useSystemConfig()
 
@@ -90,14 +92,26 @@ export function AuthLayout({ children }: AuthLayoutProps) {
           <ThemeSwitch />
         </div>
       </header>
-      <main className='mx-auto grid w-full max-w-6xl flex-1 items-center gap-14 py-10 pb-[max(2.5rem,env(safe-area-inset-bottom))] lg:grid-cols-[1.05fr_1fr] lg:py-16'>
+      <main
+        className={cn(
+          'mx-auto grid w-full max-w-6xl flex-1 items-center gap-14 py-10 pb-[max(2.5rem,env(safe-area-inset-bottom))] lg:grid-cols-[1.05fr_1fr]',
+          props.alignIntroWithHeading
+            ? 'lg:content-center lg:items-start lg:pt-8'
+            : 'lg:py-16'
+        )}
+      >
         <section
           aria-label={t('Account access')}
           className='auth-access-panel bg-card border-border/70 mx-auto w-full max-w-[500px] min-w-0 rounded-md border px-4 py-6 shadow-[var(--surface-shadow)] sm:p-10'
         >
-          {children}
+          {props.children}
         </section>
-        <aside className='hidden min-w-0 lg:order-first lg:block'>
+        <aside
+          className={cn(
+            'hidden min-w-0 lg:order-first lg:block',
+            props.alignIntroWithHeading && 'lg:pt-10'
+          )}
+        >
           <p className='text-primary mb-6 text-sm font-medium'>
             {t('AI Application Infrastructure Foundation')}
           </p>

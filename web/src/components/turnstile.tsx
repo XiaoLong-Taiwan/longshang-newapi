@@ -16,10 +16,13 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
+import { LoadingState } from '@/components/loading-state'
 import { Alert, AlertDescription } from '@/components/ui/alert'
+import { Button } from '@/components/ui/button'
+import { cn } from '@/lib/utils'
 
 declare global {
   interface Window {
@@ -34,6 +37,7 @@ interface TurnstileProps {
   siteKey: string
   onVerify: (token: string) => void
   onExpire?: () => void
+  appearance?: 'always' | 'interaction-only'
   className?: string
 }
 
@@ -41,29 +45,97 @@ export function Turnstile({
   siteKey,
   onVerify,
   onExpire,
+  appearance = 'always',
   className,
 }: TurnstileProps) {
   const { t } = useTranslation()
   const ref = useRef<HTMLDivElement | null>(null)
+  const [attempt, setAttempt] = useState(0)
+  const [phase, setPhase] = useState<
+    'idle' | 'checking' | 'interactive' | 'failed'
+  >('idle')
+  const inline = appearance === 'interaction-only'
 
   useEffect(() => {
-    if (!siteKey) return
+    const host = ref.current
+    if (!siteKey || !host) return
     let widgetId: string | undefined
     let script: HTMLScriptElement | null = null
-    const render = () => {
-      if (!ref.current || !window.turnstile) return
-      try {
-        widgetId = window.turnstile.render(ref.current, {
-          sitekey: siteKey,
-          callback: (token: string) => onVerify(token),
-          'error-callback': () => onExpire?.(),
-          'expired-callback': () => onExpire?.(),
-        })
-      } catch {
-        /* empty */
+    let stopped = false
+    let hintTimer: number
+    let timeout: number
+
+    const stopWaiting = () => {
+      window.clearTimeout(hintTimer)
+      window.clearTimeout(timeout)
+    }
+    const fail = () => {
+      if (stopped) return true
+      stopped = true
+      stopWaiting()
+      if (!window.turnstile) script?.remove()
+      if (inline) onExpire?.()
+      setPhase('failed')
+      return true
+    }
+    const waitForVerification = () => {
+      stopWaiting()
+      setPhase('idle')
+      if (inline) {
+        // Fast, automatic checks should not move the form while it is being filled in.
+        hintTimer = window.setTimeout(() => setPhase('checking'), 1500)
+        timeout = window.setTimeout(fail, 20000)
       }
     }
 
+    const render = () => {
+      if (stopped) return
+      if (!window.turnstile) {
+        fail()
+        return
+      }
+      // Flexible Turnstile widgets have a minimum width of 300 CSS pixels.
+      const compact = host.clientWidth > 0 && host.clientWidth < 300
+      try {
+        widgetId = window.turnstile.render(host, {
+          sitekey: siteKey,
+          appearance,
+          callback: (token: string) => {
+            if (stopped) return
+            if (!token) {
+              fail()
+              return
+            }
+            stopWaiting()
+            setPhase('idle')
+            onVerify(token)
+          },
+          'expired-callback': () => {
+            if (stopped) return
+            onExpire?.()
+            waitForVerification()
+          },
+          'error-callback': inline ? fail : onExpire,
+          ...(inline && {
+            size: compact ? 'compact' : 'flexible',
+            retry: 'never',
+            'refresh-timeout': 'never',
+            'before-interactive-callback': () => {
+              if (stopped) return
+              stopWaiting()
+              onExpire?.()
+              setPhase('interactive')
+            },
+            'timeout-callback': fail,
+            'unsupported-callback': fail,
+          }),
+        })
+      } catch {
+        fail()
+      }
+    }
+
+    waitForVerification()
     if (window.turnstile) {
       render()
     } else {
@@ -79,12 +151,16 @@ export function Turnstile({
         document.head.appendChild(script)
       }
       script.addEventListener('load', render, { once: true })
+      script.addEventListener('error', fail, { once: true })
     }
     return () => {
+      stopped = true
+      stopWaiting()
       script?.removeEventListener('load', render)
+      script?.removeEventListener('error', fail)
       if (widgetId) window.turnstile?.remove(widgetId)
     }
-  }, [siteKey, onVerify, onExpire])
+  }, [siteKey, onVerify, onExpire, appearance, inline, attempt])
 
   if (!siteKey) {
     return (
@@ -96,5 +172,44 @@ export function Turnstile({
     )
   }
 
-  return <div ref={ref} className={className} />
+  return (
+    <div
+      className={cn('min-w-0', inline && phase !== 'idle' && 'mb-2', className)}
+    >
+      {phase === 'checking' && (
+        <LoadingState inline size='sm' message={t('Security Check')} />
+      )}
+      {phase === 'interactive' && (
+        <p role='status' className='text-muted-foreground mb-2 text-sm'>
+          {t('Please complete the security check to continue.')}
+        </p>
+      )}
+      <div
+        ref={ref}
+        className='min-w-0 text-center'
+        hidden={phase === 'failed'}
+      />
+      {phase === 'failed' && (
+        <Alert
+          variant='destructive'
+          className='flex flex-wrap items-center gap-2'
+        >
+          <AlertDescription className='min-w-0 flex-1'>
+            {t('Verification failed. Please try again.')}
+          </AlertDescription>
+          <Button
+            type='button'
+            size='sm'
+            variant='outline'
+            onClick={() => {
+              setPhase('idle')
+              setAttempt((current) => current + 1)
+            }}
+          >
+            {t('Retry')}
+          </Button>
+        </Alert>
+      )}
+    </div>
+  )
 }

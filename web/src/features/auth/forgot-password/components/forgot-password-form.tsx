@@ -126,22 +126,21 @@ export function ForgotPasswordForm({
           )}
         />
 
-        <Button
-          type='submit'
-          className='auth-control mt-2'
-          disabled={isLoading || isActive || !turnstileReady}
-        >
-          {isActive
-            ? t('Resend ({{seconds}}s)', { seconds: secondsLeft })
-            : t('Send reset email')}
-          {isLoading ? <Loader2 className='animate-spin' /> : <ArrowRight />}
-        </Button>
-
-        {isTurnstileEnabled && (
-          <div className='mt-2'>
+        <div className='grid min-w-0'>
+          {isTurnstileEnabled && (
             <Turnstile key={turnstileWidgetKey} {...turnstileProps} />
-          </div>
-        )}
+          )}
+          <Button
+            type='submit'
+            className='auth-control mt-2'
+            disabled={isLoading || isActive || !turnstileReady}
+          >
+            {isActive
+              ? t('Resend ({{seconds}}s)', { seconds: secondsLeft })
+              : t('Send reset email')}
+            {isLoading ? <Loader2 className='animate-spin' /> : <ArrowRight />}
+          </Button>
+        </div>
       </form>
     </Form>
   )

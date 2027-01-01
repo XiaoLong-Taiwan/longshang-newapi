@@ -101,6 +101,30 @@ it.each([
   }
 )
 
+it('aligns the desktop introduction with the registration heading even with verification and social options', async () => {
+  const panel = await renderPage('sign-up')
+  const intro = screen.getByRole('complementary', { hidden: true })
+  expect(screen.getByRole('main')).toHaveClass(
+    'lg:items-start',
+    'lg:content-center',
+    'lg:pt-8'
+  )
+  expect(intro).toHaveClass('hidden', 'lg:block', 'lg:pt-10')
+  expect(panel.getByRole('button', { name: 'Create account' })).toAppearBefore(
+    intro
+  )
+})
+
+it('keeps the sign-in introduction centered beside the card', async () => {
+  await renderPage('sign-in')
+  const main = screen.getByRole('main')
+  expect(main).toHaveClass('items-center', 'lg:py-16')
+  expect(main).not.toHaveClass('lg:items-start')
+  expect(screen.getByRole('complementary', { hidden: true })).not.toHaveClass(
+    'lg:pt-10'
+  )
+})
+
 it('hides the reset page URL when loading the logo and keeps incomplete requests disabled', async () => {
   const { loading, setLoading } = useSystemConfigStore.getState()
   setLoading(false)

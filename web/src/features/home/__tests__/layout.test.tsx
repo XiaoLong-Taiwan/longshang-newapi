@@ -51,6 +51,7 @@ import { getSystemName } from '@/stores/system-config-store'
 
 import { Home } from '..'
 import { DefaultHome } from '../components/default-home'
+import { CTA } from '../components/sections/cta'
 import { Features } from '../components/sections/features'
 import { HowItWorks } from '../components/sections/how-it-works'
 import { useHomePageContent } from '../hooks'
@@ -370,6 +371,38 @@ it('keeps the draft banner inside the editor preview at any viewport height', as
   expect(hero.closest('.public-page-frame')).toBeInTheDocument()
   expect(hero).not.toHaveClass('min-h-dvh')
   expect(screen.queryByRole('button', { name: 'Scroll down' })).toBeNull()
+})
+
+it('keeps the signup prompt compact and its actions easy to tap on narrow screens', async () => {
+  const router = createRouter({
+    history: createMemoryHistory({ initialEntries: ['/'] }),
+    routeTree: createRootRoute({
+      component: () => (
+        <CTA
+          access={{ primary: '/sign-up', pricing: true, docs: null }}
+          layout={defaultHomeLayout}
+        />
+      ),
+    }),
+  })
+  await router.load()
+  render(<RouterProvider router={router} />)
+
+  const title = await screen.findByRole('heading', { level: 2 })
+  expect(title).toHaveClass('text-base', '@4xl/cta:text-lg', 'text-balance')
+  expect(title.closest('section')).toHaveClass('py-2')
+  expect(title.parentElement).toHaveClass(
+    'p-4',
+    'text-center',
+    '@4xl/cta:flex',
+    '@4xl/cta:items-center'
+  )
+  for (const name of ['Get Started', 'View Pricing']) {
+    expect(screen.getByRole('button', { name })).toHaveClass(
+      'min-h-11',
+      'whitespace-normal'
+    )
+  }
 })
 
 it('hides registration and private catalog data, even when prices are cached', async () => {

@@ -30,7 +30,7 @@ export function SignUp() {
   const { status } = useStatus()
 
   return (
-    <AuthLayout>
+    <AuthLayout alignIntroWithHeading>
       <div className='w-full space-y-6'>
         <div className='space-y-2'>
           <AuthHeading kind='register' title={t('Sign up')} />

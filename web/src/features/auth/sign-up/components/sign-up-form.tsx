@@ -409,13 +409,6 @@ export function SignUpForm({
             </div>
           </>
         )}
-
-        {/* Turnstile */}
-        {isTurnstileEnabled && (
-          <div className='mt-2'>
-            <Turnstile key={turnstileWidgetKey} {...turnstileProps} />
-          </div>
-        )}
       </>
     )
   } else {
@@ -447,19 +440,24 @@ export function SignUpForm({
 
         {/* Submit Button */}
         {passwordRegisterEnabled && (
-          <Button
-            type='submit'
-            className='auth-control mt-2 w-full justify-center gap-2'
-            disabled={
-              isLoading ||
-              isSendingCode ||
-              (requiresLegalConsent && !agreedToLegal) ||
-              !turnstileReady
-            }
-          >
-            {isLoading ? <Loader2 className='h-4 w-4 animate-spin' /> : null}
-            {t('Create account')}
-          </Button>
+          <div className='grid min-w-0'>
+            {isTurnstileEnabled && (
+              <Turnstile key={turnstileWidgetKey} {...turnstileProps} />
+            )}
+            <Button
+              type='submit'
+              className='auth-control mt-2 w-full justify-center gap-2'
+              disabled={
+                isLoading ||
+                isSendingCode ||
+                (requiresLegalConsent && !agreedToLegal) ||
+                !turnstileReady
+              }
+            >
+              {isLoading ? <Loader2 className='h-4 w-4 animate-spin' /> : null}
+              {t('Create account')}
+            </Button>
+          </div>
         )}
 
         {oauthRegisterEnabled && (

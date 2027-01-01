@@ -100,6 +100,7 @@ export function UserAuthForm({
       false) === true
   const {
     isTurnstileEnabled,
+    turnstileReady,
     turnstileWidgetKey,
     turnstileProps,
     consumeTurnstileToken,
@@ -337,13 +338,6 @@ export function UserAuthForm({
                 </FormItem>
               )}
             />
-
-            {/* Turnstile */}
-            {isTurnstileEnabled && (
-              <div className='mt-2'>
-                <Turnstile key={turnstileWidgetKey} {...turnstileProps} />
-              </div>
-            )}
           </>
         )}
 
@@ -361,14 +355,19 @@ export function UserAuthForm({
         />
 
         {passwordLoginEnabled && (
-          <Button
-            type='submit'
-            className='auth-control mt-2 justify-center gap-2'
-            disabled={isLoading}
-          >
-            {isLoading ? <Loader2 className='animate-spin' /> : <LogIn />}
-            {t('Sign in')}
-          </Button>
+          <div className='grid min-w-0'>
+            {isTurnstileEnabled && (
+              <Turnstile key={turnstileWidgetKey} {...turnstileProps} />
+            )}
+            <Button
+              type='submit'
+              className='auth-control mt-2 justify-center gap-2'
+              disabled={isLoading || !turnstileReady}
+            >
+              {isLoading ? <Loader2 className='animate-spin' /> : <LogIn />}
+              {t('Sign in')}
+            </Button>
+          </div>
         )}
 
         {passkeyLoginEnabled && (

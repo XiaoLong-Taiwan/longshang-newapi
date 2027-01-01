@@ -51,6 +51,8 @@ type AuthPromptTarget = {
   href: string
 }
 
+const authPromptButtonClassName = 'h-11 px-4 text-base sm:h-10'
+
 export interface PublicHeaderProps {
   navLinks?: TopNavLink[]
   mobileLinks?: TopNavLink[]
@@ -423,10 +425,19 @@ export function PublicHeader(props: PublicHeaderProps) {
         contentHeight='auto'
         footer={
           <>
-            <Button variant='outline' onClick={closeAuthPrompt}>
+            <Button
+              variant='outline'
+              className={authPromptButtonClassName}
+              onClick={closeAuthPrompt}
+            >
               {t('Cancel')}
             </Button>
-            <Button onClick={navigateToSignIn}>{t('Sign in now')}</Button>
+            <Button
+              className={authPromptButtonClassName}
+              onClick={navigateToSignIn}
+            >
+              {t('Sign in now')}
+            </Button>
           </>
         }
       >

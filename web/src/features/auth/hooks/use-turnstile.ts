@@ -58,6 +58,7 @@ export function useTurnstile() {
     turnstileWidgetKey,
     turnstileProps: {
       siteKey,
+      appearance: 'interaction-only' as const,
       onVerify: setTurnstileToken,
       onExpire: clearToken,
     },

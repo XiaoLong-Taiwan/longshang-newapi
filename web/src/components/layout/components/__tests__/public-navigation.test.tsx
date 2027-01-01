@@ -323,7 +323,12 @@ it('keeps a confirmation before leaving for a restricted module and supports can
   await user.click(await screen.findByRole('link', { name: 'Console' }))
   const dialog = await screen.findByRole('dialog', { name: 'Sign in required' })
   expect(within(dialog).queryByText(/seconds/)).not.toBeInTheDocument()
-  await user.click(within(dialog).getByRole('button', { name: 'Cancel' }))
+  const cancel = within(dialog).getByRole('button', { name: 'Cancel' })
+  const signIn = within(dialog).getByRole('button', { name: 'Sign in now' })
+  for (const action of [cancel, signIn]) {
+    expect(action).toHaveClass('h-11', 'sm:h-10', 'px-4', 'text-base')
+  }
+  await user.click(cancel)
   expect(router.state.location.pathname).toBe('/')
   expect(screen.queryByRole('link', { name: 'Docs' })).not.toBeInTheDocument()
 })
