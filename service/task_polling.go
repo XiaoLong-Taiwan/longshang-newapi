@@ -5,8 +5,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
-	"sort"
+	"net/url"
+	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -16,6 +19,7 @@ import (
 	taskdto "github.com/QuantumNous/new-api/dto"
 	"github.com/QuantumNous/new-api/logger"
 	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/pkg/jsplugin"
 	perfmetrics "github.com/QuantumNous/new-api/pkg/perf_metrics"
 	"github.com/QuantumNous/new-api/relay/channel/task/taskcommon"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
@@ -170,45 +174,95 @@ func RunTaskPollingOnce(ctx context.Context, report func(processed, total int)) 
 		ctx = context.Background()
 	}
 
+	if ctx.Err() != nil {
+		return summary
+	}
 	common.SysLog(common.LogText("task progress polling started"))
 	sweepTimedOutTasks(ctx)
 	allTasks := model.GetAllUnFinishSyncTasks(constant.TaskQueryLimit)
 	summary.UnfinishedTasks = len(allTasks)
-	platformTask := make(map[constant.TaskPlatform][]*model.Task)
-	for _, t := range allTasks {
-		platformTask[t.Platform] = append(platformTask[t.Platform], t)
+	platformTasks := make(map[constant.TaskPlatform][]*model.Task)
+	var platforms []constant.TaskPlatform
+	for _, task := range allTasks {
+		if _, ok := platformTasks[task.Platform]; !ok {
+			platforms = append(platforms, task.Platform)
+		}
+		platformTasks[task.Platform] = append(platformTasks[task.Platform], task)
 	}
 
-	totalPlatforms := len(platformTask)
-	processedPlatforms := 0
-	for platform, tasks := range platformTask {
+	// Progress belongs to the caller (the lease reporter is single-goroutine).
+	// Wait for all started work even on cancellation, but never claim completion
+	// after the runner has lost its lease.
+	processed := 0
+	progress := func() {
+		if report != nil && ctx.Err() == nil {
+			report(processed, len(platforms))
+		}
+	}
+	progress()
+	const maxPlatforms = 2
+	done := make(chan *videoTaskPoll, maxPlatforms)
+	running := make(map[*videoTaskPoll]struct{}, maxPlatforms)
+	wait := func() {
+		delete(running, <-done)
+		processed++
+		progress()
+	}
+	for _, platform := range platforms {
+		if len(running) == maxPlatforms {
+			wait()
+		}
 		if ctx.Err() != nil {
 			break
 		}
-		if report != nil {
-			report(processedPlatforms, totalPlatforms)
+		// An upstream ID is only meaningful for its own channel and account.
+		// Keep the actual rows in submission order, including repeated IDs.
+		channels := make(map[int][]*model.Task)
+		var nullTasks []*model.Task
+		for _, task := range platformTasks[platform] {
+			if task.GetUpstreamTaskID() == "" {
+				nullTasks = append(nullTasks, task)
+			} else {
+				channels[task.ChannelId] = append(channels[task.ChannelId], task)
+			}
 		}
-		processedPlatforms++
-		if len(tasks) == 0 {
-			continue
+		var batch BatchTaskPollingAdaptor
+		var single *videoTaskPoll
+		if platform != constant.TaskPlatformMidjourney && len(channels) != 0 {
+			adaptor := GetTaskAdaptorFunc(platform)
+			// A poll may refresh the channel key or hold a stateful adaptor.
+			// Wait before loading that channel or asking the adaptor its mode.
+			for peer := range running {
+				if channels[peer.id] != nil || !distinctPollingAdaptors(adaptor, peer.adaptor) {
+					wait()
+				}
+			}
+			if a, ok := adaptor.(BatchTaskPollingAdaptor); ok && a.FetchMode() == "batch" {
+				batch = a
+			} else if len(channels) == 1 && len(platforms) > 1 && len(nullTasks) == 0 {
+				for id, tasks := range channels {
+					single = newVideoTaskPoll(id, tasks, adaptor)
+					single.snapshotUpstream()
+				}
+			}
+		}
+		// Only single-channel, per-task platforms may overlap. Multi-channel
+		// platforms already fan out internally. Batch adaptors carry mutable
+		// per-channel state and retain their original serial execution.
+		for peer := range running {
+			if single == nil || !single.independentOf(peer) {
+				wait()
+			}
+		}
+		if ctx.Err() != nil {
+			break
 		}
 		summary.PlatformsScanned++
-		taskChannelM := make(map[int][]string)
-		taskM := make(map[string]*model.Task)
-		nullTaskIds := make([]int64, 0)
-		var nullTasks []*model.Task
-		for _, task := range tasks {
-			upstreamID := task.GetUpstreamTaskID()
-			if upstreamID == "" {
-				// 统计失败的未完成任务
-				nullTaskIds = append(nullTaskIds, task.ID)
-				nullTasks = append(nullTasks, task)
-				continue
+		if len(nullTasks) > 0 {
+			nullTaskIds := make([]int64, len(nullTasks))
+			for i, task := range nullTasks {
+				nullTaskIds[i] = task.ID
 			}
-			taskM[upstreamID] = task
-			taskChannelM[task.ChannelId] = append(taskChannelM[task.ChannelId], upstreamID)
-		}
-		if len(nullTaskIds) > 0 {
 			summary.NullTasksFailed += len(nullTaskIds)
 			err := model.TaskBulkUpdateByID(nullTaskIds, map[string]any{
 				"status":   "FAILURE",
@@ -221,14 +275,28 @@ func RunTaskPollingOnce(ctx context.Context, report func(processed, total int)) 
 				reportFailedTasks(nullTasks, "")
 			}
 		}
-		if len(taskChannelM) == 0 {
+		switch {
+		case single != nil:
+			running[single] = struct{}{}
+			gopool.Go(func() {
+				defer func() { done <- single }()
+				single.run(ctx)
+			})
 			continue
+		case batch != nil:
+			if err := pollBatchChannels(ctx, batch, channels); err != nil {
+				common.SysLog(common.LogText("UpdateBatchTasks fail: %s", err))
+			}
+		case platform != constant.TaskPlatformMidjourney && len(channels) != 0:
+			if err := pollVideoChannels(ctx, platform, channels); err != nil {
+				common.SysLog(common.LogText("UpdateVideoTasks fail: %s", err))
+			}
 		}
-
-		DispatchPlatformUpdate(ctx, platform, taskChannelM, taskM)
+		processed++
+		progress()
 	}
-	if report != nil && ctx.Err() == nil {
-		report(totalPlatforms, totalPlatforms)
+	for len(running) > 0 {
+		wait()
 	}
 	common.SysLog(common.LogText("task progress polling finished"))
 	return summary
@@ -256,45 +324,49 @@ func DispatchPlatformUpdate(ctx context.Context, platform constant.TaskPlatform,
 }
 
 func UpdateBatchTasks(ctx context.Context, adaptor BatchTaskPollingAdaptor, taskChannelM map[int][]string, taskM map[string]*model.Task) error {
-	for channelId, taskIds := range taskChannelM {
+	return pollBatchChannels(ctx, adaptor, tasksByPollingChannel(taskChannelM, taskM))
+}
+
+// Adapt the single-query entry points to the scheduler's channel-local rows.
+// Never poll a task with another channel's credentials.
+func tasksByPollingChannel(ids map[int][]string, tasks map[string]*model.Task) map[int][]*model.Task {
+	channels := make(map[int][]*model.Task, len(ids))
+	for id, upstreamIDs := range ids {
+		for _, upstreamID := range upstreamIDs {
+			if task := tasks[upstreamID]; task != nil && task.ChannelId == id {
+				channels[id] = append(channels[id], task)
+			}
+		}
+	}
+	return channels
+}
+
+func pollBatchChannels(ctx context.Context, adaptor BatchTaskPollingAdaptor, channels map[int][]*model.Task) error {
+	for channelId, tasks := range channels {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		err := updateBatchTasks(ctx, adaptor, channelId, taskIds, taskM)
-		if err != nil {
+		if err := updateBatchTasks(ctx, adaptor, channelId, tasks); err != nil {
 			logger.LogError(ctx, common.LogText("channel #%d failed to update async tasks: %s", channelId, err.Error()))
 		}
 	}
 	return nil
 }
 
-func updateBatchTasks(ctx context.Context, adaptor BatchTaskPollingAdaptor, channelId int, taskIds []string, taskM map[string]*model.Task) error {
-	logger.LogInfo(ctx, common.LogText("channel #%d has %d unfinished tasks", channelId, len(taskIds)))
+func updateBatchTasks(ctx context.Context, adaptor BatchTaskPollingAdaptor, channelId int, tasks []*model.Task) error {
+	logger.LogInfo(ctx, common.LogText("channel #%d has %d unfinished tasks", channelId, len(tasks)))
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
-	if len(taskIds) == 0 {
+	if len(tasks) == 0 {
 		return nil
 	}
 	ch, err := model.CacheGetChannel(channelId)
 	if err != nil {
 		common.SysLog(common.LogText("CacheGetChannel: %v", err))
-		// Collect DB primary key IDs for bulk update (taskIds are upstream IDs, not task_id column values)
-		var failedIDs []int64
-		for _, upstreamID := range taskIds {
-			if t, ok := taskM[upstreamID]; ok {
-				failedIDs = append(failedIDs, t.ID)
-			}
-		}
-		err = model.TaskBulkUpdateByID(failedIDs, map[string]any{
-			"fail_reason": "Failed to get the channel information. Please contact the administrator",
-			"status":      "FAILURE",
-			"progress":    "100%",
-		})
+		err = failMissingChannelTasks(tasks)
 		if err != nil {
 			common.SysLog(common.LogText("UpdateSunoTask error: %v", err))
-		} else {
-			reportFailedTasks(bulkFailedTasks(taskIds, taskM), "Failed to get the channel information. Please contact the administrator")
 		}
 		return err
 	}
@@ -302,12 +374,6 @@ func updateBatchTasks(ctx context.Context, adaptor BatchTaskPollingAdaptor, chan
 	baseURL := ch.GetBaseURL()
 	if baseURL == "" {
 		baseURL = constant.GetChannelBaseURL(ch.Type)
-	}
-	tasks := make([]*model.Task, 0, len(taskIds))
-	for _, upstreamID := range taskIds {
-		if task := taskM[upstreamID]; task != nil {
-			tasks = append(tasks, task)
-		}
 	}
 	// The channel type tells plugin adaptors whether the upstream is another
 	// New API gateway, the same signal submission derives from the request.
@@ -459,87 +525,150 @@ func pollTaskBatch(ctx context.Context, adaptor BatchTaskPollingAdaptor, channel
 
 // UpdateVideoTasks 按渠道更新所有视频任务
 func UpdateVideoTasks(ctx context.Context, platform constant.TaskPlatform, taskChannelM map[int][]string, taskM map[string]*model.Task) error {
-	channelIDs := make([]int, 0, len(taskChannelM))
-	for channelID := range taskChannelM {
-		channelIDs = append(channelIDs, channelID)
-	}
-	sort.Ints(channelIDs)
+	return pollVideoChannels(ctx, platform, tasksByPollingChannel(taskChannelM, taskM))
+}
 
+func pollVideoChannels(ctx context.Context, platform constant.TaskPlatform, channels map[int][]*model.Task) error {
 	var wg sync.WaitGroup
-	for _, channelId := range channelIDs {
-		taskIds := taskChannelM[channelId]
-		if len(taskIds) == 0 {
-			continue
+	owners := make(map[TaskPollingAdaptor]struct{})
+	for _, id := range slices.Sorted(maps.Keys(channels)) {
+		if ctx.Err() != nil {
+			break
 		}
-		taskIds = append([]string(nil), taskIds...)
-
+		adaptor := GetTaskAdaptorFunc(platform)
+		if len(channels) > 1 {
+			// Production returns a new pointer per channel. If a custom factory
+			// reuses one, finish its previous channel before reinitializing it.
+			if reflect.ValueOf(adaptor).Kind() != reflect.Pointer {
+				wg.Wait()
+				newVideoTaskPoll(id, channels[id], adaptor).run(ctx)
+				continue
+			}
+			if _, reused := owners[adaptor]; reused {
+				wg.Wait()
+				clear(owners)
+			}
+			owners[adaptor] = struct{}{}
+		}
 		wg.Add(1)
 		gopool.Go(func() {
 			defer wg.Done()
-			if err := updateVideoTasks(ctx, platform, channelId, taskIds, taskM); err != nil {
-				logger.LogError(ctx, common.LogText("Channel #%d failed to update video async tasks: %s", channelId, err.Error()))
+			if ctx.Err() == nil {
+				newVideoTaskPoll(id, channels[id], adaptor).run(ctx)
 			}
 		})
 	}
 	wg.Wait()
-	if ctx.Err() != nil {
-		return ctx.Err()
-	}
-	return nil
+	return ctx.Err()
 }
 
-func updateVideoTasks(ctx context.Context, platform constant.TaskPlatform, channelId int, taskIds []string, taskM map[string]*model.Task) error {
-	logger.LogInfo(ctx, common.LogText("Channel #%d pending video tasks: %d", channelId, len(taskIds)))
+type videoTaskPoll struct {
+	id       int
+	tasks    []*model.Task
+	adaptor  TaskPollingAdaptor
+	channel  *model.Channel
+	err      error
+	host     string
+	accounts map[string]struct{}
+}
+
+func newVideoTaskPoll(id int, tasks []*model.Task, adaptor TaskPollingAdaptor) *videoTaskPoll {
+	ch, err := model.CacheGetChannel(id)
+	return &videoTaskPoll{id: id, tasks: tasks, adaptor: adaptor, channel: ch, err: err}
+}
+
+func distinctPollingAdaptors(a, b TaskPollingAdaptor) bool {
+	return reflect.ValueOf(a).Kind() == reflect.Pointer &&
+		reflect.ValueOf(b).Kind() == reflect.Pointer && a != b
+}
+
+// Only needed for possible cross-platform overlap. Keep the identity
+// snapshot separate from task fields updated by the worker. Never log it.
+func (p *videoTaskPoll) snapshotUpstream() {
+	if p.err != nil {
+		return
+	}
+	base := p.channel.GetBaseURL()
+	if base == "" {
+		base = constant.GetChannelBaseURL(p.channel.Type)
+	}
+	u, err := url.Parse(base)
+	if err != nil || u.Hostname() == "" || (u.Scheme != "https" && u.Scheme != "http") {
+		return
+	}
+	p.host = strings.ToLower(strings.TrimSuffix(u.Hostname(), "."))
+	p.accounts = make(map[string]struct{})
+	for _, key := range p.channel.GetKeys() {
+		if key = strings.TrimSpace(key); key != "" {
+			p.accounts[key] = struct{}{}
+		}
+		if credential, ok := jsplugin.ParseCredential(key); ok && credential.AccountID != "" {
+			p.accounts[credential.AccountID] = struct{}{}
+		}
+	}
+	for _, task := range p.tasks {
+		if account := task.PrivateData.CredentialAccount; account != "" {
+			p.accounts[account] = struct{}{}
+		}
+		if key := strings.TrimSpace(task.PrivateData.Key); key != "" {
+			p.accounts[key] = struct{}{}
+		}
+	}
+}
+
+func (p *videoTaskPoll) independentOf(other *videoTaskPoll) bool {
+	if p.id == other.id || p.host == "" || other.host == "" || p.host == other.host ||
+		len(p.accounts) == 0 || len(other.accounts) == 0 {
+		return false
+	}
+	for key := range p.accounts {
+		if _, shared := other.accounts[key]; shared {
+			return false
+		}
+	}
+	return true
+}
+
+func (p *videoTaskPoll) run(ctx context.Context) {
+	if err := p.update(ctx); err != nil {
+		logger.LogError(ctx, common.LogText("Channel #%d failed to update video async tasks: %s", p.id, err.Error()))
+	}
+}
+
+func (p *videoTaskPoll) update(ctx context.Context) error {
+	logger.LogInfo(ctx, common.LogText("Channel #%d pending video tasks: %d", p.id, len(p.tasks)))
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
-	if len(taskIds) == 0 {
-		return nil
-	}
-	cacheGetChannel, err := model.CacheGetChannel(channelId)
-	if err != nil {
-		// Collect DB primary key IDs for bulk update (taskIds are upstream IDs, not task_id column values)
-		var failedIDs []int64
-		for _, upstreamID := range taskIds {
-			if t, ok := taskM[upstreamID]; ok {
-				failedIDs = append(failedIDs, t.ID)
-			}
+	if p.err != nil {
+		if err := failMissingChannelTasks(p.tasks); err != nil {
+			common.SysLog(common.LogText("UpdateVideoTask error: %v", err))
 		}
-		errUpdate := model.TaskBulkUpdateByID(failedIDs, map[string]any{
-			"fail_reason": "Failed to get the channel information. Please contact the administrator",
-			"status":      "FAILURE",
-			"progress":    "100%",
-		})
-		if errUpdate != nil {
-			common.SysLog(common.LogText("UpdateVideoTask error: %v", errUpdate))
-		} else {
-			reportFailedTasks(bulkFailedTasks(taskIds, taskM), "Failed to get the channel information. Please contact the administrator")
-		}
-		return fmt.Errorf("CacheGetChannel failed: %w", err)
+		return fmt.Errorf("CacheGetChannel failed: %w", p.err)
 	}
-	adaptor := GetTaskAdaptorFunc(platform)
+	ch, adaptor := p.channel, p.adaptor
 	if adaptor == nil {
 		return fmt.Errorf("video adaptor not found")
 	}
 	info := &relaycommon.RelayInfo{}
 	info.ChannelMeta = &relaycommon.ChannelMeta{
-		ChannelType:     cacheGetChannel.Type,
-		ChannelId:       cacheGetChannel.Id,
-		ChannelBaseUrl:  cacheGetChannel.GetBaseURL(),
-		ChannelSetting:  cacheGetChannel.GetSetting(),
-		HeadersOverride: cacheGetChannel.GetHeaderOverride(),
+		ChannelType:     ch.Type,
+		ChannelId:       ch.Id,
+		ChannelBaseUrl:  ch.GetBaseURL(),
+		ChannelSetting:  ch.GetSetting(),
+		HeadersOverride: ch.GetHeaderOverride(),
 	}
-	info.ApiKey = cacheGetChannel.Key
+	info.ApiKey = ch.Key
 	adaptor.Init(info)
-	disablePollingSleep := cacheGetChannel.GetOtherSettings().DisableTaskPollingSleep
-	for i, taskId := range taskIds {
+	disablePollingSleep := ch.GetOtherSettings().DisableTaskPollingSleep
+	for i, task := range p.tasks {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		if err := updateVideoSingleTask(ctx, adaptor, cacheGetChannel, taskId, taskM); err != nil {
-			logger.LogError(ctx, common.LogText("Failed to update video task %s: %s", taskId, err.Error()))
+		if err := updateVideoSingleTask(ctx, adaptor, ch, task); err != nil {
+			logger.LogError(ctx, common.LogText("Failed to update video task %s: %s", task.GetUpstreamTaskID(), err.Error()))
 		}
-		if disablePollingSleep || i == len(taskIds)-1 {
+		if disablePollingSleep || i == len(p.tasks)-1 {
 			continue
 		}
 
@@ -553,7 +682,7 @@ func updateVideoTasks(ctx context.Context, platform constant.TaskPlatform, chann
 	return nil
 }
 
-func updateVideoSingleTask(ctx context.Context, adaptor TaskPollingAdaptor, ch *model.Channel, taskId string, taskM map[string]*model.Task) error {
+func updateVideoSingleTask(ctx context.Context, adaptor TaskPollingAdaptor, ch *model.Channel, task *model.Task) error {
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
@@ -563,11 +692,6 @@ func updateVideoSingleTask(ctx context.Context, adaptor TaskPollingAdaptor, ch *
 	}
 	proxy := ch.GetSetting().Proxy
 
-	task := taskM[taskId]
-	if task == nil {
-		logger.LogError(ctx, common.LogText("Task %s not found in taskM", taskId))
-		return fmt.Errorf("task %s not found", taskId)
-	}
 	key := ch.Key
 
 	privateData := task.PrivateData
@@ -663,7 +787,7 @@ func updateVideoSingleTask(ctx context.Context, adaptor TaskPollingAdaptor, ch *
 		}
 		shouldFinalizeBilling = true
 	case model.TaskStatusFailure:
-		logger.LogJson(ctx, common.LogText("Task %s failed", taskId), task)
+		logger.LogJson(ctx, common.LogText("Task %s failed", task.GetUpstreamTaskID()), task)
 		task.Status = model.TaskStatusFailure
 		task.Progress = taskcommon.ProgressComplete
 		if task.FinishTime == 0 {
@@ -714,13 +838,21 @@ func finalizeTerminalTask(ctx context.Context, adaptor TaskPollingAdaptor, task 
 	reportFinalTask(task)
 }
 
-// bulkFailedTasks are the tasks of upstream ids a bulk update failed.
-func bulkFailedTasks(upstreamIDs []string, tasks map[string]*model.Task) []*model.Task {
-	failed := make([]*model.Task, 0, len(upstreamIDs))
-	for _, upstreamID := range upstreamIDs {
-		failed = append(failed, tasks[upstreamID])
+func failMissingChannelTasks(tasks []*model.Task) error {
+	const reason = "Failed to get the channel information. Please contact the administrator"
+	ids := make([]int64, len(tasks))
+	for i, task := range tasks {
+		ids[i] = task.ID
 	}
-	return failed
+	if err := model.TaskBulkUpdateByID(ids, map[string]any{
+		"fail_reason": reason,
+		"status":      "FAILURE",
+		"progress":    "100%",
+	}); err != nil {
+		return err
+	}
+	reportFailedTasks(tasks, reason)
+	return nil
 }
 
 func redactVideoResponseBody(body []byte) []byte {

@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -31,6 +32,17 @@ type taskPollingFetchAdaptor struct {
 	blockStarted chan struct{}
 	releaseBlock chan struct{}
 	blockOnce    sync.Once
+}
+
+// Each channel owns its adaptor, while the test observes all fetches on
+// one synchronized recorder.
+type observedChannelPoll struct {
+	scriptedPollingAdaptor
+	recorder *taskPollingFetchAdaptor
+}
+
+func (p *observedChannelPoll) FetchTask(base, key string, task *model.Task, proxy string) (*http.Response, error) {
+	return p.recorder.FetchTask(base, key, task, proxy)
 }
 
 type batchPollingAdaptor struct {
@@ -527,7 +539,7 @@ func TestUpdateVideoTasksDefaultSleepDoesNotBlockOtherChannels(t *testing.T) {
 
 	adaptor := &taskPollingFetchAdaptor{}
 	previousFactory := GetTaskAdaptorFunc
-	GetTaskAdaptorFunc = func(constant.TaskPlatform) TaskPollingAdaptor { return adaptor }
+	GetTaskAdaptorFunc = func(constant.TaskPlatform) TaskPollingAdaptor { return &observedChannelPoll{recorder: adaptor} }
 	t.Cleanup(func() { GetTaskAdaptorFunc = previousFactory })
 
 	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
@@ -578,7 +590,7 @@ func TestUpdateVideoTasksSlowChannelDoesNotBlockOtherChannels(t *testing.T) {
 	}
 	t.Cleanup(releaseBlockedTask)
 	previousFactory := GetTaskAdaptorFunc
-	GetTaskAdaptorFunc = func(constant.TaskPlatform) TaskPollingAdaptor { return adaptor }
+	GetTaskAdaptorFunc = func(constant.TaskPlatform) TaskPollingAdaptor { return &observedChannelPoll{recorder: adaptor} }
 	t.Cleanup(func() { GetTaskAdaptorFunc = previousFactory })
 
 	errCh := make(chan error, 1)
@@ -634,7 +646,7 @@ func TestUpdateVideoTasksMixedChannelSleepSettings(t *testing.T) {
 
 	adaptor := &taskPollingFetchAdaptor{}
 	previousFactory := GetTaskAdaptorFunc
-	GetTaskAdaptorFunc = func(constant.TaskPlatform) TaskPollingAdaptor { return adaptor }
+	GetTaskAdaptorFunc = func(constant.TaskPlatform) TaskPollingAdaptor { return &observedChannelPoll{recorder: adaptor} }
 	t.Cleanup(func() { GetTaskAdaptorFunc = previousFactory })
 
 	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
@@ -704,12 +716,8 @@ func TestUpdateSunoTasksStalePollsRefundExactlyOnce(t *testing.T) {
 	GetTaskAdaptorFunc = func(constant.TaskPlatform) TaskPollingAdaptor { return adaptor }
 	t.Cleanup(func() { GetTaskAdaptorFunc = previousFactory })
 
-	require.NoError(t, updateBatchTasks(context.Background(), adaptor, channelID, []string{upstreamTaskID}, map[string]*model.Task{
-		upstreamTaskID: &firstPollTask,
-	}))
-	require.NoError(t, updateBatchTasks(context.Background(), adaptor, channelID, []string{upstreamTaskID}, map[string]*model.Task{
-		upstreamTaskID: &staleSecondPollTask,
-	}))
+	require.NoError(t, updateBatchTasks(context.Background(), adaptor, channelID, []*model.Task{&firstPollTask}))
+	require.NoError(t, updateBatchTasks(context.Background(), adaptor, channelID, []*model.Task{&staleSecondPollTask}))
 
 	var reloaded model.Task
 	require.NoError(t, model.DB.First(&reloaded, task.ID).Error)
@@ -718,6 +726,165 @@ func TestUpdateSunoTasksStalePollsRefundExactlyOnce(t *testing.T) {
 	assert.Equal(t, initialUserQuota+taskQuota, getUserQuota(t, userID))
 	assert.Equal(t, initialTokenQuota+taskQuota, getTokenRemainQuota(t, tokenID))
 	assert.Equal(t, int64(1), countLogs(t))
+}
+
+func TestVideoPollUpstreamIsolation(t *testing.T) {
+	const firstURL = "https://FIRST.example:443/vendor"
+	const otherURL = "https://second.example"
+	const account = "account-1"
+	first := &videoTaskPoll{id: 1, channel: &model.Channel{BaseURL: common.GetPointer(firstURL), Key: "first-key\nother-key"}, tasks: []*model.Task{{PrivateData: model.TaskPrivateData{CredentialAccount: account, Key: "pinned-key"}}}}
+	first.snapshotUpstream()
+	for _, tc := range []struct {
+		name, base, key string
+		wantIndependent bool
+	}{
+		{"distinct", otherURL, "independent", true},
+		{"same host", "https://first.example./another", "other", false},
+		{"overlapping key ring", otherURL, "other-key\nsecond-key", false},
+		{"pinned task key", otherURL, "pinned-key", false},
+		{"credential account", otherURL, `{"type":"plugin_credential","plugin":"other","account_id":"account-1"}`, false},
+		{"unknown endpoint", "/relative", "other", false},
+		{"unknown credential", otherURL, "", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			second := &videoTaskPoll{id: 2, channel: &model.Channel{BaseURL: &tc.base, Key: tc.key}}
+			second.snapshotUpstream()
+			assert.Equal(t, tc.wantIndependent, second.independentOf(first))
+		})
+	}
+}
+
+type gatedPollingAdaptor struct {
+	scriptedPollingAdaptor
+	ctx      context.Context
+	started  chan<- constant.TaskPlatform
+	release  <-chan struct{}
+	active   *atomic.Int32
+	exceeded *atomic.Bool
+}
+
+func (a *gatedPollingAdaptor) FetchTask(base, key string, task *model.Task, proxy string) (*http.Response, error) {
+	if a.active.Add(1) > 2 {
+		a.exceeded.Store(true)
+	}
+	defer a.active.Add(-1)
+	a.started <- task.Platform
+	select {
+	case <-a.release:
+	case <-a.ctx.Done():
+	}
+	return a.scriptedPollingAdaptor.FetchTask(base, key, task, proxy)
+}
+
+func TestRunTaskPollingOnceLimitsIndependentPlatforms(t *testing.T) {
+	for _, mode := range []string{"finish", "cancel"} {
+		t.Run(mode, func(t *testing.T) {
+			truncate(t)
+			previousLimit, previousFactory := constant.TaskQueryLimit, GetTaskAdaptorFunc
+			constant.TaskQueryLimit = 10
+			t.Cleanup(func() { constant.TaskQueryLimit, GetTaskAdaptorFunc = previousLimit, previousFactory })
+			for i, name := range []string{"one", "two", "three"} {
+				id := 501 + i
+				base := "https://" + name + ".example"
+				require.NoError(t, model.DB.Create(&model.Channel{Id: id, Type: constant.ChannelTypeKling, Name: name, Key: "key-" + name, BaseURL: &base, Status: common.ChannelStatusEnabled}).Error)
+				task := seedPollingTask(t, id, "public_"+name, "same-id")
+				task.Platform, task.SubmitTime = constant.TaskPlatform(name), time.Now().Unix()
+				require.NoError(t, model.DB.Save(task).Error)
+			}
+
+			// The timeout only guards against a deadlock. Explicit permits control
+			// completion, including the release of a single slot for platform three.
+			ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+			started := make(chan constant.TaskPlatform, 3)
+			release := make(chan struct{}, 1)
+			var progress [][2]int
+			var active atomic.Int32
+			var exceeded atomic.Bool
+			GetTaskAdaptorFunc = func(constant.TaskPlatform) TaskPollingAdaptor {
+				return &gatedPollingAdaptor{ctx: ctx, started: started, release: release, active: &active, exceeded: &exceeded}
+			}
+			var summary TaskPollSummary
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				summary = RunTaskPollingOnce(ctx, func(n, total int) {
+					progress = append(progress, [2]int{n, total})
+				})
+			}()
+			defer func() { cancel(); <-done }()
+			next := func() constant.TaskPlatform {
+				select {
+				case platform := <-started:
+					return platform
+				case <-ctx.Done():
+					t.Fatal("expected another platform to poll while the first one was blocked")
+					return ""
+				}
+			}
+			require.ElementsMatch(t, []constant.TaskPlatform{"one", "two"}, []constant.TaskPlatform{next(), next()})
+			if mode == "cancel" {
+				cancel()
+				<-done
+				assert.Empty(t, started)
+				assert.Equal(t, [][2]int{{0, 3}}, progress)
+				assert.Equal(t, TaskPollSummary{UnfinishedTasks: 3, PlatformsScanned: 2}, summary)
+				return
+			}
+			release <- struct{}{}
+			require.Equal(t, constant.TaskPlatform("three"), next())
+			close(release)
+			<-done
+			require.NoError(t, ctx.Err())
+			assert.False(t, exceeded.Load(), "the third platform waits for one completion")
+			assert.Equal(t, [][2]int{{0, 3}, {1, 3}, {2, 3}, {3, 3}}, progress)
+			assert.Equal(t, TaskPollSummary{UnfinishedTasks: 3, PlatformsScanned: 3}, summary)
+		})
+	}
+}
+
+func TestRunTaskPollingOnceScopesIDsToChannelAndAccount(t *testing.T) {
+	for _, mode := range []string{"batch", "per_task"} {
+		t.Run(mode, func(t *testing.T) {
+			truncate(t)
+			previousLimit, previousFactory := constant.TaskQueryLimit, GetTaskAdaptorFunc
+			constant.TaskQueryLimit = 10
+			t.Cleanup(func() { constant.TaskQueryLimit, GetTaskAdaptorFunc = previousLimit, previousFactory })
+			seedTaskPollingChannel(t, 511, true)
+			seedTaskPollingChannel(t, 512, true)
+			tasks := []*model.Task{
+				seedPollingTask(t, 511, "public_a", "same"),
+				seedPollingTask(t, 511, "public_b", "same"),
+				seedPollingTask(t, 512, "public_c", "same"),
+			}
+			for _, task := range tasks {
+				task.SubmitTime = time.Now().Unix()
+				task.PrivateData.CredentialAccount = task.TaskID
+				require.NoError(t, model.DB.Save(task).Error)
+			}
+			batch := &batchPollingAdaptor{}
+			GetTaskAdaptorFunc = func(constant.TaskPlatform) TaskPollingAdaptor {
+				if mode == "batch" {
+					return batch
+				}
+				return &scriptedPollingAdaptor{statusCode: http.StatusTooManyRequests}
+			}
+			summary := RunTaskPollingOnce(t.Context(), nil)
+			assert.Equal(t, TaskPollSummary{UnfinishedTasks: 3, PlatformsScanned: 1}, summary)
+			if mode == "batch" {
+				assert.Equal(t, 3, batch.batchCalls, "each channel and account must use its own batch")
+			}
+			for _, task := range tasks {
+				var stored model.Task
+				require.NoError(t, model.DB.First(&stored, task.ID).Error)
+				assert.EqualValues(t, model.TaskStatusInProgress, stored.Status)
+				if mode == "batch" {
+					assert.Equal(t, "https://example.com/result", stored.GetResultURL())
+				} else {
+					assert.Equal(t, 1, stored.PrivateData.PollFailures, "429 counts once on each original row")
+				}
+			}
+		})
+	}
 }
 
 func TestRunTaskPollingOnceDoesNotRefundHistoricalFailedTask(t *testing.T) {
@@ -1056,9 +1223,7 @@ func TestUpdateVideoSingleTaskPollClassification(t *testing.T) {
 			require.NoError(t, model.DB.Create(task).Error)
 
 			adaptor := &scriptedPollingAdaptor{statusCode: testCase.statusCode, fetchErr: testCase.fetchErr, parse: testCase.parse, parseErr: testCase.parseErr}
-			require.NoError(t, updateVideoSingleTask(context.Background(), adaptor, ch, task.GetUpstreamTaskID(), map[string]*model.Task{
-				task.GetUpstreamTaskID(): task,
-			}))
+			require.NoError(t, updateVideoSingleTask(context.Background(), adaptor, ch, task))
 
 			var persisted model.Task
 			require.NoError(t, model.DB.First(&persisted, task.ID).Error)
@@ -1193,9 +1358,7 @@ func TestTaskReportsOnceAtTheFinalState(t *testing.T) {
 	}
 	poll := func(task *model.Task, status model.TaskStatus) {
 		adaptor := &scriptedPollingAdaptor{parse: &relaycommon.TaskInfo{Status: string(status), Url: "https://cdn.example.com/v.mp4"}}
-		require.NoError(t, updateVideoSingleTask(context.Background(), adaptor, ch, task.GetUpstreamTaskID(), map[string]*model.Task{
-			task.GetUpstreamTaskID(): task,
-		}))
+		require.NoError(t, updateVideoSingleTask(context.Background(), adaptor, ch, task))
 	}
 
 	task := newTask("report_once", true)
