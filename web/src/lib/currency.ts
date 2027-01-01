@@ -297,6 +297,42 @@ function adjustForMinimum(
   return value
 }
 
+// Cache only formatters. Rates, balances and custom symbols can change independently.
+const currencyFormatters = new Map<string, Intl.NumberFormat>()
+const MAX_CURRENCY_FORMATTERS = 32
+
+function currencyFormatter(
+  locale: Intl.LocalesArgument | undefined,
+  compact: boolean,
+  digits: number,
+  currency?: string
+): Intl.NumberFormat {
+  const maximumFractionDigits = compact ? 1 : digits
+  const key = JSON.stringify([
+    typeof locale === 'object' ? Intl.getCanonicalLocales(locale) : locale,
+    compact,
+    maximumFractionDigits,
+    currency,
+  ])
+  const cached = currencyFormatters.get(key)
+  if (cached) return cached
+
+  const formatter = new Intl.NumberFormat(locale, {
+    notation: compact ? 'compact' : 'standard',
+    minimumFractionDigits: 0,
+    maximumFractionDigits,
+    style: currency ? 'currency' : 'decimal',
+    currency,
+    currencyDisplay: 'narrowSymbol',
+  })
+  if (currencyFormatters.size >= MAX_CURRENCY_FORMATTERS) {
+    const oldest = currencyFormatters.keys().next()
+    if (!oldest.done) currencyFormatters.delete(oldest.value)
+  }
+  currencyFormatters.set(key, formatter)
+  return formatter
+}
+
 function formatCurrencyValue(
   value: number,
   options: ResolvedCurrencyFormatOptions,
@@ -304,10 +340,7 @@ function formatCurrencyValue(
 ): string {
   if (meta.kind === 'tokens') {
     if (options.compact) {
-      return new Intl.NumberFormat(options.locale, {
-        notation: 'compact',
-        maximumFractionDigits: 1,
-      }).format(value)
+      return currencyFormatter(options.locale, true, 1).format(value)
     }
     return formatNumberWithSuffix(
       value,
@@ -324,33 +357,19 @@ function formatCurrencyValue(
   )
   const adjustedValue = adjustForMinimum(value, digits, options.minimumNonZero)
 
-  if (meta.kind === 'currency') {
-    if (!options.showSymbol) {
-      return new Intl.NumberFormat(options.locale, {
-        notation: options.compact ? 'compact' : 'standard',
-        minimumFractionDigits: 0,
-        maximumFractionDigits: options.compact ? 1 : digits,
-      }).format(adjustedValue)
-    }
-
-    const formatted = new Intl.NumberFormat(options.locale, {
-      style: 'currency',
-      currency: meta.currencyCode,
-      currencyDisplay: 'narrowSymbol',
-      notation: options.compact ? 'compact' : 'standard',
-      minimumFractionDigits: 0,
-      maximumFractionDigits: options.compact ? 1 : digits,
-    }).format(adjustedValue)
-    return formatted
-  }
-
-  const decimal = new Intl.NumberFormat(options.locale, {
-    notation: options.compact ? 'compact' : 'standard',
-    minimumFractionDigits: 0,
-    maximumFractionDigits: options.compact ? 1 : digits,
-  }).format(adjustedValue)
-
-  return options.showSymbol ? `${meta.symbol} ${decimal}` : decimal
+  const currency =
+    meta.kind === 'currency' && options.showSymbol
+      ? meta.currencyCode
+      : undefined
+  const formatted = currencyFormatter(
+    options.locale,
+    options.compact,
+    digits,
+    currency
+  ).format(adjustedValue)
+  return meta.kind === 'custom' && options.showSymbol
+    ? `${meta.symbol} ${formatted}`
+    : formatted
 }
 
 /**
@@ -417,10 +436,7 @@ export function formatCurrencyFromUSD(
   if (meta.kind === 'tokens') {
     const tokens = amountUSD * config.quotaPerUnit
     if (merged.compact) {
-      return new Intl.NumberFormat(merged.locale, {
-        notation: 'compact',
-        maximumFractionDigits: 1,
-      }).format(tokens)
+      return currencyFormatter(merged.locale, true, 1).format(tokens)
     }
     return formatNumberWithSuffix(
       tokens,

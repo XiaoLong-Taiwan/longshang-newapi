@@ -3,12 +3,12 @@ const { spawn } = require('child_process');
 const path = require('path');
 const http = require('http');
 const fs = require('fs');
-const { nativeLanguage, nativeLabels, nativeFailure, desktopPreferences, fitWindow } = require('./desktop-ui');
+const { nativeLanguage, nativeLabels, nativeFailure, desktopPreferences, fitWindow, createServerErrorLog } = require('./desktop-ui');
 
 let mainWindow;
 let serverProcess;
 let tray = null;
-let serverErrorLogs = [];
+const serverErrorLog = createServerErrorLog();
 const PORT = 3000;
 const DEV_FRONTEND_PORT = 5173; // Rsbuild dev server port
 
@@ -70,7 +70,7 @@ function saveAndOpenErrorLog() {
 
 完整错误日志:
 
-${serverErrorLogs.join('\n')}
+${serverErrorLog.text()}
 
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
@@ -96,8 +96,7 @@ ${serverErrorLogs.join('\n')}
 }
 
 // 分析错误日志，识别常见错误并提供解决方案
-function analyzeError(errorLogs) {
-  const allLogs = errorLogs.join('\n');
+function analyzeError(allLogs) {
   
   // 检测端口占用错误
   if (allLogs.includes('failed to start HTTP server') || 
@@ -192,8 +191,8 @@ function analyzeError(errorLogs) {
 async function showFailure(startup, error) {
   if (failureOpen || app.isQuitting) return;
   failureOpen = true;
-  if (error) serverErrorLogs.push(error.message);
-  const cause = analyzeError(serverErrorLogs);
+  if (error) serverErrorLog.append('\n' + error.message);
+  const cause = analyzeError(serverErrorLog.text());
   const options = nativeFailure(labels, cause?.code, startup);
   if (cause && preferences.language === 'zh-CN') {
     options.title = cause.title;
@@ -358,18 +357,18 @@ function startServer() {
       cwd: workingDir
     });
 
-    serverProcess.stdout.on('data', (data) => {
-      console.log(`Server: ${data}`);
-    });
+    // A packaged GUI normally has no terminal. Drain stdout even when no
+    // console is attached so a full pipe cannot stall the child process.
+    if (!app.isPackaged || process.stdout?.isTTY) {
+      serverProcess.stdout.on('data', (data) => console.log(`Server: ${data}`));
+    } else {
+      serverProcess.stdout.resume();
+    }
 
+    const echoErrors = !app.isPackaged || process.stderr?.isTTY;
     serverProcess.stderr.on('data', (data) => {
-      const errorMsg = data.toString();
-      console.error(`Server Error: ${errorMsg}`);
-      serverErrorLogs.push(errorMsg);
-      // 只保留最近的100条错误日志
-      if (serverErrorLogs.length > 100) {
-        serverErrorLogs.shift();
-      }
+      serverErrorLog.append(data);
+      if (echoErrors) console.error(`Server Error: ${data}`);
     });
 
     serverProcess.on('error', (err) => {

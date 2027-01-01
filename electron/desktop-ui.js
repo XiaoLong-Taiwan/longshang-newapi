@@ -190,4 +190,35 @@ function fitWindow(saved, primary, workAreas) {
   };
 }
 
-module.exports = {nativeLanguage, nativeLabels, nativeFailure, desktopPreferences, fitWindow};
+// Keep the newest stderr bytes without retaining large incoming buffers or
+// decoding partial UTF-8 characters on every IPC read.
+function createServerErrorLog(capacity = 256 * 1024) {
+  const buffer = Buffer.alloc(capacity);
+  let offset = 0;
+  let size = 0;
+  return {
+    append(data) {
+      const chunk = typeof data === 'string' ? Buffer.from(data) : data;
+      if (chunk.length >= capacity) {
+        chunk.copy(buffer, 0, chunk.length - capacity);
+        offset = 0;
+        size = capacity;
+        return;
+      }
+      const written = chunk.copy(buffer, offset);
+      if (written < chunk.length) chunk.copy(buffer, 0, written);
+      offset = (offset + chunk.length) % capacity;
+      size = Math.min(capacity, size + chunk.length);
+    },
+    text() {
+      if (size < capacity) return buffer.toString('utf8', 0, size);
+      const tail = Buffer.concat([buffer.subarray(offset), buffer.subarray(0, offset)]);
+      let start = 0;
+      // The byte budget can cut into a multibyte character.
+      while (start < size && (tail[start] & 0xc0) === 0x80) start++;
+      return tail.toString('utf8', start);
+    }
+  };
+}
+
+module.exports = {nativeLanguage, nativeLabels, nativeFailure, desktopPreferences, fitWindow, createServerErrorLog};

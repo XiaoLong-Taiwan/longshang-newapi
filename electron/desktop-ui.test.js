@@ -18,7 +18,7 @@ For commercial licensing, please contact support@quantumnous.com
 */
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { nativeLanguage, nativeLabels, fitWindow, desktopPreferences, nativeFailure } = require('./desktop-ui');
+const { nativeLanguage, nativeLabels, fitWindow, desktopPreferences, nativeFailure, createServerErrorLog } = require('./desktop-ui');
 
 const primary = { x: 0, y: 24, width: 1280, height: 688 };
 const external = { x: -1400, y: 0, width: 1400, height: 900 };
@@ -73,9 +73,10 @@ const { EventEmitter } = require('node:events');
 const { readFileSync } = require('node:fs');
 const { runInNewContext } = require('node:vm');
 
-async function startDesktop({ first = true, fail = false, choice = 0, http } = {}) {
+async function startDesktop({ first = true, fail = false, choice = 0, packaged = false, http } = {}) {
   const state = { starts: 0, quits: 0, hints: [], errors: [], windows: [], signals: [] };
   const app = Object.assign(new EventEmitter(), {
+    isPackaged: packaged,
     requestSingleInstanceLock: () => first,
     whenReady: () => Promise.resolve(),
     getLocale: () => 'en-GB',
@@ -124,7 +125,8 @@ async function startDesktop({ first = true, fail = false, choice = 0, http } = {
     }
   };
   const child = Object.assign(new EventEmitter(), {
-    stdout: new EventEmitter(), stderr: new EventEmitter(),
+    stdout: Object.assign(new EventEmitter(), {resume() { state.draining = true; }}),
+    stderr: new EventEmitter(),
     kill(signal) { state.signals.push(signal); this.emit('close', null); }
   });
   const mocks = {
@@ -264,4 +266,39 @@ test('a child exit or app quit cancels the pending startup retry', async (t) => 
   assert.equal(http.requests[1].destroyed, true);
   assert.equal(first.state.errors.length, 1);
   assert.equal(second.state.errors.length, 0);
+});
+
+test('server errors keep the newest bytes and discard incomplete leading UTF-8', () => {
+  const log = createServerErrorLog(8);
+  assert.equal(log.text(), '');
+  const data = Buffer.from('舊錯誤');
+  log.append(data.subarray(0, 5));
+  log.append(data.subarray(5));
+  assert.equal(log.text(), '錯誤');
+  log.append(Buffer.from('!'));
+  assert.equal(log.text(), '錯誤!');
+  log.append(Buffer.from('a long error message'));
+  assert.equal(log.text(), ' message');
+});
+
+test('server errors reassemble a split character and a split startup diagnosis', () => {
+  const log = createServerErrorLog();
+  const data = Buffer.from('連線失敗');
+  log.append(data.subarray(0, 1));
+  log.append(data.subarray(1));
+  log.append(Buffer.from('\nbind: address'));
+  log.append(Buffer.from(' already in use'));
+  assert.equal(log.text(), '連線失敗\nbind: address already in use');
+});
+
+
+test('packaged launch drains stdout and crash diagnosis follows split stderr messages', async () => {
+  const { child, state } = await startDesktop({ packaged: true });
+  assert.equal(state.draining, true);
+  child.stderr.emit('data', Buffer.from('bind: address'));
+  child.stderr.emit('data', Buffer.from(' already in use'));
+  child.emit('close', 1);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(state.errors.length, 1);
+  assert.match(state.errors[0].detail, /連接埠 3000/);
 });

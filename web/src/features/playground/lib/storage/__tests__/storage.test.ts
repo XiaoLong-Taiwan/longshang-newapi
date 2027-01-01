@@ -16,7 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { afterEach, beforeEach, expect, test } from 'vitest'
+import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 
 import { useAuthStore } from '@/stores/auth-store'
 
@@ -106,4 +106,42 @@ test('storage calls without a signed-in user do not persist shared data', () => 
   expect(loadMessages()).toBeNull()
   expect(loadParameterEnabled()).toEqual({})
   expect(localStorage.length).toBe(0)
+})
+
+test('opening a complete or empty chat does not rewrite storage', () => {
+  useAuthStore.getState().auth.setUser({ id: 1, username: 'A', role: 1 })
+  const writes = vi.spyOn(
+    localStorage instanceof Storage ? Storage.prototype : localStorage,
+    'setItem'
+  )
+  for (const history of [[], messages]) {
+    saveMessages(history)
+    writes.mockClear()
+    expect(loadMessages()).toEqual(history)
+    expect(writes).not.toHaveBeenCalled()
+  }
+})
+
+test('opening an oversized chat saves only the newest messages within the content limit', () => {
+  useAuthStore.getState().auth.setUser({ id: 1, username: 'A', role: 1 })
+  const recent: Message[] = ['b', 'c', 'd'].map((key) => ({
+    key,
+    from: 'user',
+    versions: [{ id: key, content: key.repeat(40_000) }],
+  }))
+  saveMessages([...messages, ...recent])
+  expect(loadMessages()).toEqual(recent)
+  const key = `${STORAGE_KEYS.MESSAGES}:1`
+  expect(JSON.parse(localStorage.getItem(key) ?? '{}').data).toEqual(recent)
+})
+
+test('opening an interrupted reply persists the completed message', () => {
+  useAuthStore.getState().auth.setUser({ id: 1, username: 'A', role: 1 })
+  const key = `${STORAGE_KEYS.MESSAGES}:1`
+  saveMessages([
+    { ...messages[0], from: 'assistant', status: 'streaming', startedAt: 100 },
+  ])
+  const repaired = loadMessages()
+  expect(repaired?.[0].status).toBe('complete')
+  expect(JSON.parse(localStorage.getItem(key) ?? '{}').data).toEqual(repaired)
 })

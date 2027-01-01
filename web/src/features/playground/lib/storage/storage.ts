@@ -272,24 +272,15 @@ function normalizeStoredMessageForLoad(message: Message): Message {
 
 function trimMessagesByContentSize(messages: Message[]): Message[] {
   let totalSize = 0
-  const result: Message[] = []
-
   for (let index = messages.length - 1; index >= 0; index--) {
-    const message = messages[index]
-    const messageSize = getMessageSize(message)
-
-    if (
-      result.length > 0 &&
-      totalSize + messageSize > MAX_LOADED_MESSAGES_CHARS
-    ) {
-      break
+    totalSize += getMessageSize(messages[index])
+    if (index < messages.length - 1 && totalSize > MAX_LOADED_MESSAGES_CHARS) {
+      return messages.slice(index + 1)
     }
-
-    totalSize += messageSize
-    result.push(message)
   }
 
-  return result.reverse()
+  // loadMessages uses identity to decide whether to persist a repair.
+  return messages
 }
 
 /**
@@ -370,6 +361,11 @@ export function loadMessages(): Message[] | null {
     const sanitized = sanitizeMessagesOnLoad(sizeTrimmed)
 
     if (
+      !(
+        typeof saved === 'object' &&
+        'version' in saved &&
+        saved.version === STORAGE_VERSION
+      ) ||
       normalizedChanged ||
       trimmed !== normalized ||
       sizeTrimmed !== trimmed ||
